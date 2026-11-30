@@ -119,6 +119,10 @@ import type {
 import "./base.css";
 import "./feishu.css";
 import { buildXlsxBlob, XLSX_STYLE } from "./export/xlsx";
+import {
+  collectAllRows as collectAllRowsByCursor,
+  EXPORT_MAX_ROWS,
+} from "./pagination";
 
 const props = defineProps<{
   projectId: string;
@@ -146,6 +150,8 @@ const definitions = ref<FieldTypeDefinition[]>([]);
 const total = ref(0);
 const cursor = ref<string | undefined>(undefined);
 const loading = ref(false);
+/** 正在加载下一页（游标分页）。 */
+const loadingMore = ref(false);
 const keyword = ref("");
 const selectedIds = ref<string[]>([]);
 const sideOpen = ref(true);
@@ -617,33 +623,11 @@ async function onSummaryFunctionChange(value: string | number | boolean | undefi
 
 async function runQuery(append = false) {
   if (!activeTableId.value) return;
+  // 追加必须有游标：没有游标时后端会再返回第一页，追加会变成重复行。
+  if (append && !cursor.value) return;
   loading.value = true;
   try {
-    // 「视图即查询」：
-    // 当生效口径**完全等于视图自带的配置**时，走 POST /views/:viewId/query，
-    // 由服务端按视图配置执行（视图配置为默认，请求体可覆盖）；
-    // 否则（叠加了个人条件 / 关键词搜索）走表级查询接口，
-    // 因为表级接口才能表达「共享条件 AND/OR 我的条件」这种合并口径。
-    const useViewQuery =
-      !!activeViewId.value &&
-      !keyword.value.trim() &&
-      queryScope.value !== "personal";
-    const result = useViewQuery
-      ? await queryByView(props.projectId, activeViewId.value, {
-          pageSize: PAGE_SIZE,
-          cursor: append ? cursor.value : undefined,
-        })
-      : await queryRecords(props.projectId, {
-          tableId: activeTableId.value,
-          viewId: activeViewId.value || undefined,
-          // 用「生效口径」（第十四轮：可能是共享 + 我的叠加）。
-          filters: effectiveQuery.value.filters,
-          sorts: effectiveQuery.value.sorts,
-          groups: effectiveQuery.value.groups,
-          pageSize: PAGE_SIZE,
-          cursor: append ? cursor.value : undefined,
-          keyword: keyword.value.trim() || undefined,
-        });
+    const result = await fetchPage(append ? cursor.value : undefined);
     rows.value = append ? [...rows.value, ...result.records] : result.records;
     fields.value = result.fields?.length
       ? sortFields(result.fields)
@@ -656,6 +640,59 @@ async function runQuery(append = false) {
     ElMessage.error((err as Error).message || "查询失败");
   } finally {
     loading.value = false;
+  }
+}
+
+/**
+ * 取一页记录。
+ *
+ * 「视图即查询」：
+ * 当生效口径**完全等于视图自带的配置**时，走 POST /views/:viewId/query，
+ * 由服务端按视图配置执行（视图配置为默认，请求体可覆盖）；
+ * 否则（叠加了个人条件 / 关键词搜索）走表级查询接口，
+ * 因为表级接口才能表达「共享条件 AND/OR 我的条件」这种合并口径。
+ */
+async function fetchPage(pageCursor?: string) {
+  const useViewQuery =
+    !!activeViewId.value &&
+    !keyword.value.trim() &&
+    queryScope.value !== "personal";
+  return useViewQuery
+    ? await queryByView(props.projectId, activeViewId.value, {
+        pageSize: PAGE_SIZE,
+        cursor: pageCursor,
+      })
+    : await queryRecords(props.projectId, {
+        tableId: activeTableId.value,
+        viewId: activeViewId.value || undefined,
+        // 用「生效口径」（第十四轮：可能是共享 + 我的叠加）。
+        filters: effectiveQuery.value.filters,
+        sorts: effectiveQuery.value.sorts,
+        groups: effectiveQuery.value.groups,
+        pageSize: PAGE_SIZE,
+        cursor: pageCursor,
+        keyword: keyword.value.trim() || undefined,
+      });
+}
+
+/**
+ * 是否还有下一页。
+ *
+ * 服务端每次返回 PAGE_SIZE 行并给出下一页游标；此前前端从不传游标，
+ * 因此表格永远只有第一页（200 行）——这是 MET-16 报告里的头号断裂。
+ */
+const canLoadMore = computed(
+  () => !loading.value && !!cursor.value && rows.value.length < total.value,
+);
+
+/** 加载下一页（游标分页追加）。 */
+async function loadMore() {
+  if (loadingMore.value || !canLoadMore.value) return;
+  loadingMore.value = true;
+  try {
+    await runQuery(true);
+  } finally {
+    loadingMore.value = false;
   }
 }
 
@@ -1523,10 +1560,11 @@ function cellText(row: RecordRow, field: FieldMeta) {
 
 function buildExportText(format: "markdown" | "csv") {
   const cols = fields.value;
+  const source = exportRows.value.length ? exportRows.value : rows.value;
   if (format === "markdown") {
     const head = `| ${cols.map((f) => f.name).join(" | ")} |`;
     const sep = `| ${cols.map(() => "---").join(" | ")} |`;
-    const body = rows.value.map(
+    const body = source.map(
       (row) =>
         `| ${cols.map((f) => cellText(row, f).replace(/\|/g, "\\|")).join(" | ")} |`,
     );
@@ -1534,29 +1572,65 @@ function buildExportText(format: "markdown" | "csv") {
   }
   const escape = (text: string) => `"${text.replace(/"/g, '""')}"`;
   const head = cols.map((f) => escape(f.name)).join(",");
-  const body = rows.value.map((row) =>
+  const body = source.map((row) =>
     cols.map((f) => escape(cellText(row, f))).join(","),
   );
   return [head, ...body].join("\n");
 }
 
-function openExport() {
+/** 导出用的全量行：不受当前已加载页数限制。 */
+const exportRows = ref<RecordRow[]>([]);
+/** 正在拉取导出所需的全部记录。 */
+const exportLoading = ref(false);
+/**
+ * 拉取导出所需的全部记录。
+ *
+ * 此前导出直接用已加载的行（最多 200 行），会**静默少导**；
+ * 这里按游标翻页取完，取不到时如实告知上限。
+ */
+async function collectAllRows(): Promise<RecordRow[]> {
+  const result = await collectAllRowsByCursor(
+    async (pageCursor) => {
+      const page = await fetchPage(pageCursor);
+      return { records: page.records, nextCursor: page.page?.nextCursor };
+    },
+    { first: rows.value, firstCursor: cursor.value, max: EXPORT_MAX_ROWS },
+  );
+  if (result.truncated) {
+    ElMessage.warning(
+      `记录较多，本次导出取到 ${result.rows.length} 行（上限 ${EXPORT_MAX_ROWS} 行），其余请用服务端导出。`,
+    );
+  }
+  return result.rows;
+}
+
+async function openExport() {
   exportFormat.value = "markdown";
-  exportText.value = buildExportText("markdown");
   showExport.value = true;
+  exportLoading.value = true;
+  try {
+    exportRows.value = await collectAllRows();
+    exportText.value = buildExportText("markdown");
+  } catch (err) {
+    ElMessage.error((err as Error).message || "导出失败");
+    exportRows.value = [];
+  } finally {
+    exportLoading.value = false;
+  }
 }
 
 function refreshExportText() {
   exportFormat.value === "xlsx"
-    ? (exportText.value = `XLSX 文件：${rows.value.length} 行 × ${fields.value.length} 列（含表头），点击「下载文件」导出。`)
+    ? (exportText.value = `XLSX 文件：${exportRows.value.length || rows.value.length} 行 × ${fields.value.length} 列（含表头），点击「下载文件」导出。`)
     : (exportText.value = buildExportText(exportFormat.value));
 }
 
 /** 导出为 xlsx（零依赖生成器，Excel / WPS / Numbers 均可打开）。 */
 function buildExportXlsx() {
   const cols = fields.value;
+  const source = exportRows.value.length ? exportRows.value : rows.value;
   const header = cols.map((f) => f.name);
-  const body = rows.value.map((row) =>
+  const body = source.map((row) =>
     cols.map((f) => {
       const raw = row.fields?.[f.id];
       if (raw === null || raw === undefined || raw === "") return "";
@@ -1927,6 +2001,18 @@ onBeforeUnmount(() => {
         >新增记录</el-button
       >
       <span class="be-toolbar__count">共 {{ total }} 条</span>
+      <span v-if="total > rows.length" class="be-toolbar__count">
+        已加载 {{ rows.length }} / {{ total }}
+      </span>
+      <el-button
+        v-if="canLoadMore"
+        size="small"
+        text
+        type="primary"
+        :loading="loadingMore"
+        @click="loadMore"
+        >加载更多</el-button
+      >
     </div>
 
     <div v-if="views.length" class="be-views">
@@ -2022,6 +2108,7 @@ onBeforeUnmount(() => {
           @column-reorder="onColumnReorder"
           @column-settings="onColumnSettings"
           @column-recalc="onColumnRecalc"
+          @reach-bottom="loadMore"
         />
         <BaseFormView
           v-else-if="viewType === 'form' && !legacy"
@@ -2323,11 +2410,30 @@ onBeforeUnmount(() => {
           富文本文档」的内容沉淀； Excel（XLSX）保留列宽与表头样式，适合交付财务
           / 业务同事。
         </div>
-        <div class="be-export__preview">{{ exportText }}</div>
+        <div class="be-panel__hint">
+          <template v-if="exportLoading">正在拉取全部记录…</template>
+          <template v-else>
+            本次导出 {{ exportRows.length || rows.length }} 行
+            <template v-if="total > (exportRows.length || rows.length)">
+              （已达到单次导出上限，总记录 {{ total }} 行）
+            </template>
+            ，共 {{ fields.length }} 列（含表头）。
+          </template>
+        </div>
+        <div v-loading="exportLoading" class="be-export__preview">
+          {{ exportText }}
+        </div>
       </div>
       <template #footer>
-        <el-button :icon="CopyDocument" @click="copyExport">复制</el-button>
-        <el-button :icon="Download" @click="downloadExport">下载文件</el-button>
+        <el-button :icon="CopyDocument" :disabled="exportLoading" @click="copyExport"
+          >复制</el-button
+        >
+        <el-button
+          :icon="Download"
+          :disabled="exportLoading"
+          @click="downloadExport"
+          >下载文件</el-button
+        >
         <el-button type="primary" @click="showExport = false">完成</el-button>
       </template>
     </el-dialog>

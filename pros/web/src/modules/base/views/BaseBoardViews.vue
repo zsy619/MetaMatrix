@@ -347,10 +347,12 @@ const rowsByDay = computed(() => {
               <span class="base-board__card-label">{{ field.name }}</span>
               <BaseFieldCell
                 :field="field"
+                :row-id="row.id"
                 :model-value="cellValue(row, field.id)"
                 :editable="
                   editable && !isComputedField(field.type) && !field.readOnly
                 "
+                single-click-edit
                 :link-titles="linkTitles"
                 :link-options="linkOptions?.[linkTargetTableOf(field.id)] ?? []"
                 :link-target-table-id="linkTargetTableOf(field.id)"
@@ -474,10 +476,12 @@ const rowsByDay = computed(() => {
           <span class="base-board__card-label">{{ field.name }}</span>
           <BaseFieldCell
             :field="field"
+            :row-id="row.id"
             :model-value="cellValue(row, field.id)"
             :editable="
               editable && !isComputedField(field.type) && !field.readOnly
             "
+            single-click-edit
             :link-titles="linkTitles"
             :link-options="linkOptions?.[linkTargetTableOf(field.id)] ?? []"
             :link-target-table-id="linkTargetTableOf(field.id)"

@@ -22,6 +22,7 @@
 | [base-engine-多维表格验收报告.md](./base-engine-多维表格验收报告.md) | 多维表格 Base Engine 重构验收报告：交付清单、逐项证据、门禁结果与已知限制 |
 | [base-engine-多维表格-三方对照复盘.md](./base-engine-多维表格-三方对照复盘.md) | 多维表格三方对照复盘：ChatGPT 文档编辑器方案 ↔ 多维表格原始规范 ↔ 本项目实现，含写路径前后性能实测与后续计划 |
 | [base-engine-多维表格-优化清单.md](./base-engine-多维表格-优化清单.md) | 多维表格深度优化清单：P0 正确性缺陷（多字段排序 500 / lookup 不自动重算 / 投影 5000 行截断）、P0 性能、P1 能力与执行批次 |
+| [base-engine-MET16-P0落地报告.md](./base-engine-MET16-P0落地报告.md) | MET-16 深度分析的 P0 全部落地报告：分页追加接线、导出拉全量、表单默认可填、人员/分组选择器、OpenAPI 补齐，含活体验证与门禁取证 |
 | [db-table-naming.md](./db-table-naming.md) | 数据库表命名规范：core / kb / base / media 四域前缀、39 张表改名对照、迁移方式与对智能体的强制条款 |
 | [db-tables.json](./db-tables.json) | 全库 39 张表的机器可读清单（name / domain / purpose / model），改表前先查 |
 | [GLOBAL_RULES/db-naming.md](./GLOBAL_RULES/db-naming.md) | 表命名全局规则速查：对人类与所有智能体强制 |

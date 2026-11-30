@@ -17,6 +17,7 @@ export type FieldType =
   | "phone"
   | "url"
   | "user"
+  | "user_group"
   | "attachment"
   | "formula"
   | "link"

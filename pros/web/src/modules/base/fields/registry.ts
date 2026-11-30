@@ -179,6 +179,20 @@ const plugins: FieldPlugin[] = [
           : [],
   },
   {
+    type: "user_group",
+    label: "通讯录分组",
+    icon: "user",
+    color: "#3390ec",
+    description: "空间内的成员分组，可多选",
+    multi: true,
+    normalize: (value) =>
+      Array.isArray(value)
+        ? value.map((item) => String(item))
+        : value
+          ? [String(value)]
+          : [],
+  },
+  {
     type: "attachment",
     label: "附件",
     icon: "paperclip",

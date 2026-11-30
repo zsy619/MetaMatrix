@@ -23,6 +23,17 @@ import {
   resolveUserName,
   resolveUserNames,
 } from "./userNames";
+import {
+  directoryUserOptions,
+  directoryUserSearching,
+  ensureUserGroups,
+  resolveGroupName,
+  resolveGroupNames,
+  searchUsers,
+  userGroupOptions,
+} from "./userDirectory";
+import type { DirectoryUser } from "../../../api/directory";
+import type { UserGroupInfo } from "../api";
 import type { FieldMeta } from "../types";
 import {
   applyCommand,
@@ -56,6 +67,19 @@ const props = defineProps<{
   projectId?: string;
   /** 该值因「条件可见」策略而对本行隐藏（服务端已剔除，界面显示占位符）。 */
   hiddenByCondition?: boolean;
+  /**
+   * 表单视图：进入即编辑（打开就能填）。
+   *
+   * 网格沿用「单击 / 双击才编辑」，但信息收集表单不该要求用户先双击每一格。
+   */
+  alwaysEdit?: boolean;
+  /**
+   * 单击即进入编辑（看板 / 画廊用）。
+   *
+   * 这两种视图没有「聚焦某格」的交互模型，沿用网格的「双击才编辑」会让用户
+   * 以为字段不可编辑；单击进入编辑时同时阻止事件冒泡，避免顺带打开记录详情。
+   */
+  singleClickEdit?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -76,6 +100,65 @@ if (["user", "created_by", "updated_by"].includes(props.field.type)) {
 }
 const editing = ref(false);
 const draft = ref<unknown>(props.modelValue);
+
+// 表单视图：默认进入可填写状态（可写且非计算字段）。
+if (props.alwaysEdit && props.editable && !isComputedField(props.field.type)) {
+  editing.value = true;
+}
+
+/** 人员字段搜索中。 */
+const userSearching = computed(() => directoryUserSearching());
+
+/**
+ * 人员字段的可选项 = 远程搜索结果 + 当前已选但不在结果里的人。
+ *
+ * 不补这一份的话，编辑态的 el-select 找不到已选 id 对应的 option，
+ * 会直接把 UUID 当标签显示（展示态却显示姓名），同一格里两种样子。
+ */
+const userFieldOptions = computed<DirectoryUser[]>(() => {
+  const list = directoryUserOptions();
+  const known = new Set(list.map((item) => item.id));
+  const selected = Array.isArray(draft.value) ? draft.value.map(String) : [];
+  const missing = selected
+    .filter((id) => id && !known.has(id))
+    .map((id) => ({ id, name: resolveUserName(id, id) }));
+  return missing.length ? [...list, ...missing] : list;
+});
+
+/** 通讯录分组字段的可选项 = 分组列表 + 当前已选但列表里没有的分组。 */
+const userGroupFieldOptions = computed<UserGroupInfo[]>(() => {
+  const list = userGroupOptions();
+  const known = new Set(list.map((item) => item.id));
+  const selected = Array.isArray(draft.value) ? draft.value.map(String) : [];
+  const missing = selected
+    .filter((id) => id && !known.has(id))
+    .map((id) => ({
+      id,
+      name: resolveGroupName(id, id),
+      description: "",
+      members: [],
+      memberCount: 0,
+      sortOrder: 0,
+      createdAt: "",
+    }));
+  return missing.length ? [...list, ...missing] : list;
+});
+
+/** 人员字段：远程搜索空间成员。 */
+async function searchUserOptions(keyword: string) {
+  await searchUsers(keyword);
+}
+
+/** 通讯录分组字段：进入编辑时把空间内的分组拉出来。 */
+watch(
+  () => props.projectId,
+  (projectId) => {
+    if (!projectId) return;
+    if (props.field.type === "user_group") void ensureUserGroups(projectId);
+    if (props.field.type === "user") void searchUsers("");
+  },
+  { immediate: true },
+);
 
 watch(
   () => props.modelValue,
@@ -312,6 +395,11 @@ const display = computed(() => {
       return Array.isArray(value)
         ? resolveUserNames(value.map((item) => String(item))).join("、")
         : resolveUserName(String(value), String(value));
+    case "user_group":
+      // 通讯录分组字段存的是分组 ID，界面上显示组名。
+      return Array.isArray(value)
+        ? resolveGroupNames(value.map((item) => String(item))).join("、")
+        : resolveGroupNames([String(value)]).join("、");
     case "created_by":
     case "updated_by":
       return resolveUserName(String(value), String(value));
@@ -368,6 +456,14 @@ function onDoubleClick() {
     emit("request-detail");
     return;
   }
+  startEdit();
+}
+
+/** 单击即编辑（看板 / 画廊）：并阻止冒泡，避免顺带打开记录详情。 */
+function onSingleClick(event: MouseEvent) {
+  if (!props.singleClickEdit) return;
+  event.stopPropagation();
+  if (!props.editable || isComputedField(props.field.type)) return;
   startEdit();
 }
 
@@ -635,6 +731,7 @@ watch(
     class="base-cell"
     :data-editing="editing ? '1' : '0'"
     @dblclick.stop="onDoubleClick"
+    @click="onSingleClick"
     :class="{
       'is-empty': isEmpty,
       'is-computed': isComputedField(field.type),
@@ -803,6 +900,52 @@ watch(
               加载更多
             </el-button>
           </template>
+        </el-select>
+        <el-select
+          v-else-if="field.type === 'user'"
+          v-model="draft"
+          size="small"
+          multiple
+          filterable
+          remote
+          :remote-method="searchUserOptions"
+          :loading="userSearching"
+          collapse-tags
+          collapse-tags-tooltip
+          placeholder="选择成员"
+          @change="commit"
+        >
+          <el-option
+            v-for="item in userFieldOptions"
+            :key="item.id"
+            :label="item.name"
+            :value="item.id"
+          >
+            <span class="base-cell__user-option">{{ item.name }}</span>
+            <span
+              v-if="item.department"
+              class="base-cell__user-option-hint"
+              >{{ item.department }}</span
+            >
+          </el-option>
+        </el-select>
+        <el-select
+          v-else-if="field.type === 'user_group'"
+          v-model="draft"
+          size="small"
+          multiple
+          filterable
+          collapse-tags
+          collapse-tags-tooltip
+          placeholder="选择通讯录分组"
+          @change="commit"
+        >
+          <el-option
+            v-for="item in userGroupFieldOptions"
+            :key="item.id"
+            :label="item.name"
+            :value="item.id"
+          />
         </el-select>
         <el-input
           v-else
@@ -988,6 +1131,15 @@ watch(
   gap: 4px;
   min-width: 0;
   overflow: hidden;
+}
+
+.base-cell__user-option {
+  margin-right: 8px;
+}
+
+.base-cell__user-option-hint {
+  color: var(--tg-text-3, #8f959e);
+  font-size: 12px;
 }
 
 .base-cell__tag {

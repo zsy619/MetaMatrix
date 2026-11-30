@@ -17,7 +17,9 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.resolve(__dirname, '..')
-const repoRoot = path.resolve(webRoot, '..')
+// 仓库根在 pros/ 的上一级：docs/openapi/base-openapi.json 在仓库根下。
+// 之前这里只回退一级，导致「离线用快照生成」这条路一直是坏的。
+const repoRoot = path.resolve(webRoot, '..', '..')
 
 function arg(name, fallback) {
   const idx = process.argv.indexOf(`--${name}`)

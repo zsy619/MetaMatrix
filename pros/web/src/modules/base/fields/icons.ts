@@ -7,6 +7,7 @@
  */
 import type { Component } from 'vue'
 import {
+  Avatar,
   Calendar,
   Check,
   Clock,
@@ -45,6 +46,7 @@ const ICONS: Record<FieldType, Component> = {
   phone: Phone,
   url: Link,
   user: User,
+  user_group: Avatar,
   attachment: Paperclip,
   formula: TrendCharts,
   link: Connection,

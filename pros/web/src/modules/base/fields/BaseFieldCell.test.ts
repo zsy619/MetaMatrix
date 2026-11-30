@@ -242,4 +242,18 @@ describe('文本单元格编辑', () => {
     expect(wrapper.attributes('data-editing')).toBe('0')
     expect(wrapper.find('.cell-input').exists()).toBe(false)
   })
+
+  it('表单视图（alwaysEdit）打开即可填写，不用先双击', () => {
+    const wrapper = mountTextCell({ alwaysEdit: true })
+    expect(wrapper.attributes('data-editing')).toBe('1')
+    expect(wrapper.find('.cell-input').exists()).toBe(true)
+  })
+
+  it('只读 / 计算字段在表单里也不会进入编辑', () => {
+    const wrapper = mountTextCell({
+      alwaysEdit: true,
+      field: FORMULA_FIELD,
+    })
+    expect(wrapper.attributes('data-editing')).toBe('0')
+  })
 })

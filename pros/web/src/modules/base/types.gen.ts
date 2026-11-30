@@ -2,7 +2,7 @@
 /**
  * 自动生成，请勿手改。
  *
- * 来源：http://localhost:3000/openapi.json
+ * 来源：/Volumes/E/JYW/创意项目/元矩阵/docs/openapi/base-openapi.json
  * 生成命令：npm run gen:api
  */
 
@@ -295,12 +295,41 @@ export interface ReorderRecordsRequest {
   ids: string[]
 }
 
+export interface SummaryRequest {
+  fields?: object[] | null
+  filters?: Record<string, unknown> | null
+  groupFieldId?: string | null
+  keyword?: string | null
+  tableId: string
+}
+
+export interface SummaryResult {
+  groups: object[]
+  tableId: string
+  total: number
+  values: object[]
+}
+
 export interface TableSchema {
   fields: FieldMeta[]
   formulas: object[]
   schemaVersion: number
   table: BaseTable
   views: BaseView[]
+}
+
+export interface TransferRequest {
+  mode: string
+  recordId: string
+  targetTableId: string
+}
+
+export interface TransferResult {
+  copiedFields: Record<string, unknown>
+  skippedFields: Record<string, unknown>
+  sourceRecordId: string
+  targetRecordId: string
+  targetTableId: string
 }
 
 export interface UpdateTableRequest {

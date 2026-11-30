@@ -134,6 +134,7 @@ function submit() {
             :field="field"
             :model-value="draft[field.id]"
             :editable="editable"
+            always-edit
             :link-titles="linkTitles"
             :link-options="linkOptions?.[linkTargetTableOf(field.id)] ?? []"
             :project-id="projectId"

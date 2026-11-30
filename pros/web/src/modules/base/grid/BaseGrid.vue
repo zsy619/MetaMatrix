@@ -126,6 +126,8 @@ const emit = defineEmits<{
     },
   ): void;
   (e: "selection-change", ids: string[]): void;
+  /** 滚动接近底部：外层据此加载下一页（游标分页，此前从未接线）。 */
+  (e: "reach-bottom"): void;
   /** 跨表复制 / 移动记录（E-03）。 */
   (e: "transfer-record", recordId: string): void;
   /**
@@ -146,6 +148,34 @@ const emit = defineEmits<{
 const focus = ref<{ rowId: string; fieldId: string } | null>(null);
 /** 编辑信号：{key, seq}，seq 变化时命中单元格进入编辑。 */
 const editSignal = ref<{ key: string; seq: number }>({ key: "", seq: 0 });
+
+/**
+ * 触底阈值：距离底部多少像素时提示外层加载下一页。
+ * 提前一点触发，避免用户滚到底时看到空白等待。
+ */
+const REACH_BOTTOM_THRESHOLD = 240;
+/** 已经为本次触底发过通知，避免一次滚动连发多次。 */
+let reachBottomNotified = false;
+
+/** 虚拟滚动接近底部时通知外层取下一页。 */
+function onGridScroll(event: {
+  scrollTop?: number;
+  scrollHeight?: number;
+  clientHeight?: number;
+}) {
+  const scrollTop = event?.scrollTop ?? 0;
+  const scrollHeight = event?.scrollHeight ?? 0;
+  const clientHeight = event?.clientHeight ?? 0;
+  if (!scrollHeight || !clientHeight) return;
+  const remain = scrollHeight - scrollTop - clientHeight;
+  if (remain > REACH_BOTTOM_THRESHOLD) {
+    reachBottomNotified = false;
+    return;
+  }
+  if (reachBottomNotified) return;
+  reachBottomNotified = true;
+  emit("reach-bottom");
+}
 
 function focusCell(rowId: string, fieldId: string) {
   focus.value = { rowId, fieldId };
@@ -1122,6 +1152,7 @@ function ctxOpenRecord() {
       :show-footer="!!summary"
       :footer-method="footerMethod"
       height="100%"
+      @scroll="onGridScroll"
     >
       <!-- 空态（飞书：灰图标 + 文案 + 主行动按钮） -->
       <template #empty>
