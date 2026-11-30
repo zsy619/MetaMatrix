@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest'
+import { ICON_BADGE_TOTAL, iconBadgeKind } from './iconBadge'
+
+describe('iconBadge', () => {
+  it('数字 0~99 判为 number 徽标', () => {
+    expect(iconBadgeKind('0')).toBe('number')
+    expect(iconBadgeKind('9')).toBe('number')
+    expect(iconBadgeKind('42')).toBe('number')
+    expect(iconBadgeKind('99')).toBe('number')
+  })
+
+  it('字母 A~Z 判为 letter 徽标', () => {
+    expect(iconBadgeKind('A')).toBe('letter')
+    expect(iconBadgeKind('M')).toBe('letter')
+    expect(iconBadgeKind('Z')).toBe('letter')
+  })
+
+  it('非徽标字符返回 null', () => {
+    expect(iconBadgeKind('📁')).toBeNull()
+    expect(iconBadgeKind('0️⃣')).toBeNull()
+    expect(iconBadgeKind('🅰️')).toBeNull()
+    expect(iconBadgeKind('a')).toBeNull()
+    expect(iconBadgeKind('')).toBeNull()
+    expect(iconBadgeKind(null)).toBeNull()
+    expect(iconBadgeKind(undefined)).toBeNull()
+  })
+
+  it('126 个徽标字符全部可判定，且没有把纯文本 emoji 误判进来', () => {
+    const chars = [
+      ...Array.from({ length: 100 }, (_, index) => String(index)),
+      ...Array.from({ length: 26 }, (_, index) => String.fromCharCode(65 + index)),
+    ]
+    expect(chars.every((char) => iconBadgeKind(char) !== null)).toBe(true)
+    expect(ICON_BADGE_TOTAL).toBe(126)
+  })
+})

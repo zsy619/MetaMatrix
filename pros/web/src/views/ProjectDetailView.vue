@@ -13,6 +13,7 @@ import { NODE_GRAPH_TYPE, emptyNodeGraphDoc } from '../types/nodeGraph'
 // 图标库按需加载：点击画布图标 / 编辑项目时才下载。
 const IconPicker = defineAsyncComponent(() => import('../components/common/IconPicker.vue'))
 import AppLoading from '../components/common/AppLoading.vue'
+import IconGlyph from '../components/common/IconGlyph.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -199,7 +200,7 @@ onMounted(load)
 
     <header class="pg-head">
       <div class="pg-head__main">
-        <span class="pg-hero-emoji" aria-hidden="true">{{ project?.emoji || '📁' }}</span>
+        <span class="pg-hero-emoji" aria-hidden="true"><IconGlyph :char="project?.emoji || '📁'" :size="30" /></span>
         <div class="pg-head__text">
           <h1 class="pg-title">{{ project?.name || '项目' }}</h1>
           <div class="pg-head__meta">
@@ -262,7 +263,7 @@ onMounted(load)
                 aria-label="更换图标"
                 @click.stop
               >
-                {{ canvas.icon || '🎨' }}
+                <IconGlyph :char="canvas.icon || '🎨'" :size="18" />
               </button>
             </template>
             <IconPicker
@@ -301,7 +302,7 @@ onMounted(load)
       <div class="pg-edit">
         <section class="pg-edit__side">
           <div class="pg-edit__preview">
-            <span class="pg-edit__emoji">{{ editEmoji || '📁' }}</span>
+            <span class="pg-edit__emoji"><IconGlyph :char="editEmoji || '📁'" :size="24" /></span>
             <div class="pg-edit__preview-text">
               <strong>{{ editName || '未命名项目' }}</strong>
               <span>进度 {{ editProgress }}%</span>

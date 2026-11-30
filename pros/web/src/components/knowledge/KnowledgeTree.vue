@@ -25,6 +25,7 @@ import NodeMenu from './NodeMenu.vue'
 import { RTE_DOC_TEMPLATES, RTE_DOC_TEMPLATE_GROUPS } from '../rteDocTemplates'
 import { SHEET_PRESETS, type SheetPreset } from './sheetModel'
 import { mindmapFromHeadings } from './mindmapModel'
+import IconGlyph from '../common/IconGlyph.vue'
 // 图标库按需加载：右键菜单里点「改图标」时才下载。
 const IconPicker = defineAsyncComponent(() => import('../common/IconPicker.vue'))
 
@@ -1592,7 +1593,7 @@ onBeforeUnmount(() => {
     <div v-else-if="view === 'archived'" class="kn-tree__trash">
       <p v-if="!archivedNodes.length" class="kn-tree__empty">还没有归档内容。</p>
       <div v-for="node in archivedNodes" :key="node.id" class="kn-tree__trash-row">
-        <span class="kn-tree__node-icon">{{ node.icon }}</span>
+        <span class="kn-tree__node-icon"><IconGlyph :char="node.icon" :size="17" /></span>
         <span class="kn-tree__node-label">{{ node.title }}</span>
         <el-button size="small" text @click="restoreArchived(node)">取消归档</el-button>
       </div>
@@ -1606,7 +1607,7 @@ onBeforeUnmount(() => {
         <el-button size="small" type="danger" @click="emptyTrash">清空回收站</el-button>
       </div>
       <div v-for="node in trashNodes" :key="node.id" class="kn-tree__trash-row">
-        <span class="kn-tree__node-icon">{{ node.icon }}</span>
+        <span class="kn-tree__node-icon"><IconGlyph :char="node.icon" :size="17" /></span>
         <span class="kn-tree__node-label">{{ node.title }}</span>
         <el-button size="small" text @click="restoreNode(node)">恢复</el-button>
         <el-button size="small" text type="danger" @click="purgeNode(node)">彻底删除</el-button>
@@ -1653,7 +1654,7 @@ onBeforeUnmount(() => {
               @hide="emojiTarget = null"
             >
               <template #reference>
-                <span class="kn-tree__node-icon" title="更换图标">{{ data.node.icon }}</span>
+                <span class="kn-tree__node-icon" title="更换图标"><IconGlyph :char="data.node.icon" :size="17" /></span>
               </template>
               <IconPicker
                 v-if="emojiTarget && emojiTarget.id === data.node.id"

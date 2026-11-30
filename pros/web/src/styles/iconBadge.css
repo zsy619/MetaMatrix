@@ -1,0 +1,44 @@
+/**
+ * 图标徽标（数字 / 字母）全局样式。
+ *
+ * 单一事实源：选择器（IconPicker）与所有展示位（目录树、文档标题、
+ * 画布卡片、项目图标…）共用这一套，避免「选择器里是彩色徽标、
+ * 选中后变纯文本」的两套样式漂移。
+ *
+ * 尺寸通过 --mm-badge-size / --mm-badge-font 两个变量下发，
+ * 形状与配色只在这里定义，颜色令牌取自 telegram.css 的 --tg-*。
+ */
+.mm-icon-badge {
+  --mm-badge-size: 24px;
+  --mm-badge-font: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: var(--mm-badge-size);
+  height: var(--mm-badge-size);
+  padding: 0 calc(var(--mm-badge-size) * 0.22);
+  border-radius: calc(var(--mm-badge-size) * 0.33);
+  background: var(--tg-blue, #3390ec);
+  color: #fff;
+  font-size: var(--mm-badge-font);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+  vertical-align: middle;
+}
+
+/* 字母用靛紫圆形，与数字方块一眼可分 */
+.mm-icon-badge.is-letter {
+  border-radius: 50%;
+  background: var(--tg-purple, #8b5cf6);
+  font-size: calc(var(--mm-badge-font) * 1.08);
+  letter-spacing: 0;
+}
+
+/* 非徽标字符：保持普通文本渲染，不改变原有排版 */
+.mm-icon-glyph {
+  display: inline;
+}

@@ -17,6 +17,9 @@ import './styles/radar-flow.css'
 import './styles/glass.css'
 // 全局设计规范（Telegram Web K）：最后导入，覆盖玻璃层旧规则
 import './styles/telegram.css'
+
+// 图标徽标（数字 / 字母）全局样式，必须晚于 telegram.css（取 --tg-* 令牌）
+import './styles/iconBadge.css'
 import App from './App.vue'
 import router from './router'
 import { pinia } from './stores'

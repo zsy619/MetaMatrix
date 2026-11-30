@@ -23,6 +23,7 @@ export type MenuAnchor = { left: number; right: number; top: number; bottom: num
  * 整个菜单（根列表 + 各层浮层）都 Teleport 到 body，避免被侧栏 overflow 裁掉。
  */
 import { computed, ref, watch } from 'vue'
+import IconGlyph from '../common/IconGlyph.vue'
 
 const props = defineProps<{
   nodes: MenuNode[]
@@ -150,7 +151,7 @@ function pick(node: MenuNode) {
       <ul v-if="searching" class="mm-menu__list">
         <li v-for="hit in hits" :key="hit.node.key">
           <button type="button" class="mm-menu__item" @click="pick(hit.node)">
-            <span class="mm-menu__label">{{ hit.node.icon }} {{ hit.node.label }}</span>
+            <span class="mm-menu__label"><IconGlyph :char="hit.node.icon" :size="14" /> {{ hit.node.label }}</span>
             <span v-if="hit.node.badge" class="mm-menu__badge">{{ hit.node.badge }}</span>
           </button>
           <span class="mm-menu__path">{{ hit.path }}</span>
@@ -166,7 +167,7 @@ function pick(node: MenuNode) {
             @mouseenter="onRootEnter(node, $event)"
             @click="pick(node)"
           >
-            <span class="mm-menu__label">{{ node.icon }} {{ node.label }}</span>
+            <span class="mm-menu__label"><IconGlyph :char="node.icon" :size="14" /> {{ node.label }}</span>
             <span v-if="node.children?.length" class="mm-menu__arrow">›</span>
           </button>
         </li>
@@ -192,7 +193,7 @@ function pick(node: MenuNode) {
             @mouseenter="onPanelEnter(node, $event, index)"
             @click="pick(node)"
           >
-            <span class="mm-menu__label">{{ node.icon }} {{ node.label }}</span>
+            <span class="mm-menu__label"><IconGlyph :char="node.icon" :size="14" /> {{ node.label }}</span>
             <span v-if="node.badge" class="mm-menu__badge">{{ node.badge }}</span>
             <span v-if="node.children?.length" class="mm-menu__arrow">›</span>
           </button>

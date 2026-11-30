@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { KnowledgeNode } from '../../api/knowledge'
+import IconGlyph from '../common/IconGlyph.vue'
 
 const props = defineProps<{
   /** 被打开的文件夹节点。 */
@@ -63,7 +64,7 @@ function formatTime(value?: string): string {
     <header class="fp__head">
       <button type="button" class="fp__back" @click="emit('back')">← 返回知识库</button>
       <div class="fp__title">
-        <span class="fp__icon">{{ folder.icon || '📁' }}</span>
+        <span class="fp__icon"><IconGlyph :char="folder.icon || '📁'" :size="20" /></span>
         <span class="fp__name">{{ folder.title || '未命名文件夹' }}</span>
         <span class="fp__count">{{ children.length }} 个子项</span>
       </div>
@@ -90,7 +91,7 @@ function formatTime(value?: string): string {
           @click="emit('open', row.node)"
         >
           <span class="fp__col-name">
-            <span class="fp__row-icon">{{ row.icon }}</span>
+            <span class="fp__row-icon"><IconGlyph :char="row.icon" :size="15" /></span>
             <span class="fp__row-name">{{ row.node.title || '未命名' }}</span>
           </span>
           <span class="fp__col-type">

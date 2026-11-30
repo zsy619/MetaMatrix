@@ -3,6 +3,7 @@
 import { defineAsyncComponent, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
+import IconGlyph from '../common/IconGlyph.vue'
 // 图标库（1000+ 图标，~180KB 源码）按需加载：只在弹窗真正打开时下载。
 const IconPicker = defineAsyncComponent(() => import('../common/IconPicker.vue'))
 
@@ -50,7 +51,7 @@ function submit() {
     <div class="pc-edit">
       <section class="pc-edit__side">
         <div class="pc-edit__preview">
-          <span class="pc-edit__emoji">{{ emoji || '📁' }}</span>
+          <span class="pc-edit__emoji"><IconGlyph :char="emoji || '📁'" :size="24" /></span>
           <div class="pc-edit__preview-text">
             <strong>{{ name.trim() || '未命名项目' }}</strong>
             <span>选择一个表情标识项目</span>

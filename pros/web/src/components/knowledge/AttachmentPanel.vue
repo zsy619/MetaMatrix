@@ -23,6 +23,7 @@ import {
 import { ElMessage } from 'element-plus'
 import { getNodeData } from '../../api/knowledge'
 import type { KnowledgeNode } from '../../api/knowledge'
+import IconGlyph from '../common/IconGlyph.vue'
 import { attachmentKindFor, downloadAttachment, loadAttachment } from '../../utils/rteAttachment'
 import { ensureMediaThumb, mediaThumbState, retryMediaThumb } from '../../utils/mediaThumb'
 import { mediaFetchUrl } from '../../utils/mediaPath'
@@ -204,7 +205,7 @@ onBeforeUnmount(releaseBlob)
 <template>
   <section class="kn-att">
     <header class="kn-att__head">
-      <span class="kn-att__head-icon">{{ node.icon || '📎' }}</span>
+      <span class="kn-att__head-icon"><IconGlyph :char="node.icon || '📎'" :size="20" /></span>
       <div class="kn-att__head-main">
         <div class="kn-att__title">{{ node.title }}</div>
         <div class="kn-att__meta">
@@ -265,7 +266,7 @@ onBeforeUnmount(releaseBlob)
     <!-- 最大化预览层：默认打开 -->
     <div v-if="previewOpen" class="kn-att__overlay" role="dialog" aria-modal="true">
       <header class="kn-att__overlay-head">
-        <span class="kn-att__overlay-icon">{{ node.icon || '📎' }}</span>
+        <span class="kn-att__overlay-icon"><IconGlyph :char="node.icon || '📎'" :size="18" /></span>
         <span class="kn-att__overlay-title">{{ activeFile ? activeFile.name : node.title }}</span>
         <span class="kn-att__overlay-meta">
           <span v-if="activeFile && activeFile.size !== undefined">{{ formatSize(activeFile.size) }}</span>

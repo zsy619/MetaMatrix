@@ -180,7 +180,7 @@ function pick(char: string) {
             role="option"
             @click="pick(item.char)"
           >
-            <span v-if="item.badge" class="icon-picker__badge" :class="`is-${item.badge}`">{{ item.char }}</span>
+            <span v-if="item.badge" class="mm-icon-badge" :class="`is-${item.badge}`">{{ item.char }}</span>
             <span v-else class="icon-picker__glyph">{{ item.char }}</span>
           </button>
         </div>
@@ -197,7 +197,7 @@ function pick(char: string) {
         <span class="icon-picker__current-icon">
           <span
             v-if="currentBadge"
-            class="icon-picker__badge"
+            class="mm-icon-badge"
             :class="`is-${currentBadge.badge}`"
           >{{ currentBadge.char }}</span>
           <span v-else>{{ props.modelValue || '—' }}</span>
@@ -425,34 +425,6 @@ function pick(char: string) {
   outline: 2px solid rgba(37, 99, 235, 0.6);
   outline-offset: 1px;
 }
-/*
- * 徽标型图标（数字 00~99 / 字母 A~Z）：Unicode 没有 00~99 的原生字形，
- * 字母方块字形又是文本样式，所以这两组统一用 CSS 徽标渲染：
- * 数字用品牌蓝圆角方块，字母用靛紫圆形，两类一眼可分。
- */
-.icon-picker__badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--tg-blue, #3390ec);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.2px;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
-}
-.icon-picker__badge.is-letter {
-  border-radius: 50%;
-  font-size: 13px;
-  letter-spacing: 0;
-  background: var(--tg-purple, #8b5cf6);
-}
 .icon-picker__empty {
   grid-column: 1 / -1;
   display: flex;
@@ -500,14 +472,13 @@ function pick(char: string) {
   background: rgba(255, 255, 255, 0.55);
   font-size: 17px;
 }
-.icon-picker__current-icon .icon-picker__badge {
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  font-size: 11px;
+/* 底栏「当前图标」里的徽标比网格里小一号 */
+.icon-picker__current-icon .mm-icon-badge {
+  --mm-badge-size: 20px;
+  --mm-badge-font: 11px;
 }
-.icon-picker__current-icon .icon-picker__badge.is-letter {
-  font-size: 12px;
+.icon-picker__current-icon .mm-icon-badge.is-letter {
+  --mm-badge-font: 12px;
 }
 .icon-picker__current-text {
   display: flex;

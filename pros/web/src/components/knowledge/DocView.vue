@@ -36,6 +36,7 @@ import MeetingMinutesDialog from './MeetingMinutesDialog.vue'
 import ShareDialog from './ShareDialog.vue'
 // 图标库按需加载。
 const IconPicker = defineAsyncComponent(() => import('../common/IconPicker.vue'))
+import IconGlyph from '../common/IconGlyph.vue'
 import { getDocument, getDocumentBlock, listDocumentBlocks, updateBlockPermission, updateDocument } from '../../api/documents'
 import { apiRequestBlob, getToken } from '../../api/http'
 import { LiveCollabSession, createCollabYDoc } from './collab/yDocCollab'
@@ -1106,7 +1107,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
       <el-popover v-if="icon" v-model:visible="iconOpen" trigger="click" :width="420">
         <template #reference>
           <button type="button" class="doc-view__icon" title="更换图标" aria-label="更换图标">
-            {{ icon }}
+            <IconGlyph :char="icon" :size="22" />
           </button>
         </template>
         <IconPicker

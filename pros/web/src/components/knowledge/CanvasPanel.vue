@@ -16,6 +16,7 @@ import { useUiStore } from '../../stores/ui'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 // 图标库按需加载：面板首次打开时才下载图标数据。
 const IconPicker = defineAsyncComponent(() => import('../common/IconPicker.vue'))
+import IconGlyph from '../common/IconGlyph.vue'
 import ShareDialog from './ShareDialog.vue'
 import AppLoading from '../common/AppLoading.vue'
 
@@ -96,7 +97,7 @@ defineExpose({ applyTitle, refreshSaveVersion })
         <el-popover trigger="click" placement="bottom-start" :width="340">
           <template #reference>
             <button type="button" class="kn-canvas-panel__icon" title="更换图标" aria-label="更换图标">
-              {{ props.icon || '🎨' }}
+              <IconGlyph :char="props.icon || '🎨'" :size="18" />
             </button>
           </template>
           <IconPicker

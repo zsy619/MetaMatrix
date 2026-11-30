@@ -20,6 +20,7 @@ import {
 import * as knowledgeApi from '../../api/knowledge'
 import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import SpaceMembers from './SpaceMembers.vue'
+import IconGlyph from '../common/IconGlyph.vue'
 import type {
   KnowledgeEvent,
   KnowledgeQualityItem,
@@ -414,7 +415,7 @@ onMounted(load)
                     class="ent-list__title"
                     @click="node.documentId && emit('open-doc', node.documentId)"
                   >
-                    {{ node.icon }} {{ node.title }}
+                    <IconGlyph :char="node.icon" :size="14" /> {{ node.title }}
                   </button>
                 </span>
                 <span class="ent-list__meta">{{ new Date(node.updatedAt).toLocaleString() }}</span>
@@ -453,7 +454,7 @@ onMounted(load)
                   class="kn-board__card"
                   @click="emit('open-doc', item.docId)"
                 >
-                  <span class="kn-board__card-title">{{ item.icon }} {{ item.title }}</span>
+                  <span class="kn-board__card-title"><IconGlyph :char="item.icon" :size="14" /> {{ item.title }}</span>
                   <span v-if="item.dueAt" class="kn-board__card-meta">
                     截止 {{ new Date(item.dueAt).toLocaleDateString() }}
                   </span>
