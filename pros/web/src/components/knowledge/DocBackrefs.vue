@@ -118,7 +118,7 @@ function openBaseRef(ref: DocBackref) {
 <style scoped>
 .doc-backrefs {
   border-top: 1px solid var(--mm-line, #e5e6eb);
-  padding: 12px 8px 12px 14px;
+  padding: 12px 12px 16px;
   font-size: 13px;
 }
 .doc-backrefs__field {

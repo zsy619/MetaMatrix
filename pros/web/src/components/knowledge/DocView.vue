@@ -110,10 +110,14 @@ const conflictRemoteVersion = ref<number | undefined>()
 const selectedBlockId = ref('')
 const selectedBlockPermission = ref('')
 const selectedBlockPermHint = ref('')
+/** 块尚未落库（文档未保存 / 该块是新插入的）：仍允许选择权限，选后先保存文档再落权限。 */
+const selectedBlockPermNeedsSave = ref(false)
 const permSaving = ref(false)
+/** 已自动切到「权限」页的块 id，避免同一块反复切页。 */
+const lastPermissionTabBlockId = ref('')
 const exporting = ref(false)
 const iconOpen = ref(false)
-const sidebarTab = ref<'outline' | 'tasks' | 'properties' | 'comments' | 'backrefs' | 'history' | 'versions' | 'audit' | 'ai'>('outline')
+const sidebarTab = ref<'outline' | 'permission' | 'tasks' | 'properties' | 'comments' | 'backrefs' | 'history' | 'versions' | 'audit' | 'ai'>('outline')
 const shareVisible = ref(false)
 const minutesVisible = ref(false)
 /** 协同编辑：开启后走正文 Yjs（A2a WebSocket），关掉后回到单人 HTTP 保存。 */
@@ -476,7 +480,18 @@ function refreshSelectedBlock(e?: Event) {
     selectedBlockId.value = id
     selectedBlockPermission.value = ''
     selectedBlockPermHint.value = ''
-    if (id) void loadBlockPermission(id)
+    selectedBlockPermNeedsSave.value = false
+    if (id) {
+      void loadBlockPermission(id)
+      // 块级权限不再挂在正文下方，而是与大纲同处右侧标签面板。
+      // 选中新块时自动切到「权限」页，保证入口可见；同一块内再次点击不再跳页。
+      if (lastPermissionTabBlockId.value !== id) {
+        lastPermissionTabBlockId.value = id
+        sidebarTab.value = 'permission'
+      }
+    } else {
+      lastPermissionTabBlockId.value = ''
+    }
   }
 }
 
@@ -486,10 +501,18 @@ async function loadBlockPermission(blockId: string) {
     if (selectedBlockId.value !== blockId) return
     selectedBlockPermission.value = row.permission || ''
     selectedBlockPermHint.value = ''
+    selectedBlockPermNeedsSave.value = false
   } catch (err: unknown) {
     if (selectedBlockId.value !== blockId) return
     const status = (err as { status?: number }).status
-    selectedBlockPermHint.value = status === 404 ? '保存文档后才能设置这块的权限' : '无法读取块级权限'
+    if (status === 404) {
+      // 块还没落库：不是「不可用」，而是「先保存再设置」。
+      selectedBlockPermNeedsSave.value = true
+      selectedBlockPermHint.value = ''
+    } else {
+      selectedBlockPermNeedsSave.value = false
+      selectedBlockPermHint.value = '无法读取块级权限'
+    }
   }
 }
 
@@ -550,10 +573,30 @@ async function onBlockPermissionChange(permission: string) {
   if (!blockId) return
   permSaving.value = true
   try {
+    // 块还没落库（文档未保存）→ 先保存文档让块入库，再落权限，避免用户被死锁。
+    if (selectedBlockPermNeedsSave.value) {
+      const ok = await save()
+      if (!ok) {
+        if (!doc.value) ElMessage.error('文档尚未加载完成，无法设置块级权限')
+        return
+      }
+      if (selectedBlockId.value !== blockId) return
+      // 重新读一次：确认该块已落库。
+      try {
+        const row = await getDocumentBlock(props.documentId, blockId)
+        selectedBlockPermission.value = row.permission || ''
+        selectedBlockPermNeedsSave.value = false
+      } catch {
+        selectedBlockPermNeedsSave.value = true
+        ElMessage.error('该块在当前文档中不存在，保存后仍无法设置权限')
+        return
+      }
+    }
     const row = await updateBlockPermission(props.documentId, blockId, permission)
     if (selectedBlockId.value === blockId) {
       selectedBlockPermission.value = row.permission || permission
       selectedBlockPermHint.value = ''
+      selectedBlockPermNeedsSave.value = false
     }
     await refreshBlockPermissionGuard()
     ElMessage.success('块级权限已更新')
@@ -843,7 +886,7 @@ function onEditorBlur() {
 }
 
 async function save() {
-  if (!doc.value) return
+  if (!doc.value) return false
   if (saveTimer.value) {
     clearTimeout(saveTimer.value)
     saveTimer.value = null
@@ -865,6 +908,7 @@ async function save() {
     dirty.value = false
     restoredSnapshot.value = null
     void refreshBlockPermissionGuard()
+    return true
   } catch (err: unknown) {
     const status = (err as { status?: number }).status
     if (status === 409) {
@@ -873,6 +917,7 @@ async function save() {
     } else {
       ElMessage.error(friendlyApiMessage(err, '保存失败'))
     }
+    return false
   } finally {
     saving.value = false
   }
@@ -1254,6 +1299,28 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
               @reordered="loadOutline"
             />
           </el-tab-pane>
+          <el-tab-pane name="permission">
+              <template #label>
+                <el-icon class="doc-view__tab-icon"><Lock /></el-icon>权限
+              </template>
+            
+            <div class="doc-view__permission">
+              <BlockPermissionPanel
+                v-if="selectedBlockId"
+                :block-id="selectedBlockId"
+                :permission="selectedBlockPermission"
+                :role="permissionActor.role"
+                :can-write="permissionActor.canWrite"
+                :saving="permSaving"
+                :unavailable="selectedBlockPermHint"
+                :needs-save="selectedBlockPermNeedsSave"
+                @change="onBlockPermissionChange"
+              />
+              <p v-else class="doc-view__permission-empty">
+                在正文中选中一个块，这里会显示该块的权限设置。
+              </p>
+            </div>
+          </el-tab-pane>
           <el-tab-pane name="tasks">
               <template #label>
                 <el-icon class="doc-view__tab-icon"><Select /></el-icon>任务
@@ -1358,16 +1425,6 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
       :parent-id="props.nodeId ?? null"
     />
     <ShareDialog :document-id="documentId" :visible="shareVisible" @close="shareVisible = false" />
-    <BlockPermissionPanel
-      v-if="selectedBlockId"
-      :block-id="selectedBlockId"
-      :permission="selectedBlockPermission"
-      :role="permissionActor.role"
-      :can-write="permissionActor.canWrite"
-      :saving="permSaving"
-      :unavailable="selectedBlockPermHint"
-      @change="onBlockPermissionChange"
-    />
     <SaveConflictPanel
       v-if="conflictOpen"
       :versions="{ mineHtml: conflictMineHtml, theirsHtml: conflictTheirsHtml }"
@@ -1480,10 +1537,14 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 .doc-view__crumb-item { overflow: hidden; text-overflow: ellipsis; }
 .doc-view__crumb-sep { color: var(--mm-faint, #c9cdd4); }
 .doc-view__last-editor { font-size: 12px; color: var(--mm-muted, #86909c); }
-.doc-view__tasks { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
-.doc-view__tasks-empty { font-size: 12px; color: var(--mm-muted, #86909c); }
+.doc-view__tasks { padding: 12px 12px 16px; display: flex; flex-direction: column; gap: 6px; }
+.doc-view__tasks-empty { font-size: 12px; color: var(--tg-text-2, #707579); }
 .doc-view__task { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .doc-view__task .is-done { text-decoration: line-through; color: var(--mm-muted, #86909c); }
+/* 块级权限现在是大纲同级的标签页内容，不再占用正文下方整行空间。
+   内边距与其它侧栏页签统一为 Telegram 节奏：左右 12px / 上 12px / 下 16px。 */
+.doc-view__permission { padding: 12px 12px 16px; }
+.doc-view__permission-empty { font-size: 12px; color: var(--tg-text-2, #707579); }
 .doc-view__lock {
   display: flex; align-items: center; gap: 6px;
   padding: 6px 16px;
@@ -1504,7 +1565,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 .doc-view__related-item:hover { background: var(--mm-hover, #f2f3f5); }
 .doc-view__related-title { font-size: 13px; color: var(--mm-text, #1d2129); }
 .doc-view__related-author { font-size: 11px; color: var(--mm-muted, #86909c); }
-.doc-view__related-empty { font-size: 12px; color: var(--mm-muted, #86909c); padding: 8px 4px; }
+.doc-view__related-empty { font-size: 12px; color: var(--tg-text-2, #707579); padding: 12px 12px 16px; }
 .doc-view__body.is-focus .doc-view__sidebar { display: none; }
 .doc-view__body {
   border-top: 1px solid var(--glass-ring, rgba(15, 23, 42, 0.09));
@@ -1537,7 +1598,8 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
    滚轮/触控板可左右滑动；整组表现为一个分段按钮组：
    灰色圆角容器 + 白色药丸选中块 + 每项带图标，单项不再各自描边。 */
 .doc-view__tabs :deep(.el-tabs__header) {
-  margin: 0 0 10px;
+  /* 分段控件离侧栏边缘 10px，离内容区 12px，形成 Telegram 的呼吸节奏。 */
+  margin: 10px 10px 12px;
   padding: 0;
 }
 /* 胶囊外壳画在 nav-wrap 上（不随内容滚动），滚动区只做内容渐隐，
@@ -1623,6 +1685,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   opacity: 1;
 }
 .doc-view__tabs :deep(.el-tabs__content) {
-  padding-top: 4px;
+  /* 内容内边距由各页签自己负责（统一 12/12/16），这里不再叠加。 */
+  padding-top: 0;
 }
 </style>

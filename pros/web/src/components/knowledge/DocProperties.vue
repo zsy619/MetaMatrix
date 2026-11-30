@@ -278,7 +278,7 @@ onMounted(load)
 </template>
 
 <style scoped>
-.doc-props { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.doc-props { padding: 12px 12px 16px; display: flex; flex-direction: column; gap: 10px; }
 .doc-props__title { font-size: 12px; font-weight: 600; color: var(--mm-muted, #86909c); }
 .doc-props__field { display: flex; flex-direction: column; gap: 4px; }
 .doc-props__field > span { font-size: 12px; color: var(--mm-muted, #86909c); }

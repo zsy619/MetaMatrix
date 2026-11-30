@@ -78,7 +78,7 @@ function jump(h: OutlineHeading) {
 
 <style scoped>
 .doc-outline {
-  padding: 12px 8px 12px 14px;
+  padding: 12px 12px 16px;
   overflow: auto;
   font-size: 13px;
 }

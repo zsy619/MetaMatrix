@@ -369,7 +369,7 @@ onMounted(load)
 
 <style scoped>
 .versions {
-  padding: 12px 10px 16px;
+  padding: 12px 12px 16px;
   font-size: 13px;
 }
 

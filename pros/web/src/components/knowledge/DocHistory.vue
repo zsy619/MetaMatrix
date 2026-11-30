@@ -313,7 +313,7 @@ async function toggleDiff(rev: RevisionSummary) {
 
 <style scoped>
 .doc-history {
-  padding: 12px 10px 16px;
+  padding: 12px 12px 16px;
   font-size: 13px;
 }
 

@@ -79,7 +79,7 @@ onMounted(() => {
 
 <style scoped>
 .doc-audit {
-  padding: 8px 4px 12px;
+  padding: 12px 12px 16px;
 }
 .doc-audit__empty {
   margin: 12px 4px;

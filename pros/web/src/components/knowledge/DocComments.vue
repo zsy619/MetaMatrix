@@ -241,7 +241,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.doc-comments { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.doc-comments { padding: 12px 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .doc-comments__head { display: flex; align-items: center; justify-content: space-between; }
 .doc-comments__title { font-size: 12px; font-weight: 600; color: var(--mm-muted, #86909c); display: inline-flex; align-items: center; gap: 6px; }
 .doc-comments__editor { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
