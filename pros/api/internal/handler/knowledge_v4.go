@@ -395,7 +395,8 @@ func (h *KnowledgeHandler) UpdateShareContent(ctx context.Context, c *app.Reques
 // ---------------------------------------------------------------- 回收站清理
 
 type purgeBody struct {
-	KeepDays int `json:"keepDays"`
+	// KeepDays 是回收站保留天数：0 表示立即清空；不传时用默认 30 天。
+	KeepDays *int `json:"keepDays"`
 }
 
 // PurgeTrash 清理超期回收站节点。
@@ -406,9 +407,13 @@ func (h *KnowledgeHandler) PurgeTrash(ctx context.Context, c *app.RequestContext
 	}
 	var body purgeBody
 	_ = c.BindAndValidate(&body)
-	days := body.KeepDays
-	if days <= 0 {
-		days = 30
+	days := 30
+	if body.KeepDays != nil {
+		days = *body.KeepDays
+	}
+	if days < 0 {
+		BadRequest(c, "invalid keepDays")
+		return
 	}
 	purged, err := h.svc.PurgeExpiredTrash(uid, days)
 	if handleKnowledgeErr(c, err) {

@@ -503,6 +503,11 @@ func (s *KnowledgeService) searchSpaceExtended(ownerID uuid.UUID, projectID *uui
 		if len(hits) >= f.Limit {
 			break
 		}
+		// 私有节点（visibility=private 且不在名单内）对无权用户不可见，
+		// 搜索结果同样不能泄漏它的标题。
+		if !s.nodeVisible(ownerID, n) {
+			continue
+		}
 		hit := KnowledgeSearchHit{
 			NodeID:    n.ID.String(),
 			Title:     n.Title,
@@ -858,10 +863,14 @@ func (s *KnowledgeService) PurgeAllExpiredTrash(keepDays int) (int, error) {
 
 // PurgeExpiredTrash 清理超过保留期的回收站节点。
 func (s *KnowledgeService) PurgeExpiredTrash(ownerID uuid.UUID, keepDays int) (int, error) {
-	if keepDays <= 0 {
-		return 0, nil
+	if keepDays < 0 {
+		return 0, ErrValidation
 	}
-	cutoff := time.Now().UTC().AddDate(0, 0, -keepDays)
+	// keepDays = 0 表示立即清空回收站。
+	cutoff := time.Now().UTC()
+	if keepDays > 0 {
+		cutoff = time.Now().UTC().AddDate(0, 0, -keepDays)
+	}
 	var projects []model.Project
 	if err := s.db.Select("id").Where("owner_user_id = ?", ownerID).Find(&projects).Error; err != nil {
 		return 0, err

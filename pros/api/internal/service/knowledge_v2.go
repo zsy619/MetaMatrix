@@ -252,6 +252,15 @@ func (s *KnowledgeService) UpdateNodeMeta(ownerID, projectID, nodeID uuid.UUID, 
 			fields["trashed_at"] = nil
 		}
 	}
+	// 恢复时父级可能已经不在（被彻底删除，或父级仍在回收站/归档里）。
+	// 这时把节点提升到根，否则它恢复后依旧在树上无处可见。
+	if in.Trashed != nil && !*in.Trashed {
+		if promoted, err := s.promoteIfParentInvisible(projectID, *node); err != nil {
+			return nil, err
+		} else if promoted {
+			fields["parent_id"] = nil
+		}
+	}
 	if len(fields) == 0 {
 		return node, nil
 	}
@@ -259,8 +268,63 @@ func (s *KnowledgeService) UpdateNodeMeta(ownerID, projectID, nodeID uuid.UUID, 
 	if err := s.db.Model(&model.KnowledgeNode{}).Where("id = ?", nodeID).Updates(fields).Error; err != nil {
 		return nil, err
 	}
+	// 软删 / 归档 / 恢复都要级联到子孙：父节点不可见时，子节点留在库里
+	// 就成了「接口能查、树上永远看不见」的幽灵数据。
+	if in.Trashed != nil || in.Archived != nil {
+		if err := s.cascadeNodeState(projectID, nodeID, fields); err != nil {
+			return nil, err
+		}
+	}
 	_ = s.AppendEvent(s.db, projectID, "node.meta", &nodeID, node.DocumentID, ownerID, "")
 	return s.getWritableNode(ownerID, projectID, nodeID)
+}
+
+// promoteIfParentInvisible 判断节点的父链是否已经失效（不存在 / 在回收站 / 已归档）。
+// 失效时调用方应把节点提升到根级。
+func (s *KnowledgeService) promoteIfParentInvisible(projectID uuid.UUID, node model.KnowledgeNode) (bool, error) {
+	parentID := node.ParentID
+	depth := 0
+	for parentID != nil && depth < maxTreeDepth {
+		var parent model.KnowledgeNode
+		err := s.db.Where("id = ? AND project_id = ?", *parentID, projectID).First(&parent).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if parent.TrashedAt != nil || parent.ArchivedAt != nil {
+			return true, nil
+		}
+		parentID = parent.ParentID
+		depth++
+	}
+	return false, nil
+}
+
+// cascadeNodeState 把回收站 / 归档状态同步给整棵子树。
+// 只处理仍然处于「未删除未归档」的子孙，避免把历史上已单独处理的节点覆盖掉。
+func (s *KnowledgeService) cascadeNodeState(projectID, nodeID uuid.UUID, fields map[string]interface{}) error {
+	descendants, err := s.collectDescendants(s.db, projectID, nodeID)
+	if err != nil {
+		return err
+	}
+	if len(descendants) == 0 {
+		return nil
+	}
+	cascade := map[string]interface{}{}
+	if v, ok := fields["trashed_at"]; ok {
+		cascade["trashed_at"] = v
+	}
+	if v, ok := fields["archived_at"]; ok {
+		cascade["archived_at"] = v
+	}
+	if len(cascade) == 0 {
+		return nil
+	}
+	return s.db.Model(&model.KnowledgeNode{}).
+		Where("project_id = ? AND id IN ?", projectID, descendants).
+		Updates(cascade).Error
 }
 
 // ListTrash 返回回收站里的节点（含子孙）。
@@ -285,7 +349,8 @@ func (s *KnowledgeService) PurgeNode(ownerID, projectID, nodeID uuid.UUID) error
 	if node.TrashedAt == nil {
 		return ErrValidation
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	var docIDs []uuid.UUID
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		descendants, err := s.collectDescendants(tx, projectID, nodeID)
 		if err != nil {
 			return err
@@ -294,9 +359,18 @@ func (s *KnowledgeService) PurgeNode(ownerID, projectID, nodeID uuid.UUID) error
 		if err := s.detachMediaReferences(tx, ids); err != nil {
 			return err
 		}
+		docIDs, err = s.collectDocumentIDs(tx, ids)
+		if err != nil {
+			return err
+		}
 		// 只删节点，不删个人附件库里的原件。
 		return tx.Unscoped().Where("id IN ?", ids).Delete(&model.KnowledgeNode{}).Error
 	})
+	if err != nil {
+		return err
+	}
+	// 彻底删除时连带清理没有其它节点引用的正文，避免正文残留仍被搜到。
+	return s.deleteOrphanDocuments(ownerID, docIDs)
 }
 
 // CopyNode 复制一个节点（文档节点连正文一起复制），落到目标父级下。

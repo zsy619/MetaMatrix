@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"errors"
 	"strings"
 	"sync"
@@ -371,6 +372,7 @@ func (s *KnowledgeService) Reorder(ownerID, projectID uuid.UUID, ids []uuid.UUID
 
 // Delete 删节点并级联删它下面的全部子节点；只删节点，不删文档本身，
 // 也不删除个人附件库（media_assets）里对应的附件。
+// 正文要彻底清理请走回收站里的 PurgeNode（那里会连带删除没有其它节点引用的正文）。
 // 文件展示节点从树上拿掉时，只解除引用，原件仍在个人附件库中统一管理。
 func (s *KnowledgeService) Delete(ownerID, projectID, nodeID uuid.UUID) error {
 	node, err := s.getWritableNode(ownerID, projectID, nodeID)
@@ -390,6 +392,39 @@ func (s *KnowledgeService) Delete(ownerID, projectID, nodeID uuid.UUID) error {
 		return tx.Where("id IN ? AND project_id = ?", ids, projectID).
 			Delete(&model.KnowledgeNode{}).Error
 	})
+}
+
+// collectDocumentIDs 取这批节点挂着的文档 id。
+func (s *KnowledgeService) collectDocumentIDs(tx *gorm.DB, nodeIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	var docIDs []uuid.UUID
+	if err := tx.Model(&model.KnowledgeNode{}).
+		Where("id IN ? AND document_id IS NOT NULL", nodeIDs).
+		Pluck("document_id", &docIDs).Error; err != nil {
+		return nil, err
+	}
+	return docIDs, nil
+}
+
+// deleteOrphanDocuments 删除已经没有节点引用的正文：
+// 否则「彻底删除」后正文仍留在库里、仍能被搜到（loose-doc），是数据合规问题。
+func (s *KnowledgeService) deleteOrphanDocuments(ownerID uuid.UUID, docIDs []uuid.UUID) error {
+	for _, docID := range docIDs {
+		var remaining int64
+		if err := s.db.Model(&model.KnowledgeNode{}).
+			Where("document_id = ?", docID).Count(&remaining).Error; err != nil {
+			return err
+		}
+		if remaining > 0 {
+			continue
+		}
+		if err := s.docs().Delete(ownerID, docID); err != nil && !errors.Is(err, ErrDocumentNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 // detachMediaReferences 只拆掉树上的引用关系，绝不删除 media_assets 原件。
@@ -482,6 +517,11 @@ func (s *KnowledgeService) assertParentCycle(ownerID, projectID uuid.UUID, paren
 			return ErrNodeNotFound
 		}
 		return err
+	}
+	// 父节点已经进回收站或被归档时不能再挂子节点：树接口会过滤掉它，
+	// 子节点就成了「接口能查、树上永远看不见」的孤儿。
+	if parent.TrashedAt != nil || parent.ArchivedAt != nil {
+		return fmt.Errorf("%w: 父节点已失效（已移入回收站或已归档）", ErrValidation)
 	}
 	if nodeID == nil {
 		return nil
