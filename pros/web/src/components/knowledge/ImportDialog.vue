@@ -27,6 +27,8 @@ const props = defineProps<{
   initialFeishuSpace?: string
   /** 文件选择器的 accept 过滤（如 image/*）。 */
   accept?: string
+  /** 落点父节点名称：面板上要让用户知道东西会建在哪里。 */
+  parentTitle?: string
 }>()
 
 const emit = defineEmits<{
@@ -350,6 +352,7 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
         可转在线文档：{{ DOCUMENT_EXT.join(' / ') }}
       </div>
       <div class="imp-drop__hint">图片、其它格式按原文件保存成附件节点，不插入文档</div>
+      <div class="imp-drop__hint">导入位置：{{ props.parentTitle || '根目录' }}</div>
     </div>
 
     <input

@@ -43,6 +43,9 @@ const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
     <button type="button" @click="emit('command', 'copy', node)">
       <el-icon><CopyDocument /></el-icon>复制节点
     </button>
+    <button type="button" @click="emit('command', 'move', node)">
+      <el-icon><FolderChecked /></el-icon>移动到…
+    </button>
     <button
       v-if="node.nodeType === 'doc' && node.documentId"
       type="button"

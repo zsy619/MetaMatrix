@@ -95,6 +95,10 @@ const moveTargets = computed(() => {
 /** 批量移动到指定父节点。 */
 const batchMoveOpen = ref(false)
 const batchMoveParent = ref<string | null>(null)
+/** 单节点「移动到…」：右键菜单直接可达，不用先去批量栏。 */
+const moveDialogOpen = ref(false)
+const moveTargetParent = ref<string | null>(null)
+const moveTargetNode = ref<KnowledgeNode | null>(null)
 /** 批量改节点类型。 */
 const batchTypeValue = ref<KnowledgeNode['nodeType']>('doc')
 /** 目录键盘导航的焦点下标。 */
@@ -107,7 +111,8 @@ const selectedIds = ref<string[]>([])
 const selectedTreeId = ref<string | null>(null)
 
 function placementParentId() {
-  return resolveCreateParent(undefined, selectedTreeId.value)
+  // 带上当前树上的有效节点：选中节点已被删除 / 移入回收站时回退到根。
+  return resolveCreateParent(undefined, selectedTreeId.value, nodes.value.map((n) => n.id))
 }
 
 function goHome() {
@@ -160,8 +165,11 @@ watch(
 
 function buildTree(list: KnowledgeNode[]): TreeNode[] {
   const byParent = new Map<string | null, KnowledgeNode[]>()
+  const present = new Set(list.map((n) => n.id))
   for (const n of list) {
-    const key = n.parentId
+    // 父级不在本集合里（例如收藏视图只收了子节点）时按根级展示，
+    // 否则这一项在树里彻底消失。
+    const key = n.parentId && present.has(n.parentId) ? n.parentId : null
     if (!byParent.has(key)) byParent.set(key, [])
     byParent.get(key)!.push(n)
   }
@@ -351,6 +359,11 @@ async function load() {
     nodes.value = await knowledgeApi.getKnowledgeTree(props.projectId)
     trashNodes.value = await knowledgeApi.listTrash(props.projectId)
     archivedNodes.value = await knowledgeApi.listArchivedNodes(props.projectId)
+    // 选中的节点可能已经被删掉 / 移入回收站：新建与导入要回退到根，
+    // 否则后端会因为父节点不存在直接报错。
+    if (selectedTreeId.value && !nodes.value.some((n) => n.id === selectedTreeId.value)) {
+      selectedTreeId.value = null
+    }
     emit('tree-updated')
   } catch {
     error.value = '加载目录失败'
@@ -583,6 +596,26 @@ async function purgeTrash() {
     await load()
   } catch {
     ElMessage.error('清理失败')
+  }
+}
+
+/** 清空回收站：保留期传 0 表示立即清空。 */
+async function emptyTrash() {
+  try {
+    await ElMessageBox.confirm(
+      '回收站里的节点会被彻底删除，没有其它节点引用的正文会一并清理；附件库里的文件仍然保留。',
+      '清空回收站？',
+      { confirmButtonText: '清空', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+  }
+  try {
+    const res = await knowledgeApi.purgeExpiredTrash(props.projectId, 0)
+    ElMessage.success(res.purged ? `已清理 ${res.purged} 个节点` : '回收站已经是空的')
+    await load()
+  } catch {
+    ElMessage.error('清空失败')
   }
 }
 
@@ -964,12 +997,19 @@ function pinyinOf(title: string) {
 }
 
 /** 本次新建/导入的父节点：快速创建面板打开时用已解析的父级，否则用当前选中节点。 */
+/** 落点父节点名称：导入面板上提示用户内容会建在哪里。 */
+function createParentTitle() {
+  const id = createParentId()
+  if (!id) return ''
+  return nodes.value.find((n) => n.id === id)?.title ?? ''
+}
+
 function createParentId() {
   return quickOpen.value ? quickParentId.value : placementParentId()
 }
 
 function openQuickCreate(parentId?: string | null) {
-  quickParentId.value = resolveCreateParent(parentId, selectedTreeId.value)
+  quickParentId.value = resolveCreateParent(parentId, selectedTreeId.value, nodes.value.map((n) => n.id))
   quickTitle.value = ''
   quickOpen.value = true
   void nextTick(() => quickTitleInput.value?.focus())
@@ -1197,6 +1237,30 @@ async function onContext(cmd: string, node: KnowledgeNode) {
   if (cmd === 'delete') return askDelete(node)
   if (cmd === 'access') return openAccess(node)
   if (cmd === 'mindmap') return convertToMindmap(node)
+  if (cmd === 'move') return openMoveDialog(node)
+}
+
+/** 打开单节点移动对话框：可选目标文件夹，不选则移到根。 */
+function openMoveDialog(node: KnowledgeNode) {
+  moveTargetNode.value = node
+  moveTargetParent.value = node.parentId
+  moveDialogOpen.value = true
+}
+
+/** 执行单节点移动。 */
+async function applyMove() {
+  const node = moveTargetNode.value
+  if (!node) return
+  moveDialogOpen.value = false
+  try {
+    await knowledgeApi.moveKnowledgeNode(props.projectId, node.id, {
+      parentId: moveTargetParent.value,
+    })
+    ElMessage.success('已移动')
+    await load()
+  } catch (err) {
+    ElMessage.error((err as Error).message || '移动失败')
+  }
 }
 
 /** 右键 / 「⋯」共用的节点菜单。 */
@@ -1537,6 +1601,10 @@ onBeforeUnmount(() => {
     <!-- 回收站 -->
     <div v-else-if="view === 'trash'" class="kn-tree__trash">
       <p v-if="!trashNodes.length" class="kn-tree__empty">回收站是空的。</p>
+      <div v-else class="kn-tree__trash-actions">
+        <el-button size="small" @click="purgeTrash">清理超期（30 天）</el-button>
+        <el-button size="small" type="danger" @click="emptyTrash">清空回收站</el-button>
+      </div>
       <div v-for="node in trashNodes" :key="node.id" class="kn-tree__trash-row">
         <span class="kn-tree__node-icon">{{ node.icon }}</span>
         <span class="kn-tree__node-label">{{ node.title }}</span>
@@ -1666,6 +1734,24 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
+    <el-dialog v-model="moveDialogOpen" title="移动到" width="380px" append-to-body>
+      <p class="kn-move__hint">
+        选择「{{ moveTargetNode?.title || '' }}」的新位置，不选则移动到根目录。
+      </p>
+      <el-tree-select
+        v-model="moveTargetParent"
+        :data="moveTargets"
+        check-strictly
+        clearable
+        placeholder="不选则移动到根目录"
+        :props="{ label: 'label', children: 'children' }"
+      />
+      <template #footer>
+        <el-button size="small" @click="moveDialogOpen = false">取消</el-button>
+        <el-button size="small" type="primary" @click="applyMove">移动</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="batchMoveOpen" title="批量移动到" width="380px" append-to-body>
       <el-tree-select
         v-model="batchMoveParent"
@@ -1685,6 +1771,7 @@ onBeforeUnmount(() => {
       v-if="importOpen"
       :project-id="props.projectId"
       :parent-id="createParentId()"
+      :parent-title="createParentTitle()"
       :initial-files="importFiles"
       :initial-source="importSource"
       :initial-feishu-links="importFeishuLinks"
@@ -2180,6 +2267,16 @@ onBeforeUnmount(() => {
 }
 .kn-tree__node-label.is-stale { color: var(--ent-text-3, #8a94a3); text-decoration: line-through; }
 /* 文件节点：像一个可点开的文档链接 */
+.kn-tree__trash-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.kn-move__hint {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--tg-text-3, #64748b);
+}
 .kn-tree__node-label.is-link { color: var(--tg-blue, #3390ec); }
 .kn-tree__node-label.is-link:hover { text-decoration: underline; }
 .kn-tree__alias { color: var(--ent-text-3, #8a94a3); font-size: 11px; margin-left: 4px; }
