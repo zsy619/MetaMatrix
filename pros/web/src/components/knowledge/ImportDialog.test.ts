@@ -219,4 +219,71 @@ describe('文件导入面板', () => {
     await button.trigger('click')
     expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', null)
   })
+
+  it('在线文档模式与飞书导入一样传入父节点，并回传新建节点', async () => {
+    const { importKnowledgeFiles } = await import('../../api/knowledge_v5')
+    vi.mocked(importKnowledgeFiles).mockResolvedValue([
+      { filename: 'a.md', nodeId: 'n1', title: 'a', error: '' },
+    ])
+    const wrapper = mount(ImportDialog, {
+      props: { projectId: 'p1', parentId: 'folder-1', initialFiles: [makeFile('a.md')] },
+      global: { stubs },
+    })
+    await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    expect(importKnowledgeFiles).toHaveBeenCalledWith('p1', expect.any(Array), 'folder-1')
+    expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
+      expect.objectContaining({ id: 'n1', nodeType: 'doc' }),
+    ])
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  it('飞书文档导入把节点挂到传入的父节点下，并回传新建节点', async () => {
+    const { importFeishuDocs } = await import('../../api/knowledge')
+    vi.mocked(importFeishuDocs).mockResolvedValue({
+      results: [{ title: '飞书文档 A', token: 't1', nodeId: 'n1', error: '', note: '' }],
+    })
+    const wrapper = mount(ImportDialog, {
+      props: {
+        projectId: 'p1',
+        parentId: 'folder-1',
+        initialSource: 'feishuDoc',
+        initialFeishuLinks: 'https://a.feishu.cn/docx/aaa',
+      },
+      global: { stubs },
+    })
+    await wrapper.findAll('button').filter((b) => b.text() === '导入飞书文档')[0].trigger('click')
+    expect(importFeishuDocs).toHaveBeenCalledWith(
+      'p1',
+      ['https://a.feishu.cn/docx/aaa'],
+      'folder-1',
+    )
+    expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
+      expect.objectContaining({ id: 'n1', nodeType: 'doc', title: '飞书文档 A' }),
+    ])
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  it('飞书部分失败时仍刷新已成功的节点，不关闭面板', async () => {
+    const { importFeishuDocs } = await import('../../api/knowledge')
+    vi.mocked(importFeishuDocs).mockResolvedValue({
+      results: [
+        { title: '成功篇', token: 't1', nodeId: 'n1', error: '', note: '' },
+        { title: '失败篇', token: 't2', nodeId: '', error: '无权限', note: '' },
+      ],
+    })
+    const wrapper = mount(ImportDialog, {
+      props: {
+        projectId: 'p1',
+        parentId: 'folder-1',
+        initialSource: 'feishuDoc',
+        initialFeishuLinks: 'https://a.feishu.cn/docx/aaa\nhttps://a.feishu.cn/docx/bbb',
+      },
+      global: { stubs },
+    })
+    await wrapper.findAll('button').filter((b) => b.text() === '导入飞书文档')[0].trigger('click')
+    expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
+      expect.objectContaining({ id: 'n1', title: '成功篇' }),
+    ])
+    expect(wrapper.emitted('close')).toBeFalsy()
+  })
 })

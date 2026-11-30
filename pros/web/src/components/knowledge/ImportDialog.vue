@@ -170,14 +170,7 @@ async function runFeishuDocs() {
   try {
     const res = await importFeishuDocs(props.projectId, links, props.parentId ?? null)
     feishuResults.value = res.results || []
-    const failed = feishuResults.value.filter((item) => item.error)
-    if (failed.length) {
-      ElMessage.warning(`导入完成：成功 ${feishuResults.value.length - failed.length} 篇，失败 ${failed.length} 篇`)
-    } else {
-      ElMessage.success(`已导入 ${feishuResults.value.length} 篇飞书文档`)
-      emit('imported', [])
-      emit('close')
-    }
+    finishImport(nodesFromFeishuResults(feishuResults.value), '已导入飞书文档')
   } catch (err) {
     ElMessage.error((err as Error).message || '飞书文档导入失败')
   } finally {
@@ -196,19 +189,41 @@ async function runFeishuSpace() {
   try {
     const res = await importFeishuSpace(props.projectId, value, props.parentId ?? null)
     feishuResults.value = res.results || []
-    const failed = feishuResults.value.filter((item) => item.error)
-    if (failed.length) {
-      ElMessage.warning(`导入完成：成功 ${res.imported} 篇，失败 ${failed.length} 篇`)
-    } else {
-      ElMessage.success(`已导入 ${res.imported} 篇飞书文档`)
-      emit('imported', [])
-      emit('close')
-    }
+    finishImport(nodesFromFeishuResults(feishuResults.value), '已导入飞书文档')
   } catch (err) {
     ElMessage.error((err as Error).message || '飞书知识空间导入失败')
   } finally {
     busy.value = false
   }
+}
+
+/** 把导入结果收成目录树能打开的节点摘要；完整字段在树刷新后由 nodeById 补齐。 */
+function importedNode(id: string, title: string, nodeType: KnowledgeNode['nodeType']): KnowledgeNode {
+  return { id, title, nodeType } as KnowledgeNode
+}
+
+function nodesFromFeishuResults(results: FeishuImportResult[]) {
+  const created: KnowledgeNode[] = []
+  for (const item of results) {
+    if (!item.nodeId || item.error) continue
+    const nodeType: KnowledgeNode['nodeType'] = item.note === '已建成文件夹' ? 'folder' : 'doc'
+    created.push(importedNode(item.nodeId, item.title, nodeType))
+  }
+  return created
+}
+
+/** 本地上传与飞书导入共用收尾：有成功节点就通知目录树刷新；全部成功才关面板。 */
+function finishImport(created: KnowledgeNode[], successLabel: string) {
+  const failed = source.value === 'local'
+    ? items.value.filter((item) => item.status === 'failed').length
+    : feishuResults.value.filter((item) => item.error).length
+  if (created.length) emit('imported', created)
+  if (failed) {
+    ElMessage.warning(`导入完成：成功 ${created.length} 个，失败 ${failed} 个`)
+    return
+  }
+  ElMessage.success(created.length ? `${successLabel}：${created.length} 个` : successLabel)
+  emit('close')
 }
 
 async function saveAsLibraryFile(item: ImportItem, created: KnowledgeNode[], doneMessage = '已保存到个人附件库，可在线预览') {
@@ -249,6 +264,9 @@ async function run() {
         } else {
           item.status = 'done'
           item.message = '已转为在线文档'
+          if (result.nodeId) {
+            created.push(importedNode(result.nodeId, result.title || item.file.name, 'doc'))
+          }
         }
       })
     } catch (err) {
@@ -272,14 +290,7 @@ async function run() {
   }
 
   busy.value = false
-  const failed = items.value.filter((item) => item.status === 'failed')
-  if (failed.length) {
-    ElMessage.warning(`导入完成：成功 ${items.value.length - failed.length} 个，失败 ${failed.length} 个`)
-  } else {
-    ElMessage.success(`导入完成：${items.value.length} 个文件`)
-    emit('imported', created)
-    emit('close')
-  }
+  finishImport(created, '导入完成')
 }
 
 /**

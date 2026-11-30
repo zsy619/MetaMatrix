@@ -1106,13 +1106,25 @@ function pickFeishu(source: 'feishuDoc' | 'feishuSpace', preset = '') {
   importOpen.value = true
 }
 
-/** 导入完成：刷新目录树并打开刚建的节点（附件节点走附件面板，不进文档）。 */
+/** 导入完成：刷新目录树并打开刚建的节点。本地上传与飞书导入共用这条回写。 */
 async function onImported(nodes: KnowledgeNode[]) {
   await load()
-  const first = nodes[0]
-  if (!first) return
-  if (first.nodeType === 'attachment' || !first.documentId) emit('open-node', first)
-  else emit('open-doc', first)
+  const firstId = nodes[0]?.id
+  if (!firstId) return
+  const first = nodeById(firstId) ?? nodes[0]
+  if (first.nodeType === 'folder') {
+    emit('open-folder', first, childrenOf(first.id))
+    return
+  }
+  if (first.nodeType === 'attachment' || first.nodeType === 'sheet' || first.nodeType === 'mindmap') {
+    emit('open-node', first)
+    return
+  }
+  if (first.documentId || first.nodeType === 'doc' || first.nodeType === 'canvas' || first.nodeType === 'note') {
+    emit('open-doc', first)
+    return
+  }
+  emit('open-node', first)
 }
 
 /** 保存常用筛选视图（058）。 */
