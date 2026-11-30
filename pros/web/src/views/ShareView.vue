@@ -14,6 +14,7 @@ import SharedCanvasView from '../components/knowledge/SharedCanvasView.vue'
 import MindmapPreview from '../components/knowledge/MindmapPreview.vue'
 import SheetPreview from '../components/knowledge/SheetPreview.vue'
 import AppLoading from '../components/common/AppLoading.vue'
+import { sanitizeShareHtml } from '../utils/rteHtmlSanitize'
 
 const route = useRoute()
 const doc = ref<SharedDoc | null>(null)
@@ -38,6 +39,14 @@ const visitor = ref('访客')
 const visitorId = ref('')
 
 const role = computed(() => (doc.value ? roleLabel[doc.value.role] ?? '分享' : ''))
+
+/**
+ * 分享页正文：输出前净化一次。
+ *
+ * 正文来自用户输入（粘贴 / 导入 / 协同编辑），分享页用 v-html 直出，
+ * 不净化就等于把 `<script>`、`on*` 事件、`javascript:` 协议一起公开出去。
+ */
+const safeHtml = computed(() => sanitizeShareHtml(doc.value?.html))
 const canComment = computed(() => doc.value?.role === 'comment' || doc.value?.role === 'edit')
 /** 只有富文本文档能在分享页回写正文。 */
 const canEdit = computed(() => doc.value?.role === 'edit' && (doc.value?.kind ?? 'doc') === 'doc')
@@ -106,7 +115,12 @@ async function submitComment() {
 async function saveContent() {
   saving.value = true
   try {
-    await updateShareContent(String(route.params.token ?? ''), password.value, editHtml.value)
+    // 入库前也净化一次：不让危险标记留在库里（展示时净化只是最后一道防线）。
+    await updateShareContent(
+      String(route.params.token ?? ''),
+      password.value,
+      sanitizeShareHtml(editHtml.value),
+    )
     ElMessage.success('已保存')
     editing.value = false
   } catch (err) {
@@ -182,7 +196,7 @@ onMounted(() => {
           placeholder="直接编辑正文 HTML"
         />
       </div>
-      <div v-else-if="kind === 'doc'" class="share-view__content" v-html="doc?.html"></div>
+      <div v-else-if="kind === 'doc'" class="rte-doc-surface share-view__content" v-html="safeHtml"></div>
 
       <section v-if="canComment" class="share-view__comments">
         <h3>评论</h3>

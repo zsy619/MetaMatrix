@@ -100,6 +100,27 @@ function cssIdent(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, '\\$&')
 }
 
+/**
+ * 选出「光标当前所在章节」对应的大纲序号。
+ *
+ * 入参都是序号（不是 DOM），所以这段纯逻辑可以脱离浏览器做单测：
+ *   - `headingIndexes`：每个标题在正文块序列中的位置（升序）；
+ *   - `caretBlockIndex`：光标所在块在正文块序列中的位置。
+ *
+ * 规则：取**最后一个位置 ≤ 光标位置**的标题；
+ * 光标在第一个标题之前时返回 -1（没有任何标题处于激活态）。
+ */
+export function activeOutlineIndex(headingIndexes: number[], caretBlockIndex: number): number {
+  if (!headingIndexes.length || caretBlockIndex < 0) return -1
+  let active = -1
+  for (let index = 0; index < headingIndexes.length; index += 1) {
+    const position = headingIndexes[index]!
+    if (position <= caretBlockIndex) active = index
+    else break
+  }
+  return active
+}
+
 /** 把光标移到标题并滚入视野。找不到时返回 false。 */
 export function selectOutlineHeading(editor: Editor, heading: OutlineHeading): boolean {
   let found: number | null = null

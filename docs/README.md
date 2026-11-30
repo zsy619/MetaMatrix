@@ -21,6 +21,7 @@
 | [icon-picker-numeric-letter.md](./icon-picker-numeric-letter.md) | 图标选择器：数字 00~99 / 字母 A~Z 徽标分组 + 搜索排序打分 + 最近使用 |
 | [icon-badge-render-unified.md](./icon-badge-render-unified.md) | 图标徽标在选择器外的统一渲染（IconGlyph + 全局徽标样式） |
 | [base-realtime-patch-and-query-error.md](./base-realtime-patch-and-query-error.md) | 多维表格：实时事件局部刷新 + 查询失败归因到筛选条件行 |
+| [kb-rte-optimization-tasklist.md](./kb-rte-optimization-tasklist.md) | 知识库 / 富文本 深度优化任务单（P0/P1/P2，含验收标准） |
 | [base-engine-多维表格技术方案.md](./base-engine-多维表格技术方案.md) | 多维表格 Base Engine 技术方案：领域模型、字段注册表、查询/公式引擎、实时协同与富文本融合路径 |
 | [base-engine-多维表格验收报告.md](./base-engine-多维表格验收报告.md) | 多维表格 Base Engine 重构验收报告：交付清单、逐项证据、门禁结果与已知限制 |
 | [base-engine-多维表格-三方对照复盘.md](./base-engine-多维表格-三方对照复盘.md) | 多维表格三方对照复盘：ChatGPT 文档编辑器方案 ↔ 多维表格原始规范 ↔ 本项目实现，含写路径前后性能实测与后续计划 |

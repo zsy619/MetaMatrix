@@ -4,6 +4,7 @@ import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { BlockIdentity } from '../extensions/blockIdentity'
 import {
+  activeOutlineIndex,
   findOutlineElement,
   outlineFromHTML,
   outlineFromPmDoc,
@@ -92,5 +93,33 @@ describe('sameOutline', () => {
   it('比较 htmlId，避免只改锚点时目录不刷新', () => {
     expect(sameOutline([{ level: 1, text: 'A', htmlId: 'a' }], [{ level: 1, text: 'A', htmlId: 'a' }])).toBe(true)
     expect(sameOutline([{ level: 1, text: 'A', htmlId: 'a' }], [{ level: 1, text: 'A', htmlId: 'b' }])).toBe(false)
+  })
+})
+
+describe('activeOutlineIndex', () => {
+  it('光标在某个标题之后的块 → 高亮该标题', () => {
+    expect(activeOutlineIndex([2, 10, 20], 15)).toBe(1)
+  })
+
+  it('光标正好在标题块上 → 高亮该标题', () => {
+    expect(activeOutlineIndex([2, 10, 20], 10)).toBe(1)
+  })
+
+  it('光标在最后一个标题之后 → 高亮最后一个标题', () => {
+    expect(activeOutlineIndex([2, 10, 20], 99)).toBe(2)
+  })
+
+  it('光标在第一个标题之前 → 无激活标题', () => {
+    expect(activeOutlineIndex([2, 10, 20], 0)).toBe(-1)
+    expect(activeOutlineIndex([2, 10, 20], -1)).toBe(-1)
+  })
+
+  it('没有标题 → 无激活标题', () => {
+    expect(activeOutlineIndex([], 5)).toBe(-1)
+  })
+
+  it('按位置比较而不是下标顺序', () => {
+    expect(activeOutlineIndex([5, 30], 10)).toBe(0)
+    expect(activeOutlineIndex([5, 30], 40)).toBe(1)
   })
 })

@@ -20,6 +20,9 @@ import './styles/telegram.css'
 
 // 图标徽标（数字 / 字母）全局样式，必须晚于 telegram.css（取 --tg-* 令牌）
 import './styles/iconBadge.css'
+
+// 正文纸面排版（分享页 / 只读预览），取值对齐编辑器正文
+import './styles/rteDocSurface.css'
 import App from './App.vue'
 import router from './router'
 import { pinia } from './stores'

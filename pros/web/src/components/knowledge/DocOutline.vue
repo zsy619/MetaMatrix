@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { reorderDocOutline } from '../../api/knowledge_v5'
-import { findOutlineElement, outlineFromHTML, type OutlineHeading } from '../../utils/rteOutline'
+import {
+  activeOutlineIndex,
+  findOutlineElement,
+  outlineFromHTML,
+  type OutlineHeading,
+} from '../../utils/rteOutline'
 
 const props = defineProps<{ html: string; documentId?: string }>()
 const emit = defineEmits<{ reordered: [] }>()
@@ -10,6 +15,77 @@ const emit = defineEmits<{ reordered: [] }>()
 /** 拖拽排序（046）：拖动标题后按新顺序回写正文。 */
 const dragIndex = ref<number | null>(null)
 const overIndex = ref<number | null>(null)
+
+/** 当前激活的大纲序号（光标所在章节）。-1 表示光标在第一个标题之前。 */
+const activeIndex = ref(-1)
+
+/** 编辑器正文根节点（大纲点击跳转也用它）。 */
+function editorRoot(): HTMLElement | null {
+  return document.querySelector('.doc-view__editor .ProseMirror')
+}
+
+/**
+ * 根据当前选区算出激活的大纲序号。
+ *
+ * 做法：把正文里所有带 data-block-id 的块按文档顺序编号，
+ * 标题块记下自己的序号；光标所在块取 `closest('[data-block-id]')`，
+ * 再用纯函数挑出「最后一个位置 ≤ 光标位置」的标题。
+ */
+function syncActiveHeading() {
+  const root = editorRoot()
+  if (!root) {
+    activeIndex.value = -1
+    return
+  }
+  const blocks = Array.from(root.querySelectorAll<HTMLElement>('[data-block-id]'))
+  const blockIndex = new Map<HTMLElement, number>()
+  blocks.forEach((el, index) => blockIndex.set(el, index))
+  const headingIndexes: number[] = []
+  const headingEls: HTMLElement[] = []
+  root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6').forEach((el) => {
+    const index = blockIndex.get(el)
+    if (index == null) return
+    headingIndexes.push(index)
+    headingEls.push(el)
+  })
+  if (!headingIndexes.length) {
+    activeIndex.value = -1
+    return
+  }
+  const selection = window.getSelection()
+  const node = selection?.anchorNode ?? null
+  let caretBlock: HTMLElement | null = null
+  if (node) {
+    const element = node.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node.parentElement
+    caretBlock = element?.closest<HTMLElement>('[data-block-id]') ?? null
+  }
+  // 光标不在编辑器里（或没有块身份）：退回最后一个标题，保证不空高亮。
+  const caretIndex = caretBlock ? (blockIndex.get(caretBlock) ?? -1) : headingIndexes[headingIndexes.length - 1]!
+  const index = activeOutlineIndex(headingIndexes, caretIndex)
+  activeIndex.value = index
+  // 大纲高亮的标题块 id 与激活序号一一对应，便于外部（如滚动）联动。
+  void headingEls
+}
+
+/** 选区变化时同步激活标题（合并高频事件）。 */
+let pending = 0
+function onSelectionChange() {
+  if (pending) return
+  pending = window.setTimeout(() => {
+    pending = 0
+    syncActiveHeading()
+  }, 120)
+}
+
+onMounted(() => {
+  document.addEventListener('selectionchange', onSelectionChange)
+  syncActiveHeading()
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('selectionchange', onSelectionChange)
+  if (pending) window.clearTimeout(pending)
+})
 
 /** 从编辑器 HTML 抽 h1-h6 作为大纲，带上 data-block-id，供点击跳转。 */
 const headings = computed<OutlineHeading[]>(() => outlineFromHTML(props.html))
@@ -45,7 +121,7 @@ async function onDrop(index: number) {
 
 function jump(h: OutlineHeading) {
   // 编辑器渲染在父级 .doc-view__editor .ProseMirror 里。
-  const root = document.querySelector('.doc-view__editor .ProseMirror') as HTMLElement | null
+  const root = editorRoot()
   if (!root) return
   const target = findOutlineElement(root, h)
   target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -61,7 +137,11 @@ function jump(h: OutlineHeading) {
         :key="h.blockId || h.htmlId || (h.level + ':' + h.text + ':' + index)"
         :class="[
           `doc-outline__item is-h${h.level}`,
-          { 'is-over': overIndex === index, 'is-dragging': dragIndex === index },
+          {
+            'is-over': overIndex === index,
+            'is-dragging': dragIndex === index,
+            'is-active': activeIndex === index,
+          },
         ]"
         draggable="true"
         @dragstart="onDragStart(index, $event)"
@@ -105,6 +185,12 @@ function jump(h: OutlineHeading) {
 }
 .doc-outline__item:hover {
   background: var(--mm-hover, #f2f3f5);
+}
+/* 光标所在章节：跟随高亮，长文档滚动时一眼知道自己在哪一节 */
+.doc-outline__item.is-active {
+  background: var(--mm-blue-soft, rgba(51, 144, 236, 0.12));
+  color: var(--mm-blue, #1677ff);
+  font-weight: 600;
 }
 .is-h2 { padding-left: 14px; }
 .is-h3 { padding-left: 22px; }

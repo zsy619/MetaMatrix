@@ -1,0 +1,167 @@
+/**
+ * 正文纸面排版（分享页 / 只读预览用）。
+ *
+ * 取值与编辑器正文一致（`components/rte/styles/editor.scoped.css`），
+ * 保证「编辑器里长什么样，分享出去就长什么样」。
+ * 编辑器自己的样式是 scoped、优先级更高，不会被这里覆盖。
+ */
+.rte-doc-surface {
+  font-size: 15px;
+  line-height: 1.75;
+  color: #1f2329;
+  word-break: break-word;
+}
+
+.rte-doc-surface p {
+  margin: 0 0 8px;
+}
+
+.rte-doc-surface h1 {
+  font-size: 26px;
+  line-height: 36px;
+  font-weight: 600;
+  color: #1f2329;
+  margin: 26px 0 8px;
+}
+
+.rte-doc-surface h2 {
+  font-size: 22px;
+  line-height: 32px;
+  font-weight: 600;
+  color: #1f2329;
+  margin: 22px 0 8px;
+}
+
+.rte-doc-surface h3 {
+  font-size: 20px;
+  line-height: 30px;
+  font-weight: 600;
+  color: #1f2329;
+  margin: 20px 0 8px;
+}
+
+.rte-doc-surface h4 {
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 600;
+  color: #1f2329;
+  margin: 18px 0 8px;
+}
+
+.rte-doc-surface h5,
+.rte-doc-surface h6 {
+  font-size: 16px;
+  line-height: 26px;
+  font-weight: 600;
+  color: #1f2329;
+  margin: 16px 0 8px;
+}
+
+.rte-doc-surface ul,
+.rte-doc-surface ol {
+  margin: 8px 0;
+  padding-left: 24px;
+}
+
+.rte-doc-surface li {
+  margin: 2px 0;
+}
+
+.rte-doc-surface blockquote {
+  margin: 8px 0;
+  padding: 1px 0 1px 12px;
+  border-left: 2px solid #bbbfc4;
+  color: #646a73;
+  background: transparent;
+}
+
+.rte-doc-surface blockquote[data-quote-style='emphasis'] {
+  border-left: 3px solid #3370ff;
+  padding: 8px 12px;
+  color: #1f2329;
+  background: #f0f4ff;
+  border-radius: 0 6px 6px 0;
+}
+
+.rte-doc-surface blockquote[data-quote-style='verse'] {
+  border-left: none;
+  padding: 8px 28px;
+  text-align: center;
+  color: #646a73;
+  background: transparent;
+}
+
+.rte-doc-surface pre {
+  margin: 8px 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f7f8fa;
+  border: 1px solid #e5e6eb;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.rte-doc-surface code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+.rte-doc-surface :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f2f3f5;
+  color: #d83931;
+}
+
+.rte-doc-surface table {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+  overflow: hidden;
+  border: 1px solid #dee0e3;
+  border-radius: 6px;
+}
+
+.rte-doc-surface th,
+.rte-doc-surface td {
+  border: 1px solid #dee0e3;
+  padding: 7px 9px;
+  vertical-align: top;
+  font-weight: 400;
+}
+
+.rte-doc-surface th {
+  background: #f7f8fa;
+  font-weight: 600;
+}
+
+.rte-doc-surface img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.rte-doc-surface hr {
+  margin: 16px 0;
+  border: none;
+  border-top: 1px solid #dee0e3;
+}
+
+.rte-doc-surface a {
+  color: #3370ff;
+  text-decoration: none;
+}
+
+.rte-doc-surface a:hover {
+  text-decoration: underline;
+}
+
+.rte-doc-surface .rte-mention {
+  color: #3370ff;
+  background: #eef3ff;
+  border-radius: 4px;
+  padding: 0 3px;
+}

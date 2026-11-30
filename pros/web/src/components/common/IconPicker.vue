@@ -17,7 +17,7 @@ import {
 import { ensurePinyin, matchesPinyin } from '../../utils/rtePinyin'
 import { CN_ALIAS } from '../../utils/iconAliases'
 import { rankIconResults, type IconCandidate } from '../../utils/iconSearch'
-import { pushIconRecent, readIconRecents } from '../../utils/iconRecents'
+import { clearIconRecents, pushIconRecent, readIconRecents } from '../../utils/iconRecents'
 
 const props = withDefaults(
   defineProps<{
@@ -119,6 +119,11 @@ function pick(char: string) {
   recents.value = pushIconRecent(char)
   emit('update:modelValue', char)
 }
+
+/** 清空「最近使用」：本地存储 + 面板状态一起清。 */
+function clearRecents() {
+  recents.value = clearIconRecents()
+}
 </script>
 
 <template>
@@ -214,6 +219,15 @@ function pick(char: string) {
         @click="pick(props.defaultIcon)"
       >
         恢复默认
+      </button>
+      <button
+        v-if="recents.length"
+        type="button"
+        class="icon-picker__clear-recents"
+        title="清空最近使用的图标"
+        @click="clearRecents"
+      >
+        清空最近
       </button>
     </div>
   </div>
@@ -512,10 +526,29 @@ function pick(char: string) {
   transform: translateY(-1px);
   box-shadow: var(--glass-shadow-sm);
 }
+/* 清空最近使用：与「恢复默认」同款按钮，弱化处理（次要操作） */
+.icon-picker__clear-recents {
+  flex: none;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.06);
+  padding: 5px 11px;
+  font-size: 12px;
+  color: rgba(15, 23, 42, 0.62);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.icon-picker__clear-recents:hover {
+  background: rgba(15, 23, 42, 0.1);
+  color: rgba(15, 23, 42, 0.85);
+}
 @media (prefers-reduced-motion: reduce) {
   .icon-picker__item,
   .icon-picker__tab,
   .icon-picker__reset {
+    transition: none;
+  }
+  .icon-picker__clear-recents {
     transition: none;
   }
   .icon-picker__item:hover,
