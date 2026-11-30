@@ -1,4 +1,4 @@
-import { apiRequest, getToken } from './http'
+import { apiRequest, formRequest } from './http'
 import type { DocProperties, DocComment, KnowledgeNode, KnowledgeShare } from './knowledge'
 
 // 知识库 5.0 的接口封装：模板属性、属性看板、评论增强、任务块、
@@ -228,18 +228,33 @@ export async function importKnowledgeFiles(
   const body = new FormData()
   files.forEach((file) => body.append('files', file))
   const query = parentId ? `?parentId=${encodeURIComponent(parentId)}` : ''
-  const token = getToken()
-  const res = await fetch(`/api/projects/${projectId}/knowledge/import/batch${query}`, {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  const data = await formRequest<{ results: ImportResult[] }>(
+    `/projects/${projectId}/knowledge/import/batch${query}`,
     body,
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(text || '批量导入失败')
-  }
-  const data = (await res.json()) as { results: ImportResult[] }
+  )
   return data.results || []
+}
+
+/**
+ * 按文件导入：不解析内容，原文件挂成附件卡片，文档里可直接预览。
+ *
+ * 文件要先上传到素材库拿到 /media/{id}，这里只负责落知识库节点。
+ */
+export async function importKnowledgeAttachment(
+  projectId: string,
+  payload: {
+    parentId?: string | null
+    title: string
+    path: string
+    filename: string
+    size?: number
+    mimeType?: string
+  },
+) {
+  return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/import/attachment`, {
+    method: 'POST',
+    body: payload,
+  })
 }
 
 /** 导出 docx 的下载地址。 */

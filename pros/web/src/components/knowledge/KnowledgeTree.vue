@@ -17,6 +17,7 @@ import {
   type TemplateCategory,
   type TemplateId,
 } from '../../stores/document'
+import ImportDialog from './ImportDialog.vue'
 import MenuCascade from './MenuCascade.vue'
 import type { MenuAnchor, MenuNode } from './MenuCascade.vue'
 import NodeMenu from './NodeMenu.vue'
@@ -757,28 +758,6 @@ async function convertToMindmap(node: KnowledgeNode) {
   }
 }
 
-/** 导入 Word / Excel / Markdown / 纯文本。 */
-const fileInput = ref<HTMLInputElement | null>(null)
-
-function pickFile() {
-  fileInput.value?.click()
-}
-
-async function onFilePicked(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  try {
-    const node = await knowledgeApi.importKnowledgeFile(props.projectId, file, null)
-    ElMessage.success(`已导入：${node.title}`)
-    await load()
-    emit('open-doc', node)
-  } catch {
-    ElMessage.error('导入失败，仅支持 Word / Excel / Markdown / 纯文本')
-  }
-}
-
 /** 从飞书知识空间导入（需要配置飞书应用凭证）。 */
 async function importFromFeishu() {
   try {
@@ -940,12 +919,9 @@ const accessTarget = ref<KnowledgeNode | null>(null)
 const accessVisibility = ref<'space' | 'private'>('space')
 const accessUsers = ref('')
 
-/** 导入预览与批量导入（090/091）。 */
+/** 文件导入：在线文档 / 文件附件双模式（090/091 增强）。 */
 const importOpen = ref(false)
-const batchFileInput = ref<HTMLInputElement | null>(null)
 const importFiles = ref<File[]>([])
-const importPreviews = ref<knowledgeApiV5.ImportPreview[]>([])
-const importBusy = ref(false)
 
 /** 保存的筛选视图（058）与结果内再筛（059）。 */
 type SavedView = { name: string; type: string; author: string; scope: string; sort: string }
@@ -1091,65 +1067,17 @@ async function saveAccess() {
   }
 }
 
-/** 打开多选文件导入。 */
-function pickFiles() {
-  batchFileInput.value?.click()
-}
-
-/** 导入预览（090）与批量导入（091）。 */
-async function onFilesPicked(event: Event) {
-  const input = event.target as HTMLInputElement
-  const files = [...(input.files ?? [])]
-  input.value = ''
-  if (!files.length) return
-  importFiles.value = files
-  importPreviews.value = []
+/** 打开文件导入面板（可选带上已选文件）。 */
+function pickFiles(files?: File[]) {
+  importFiles.value = files ?? []
   importOpen.value = true
-  importBusy.value = true
-  try {
-    for (const file of files) {
-      const buffer = await file.arrayBuffer()
-      let binary = ''
-      const bytes = new Uint8Array(buffer)
-      for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i])
-      try {
-        importPreviews.value.push(
-          await knowledgeApiV5.previewImport(props.projectId, file.name, btoa(binary)),
-        )
-      } catch {
-        importPreviews.value.push({
-          filename: file.name,
-          kind: file.name.split('.').pop() ?? '',
-          title: file.name,
-          headings: ['无法预览该格式'],
-          columns: [],
-          preview: '',
-        })
-      }
-    }
-  } finally {
-    importBusy.value = false
-  }
 }
 
-async function confirmImport() {
-  importBusy.value = true
-  try {
-    const results = await knowledgeApiV5.importKnowledgeFiles(
-      props.projectId,
-      importFiles.value,
-      quickParentId.value,
-    )
-    const failed = results.filter((item) => item.error)
-    ElMessage.success(`导入完成：成功 ${results.length - failed.length} 个`)
-    importOpen.value = false
-    importFiles.value = []
-    await load()
-  } catch {
-    ElMessage.error('导入失败')
-  } finally {
-    importBusy.value = false
-  }
+/** 导入完成：刷新目录树并打开刚建的文档。 */
+async function onImported(nodes: KnowledgeNode[]) {
+  await load()
+  const first = nodes[0]
+  if (first) emit('open-doc', first)
 }
 
 /** 保存常用筛选视图（058）。 */
@@ -1303,9 +1231,9 @@ const menuNodes = computed<MenuNode[]>(() => [
   },
   {
     key: 'import',
-    label: '导入 Word / Excel / Markdown',
+    label: '导入文件（Word / Excel / PDF / Markdown…）',
     icon: '⬆️',
-    action: pickFile,
+    action: () => pickFiles(),
   },
   { key: 'feishu', label: '从飞书知识空间导入', icon: '🛫', action: importFromFeishu },
 ])
@@ -1687,20 +1615,13 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <input
-      ref="fileInput"
-      type="file"
-      class="kn-tree__file"
-      accept=".docx,.xlsx,.pptx,.md,.markdown,.txt,.html,.htm"
-      @change="onFilePicked"
-    />
-    <input
-      ref="batchFileInput"
-      type="file"
-      class="kn-tree__file"
-      multiple
-      accept=".docx,.xlsx,.pptx,.md,.markdown,.txt,.html,.htm"
-      @change="onFilesPicked"
+    <ImportDialog
+      v-if="importOpen"
+      :project-id="props.projectId"
+      :parent-id="quickParentId"
+      :initial-files="importFiles"
+      @close="importOpen = false"
+      @imported="onImported"
     />
 
     <!-- 统一快速创建面板（021/023） -->
@@ -1833,27 +1754,6 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <!-- 导入预览（090）与批量导入（091） -->
-    <el-dialog v-model="importOpen" title="导入预览" width="640px" append-to-body>
-      <p v-if="importBusy" class="kn-preview__hint">正在解析文件…</p>
-      <div v-for="preview in importPreviews" :key="preview.filename" class="kn-preview__item">
-        <div class="kn-preview__file">
-          <strong>{{ preview.filename }}</strong>
-          <el-tag size="small">{{ preview.kind }}</el-tag>
-          <span>{{ preview.title }}</span>
-        </div>
-        <div v-if="preview.columns.length" class="kn-preview__columns">
-          表格列：{{ preview.columns.join(' / ') }}
-        </div>
-        <ul v-else class="kn-preview__headings">
-          <li v-for="heading in preview.headings" :key="heading">{{ heading }}</li>
-        </ul>
-      </div>
-      <template #footer>
-        <el-button @click="importOpen = false">取消</el-button>
-        <el-button type="primary" :loading="importBusy" @click="confirmImport">导入</el-button>
-      </template>
-    </el-dialog>
   </aside>
 </template>
 

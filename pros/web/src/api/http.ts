@@ -51,6 +51,8 @@ type RequestOpts = {
   retry?: number
   /** 默认按 JSON 解析；下载备份时直接读取 Blob，避免再拼接整份 JSON 字符串。 */
   responseType?: 'json' | 'blob'
+  /** multipart 表单：直接发 FormData，不能设 Content-Type（要带 boundary）。 */
+  form?: FormData
 }
 
 /**
@@ -192,6 +194,7 @@ async function performOnce(
   if (serializedBody !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
+  // FormData 由浏览器自己带 boundary，这里不能写死 Content-Type。
   const useAuth = opts.auth !== false
   if (useAuth) {
     const token = getToken()
@@ -201,7 +204,7 @@ async function performOnce(
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method || 'GET',
     headers,
-    body: serializedBody,
+    body: opts.form ?? serializedBody,
     signal,
     cache: opts.cache,
   })
@@ -270,6 +273,16 @@ export async function apiRequestResult<T = unknown>(
 ): Promise<ApiResult<T>> {
   const res = await performRequest(path, opts)
   return { data: res.data as T, headers: res.headers, status: res.status }
+}
+
+/** multipart 上传：FormData 直接交给 fetch，令牌与 401 刷新沿用统一管线。 */
+export async function formRequest<T = unknown>(
+  path: string,
+  form: FormData,
+  opts: Omit<RequestOpts, 'body' | 'form'> = {},
+): Promise<T> {
+  const res = await performRequest(path, { ...opts, method: opts.method || 'POST', form })
+  return res.data as T
 }
 
 /** 下载成功时保留原始字节流；认证、超时、重试和错误解析仍复用统一 HTTP 管线。 */
