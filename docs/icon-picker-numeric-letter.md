@@ -131,4 +131,9 @@ C~N、Q~Z 退化成文本黑块，拼不成一套；两者都无法覆盖「00~9
   因此 A/B/O/P 是彩色方块、C~N 与 Q~Z 是黑底白字方块——这是字体能力所限，非代码缺陷
   （实测见 `/tmp/render-test2.png`）。若要 26 个字母视觉完全统一，可把这 26 条改为
   CSS 方块徽标渲染（会失去 A/B/O/P 的彩色 emoji 外观，属取舍，未擅自改）。
-- 未提交 git（工作区同时存在其它会话的在途改动），需要时再单独提交本轮文件。
+- 已提交并上线：commit `313103e`（origin/main），前端产物已发布到生产
+  `/home/metamatrix/web`（Caddy 直接服务，原子换目录，Caddy 无需 reload）；
+  源站实测新 chunk `IconPicker-Bb7aUKwF.js` / `iconData-CKU8_11U.js` 返回
+  `text/javascript` 且含「最近使用」「方块字母 A–Z」特征串。
+- 生产验证只到「静态资源与特征串」层级：未用生产账号走一遍真实选型流程
+  （生产 JWT 与本地不同，未做生产登录），也未验证 Safari / Firefox。
