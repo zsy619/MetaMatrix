@@ -418,7 +418,7 @@ export function exportKnowledgeDoc(documentId: string, format: string) {
 
 export type KnowledgeNodeData = {
   nodeId: string
-  kind: 'sheet' | 'mindmap'
+  kind: 'sheet' | 'mindmap' | 'attachment'
   data: unknown
   updatedAt?: string
 }
