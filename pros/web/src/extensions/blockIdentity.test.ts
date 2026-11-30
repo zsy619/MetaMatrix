@@ -308,3 +308,36 @@ describe('块身份：与既有锚点属性并存', () => {
     expect(html).not.toMatch(/data-block-id="h-old"/)
   })
 })
+
+describe('块身份：删除正文不能被回滚', () => {
+  it('整篇删空后事务要落地，不能因位置越界抛错被丢弃', () => {
+    const ed = mount('<p data-block-id="p1">甲</p><h2 data-block-id="h1">标题</h2><p data-block-id="p2">乙</p>')
+    const errors: unknown[] = []
+    const onError = (err: unknown) => errors.push(err)
+    window.addEventListener('error', onError)
+    try {
+      // 等价于「全选 + 删除」：一次事务把整个 doc 换成一个空段落。
+      ed.view.dispatch(ed.state.tr.replaceWith(0, ed.state.doc.content.size, ed.schema.nodes.paragraph!.createAndFill()!))
+    } finally {
+      window.removeEventListener('error', onError)
+    }
+    expect(ed.state.doc.textContent).toBe('')
+    expect(ed.state.doc.childCount).toBe(1)
+    expect(ed.getHTML()).toMatch(/<p/)
+    expect(ed.getHTML()).not.toContain('甲')
+  })
+
+  it('删除中间一段时，剩余块的 ID 保持不变', () => {
+    const ed = mount('<p data-block-id="p1">甲</p><p data-block-id="p2">乙</p><p data-block-id="p3">丙</p>')
+    const before = topLevelIds(ed)
+    expect(before).toHaveLength(3)
+    const pos = textPos(ed, '乙')
+    const $pos = ed.state.doc.resolve(pos)
+    ed.view.dispatch(ed.state.tr.delete($pos.before(), $pos.after()))
+    expect(ed.state.doc.textContent).toBe('甲丙')
+    const after = topLevelIds(ed)
+    expect(after).toHaveLength(2)
+    expect(after[0]).toBe(before[0])
+    expect(after[1]).toBe(before[2])
+  })
+})

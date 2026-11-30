@@ -177,6 +177,7 @@ import { matchingFootnote } from '../extensions/footnote'
 import { TEXT_MENU_ITEMS, TEXT_TIDY_ACTIONS } from '../utils/rteTextTidy'
 import { applyTextTidy } from '../utils/rteTextPlay'
 import { countWordParts, countWords, normalizeHtml, toEditorContent } from '../utils/rteContent'
+import { createExternalContentGuard } from '../utils/rteExternalContent'
 import { getToken } from '../api/http'
 import { uploadMediaFile } from '../api/mediaUpload'
 import { attachmentInsertHref, rteAttachmentUploadReject } from '../utils/rteAttachment'
@@ -1072,6 +1073,11 @@ function initialEditorContent(): string {
 /** 最近一次已交给父级的 HTML。大文档节流期间用它挡住回声 setContent。 */
 let lastEmittedHtmlNorm = ''
 let htmlEmitTimer: ReturnType<typeof setTimeout> | null = null
+/**
+ * 外部内容守门员：父级 / 服务端 / 协同回写的**旧快照**不能覆盖用户刚改过的内容。
+ * 这是「删掉的内容立刻弹回来」的第二条通道（与插件抛错回滚无关）。
+ */
+const externalContentGuard = createExternalContentGuard()
 
 function scheduleHtmlEmit(
   ed: { isDestroyed?: boolean; getHTML: () => string } | null | undefined,
@@ -1089,6 +1095,7 @@ function scheduleHtmlEmit(
     const norm = normalizeHtml(html)
     if (norm === lastEmittedHtmlNorm) return
     lastEmittedHtmlNorm = norm
+    externalContentGuard.noteEmitted(html)
     emit('update:modelValue', html)
   }
   if (immediate) {
@@ -1181,6 +1188,8 @@ const editor = useRteExtensions({
   scheduleHtmlEmit,
   syncLastEmittedHtml: (ed: { getHTML: () => string }) => {
     lastEmittedHtmlNorm = normalizeHtml(ed.getHTML())
+    // 初始正文视作「已落地的外部内容」：之后收到同一份旧快照时不再回写。
+    externalContentGuard.noteApplied(ed.getHTML())
   },
   collabDocument: () => props.collabDocument ?? null,
   collabProvider: () => props.collabProvider ?? null,
@@ -1463,6 +1472,9 @@ watch(
     // 父级 itemsToHtml/syncItemsFromHtml 回声：内容等价于刚 emit 的，勿整篇 setContent
     if (lastEmittedHtmlNorm && lastEmittedHtmlNorm === nextNorm) return
     if (!looksLikeHtml(value ?? '') && ed.getText() === (value ?? '')) return
+    // 收到的是旧快照（父级 / 服务端 / 协同把更早的一份内容送回来）：
+    // 编辑器里已经是用户改过的新内容，绝不能被这份旧快照整篇覆盖。
+    if (!externalContentGuard.shouldApply(next, ed.getHTML())) return
 
     const captured = captureSelectedFormTarget(ed)
     // 属性面板改表单期间：即使外部 HTML 有微小序列化差异，也优先原地保留选区，避免跳到文末
@@ -1476,6 +1488,7 @@ watch(
         /* 补尾段后 HTML 变了，下面重读 */
       }
       lastEmittedHtmlNorm = normalizeHtml(ed.getHTML())
+      externalContentGuard.noteApplied(ed.getHTML())
       restoreFormNodeSelection(ed, captured)
       void nextTick(() => restoreFormNodeSelection(editor.value, captured))
       return
@@ -1486,6 +1499,7 @@ watch(
       /* 补尾段：避免回写丢掉空 <p> 后文末卡在 form* */
     }
     lastEmittedHtmlNorm = normalizeHtml(ed.getHTML())
+    externalContentGuard.noteApplied(ed.getHTML())
     if (captured) {
       restoreFormNodeSelection(ed, captured)
     } else if (

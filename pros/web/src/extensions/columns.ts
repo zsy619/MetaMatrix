@@ -1,6 +1,7 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { Fragment, NodeRange, type Node as PMNode } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, TextSelection, type Transaction } from '@tiptap/pm/state'
+import { nodeAtSafe } from '../utils/rtePmSafe'
 
 export type ColumnCount = 2 | 3 | 4 | 5 | 6
 
@@ -612,7 +613,7 @@ export const Columns = Node.create({
           })
           for (let index = fixes.length - 1; index >= 0; index -= 1) {
             const pos = tr.mapping.map(fixes[index]!.pos)
-            const node = tr.doc.nodeAt(pos)
+            const node = nodeAtSafe(tr.doc, pos)
             if (!node || node.type.name !== 'columns' || node.childCount < 2 || node.childCount > 6) continue
             tr = tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...columnsAttrs(clampCols(node.childCount), node.attrs.ratios) })
           }

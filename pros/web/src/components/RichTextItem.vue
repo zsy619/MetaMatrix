@@ -8,6 +8,8 @@ import Underline from '@tiptap/extension-underline'
 import { TextStyle } from '@tiptap/extension-text-style'
 import { Color } from '@tiptap/extension-color'
 import type { QuadrantItemStyle } from '../types/canvas'
+import { installTransactionFallback } from '../utils/rtePmSafe'
+import { createExternalContentGuard } from '../utils/rteExternalContent'
 
 const props = withDefaults(
   defineProps<{
@@ -61,6 +63,12 @@ function normalizeHtml(html: string): string {
   return html.replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * 外部内容守门员：父级把旧快照送回来时不能覆盖用户刚改过的内容，
+ * 否则会出现「删掉的内容立刻弹回来」。
+ */
+const externalContentGuard = createExternalContentGuard()
+
 const editor = useEditor({
   content: toEditorContent(props.modelValue),
   extensions: [
@@ -100,7 +108,13 @@ const editor = useEditor({
     },
   },
   onUpdate: ({ editor: ed }) => {
+    externalContentGuard.noteEmitted(ed.getHTML())
     emit('update:modelValue', ed.getHTML())
+  },
+  onCreate: ({ editor: ed }) => {
+    // 插件抛错时不要整笔丢弃用户输入 / 删除。
+    installTransactionFallback()
+    externalContentGuard.noteApplied(ed.getHTML())
   },
   onFocus: () => {
     emit('focus')
@@ -130,7 +144,10 @@ watch(
     if (normalizeHtml(current) === normalizeHtml(next)) return
     // Plain text stored vs editor HTML: compare text content
     if (!looksLikeHtml(value ?? '') && ed.getText() === (value ?? '')) return
+    // 旧快照 / 回声都不要再写回编辑器。
+    if (!externalContentGuard.shouldApply(next, current)) return
     ed.commands.setContent(next, { emitUpdate: false })
+    externalContentGuard.noteApplied(ed.getHTML())
   },
 )
 

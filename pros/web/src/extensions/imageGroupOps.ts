@@ -2,6 +2,7 @@ import type { Node as PMNode } from '@tiptap/pm/model'
 import { NodeSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { gestureComposition, stampGesture } from '../utils/rteHistoryGesture'
+import { nodeAtSafe } from '../utils/rtePmSafe'
 import {
   groupInsertIndex,
   groupUsesAspect,
@@ -265,7 +266,7 @@ export function buildImageGroupMigration(state: EditorState): Transaction | null
   ].sort((a, b) => b.pos - a.pos)
   for (const item of ordered) {
     const pos = tr.mapping.map(item.pos, -1)
-    const current = tr.doc.nodeAt(pos)
+    const current = nodeAtSafe(tr.doc, pos)
     if (!current) continue
     if (item.kind === 'columns' && item.hit && current.type.name === 'columns') {
       const group = groupType.create(
@@ -282,11 +283,11 @@ export function buildImageGroupMigration(state: EditorState): Transaction | null
   }
   for (const item of [...repairs].sort((a, b) => b.pos - a.pos)) {
     const pos = tr.mapping.map(item.pos, -1)
-    const current = tr.doc.nodeAt(pos)
+    const current = nodeAtSafe(tr.doc, pos)
     if (!current || current.type.name !== 'imageGroup' || current.childCount < 2) continue
     if (item.attrs) tr = tr.setNodeMarkup(pos, undefined, item.attrs)
     if (!item.unconceal) continue
-    const group = tr.doc.nodeAt(pos)
+    const group = nodeAtSafe(tr.doc, pos)
     if (!group) continue
     const jobs: number[] = []
     let cursor = pos + 1
@@ -296,7 +297,7 @@ export function buildImageGroupMigration(state: EditorState): Transaction | null
     })
     for (let index = jobs.length - 1; index >= 0; index -= 1) {
       const at = jobs[index]!
-      const image = tr.doc.nodeAt(at)
+      const image = nodeAtSafe(tr.doc, at)
       if (image) tr = tr.setNodeMarkup(at, undefined, { ...image.attrs, concealed: false })
     }
   }

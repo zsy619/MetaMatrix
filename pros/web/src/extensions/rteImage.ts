@@ -8,6 +8,7 @@ import { createCaptionRenumberPlugin } from '../utils/rteCaptionNumber'
 import { imageLinkHref, imageSizeStyle, normalizeImageAlign, normalizeImageLayout } from '../utils/rteImageLayout'
 import { cropHtmlStyle } from '../utils/rteImageCropAttrs'
 import { applyMediaBlobToElement, installMediaSrcResolver, mediaBlobs } from './mediaHydrateState'
+import { nodeAtSafe } from '../utils/rtePmSafe'
 
 export type RteImageAlign = 'left' | 'center' | 'right' | null
 
@@ -461,7 +462,7 @@ function clearPixelVersusPreset(view: EditorView) {
   let tr = view.state.tr
   for (let index = fixes.length - 1; index >= 0; index -= 1) {
     const pos = tr.mapping.map(fixes[index]!)
-    const node = tr.doc.nodeAt(pos)
+    const node = nodeAtSafe(tr.doc, pos)
     if (!node || node.type.name !== 'image') continue
     tr = tr.setNodeMarkup(pos, undefined, { ...node.attrs, displayWidth: null })
   }
@@ -489,7 +490,7 @@ function createImageSizePlugin(): Plugin {
       let tr = state.tr
       for (let index = fixes.length - 1; index >= 0; index -= 1) {
         const pos = tr.mapping.map(fixes[index]!)
-        const node = tr.doc.nodeAt(pos)
+        const node = nodeAtSafe(tr.doc, pos)
         if (!node || node.type.name !== 'image') continue
         tr = tr.setNodeMarkup(pos, undefined, { ...node.attrs, displayWidth: null })
       }

@@ -10,6 +10,7 @@ import {
   stackInGroup,
 } from './imageGroupOps'
 import { installImageGroupLayout, nextImageSelection, normalizeGroupLayout, rowCanAccept, IMAGE_ROW_LIMIT_TIP, type ImageSpot } from '../utils/rteImageGroup'
+import { nodeAtSafe } from '../utils/rtePmSafe'
 import {
   imageDropKind,
   sameImageDrop,
@@ -271,7 +272,7 @@ function placeLine(kind: RteImageDropKind, rect: DOMRect) {
 
 function moveImage(view: EditorView, from: number, insertAt: number): boolean {
   const { state } = view
-  const node = state.doc.nodeAt(from)
+  const node = nodeAtSafe(state.doc, from)
   if (!node || node.type.name !== 'image') return false
   if (sameImageDrop(from, insertAt, node.nodeSize)) return false
   const $from = state.doc.resolve(from)
@@ -430,7 +431,7 @@ function dropInsertPos(
     if (plan.kind === 'left' || plan.kind === 'before') return groupPos
     return groupPos + $pos.parent.nodeSize
   }
-  const node = view.state.doc.nodeAt(plan.imagePos)
+  const node = nodeAtSafe(view.state.doc, plan.imagePos)
   const size = node?.nodeSize || 0
   if (plan.kind === 'left' || plan.kind === 'before') return plan.imagePos
   return plan.imagePos + size

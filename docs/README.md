@@ -17,6 +17,7 @@
 | [rte-chart-group-menu.md](./rte-chart-group-menu.md) | 图表一级分类下拉面板：39 类别专属图标 + 标题栏/子列表/底部入口 |
 | [rte-block-panel-ui.md](./rte-block-panel-ui.md) | 「+」块操作面板：基础区四列带标签格子 + 分组发丝线层级 |
 | [rte-collab-block-roadmap.md](./rte-collab-block-roadmap.md) | 富文本协同与块实体化：修正后的实施顺序（A 块身份 ‖ 协同底座 ‖ 存储消息 → B 协作光标/块实体化 → C 收口） |
+| [rte-delete-rollback-fix.md](./rte-delete-rollback-fix.md) | 富文本「全选删除后内容立刻回来」的根因与修复：blockIdentity 越界取节点抛错导致用户事务被整笔回滚 |
 | [base-engine-多维表格技术方案.md](./base-engine-多维表格技术方案.md) | 多维表格 Base Engine 技术方案：领域模型、字段注册表、查询/公式引擎、实时协同与富文本融合路径 |
 | [base-engine-多维表格验收报告.md](./base-engine-多维表格验收报告.md) | 多维表格 Base Engine 重构验收报告：交付清单、逐项证据、门禁结果与已知限制 |
 | [base-engine-多维表格-三方对照复盘.md](./base-engine-多维表格-三方对照复盘.md) | 多维表格三方对照复盘：ChatGPT 文档编辑器方案 ↔ 多维表格原始规范 ↔ 本项目实现，含写路径前后性能实测与后续计划 |

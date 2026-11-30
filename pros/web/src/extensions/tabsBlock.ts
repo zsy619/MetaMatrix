@@ -2,6 +2,7 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { TextSelection, type Transaction } from '@tiptap/pm/state'
 import { ElMessageBox } from 'element-plus'
+import { nodeAtSafe } from '../utils/rtePmSafe'
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -98,7 +99,7 @@ export function addTabPane(tr: Transaction, blockPos: number, title?: string): b
   )
   tr.insert(blockPos + block.nodeSize - 1, pane)
   const mapped = tr.mapping.map(blockPos)
-  const updated = tr.doc.nodeAt(mapped)
+  const updated = nodeAtSafe(tr.doc, mapped)
   if (!updated) return true
   const active = updated.childCount - 1
   tr.setNodeMarkup(mapped, undefined, { ...updated.attrs, active })
@@ -118,7 +119,7 @@ export function removeTabPane(tr: Transaction, blockPos: number, index: number):
   const child = block.child(index)
   tr.delete(from, from + child.nodeSize)
   const mapped = tr.mapping.map(blockPos)
-  const updated = tr.doc.nodeAt(mapped)
+  const updated = nodeAtSafe(tr.doc, mapped)
   if (!updated) return true
   let active = Number(block.attrs.active ?? 0)
   if (index < active) active -= 1
@@ -138,12 +139,12 @@ export function moveTabPane(tr: Transaction, blockPos: number, fromIndex: number
   const from = tabPanePos(blockPos, block, fromIndex)
   tr.delete(from, from + child.nodeSize)
   const mapped = tr.mapping.map(blockPos)
-  const after = tr.doc.nodeAt(mapped)
+  const after = nodeAtSafe(tr.doc, mapped)
   if (!after) return true
   const dest = tabPanePos(mapped, after, toIndex)
   tr.insert(dest, child)
   const placed = tr.mapping.map(mapped)
-  const updated = tr.doc.nodeAt(placed)
+  const updated = nodeAtSafe(tr.doc, placed)
   if (!updated) return true
   tr.setNodeMarkup(placed, undefined, { ...updated.attrs, active: toIndex })
   focusPane(tr, placed, toIndex)

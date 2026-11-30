@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import { nodeAtSafe, resolveSafe } from '../utils/rtePmSafe'
 
 /**
  * 最小块身份（路线图 A1）。
@@ -127,7 +128,7 @@ export type IdentityNodeRef = { node: PmNode; pos: number }
 export function collectIdentityNodes(doc: PmNode): IdentityNodeRef[] {
   const out: IdentityNodeRef[] = []
   doc.descendants((node, pos) => {
-    const parentName = doc.resolve(pos).parent.type.name
+    const parentName = resolveSafe(doc, pos)?.parent.type.name ?? ''
     if (isIdentityBlock(node, parentName)) out.push({ node, pos })
   })
   return out
@@ -145,7 +146,7 @@ export function applyBlockIdentities(tr: Transaction, oldDoc?: PmNode | null): b
       const id = readBlockId(node)
       if (!id) continue
       const mapped = tr.mapping.map(pos)
-      const at = tr.doc.nodeAt(mapped)
+      const at = nodeAtSafe(tr.doc, mapped)
       if (at && readBlockId(at) === id) keepers.set(id, mapped)
     }
   }
@@ -176,7 +177,7 @@ export function applyBlockIdentities(tr: Transaction, oldDoc?: PmNode | null): b
   if (!changes.length) return false
   changes.sort((a, b) => b.pos - a.pos)
   for (const change of changes) {
-    const node = tr.doc.nodeAt(change.pos)
+    const node = nodeAtSafe(tr.doc, change.pos)
     if (!node || !hasIdentityAttr(node)) continue
     if (readBlockId(node) === change.id) continue
     tr.setNodeMarkup(change.pos, undefined, {
@@ -248,11 +249,16 @@ export const BlockIdentity = Extension.create({
       ensureBlockIdentities:
         () =>
         ({ state, dispatch }) => {
-          const tr = state.tr
-          if (!applyBlockIdentities(tr, null)) return false
-          markIdentityTransaction(tr, 'backfill')
-          dispatch?.(tr)
-          return true
+          try {
+            const tr = state.tr
+            if (!applyBlockIdentities(tr, null)) return false
+            markIdentityTransaction(tr, 'backfill')
+            dispatch?.(tr)
+            return true
+          } catch (err) {
+            console.warn('[blockIdentity] 补 ID 失败', err)
+            return false
+          }
         },
     }
   },
@@ -267,9 +273,14 @@ export const BlockIdentity = Extension.create({
         key: blockIdentityPluginKey,
         view(editorView) {
           // onCreate 时 view 可能还不能 dispatch；在这里对打开的老文档做懒回填。
-          const tr = editorView.state.tr
-          if (applyBlockIdentities(tr, null)) {
-            editorView.dispatch(markIdentityTransaction(tr, 'backfill'))
+          try {
+            const tr = editorView.state.tr
+            if (applyBlockIdentities(tr, null)) {
+              editorView.dispatch(markIdentityTransaction(tr, 'backfill'))
+            }
+          } catch (err) {
+            // 回填失败只影响 ID，不该影响文档打开。
+            console.warn('[blockIdentity] 回填 ID 失败', err)
           }
           return {}
         },
@@ -281,9 +292,16 @@ export const BlockIdentity = Extension.create({
         appendTransaction(transactions, oldState, state) {
           if (transactions.some((tr) => tr.getMeta(BLOCK_IDENTITY_META))) return null
           if (!transactions.some((tr) => tr.docChanged)) return null
-          const tr = state.tr
-          if (!applyBlockIdentities(tr, oldState.doc)) return null
-          return markIdentityTransaction(tr, 'append')
+          try {
+            const tr = state.tr
+            if (!applyBlockIdentities(tr, oldState.doc)) return null
+            return markIdentityTransaction(tr, 'append')
+          } catch (err) {
+            // appendTransaction 抛错会让 ProseMirror 整笔丢弃用户事务
+            //（表现：删掉的正文立刻弹回来）。这里只放弃补 ID，绝不吞掉用户的编辑。
+            console.warn('[blockIdentity] 补 ID 失败，已跳过本次身份维护', err)
+            return null
+          }
         },
       }),
     ]

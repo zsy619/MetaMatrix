@@ -30,6 +30,7 @@ import { CommentAnchor } from '../../../extensions/commentAnchor'
 import { SuggestionInsert, SuggestionDelete } from '../../../extensions/suggestionMarks'
 import { SuggestionMode } from '../../../extensions/suggestionMode'
 import { syncCaretWhenEndIsNoop } from '../../../utils/rteCaret'
+import { installTransactionFallback } from '../../../utils/rtePmSafe'
 import { MathInline, MathDisplay } from '../../../extensions/math'
 import { DateChip } from '../../../extensions/dateChip'
 import { DocTitle } from '../../../extensions/docTitle'
@@ -1042,6 +1043,8 @@ const editor = useEditor({
   },
   onCreate: ({ editor: ed }) => {
     editorReady.value = true
+    // 装上事务兜底：插件在 appendTransaction 里抛错时，用户输入 / 删除不会被整笔丢弃。
+    installTransactionFallback()
     // 协同文档若还没有片段，把当前 HTML 写入 Y.Doc，并回填 data-block-id。
     if (collabYDoc && collabYDoc.getXmlFragment('default').length === 0) {
       const initial = initialEditorContent()
