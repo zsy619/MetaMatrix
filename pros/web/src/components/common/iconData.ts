@@ -4,9 +4,26 @@
  *
  * 每个分组不少于 100 个图标；构建期做全局去重（字符归一 + 名称），
  * 同一个图标在全库只出现一次，分组之间互斥。
+ *
+ * 唯一的例外是「数字与字母」分组：它会「引用」符号与标记里的原有
+ * keycap 数字与字母按钮——原图标仍留在原分组（不搬迁、不复制），
+ * 全局扁平索引按字符去重后仍只保留一条。
  */
 
-export type IconItem = { char: string; name: string }
+export type IconItem = {
+  char: string
+  name: string
+  /**
+   * 徽标型图标：数字 / 字母用 CSS 徽标渲染。
+   *
+   * Unicode 没有 00~99 的原生字形（带圈数字只到 50），字母方块字形
+   * （🄰-🄩）是文本样式、与 🅰 家族风格割裂，所以这两组统一走徽标。
+   * 徽标的 char 就是它显示的文本（"00" / "A"），存进库即一个普通图标值。
+   */
+  badge?: 'number' | 'letter'
+  /** 所属小节标题（网格内整行显示），用于把 00~99 按十位分段。 */
+  section?: string
+}
 
 export type IconGroup = { key: string; label: string; items: IconItem[] }
 
@@ -3536,20 +3553,132 @@ const RAW_GROUPS: IconGroup[] = [
   ] },
 ]
 
+/**
+ * 分类展示顺序（显式声明，不依赖字面量书写顺序）。
+ *
+ * 分三段：常用 → 内容（表情/人物/动物/食物/旅行/活动/物品）→
+ * 符号（数字与字母/符号/旗帜/箭头/几何/状态）→ 专业（科技/数学/商务/金融）。
+ * 「数字与字母」紧挨「符号与标记」，因为两者都是单字符标记，选型时常常连用。
+ */
+export const ICON_GROUP_ORDER = [
+  'favorites',
+  'smileys',
+  'people',
+  'animals',
+  'food',
+  'travel',
+  'activities',
+  'objects',
+  'digits',
+  'symbols',
+  'flags',
+  'arrows',
+  'shapes',
+  'status',
+  'tech',
+  'math',
+  'office',
+  'finance',
+] as const
+
+/**
+ * 数字与字母分组的「徽标」部分：数字 0~99（100 个）+ 字母 A~Z（26 个）。
+ *
+ * 数字按数值升序、字母按字母序生成，避免手写 126 行时漏号或乱序。
+ * 数字按十位切成 10 个小节（0–9 … 90–99），字母独立成节，
+ * 网格里用小节标题分隔，不再是一堵 126 个格子的墙。
+ */
+function buildDigitLetterBadges(): IconItem[] {
+  const items: IconItem[] = []
+  for (let value = 0; value <= 99; value++) {
+    const text = String(value)
+    const decadeStart = value < 10 ? 0 : value - (value % 10)
+    const decadeEnd = decadeStart + 9
+    items.push({
+      char: text,
+      name: `数字 ${text}`,
+      badge: 'number',
+      section: `${decadeStart}–${decadeEnd}`,
+    })
+  }
+  for (let index = 0; index < 26; index++) {
+    const text = String.fromCharCode(65 + index)
+    items.push({ char: text, name: `字母 ${text}`, badge: 'letter', section: 'A–Z' })
+  }
+  return items
+}
+
+/** 原生方块字母家族起点：U+1F170 = NEGATIVE SQUARED LATIN CAPITAL LETTER A。 */
+const NATIVE_SQUARE_START = 0x1f170
+
+/**
+ * 「方块字母 A–Z」：一整排 26 个字母。
+ *
+ * 原生方块字母家族（U+1F170~U+1F189）原本只有 A/B/O/P 四个，
+ * 这里把 C~N、Q~Z 补齐，A~Z 连成一排；其中 A/B/O/P 直接复用
+ * 「符号与标记」里的原有条目（字符与名称一字不改），保证老图标不被改写。
+ *
+ * 已知视觉差异：系统 emoji 字体只给 A~P 提供了彩色样式，
+ * A/B/O/P 是彩色方块、C~N 与 Q~Z 是黑底白字方块（Unicode 原生字形所限）。
+ */
+function buildSquareLetters(borrowed: IconItem[]): IconItem[] {
+  const byChar = new Map(borrowed.map((item) => [normalize(item.char), item]))
+  const items: IconItem[] = []
+  for (let index = 0; index < 26; index++) {
+    const letter = String.fromCharCode(65 + index)
+    const char = String.fromCodePoint(NATIVE_SQUARE_START + index) + '\uFE0F'
+    const hit = byChar.get(normalize(char))
+    items.push(
+      hit
+        ? { ...hit, section: '方块字母 A–Z' }
+        : { char, name: `方块字母 ${letter}`, section: '方块字母 A–Z' },
+    )
+  }
+  return items
+}
+
+/**
+ * 判断是不是「原有数字 / 字母」图标：
+ *   - keycap 数字：0⃣ ~ 9⃣（数字 + VS16 + 组合键帽符）
+ *   - 原生方块字母：U+1F170 ~ U+1F189（A~Z 的 negative squared 家族）
+ *
+ * 这两类原本放在「符号与标记」里，现在同时在「数字与字母」面板顶部原样展示
+ * （引用而非复制：原图标仍留在「符号与标记」，全库索引不重复、总数不虚增）。
+ */
+function isOriginalDigitLetter(item: IconItem): boolean {
+  if (/^[0-9]\uFE0F?\u20E3$/.test(item.char)) return true
+  return isNativeSquareLetter(item)
+}
+
+/** 是否是原生方块字母（U+1F170~U+1F189）。 */
+function isNativeSquareLetter(item: IconItem): boolean {
+  const code = item.char.codePointAt(0) ?? 0
+  return code >= NATIVE_SQUARE_START && code <= NATIVE_SQUARE_START + 25
+}
+
 /** 归一化：去掉变体选择符与零宽连接符，让 🏳 与 🏳️ 视为同一个图标。 */
 function normalize(char: string): string {
   return char.replace(/[\uFE0E\uFE0F\u200D]/g, '')
 }
 
 /**
- * 构建分组：按顺序遍历，"常用" 优先占位，其余分组跳过已占用的字符，
- * 保证任意一个图标在全库只出现一次。
+ * 构建分组：按 ICON_GROUP_ORDER 排序后遍历，"常用" 优先占位，
+ * 其余分组跳过已占用的字符，保证任意一个图标在全库只出现一次。
  */
 function buildGroups(): IconGroup[] {
   const taken = new Set<string>()
   const takenNames = new Set<string>()
   const result: IconGroup[] = []
-  for (const group of RAW_GROUPS) {
+  const orderIndex = new Map<string, number>(ICON_GROUP_ORDER.map((key, index) => [key, index]))
+  const allGroups = [
+    ...RAW_GROUPS,
+    { key: 'digits', label: '数字与字母', items: [] as IconItem[] },
+  ].sort(
+    (a, b) =>
+      (orderIndex.get(a.key) ?? Number.MAX_SAFE_INTEGER) -
+      (orderIndex.get(b.key) ?? Number.MAX_SAFE_INTEGER),
+  )
+  for (const group of allGroups) {
     const items: IconItem[] = []
     for (const item of group.items) {
       const key = normalize(item.char)
@@ -3561,15 +3690,54 @@ function buildGroups(): IconGroup[] {
       takenNames.add(nameKey)
       items.push(item)
     }
-    if (items.length) result.push({ key: group.key, label: group.label, items })
+    // 「数字与字母」先占位，稍后由原有图标 + 徽标图标填充
+    if (items.length || group.key === 'digits') {
+      result.push({ key: group.key, label: group.label, items })
+    }
+  }
+
+  // 「数字与字母」：原有 keycap 数字 / 字母按钮置顶，其后是完整的徽标数字与徽标字母。
+  const digits = result.find((group) => group.key === 'digits')
+  const symbols = result.find((group) => group.key === 'symbols')
+  if (digits && symbols) {
+    const originals = symbols.items.filter(isOriginalDigitLetter)
+    const keycaps = originals
+      .filter((item) => /^[0-9]\uFE0F?\u20E3$/.test(item.char))
+      .map((item) => ({ ...item, section: '原有 · 键帽数字 0–9' }))
+    const squareLetters = buildSquareLetters(
+      originals.filter((item) => isNativeSquareLetter(item)),
+    )
+    digits.items = [...keycaps, ...squareLetters, ...buildDigitLetterBadges()]
   }
   return result
 }
 
 export const ICON_GROUPS: IconGroup[] = buildGroups()
 
-/** 图标总数，用于「已收录 N 个图标」展示。 */
-export const ICON_TOTAL = ICON_GROUPS.reduce((sum, g) => sum + g.items.length, 0)
+/**
+ * 扁平索引：字符 → 名称，用于搜索。
+ *
+ * 「数字与字母」里的原有图标是引用「符号与标记」的条目，
+ * 这里按字符去重，保证全库索引里每个图标只出现一次。
+ */
+export const ICON_SEARCH: IconItem[] = (() => {
+  const seen = new Set<string>()
+  const items: IconItem[] = []
+  for (const group of ICON_GROUPS) {
+    for (const item of group.items) {
+      const key = normalize(item.char)
+      if (seen.has(key)) continue
+      seen.add(key)
+      items.push(item)
+    }
+  }
+  return items
+})()
 
-/** 扁平索引：字符 → 名称，用于搜索。 */
-export const ICON_SEARCH: IconItem[] = ICON_GROUPS.flatMap((g) => g.items)
+/** 图标总数（去重后），用于「已收录 N 个图标」展示。 */
+export const ICON_TOTAL = ICON_SEARCH.length
+
+/** 「常用」分组里的字符集合：搜索排序时给常用图标加权。 */
+export const ICON_FAVORITE_CHARS: Set<string> = new Set(
+  (ICON_GROUPS.find((g) => g.key === 'favorites')?.items ?? []).map((item) => item.char),
+)

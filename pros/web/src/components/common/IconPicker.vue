@@ -7,8 +7,17 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { Close, Search } from '@element-plus/icons-vue'
-import { ICON_GROUPS, ICON_SEARCH, ICON_TOTAL, type IconItem } from './iconData'
+import {
+  ICON_FAVORITE_CHARS,
+  ICON_GROUPS,
+  ICON_SEARCH,
+  ICON_TOTAL,
+  type IconItem,
+} from './iconData'
 import { ensurePinyin, matchesPinyin } from '../../utils/rtePinyin'
+import { CN_ALIAS } from '../../utils/iconAliases'
+import { rankIconResults, type IconCandidate } from '../../utils/iconSearch'
+import { pushIconRecent, readIconRecents } from '../../utils/iconRecents'
 
 const props = withDefaults(
   defineProps<{
@@ -23,106 +32,76 @@ const props = withDefaults(
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
-/** 中文别名：搜「文件」能命中 📄，搜「脑图」能命中 🧠。 */
-const CN_ALIAS: Record<string, string[]> = {
-  '📁': ['文件夹', '目录', 'folder'],
-  '📄': ['文档', '文件', 'doc'],
-  '📃': ['文档', '文件', 'doc'],
-  '📋': ['剪贴板', '清单', 'clipboard'],
-  '📊': ['表格', '数据', '统计', 'chart'],
-  '📈': ['增长', '趋势', '图表', 'chart'],
-  '🧠': ['脑图', '大脑', '思维', '想法', 'mindmap'],
-  '💡': ['想法', '灵感', '灯泡', 'idea'],
-  '🎯': ['目标', '靶心', 'target'],
-  '🚀': ['启动', '发布', '火箭', 'launch'],
-  '🔥': ['火', '热', '紧急', 'hot'],
-  '⭐': ['星', '收藏', '重要', 'star'],
-  '✅': ['完成', '对勾', '通过', 'done'],
-  '❗': ['注意', '重要', 'alert'],
-  '⚠️': ['警告', '风险', 'warning'],
-  '🔍': ['搜索', '查找', 'search'],
-  '🔔': ['提醒', '通知', 'bell'],
-  '📅': ['日历', '日程', 'calendar'],
-  '⏰': ['时间', '闹钟', 'time'],
-  '💬': ['对话', '消息', '评论', 'chat'],
-  '👥': ['团队', '成员', '用户', 'team'],
-  '🏠': ['首页', '主页', 'home'],
-  '🔗': ['链接', 'link'],
-  '🧩': ['拼图', '组件', '模块', 'module'],
-  '🛠️': ['工具', '设置', 'tool'],
-  '📝': ['编辑', '笔记', '文档', 'note'],
-  '🧪': ['实验', '测试', 'test'],
-  '🌱': ['成长', '种子', '开始', 'growth'],
-  '🏔️': ['高峰', '目标', 'peak'],
-  '🎨': ['设计', '画布', '美术', 'design'],
-  '📌': ['置顶', '重点', 'pin'],
-  '🗂️': ['分类', '归档', 'category'],
-  '🏁': ['结束', '终点', 'finish'],
-  '🌟': ['星光', '亮点', 'star'],
-  '💰': ['钱', '收入', '预算', 'money'],
-  '🛒': ['购物', '采购', 'shopping'],
-  '🔒': ['私密', '锁', 'private'],
-  '🔓': ['公开', '解锁', 'public'],
-  '📚': ['学习', '书', 'book'],
-  '🎧': ['音乐', '音频', 'audio'],
-  '📷': ['图片', '拍照', 'photo'],
-  '🎮': ['游戏', 'game'],
-  '☕': ['咖啡', '休息', 'coffee'],
-  '🐱': ['猫', 'cat'],
-  '🐶': ['狗', 'dog'],
-  '🇨🇳': ['中国', '中文', 'china'],
-  '🗓️': ['日历', '计划', 'schedule'],
-  '🧭': ['指南针', '方向', 'compass'],
-  '🎈': ['气球', '庆祝', 'celebrate'],
-  '🏆': ['奖杯', '成就', 'award'],
-  '🥇': ['金牌', '第一', 'first'],
-  '🧱': ['积木', '构建', 'build'],
-  '🛡️': ['安全', '防护', 'security'],
-  '🔧': ['维修', '配置', 'config'],
-  '🧮': ['计算', '统计', 'calc'],
-  '📦': ['包', '交付', '打包', 'package'],
-  '🖊️': ['书写', '批注', 'write'],
-  '🔖': ['书签', '标记', 'bookmark'],
-  '🏷️': ['标签', '分类', 'tag'],
-  '📎': ['附件', '链接', 'attach'],
-  '🖼️': ['图片', '画板', 'image'],
-  '🕒': ['时间', '时钟', 'clock'],
-  '🔁': ['循环', '同步', 'sync'],
-  '🔀': ['分支', '流程', 'branch'],
-  '🧵': ['流程', '串联', 'flow'],
-  '📐': ['设计', '原型', 'design'],
-  '🗺️': ['地图', '路线', 'map'],
-  '🗃️': ['卡片', '文件盒', 'cards'],
-  '🧹': ['清理', '维护', 'clean'],
-  '🗒️': ['记录', '备忘', 'note'],
-}
-
 const query = ref('')
 const searchPlaceholder = `搜索图标（共 ${ICON_TOTAL} 个）`
 const activeGroup = ref('favorites')
+const recents = ref<string[]>([])
 
 onMounted(() => {
   // 拼音检索需要 pinyin-pro，后台预热，不阻塞面板打开
   void ensurePinyin()
+  recents.value = readIconRecents()
 })
 
-function matches(item: IconItem, keyword: string): boolean {
-  if (!keyword) return true
-  if (item.name.toLowerCase().includes(keyword)) return true
-  const alias = CN_ALIAS[item.char]
-  if (!alias) return false
-  return alias.some((a) => matchesPinyin(a, keyword))
+/** 字符 → 图标，渲染「最近使用」分组时按字符回查。 */
+const ICON_BY_CHAR = new Map(ICON_SEARCH.map((item) => [item.char, item]))
+
+/** 别名 / 拼音命中分数（0 表示未命中）。 */
+function aliasScoreOf(item: IconItem, keyword: string): number {
+  const aliases = CN_ALIAS[item.char]
+  if (!aliases?.length) return 0
+  if (aliases.some((alias) => alias.toLowerCase().includes(keyword))) return 240
+  if (aliases.some((alias) => matchesPinyin(alias, keyword))) return 180
+  return 0
 }
 
 const searchResults = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   if (!keyword) return null
-  return ICON_SEARCH.filter((item) => matches(item, keyword)).slice(0, 400)
+  const candidates: IconCandidate[] = ICON_SEARCH.map((item) => ({
+    item,
+    aliasScore: aliasScoreOf(item, keyword),
+    favorite: ICON_FAVORITE_CHARS.has(item.char),
+  }))
+  return rankIconResults(candidates, keyword, 400)
+})
+
+/** 分类列表：「最近使用」置顶，其余按库里的规范顺序。 */
+const pickerGroups = computed(() => {
+  const list = ICON_GROUPS.map((group) => ({
+    key: group.key,
+    label: group.label,
+    items: group.items,
+  }))
+  const recentItems = recents.value
+    .map((char) => ICON_BY_CHAR.get(char))
+    .filter((item): item is IconItem => !!item)
+  if (!recentItems.length) return list
+  return [{ key: 'recents', label: '最近使用', items: recentItems }, ...list]
 })
 
 const visibleItems = computed(() => {
   if (searchResults.value) return searchResults.value
-  return ICON_GROUPS.find((g) => g.key === activeGroup.value)?.items ?? []
+  return pickerGroups.value.find((g) => g.key === activeGroup.value)?.items ?? []
+})
+
+/**
+ * 网格小节：同一小节的图标排在同一行网格里，小节之间用标题分隔。
+ *
+ * 只有「数字与字母」分组带小节（00–09 … 90–99 / A–Z），
+ * 其余分组是整块网格，行为与原来一致。
+ */
+const visibleSections = computed(() => {
+  const sections: { key: string; label: string; items: IconItem[] }[] = []
+  for (const item of visibleItems.value) {
+    const last = sections[sections.length - 1]
+    if (last && last.label === (item.section ?? '')) {
+      last.items.push(item)
+      continue
+    }
+    sections.push({ key: `${item.section ?? 'all'}:${sections.length}`, label: item.section ?? '', items: [item] })
+  }
+  return sections
 })
 
 /** 当前选中图标的名称（用于底部回显）。 */
@@ -130,7 +109,14 @@ const currentName = computed(
   () => ICON_SEARCH.find((item) => item.char === props.modelValue)?.name ?? '未选择',
 )
 
+/** 当前选中的是否是徽标型图标（数字 / 字母），决定底栏怎么渲染。 */
+const currentBadge = computed(() => {
+  const item = ICON_BY_CHAR.get(props.modelValue)
+  return item?.badge ? item : null
+})
+
 function pick(char: string) {
+  recents.value = pushIconRecent(char)
   emit('update:modelValue', char)
 }
 </script>
@@ -164,7 +150,7 @@ function pick(char: string) {
 
     <div v-if="!searchResults" class="icon-picker__tabs" role="tablist" aria-label="图标分类">
       <button
-        v-for="group in ICON_GROUPS"
+        v-for="group in pickerGroups"
         :key="group.key"
         type="button"
         role="tab"
@@ -179,20 +165,26 @@ function pick(char: string) {
     </div>
 
     <div class="icon-picker__grid" role="listbox" aria-label="图标列表">
-      <button
-        v-for="item in visibleItems"
-        :key="item.char"
-        type="button"
-        class="icon-picker__item"
-        :class="{ 'is-on': item.char === props.modelValue }"
-        :title="item.name"
-        :aria-label="item.name"
-        :aria-selected="item.char === props.modelValue"
-        role="option"
-        @click="pick(item.char)"
-      >
-        {{ item.char }}
-      </button>
+      <template v-for="section in visibleSections" :key="section.key">
+        <div v-if="section.label" class="icon-picker__section">{{ section.label }}</div>
+        <div class="icon-picker__rows">
+          <button
+            v-for="item in section.items"
+            :key="item.char"
+            type="button"
+            class="icon-picker__item"
+            :class="{ 'is-on': item.char === props.modelValue }"
+            :title="item.name"
+            :aria-label="item.name"
+            :aria-selected="item.char === props.modelValue"
+            role="option"
+            @click="pick(item.char)"
+          >
+            <span v-if="item.badge" class="icon-picker__badge" :class="`is-${item.badge}`">{{ item.char }}</span>
+            <span v-else class="icon-picker__glyph">{{ item.char }}</span>
+          </button>
+        </div>
+      </template>
       <div v-if="!visibleItems.length" class="icon-picker__empty">
         <el-icon class="icon-picker__empty-icon"><Search /></el-icon>
         <span>没有匹配的图标</span>
@@ -202,7 +194,14 @@ function pick(char: string) {
 
     <div class="icon-picker__foot">
       <div class="icon-picker__current">
-        <span class="icon-picker__current-icon">{{ props.modelValue || '—' }}</span>
+        <span class="icon-picker__current-icon">
+          <span
+            v-if="currentBadge"
+            class="icon-picker__badge"
+            :class="`is-${currentBadge.badge}`"
+          >{{ currentBadge.char }}</span>
+          <span v-else>{{ props.modelValue || '—' }}</span>
+        </span>
         <span class="icon-picker__current-text">
           <span class="icon-picker__current-label">当前图标</span>
           <span class="icon-picker__current-name">{{ currentName }}</span>
@@ -356,15 +355,33 @@ function pick(char: string) {
   color: #1d4ed8;
 }
 .icon-picker__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
   max-height: 268px;
   overflow-y: auto;
   padding: 10px 12px 12px;
   border-top: 1px solid var(--glass-ring);
   scrollbar-width: thin;
   scrollbar-color: rgba(15, 23, 42, 0.18) transparent;
+}
+.icon-picker__rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+  gap: 4px;
+}
+/* 小节标题：把 00~99 按十位、A~Z 单独分段，不再是一堵连续格子墙 */
+.icon-picker__section {
+  padding: 10px 2px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.6px;
+  color: var(--tg-text-3, #8e8e8e);
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+}
+.icon-picker__section:first-child {
+  padding-top: 2px;
+  border-top: 0;
 }
 .icon-picker__grid::-webkit-scrollbar {
   width: 6px;
@@ -407,6 +424,34 @@ function pick(char: string) {
 .icon-picker__item:focus-visible {
   outline: 2px solid rgba(37, 99, 235, 0.6);
   outline-offset: 1px;
+}
+/*
+ * 徽标型图标（数字 00~99 / 字母 A~Z）：Unicode 没有 00~99 的原生字形，
+ * 字母方块字形又是文本样式，所以这两组统一用 CSS 徽标渲染：
+ * 数字用品牌蓝圆角方块，字母用靛紫圆形，两类一眼可分。
+ */
+.icon-picker__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--tg-blue, #3390ec);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.2px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+}
+.icon-picker__badge.is-letter {
+  border-radius: 50%;
+  font-size: 13px;
+  letter-spacing: 0;
+  background: var(--tg-purple, #8b5cf6);
 }
 .icon-picker__empty {
   grid-column: 1 / -1;
@@ -454,6 +499,15 @@ function pick(char: string) {
   border: 1px solid var(--glass-border);
   background: rgba(255, 255, 255, 0.55);
   font-size: 17px;
+}
+.icon-picker__current-icon .icon-picker__badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+.icon-picker__current-icon .icon-picker__badge.is-letter {
+  font-size: 12px;
 }
 .icon-picker__current-text {
   display: flex;
