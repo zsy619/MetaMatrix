@@ -151,6 +151,42 @@ function focusCell(rowId: string, fieldId: string) {
   focus.value = { rowId, fieldId };
 }
 
+function canEditField(rowId: string, fieldId: string): boolean {
+  if (!props.editable) return false;
+  const field = fieldOf(fieldId);
+  if (!field || isComputedField(field.type) || field.readOnly) return false;
+  const row = props.rows.find((item) => item.id === rowId);
+  if (row && isCondHidden(row, fieldId)) return false;
+  return true;
+}
+
+/** 单击或回车进入编辑：发出编辑信号，单元格自己决定是否开编辑框。 */
+function beginEdit(rowId: string, fieldId: string) {
+  if (!canEditField(rowId, fieldId)) return;
+  editSignal.value = {
+    key: `${rowId}:${fieldId}`,
+    seq: editSignal.value.seq + 1,
+  };
+}
+
+function onCellClick(rowId: string, fieldId: string) {
+  focusCell(rowId, fieldId);
+  beginEdit(rowId, fieldId);
+}
+
+/** 事件来自正在编辑的输入控件时，网格快捷键不能抢走方向键 / 回车。 */
+function isEditorKeyEvent(event: KeyboardEvent): boolean {
+  const target = event.target as HTMLElement | null;
+  if (!target) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], .el-select, .el-date-picker, .el-input',
+    ),
+  );
+}
+
 function focusIndex(): { row: number; col: number } {
   const row = Math.max(
     0,
@@ -213,6 +249,15 @@ function cellText(row: RecordRow, fieldId: string): string {
 const copyBuffer = ref("");
 
 function onKeydown(event: KeyboardEvent) {
+  // 编辑中：不要用方向键换格或再发一次 Enter 编辑信号（会丢掉草稿或重复提交）。
+  if (isEditorKeyEvent(event)) {
+    if (event.key === "Tab" && focus.value) {
+      event.preventDefault();
+      (event.target as HTMLElement).blur();
+      moveFocusLinear(event.shiftKey ? -1 : 1);
+    }
+    return;
+  }
   const meta = event.metaKey || event.ctrlKey;
   if (meta && event.key.toLowerCase() === "c") {
     if (!focus.value) return;
@@ -255,10 +300,7 @@ function onKeydown(event: KeyboardEvent) {
     case "F2": {
       if (!focus.value) return;
       event.preventDefault();
-      editSignal.value = {
-        key: `${focus.value.rowId}:${focus.value.fieldId}`,
-        seq: editSignal.value.seq + 1,
-      };
+      beginEdit(focus.value.rowId, focus.value.fieldId);
       break;
     }
     case "Tab": {
@@ -1248,8 +1290,8 @@ function ctxOpenRecord() {
         <div
           class="base-grid__cell"
           :class="{ 'is-summary': !!row.__summary }"
-          @click.stop="focusCell(row.id, column.field)"
-          @dblclick.stop="focusCell(row.id, column.field)"
+          @click.stop="onCellClick(row.id, column.field)"
+          @dblclick.stop="onCellClick(row.id, column.field)"
           @contextmenu.prevent="onCellContextMenu($event, row, column.field)"
         >
           <!-- 分组小计行：只显示聚合值，不可编辑。 -->

@@ -250,3 +250,116 @@ describe("网格列顺序与表头菜单", () => {
     expect(payload.width).toBeLessThanOrEqual(600);
   });
 });
+
+const EDIT_FIELDS: FieldMeta[] = [
+  {
+    id: "f-text",
+    name: "字段 1",
+    type: "text",
+    config: {},
+    required: false,
+    isPrimary: true,
+    sortOrder: 0,
+    version: 1,
+  },
+  {
+    id: "f-formula",
+    name: "计算",
+    type: "formula",
+    config: {},
+    required: false,
+    isPrimary: false,
+    sortOrder: 1,
+    version: 1,
+  },
+];
+
+const EDIT_ROWS: RecordRow[] = [
+  {
+    id: "r1",
+    tableId: "t1",
+    fields: { "f-text": "对对对", "f-formula": "42" },
+    version: 1,
+    createdAt: "",
+    updatedAt: "",
+  } as unknown as RecordRow,
+];
+
+function editState(wrapper: ReturnType<typeof mount>) {
+  return (
+    wrapper.vm.$ as unknown as {
+      setupState: {
+        focus: { rowId: string; fieldId: string } | null;
+        editSignal: { key: string; seq: number };
+      };
+    }
+  ).setupState;
+}
+
+describe("网格单元格进入编辑", () => {
+  it("单击可编辑单元格会聚焦并发出编辑信号", async () => {
+    const wrapper = mount(BaseGrid, {
+      props: { fields: EDIT_FIELDS, rows: EDIT_ROWS, editable: true },
+      global: { stubs: cellStubs, directives: { loading: {} } },
+      attachTo: document.body,
+    });
+    const cells = wrapper.findAll(".base-grid__cell");
+    await cells[0].trigger("click");
+    const state = editState(wrapper);
+    expect(state.focus).toEqual({ rowId: "r1", fieldId: "f-text" });
+    expect(state.editSignal.key).toBe("r1:f-text");
+    expect(state.editSignal.seq).toBeGreaterThan(0);
+  });
+
+  it("回车在已聚焦的可编辑单元格上发出编辑信号", async () => {
+    const wrapper = mount(BaseGrid, {
+      props: { fields: EDIT_FIELDS, rows: EDIT_ROWS, editable: true },
+      global: { stubs: cellStubs, directives: { loading: {} } },
+      attachTo: document.body,
+    });
+    await wrapper.findAll(".base-grid__cell")[0].trigger("click");
+    const seqAfterClick = editState(wrapper).editSignal.seq;
+    await wrapper.find(".base-grid").trigger("keydown", { key: "Enter" });
+    const state = editState(wrapper);
+    expect(state.editSignal.key).toBe("r1:f-text");
+    expect(state.editSignal.seq).toBeGreaterThan(seqAfterClick);
+  });
+
+  it("单击计算字段只聚焦，不进入编辑", async () => {
+    const wrapper = mount(BaseGrid, {
+      props: { fields: EDIT_FIELDS, rows: EDIT_ROWS, editable: true },
+      global: { stubs: cellStubs, directives: { loading: {} } },
+      attachTo: document.body,
+    });
+    await wrapper.findAll(".base-grid__cell")[1].trigger("click");
+    const state = editState(wrapper);
+    expect(state.focus).toEqual({ rowId: "r1", fieldId: "f-formula" });
+    expect(state.editSignal.seq).toBe(0);
+    expect(state.editSignal.key).toBe("");
+  });
+
+  it("编辑框内的方向键和回车不会被网格抢走", async () => {
+    const wrapper = mount(BaseGrid, {
+      props: { fields: EDIT_FIELDS, rows: EDIT_ROWS, editable: true },
+      global: { stubs: cellStubs, directives: { loading: {} } },
+      attachTo: document.body,
+    });
+    await wrapper.findAll(".base-grid__cell")[0].trigger("click");
+    const before = editState(wrapper);
+    const focus = { ...before.focus! };
+    const seq = before.editSignal.seq;
+    const textarea = document.createElement("textarea");
+    wrapper.find(".base-grid").element.appendChild(textarea);
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    await wrapper.vm.$nextTick();
+    expect(editState(wrapper).focus).toEqual(focus);
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    await wrapper.vm.$nextTick();
+    expect(editState(wrapper).editSignal.seq).toBe(seq);
+    expect(editState(wrapper).focus).toEqual(focus);
+  });
+});
