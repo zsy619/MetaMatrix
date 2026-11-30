@@ -1,17 +1,31 @@
 <script setup lang="ts">
 /**
- * 知识库附件 / 图片节点面板。
+ * 知识库文件节点面板（图片 / PDF / 其它文件）。
  *
+ * 定位：文件在左侧目录树里就是一个「链接节点」，右侧点开直接预览。
+ *  - 面板本身给出节点信息 + 文件链接地址（可复制 / 新窗口打开）
+ *  - 预览默认最大化：打开节点即弹出全屏预览层
  * 数据存在节点的 kb_node_data 里（kind = attachment）：
  *   { files: [{ path, name, size, mime }] }
- * 图片走鉴权取字节 → blob 地址渲染；PDF / 文本按类型预览；其它格式提供下载。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Download, Loading, Picture, Refresh, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
+import {
+  Close,
+  CopyDocument,
+  Download,
+  Link,
+  Loading,
+  Picture,
+  Refresh,
+  ZoomIn,
+  ZoomOut,
+} from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { getNodeData } from '../../api/knowledge'
 import type { KnowledgeNode } from '../../api/knowledge'
 import { attachmentKindFor, downloadAttachment, loadAttachment } from '../../utils/rteAttachment'
 import { ensureMediaThumb, mediaThumbState, retryMediaThumb } from '../../utils/mediaThumb'
+import { mediaFetchUrl } from '../../utils/mediaPath'
 import type { MediaThumbState } from '../../utils/mediaThumb'
 
 type AttachmentFile = {
@@ -32,6 +46,8 @@ const error = ref('')
 const activeIndex = ref(0)
 const zoom = ref(1)
 const fitMode = ref(true)
+/** 预览默认最大化：打开文件节点即弹全屏预览。 */
+const previewOpen = ref(false)
 /** PDF / 文本等需要一次性取字节的场景：blob 地址。 */
 const blobUrl = ref('')
 const blobLoading = ref(false)
@@ -49,6 +65,14 @@ const imageState = computed<MediaThumbState>(() =>
     ? mediaThumbState(activeFile.value.path)
     : { status: 'direct', url: '', error: '' },
 )
+/** 文件链接地址：素材库内部路径，转成浏览器可打开的地址。 */
+const linkUrl = computed(() => {
+  const file = activeFile.value
+  if (!file) return ''
+  const url = mediaFetchUrl(file.path)
+  if (!url) return file.path
+  return url.startsWith('http') ? url : `${window.location.origin}${url}`
+})
 
 function formatSize(size?: number) {
   if (size === undefined || size === null) return ''
@@ -124,6 +148,16 @@ async function download() {
   }
 }
 
+async function copyLink() {
+  if (!linkUrl.value) return
+  try {
+    await navigator.clipboard.writeText(linkUrl.value)
+    ElMessage.success('文件链接已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中链接复制')
+  }
+}
+
 function zoomIn() {
   zoom.value = Math.min(4, Math.round((zoom.value + 0.25) * 100) / 100)
   fitMode.value = false
@@ -153,6 +187,15 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => props.node.id,
+  () => {
+    // 换节点时重新最大化预览：文件节点的默认交互就是「点开即全屏预览」。
+    previewOpen.value = true
+  },
+  { immediate: true },
+)
+
 watch(() => props.node.id, load, { immediate: true })
 
 onBeforeUnmount(releaseBlob)
@@ -160,9 +203,9 @@ onBeforeUnmount(releaseBlob)
 
 <template>
   <section class="kn-att">
-    <header class="kn-att__bar">
-      <el-icon class="kn-att__bar-icon"><Picture /></el-icon>
-      <div class="kn-att__bar-main">
+    <header class="kn-att__head">
+      <span class="kn-att__head-icon">{{ node.icon || '📎' }}</span>
+      <div class="kn-att__head-main">
         <div class="kn-att__title">{{ node.title }}</div>
         <div class="kn-att__meta">
           <span v-if="activeFile">{{ activeFile.name }}</span>
@@ -170,28 +213,23 @@ onBeforeUnmount(releaseBlob)
           <span v-if="activeFile && activeFile.mime">{{ activeFile.mime }}</span>
         </div>
       </div>
-      <div class="kn-att__actions">
-        <template v-if="kind === 'image'">
-          <el-button size="small" circle :icon="ZoomOut" :disabled="zoom <= 0.25" title="缩小" @click="zoomOut" />
-          <span class="kn-att__zoom">{{ Math.round(zoom * 100) }}%</span>
-          <el-button size="small" circle :icon="ZoomIn" :disabled="zoom >= 4" title="放大" @click="zoomIn" />
-          <el-button size="small" text @click="resetZoom">适应窗口</el-button>
-        </template>
-        <el-button
-          size="small"
-          circle
-          :icon="Refresh"
-          title="重新加载"
-          @click="retryMediaThumb(activeFile ? activeFile.path : '')"
-        />
+      <div class="kn-att__head-actions">
+        <el-button size="small" type="primary" :icon="Picture" @click="previewOpen = true">最大化预览</el-button>
         <el-button size="small" :icon="Download" @click="download">下载</el-button>
       </div>
     </header>
 
+    <div class="kn-att__link">
+      <el-icon class="kn-att__link-icon"><Link /></el-icon>
+      <span class="kn-att__link-label">文件链接</span>
+      <a class="kn-att__link-url" :href="linkUrl" target="_blank" rel="noopener">{{ linkUrl }}</a>
+      <el-button size="small" text :icon="CopyDocument" @click="copyLink">复制</el-button>
+    </div>
+
     <div class="kn-att__body">
       <p v-if="loading" class="kn-att__hint">加载中…</p>
       <p v-else-if="error" class="kn-att__hint kn-att__hint--error">{{ error }}</p>
-      <p v-else-if="!files.length" class="kn-att__hint">这个附件节点里没有文件。</p>
+      <p v-else-if="!files.length" class="kn-att__hint">这个文件节点里没有文件。</p>
 
       <template v-else>
         <div v-if="files.length > 1" class="kn-att__list">
@@ -208,49 +246,91 @@ onBeforeUnmount(releaseBlob)
           </button>
         </div>
 
-        <div class="kn-att__stage">
-          <template v-if="kind === 'image'">
-            <p v-if="imageState.status === 'loading'" class="kn-att__hint">图片加载中…</p>
-            <p v-else-if="imageState.status === 'error'" class="kn-att__hint kn-att__hint--error">
-              {{ imageState.error }}
-            </p>
-            <img
-              v-else-if="imageState.url"
-              class="kn-att__image"
-              :class="{ 'kn-att__image--fit': fitMode }"
-              :src="imageState.url"
-              :style="fitMode ? undefined : { transform: 'scale(' + zoom + ')' }"
-              :alt="activeFile ? activeFile.name : '图片'"
-            />
-          </template>
-
-          <template v-else-if="kind === 'pdf'">
-            <p v-if="blobLoading" class="kn-att__hint">
-              <el-icon class="is-loading"><Loading /></el-icon> PDF 加载中…
-            </p>
-            <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
-            <iframe
-              v-else-if="blobUrl"
-              class="kn-att__frame"
-              :src="blobUrl"
-              :title="activeFile ? activeFile.name : 'PDF'"
-            ></iframe>
-          </template>
-
-          <template v-else-if="kind === 'text'">
-            <p v-if="blobLoading" class="kn-att__hint">文本加载中…</p>
-            <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
-            <pre v-else class="kn-att__text">{{ textContent }}</pre>
-          </template>
-
+        <div class="kn-att__thumb">
+          <img
+            v-if="kind === 'image' && imageState.status === 'ready' && imageState.url"
+            class="kn-att__thumb-image"
+            :src="imageState.url"
+            :alt="activeFile ? activeFile.name : '图片'"
+          />
           <div v-else class="kn-att__fallback">
             <el-icon class="kn-att__fallback-icon"><Picture /></el-icon>
             <p class="kn-att__fallback-name">{{ activeFile ? activeFile.name : '' }}</p>
-            <p class="kn-att__hint">该格式暂不支持在线预览，可下载后查看。</p>
-            <el-button type="primary" :icon="Download" @click="download">下载文件</el-button>
+            <p class="kn-att__hint">点击「最大化预览」查看内容</p>
           </div>
         </div>
       </template>
+    </div>
+
+    <!-- 最大化预览层：默认打开 -->
+    <div v-if="previewOpen" class="kn-att__overlay" role="dialog" aria-modal="true">
+      <header class="kn-att__overlay-head">
+        <span class="kn-att__overlay-icon">{{ node.icon || '📎' }}</span>
+        <span class="kn-att__overlay-title">{{ activeFile ? activeFile.name : node.title }}</span>
+        <span class="kn-att__overlay-meta">
+          <span v-if="activeFile && activeFile.size !== undefined">{{ formatSize(activeFile.size) }}</span>
+          <span v-if="activeFile && activeFile.mime">{{ activeFile.mime }}</span>
+        </span>
+        <div class="kn-att__overlay-actions">
+          <template v-if="kind === 'image'">
+            <el-button size="small" circle :icon="ZoomOut" :disabled="zoom <= 0.25" title="缩小" @click="zoomOut" />
+            <span class="kn-att__zoom">{{ Math.round(zoom * 100) }}%</span>
+            <el-button size="small" circle :icon="ZoomIn" :disabled="zoom >= 4" title="放大" @click="zoomIn" />
+            <el-button size="small" text @click="resetZoom">适应窗口</el-button>
+          </template>
+          <el-button
+            size="small"
+            circle
+            :icon="Refresh"
+            title="重新加载"
+            @click="retryMediaThumb(activeFile ? activeFile.path : '')"
+          />
+          <el-button size="small" :icon="Download" @click="download">下载</el-button>
+          <el-button size="small" circle :icon="Close" title="关闭预览" @click="previewOpen = false" />
+        </div>
+      </header>
+
+      <div class="kn-att__overlay-body">
+        <template v-if="kind === 'image'">
+          <p v-if="imageState.status === 'loading'" class="kn-att__hint">图片加载中…</p>
+          <p v-else-if="imageState.status === 'error'" class="kn-att__hint kn-att__hint--error">
+            {{ imageState.error }}
+          </p>
+          <img
+            v-else-if="imageState.url"
+            class="kn-att__image"
+            :src="imageState.url"
+            :style="fitMode ? undefined : { transform: 'scale(' + zoom + ')' }"
+            :alt="activeFile ? activeFile.name : '图片'"
+          />
+        </template>
+
+        <template v-else-if="kind === 'pdf'">
+          <p v-if="blobLoading" class="kn-att__hint">
+            <el-icon class="is-loading"><Loading /></el-icon> PDF 加载中…
+          </p>
+          <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
+          <iframe
+            v-else-if="blobUrl"
+            class="kn-att__frame"
+            :src="blobUrl"
+            :title="activeFile ? activeFile.name : 'PDF'"
+          ></iframe>
+        </template>
+
+        <template v-else-if="kind === 'text'">
+          <p v-if="blobLoading" class="kn-att__hint">文本加载中…</p>
+          <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
+          <pre v-else class="kn-att__text">{{ textContent }}</pre>
+        </template>
+
+        <div v-else class="kn-att__fallback">
+          <el-icon class="kn-att__fallback-icon"><Picture /></el-icon>
+          <p class="kn-att__fallback-name">{{ activeFile ? activeFile.name : '' }}</p>
+          <p class="kn-att__hint">该格式暂不支持在线预览，可下载后查看。</p>
+          <el-button type="primary" :icon="Download" @click="download">下载文件</el-button>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -264,26 +344,25 @@ onBeforeUnmount(releaseBlob)
   background: var(--tg-surface, #fff);
 }
 
-.kn-att__bar {
+.kn-att__head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--tg-border, #e5e7eb);
 }
 
-.kn-att__bar-icon {
-  font-size: 18px;
-  color: var(--tg-blue, #3390ec);
+.kn-att__head-icon {
+  font-size: 22px;
 }
 
-.kn-att__bar-main {
+.kn-att__head-main {
   flex: 1;
   min-width: 0;
 }
 
 .kn-att__title {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--tg-text-1, #0f172a);
   overflow: hidden;
@@ -299,17 +378,39 @@ onBeforeUnmount(releaseBlob)
   color: var(--tg-text-3, #64748b);
 }
 
-.kn-att__actions {
+.kn-att__head-actions {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.kn-att__zoom {
-  min-width: 44px;
-  text-align: center;
+.kn-att__link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--tg-border, #e5e7eb);
+  background: var(--tg-canvas, #f7f8fa);
+}
+
+.kn-att__link-icon {
+  color: var(--tg-blue, #3390ec);
+}
+
+.kn-att__link-label {
+  flex-shrink: 0;
   font-size: 12px;
-  color: var(--tg-text-2, #475569);
+  color: var(--tg-text-3, #64748b);
+}
+
+.kn-att__link-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--tg-blue, #3390ec);
 }
 
 .kn-att__body {
@@ -360,47 +461,19 @@ onBeforeUnmount(releaseBlob)
   color: var(--tg-text-3, #64748b);
 }
 
-.kn-att__stage {
+.kn-att__thumb {
   flex: 1;
-  min-height: 0;
+  min-height: 160px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: var(--tg-canvas, #f7f8fa);
 }
 
-.kn-att__image {
+.kn-att__thumb-image {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  transform-origin: center center;
-  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.3, 1);
-}
-
-.kn-att__frame {
-  width: 100%;
-  height: 100%;
-  min-height: 60vh;
-  border: 0;
-  border-radius: 12px;
-  background: #fff;
-}
-
-.kn-att__text {
-  width: 100%;
-  max-height: 100%;
-  margin: 0;
-  padding: 16px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--tg-text-1, #0f172a);
-  background: #fff;
-  border-radius: 12px;
 }
 
 .kn-att__hint {
@@ -430,5 +503,102 @@ onBeforeUnmount(releaseBlob)
   font-size: 14px;
   font-weight: 600;
   color: var(--tg-text-1, #0f172a);
+}
+
+/* 最大化预览层 */
+.kn-att__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2400;
+  display: flex;
+  flex-direction: column;
+  background: var(--tg-surface, #fff);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
+}
+
+.kn-att__overlay-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--tg-border, #e5e7eb);
+}
+
+.kn-att__overlay-icon {
+  font-size: 20px;
+}
+
+.kn-att__overlay-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--tg-text-1, #0f172a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kn-att__overlay-meta {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--tg-text-3, #64748b);
+}
+
+.kn-att__overlay-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kn-att__zoom {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--tg-text-2, #475569);
+}
+
+.kn-att__overlay-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--tg-canvas, #f7f8fa);
+  overflow: auto;
+}
+
+.kn-att__image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: center center;
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.kn-att__frame {
+  width: 100%;
+  height: 100%;
+  min-height: 70vh;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.kn-att__text {
+  width: 100%;
+  max-height: 100%;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--tg-text-1, #0f172a);
+  background: #fff;
+  border-radius: 12px;
 }
 </style>

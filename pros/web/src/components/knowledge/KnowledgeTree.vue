@@ -817,12 +817,16 @@ async function renameNode(node: KnowledgeNode) {
 async function trashNode(node: KnowledgeNode) {
   try {
     await ElMessageBox.confirm(
-      '节点会移入回收站，可随时恢复；文档内容仍保留在项目中。',
+      node.nodeType === 'attachment'
+        ? '节点会移入回收站，可随时恢复；对应文件仍保留在个人附件库中，不会被删除。'
+        : '节点会移入回收站，可随时恢复；文档内容仍保留在项目中。',
       '移入回收站？',
       { confirmButtonText: '移入回收站', cancelButtonText: '取消', type: 'warning' },
     )
     await knowledgeApi.updateNodeMeta(props.projectId, node.id, { trashed: true })
-    ElMessage.success('已移入回收站')
+    ElMessage.success(
+      node.nodeType === 'attachment' ? '已移入回收站，文件仍保留在附件库' : '已移入回收站',
+    )
     await load()
   } catch (err) {
     if (err === 'cancel' || err === 'close') return
@@ -861,11 +865,17 @@ async function restoreArchived(node: KnowledgeNode) {
 }
 
 async function purgeNode(node: KnowledgeNode) {
-  await ElMessageBox.confirm('彻底删除后不可恢复。', '确认彻底删除？', {
-    confirmButtonText: '彻底删除',
-    cancelButtonText: '取消',
-    type: 'warning',
-  })
+  await ElMessageBox.confirm(
+    node.nodeType === 'attachment'
+      ? '彻底删除后不可恢复；对应文件仍保留在个人附件库中，不会被删除。'
+      : '彻底删除后不可恢复。',
+    '确认彻底删除？',
+    {
+      confirmButtonText: '彻底删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    },
+  )
   await knowledgeApi.purgeNode(props.projectId, node.id)
   ElMessage.success('已彻底删除')
   await load()
@@ -1593,7 +1603,10 @@ onBeforeUnmount(() => {
             </span>
             <span
               class="kn-tree__node-label"
-              :class="{ 'is-stale': data.node.nodeType === 'doc' && !data.node.documentId }"
+              :class="{
+                'is-stale': data.node.nodeType === 'doc' && !data.node.documentId,
+                'is-link': data.node.nodeType === 'attachment',
+              }"
               :title="data.node.summary || data.node.title"
             >
               {{ data.node.title }}
@@ -1671,7 +1684,7 @@ onBeforeUnmount(() => {
     <ImportDialog
       v-if="importOpen"
       :project-id="props.projectId"
-      :parent-id="quickParentId"
+      :parent-id="createParentId()"
       :initial-files="importFiles"
       :initial-source="importSource"
       :initial-feishu-links="importFeishuLinks"
@@ -2166,6 +2179,9 @@ onBeforeUnmount(() => {
   font-size: 14px; color: var(--ent-text, #1f2733);
 }
 .kn-tree__node-label.is-stale { color: var(--ent-text-3, #8a94a3); text-decoration: line-through; }
+/* 文件节点：像一个可点开的文档链接 */
+.kn-tree__node-label.is-link { color: var(--tg-blue, #3390ec); }
+.kn-tree__node-label.is-link:hover { text-decoration: underline; }
 .kn-tree__alias { color: var(--ent-text-3, #8a94a3); font-size: 11px; margin-left: 4px; }
 .kn-tree__node-tools {
   display: flex; align-items: center; gap: 2px;

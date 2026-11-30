@@ -65,8 +65,12 @@ describe('附件面板', () => {
     })
     await wrapper.vm.$nextTick()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(wrapper.find('img').attributes('src')).toBe('blob:xx')
+    // 预览默认最大化：打开节点即有全屏预览层
+    expect(wrapper.find('.kn-att__overlay').exists()).toBe(true)
+    expect(wrapper.find('.kn-att__overlay img').attributes('src')).toBe('blob:xx')
     expect(wrapper.text()).toContain('shot.png')
+    // 面板给出文件链接地址
+    expect(wrapper.find('.kn-att__link-url').text()).toContain('/media/m1')
   })
 
   it('节点数据里没有文件时给出空态提示', async () => {
@@ -78,6 +82,6 @@ describe('附件面板', () => {
     })
     await wrapper.vm.$nextTick()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(wrapper.text()).toContain('这个附件节点里没有文件')
+    expect(wrapper.text()).toContain('这个文件节点里没有文件')
   })
 })

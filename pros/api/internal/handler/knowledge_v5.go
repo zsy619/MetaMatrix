@@ -579,3 +579,48 @@ func (h *KnowledgeHandler) ImportAttachment(ctx context.Context, c *app.RequestC
 	}
 	c.JSON(http.StatusOK, node)
 }
+
+// ImportMediaNodeBody 是「文件链接节点」的入参：文件已上传到个人附件库。
+type ImportMediaNodeBody struct {
+	ParentID string `json:"parentId"`
+	Title    string `json:"title"`
+	Path     string `json:"path"`
+	Filename string `json:"filename"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mimeType"`
+}
+
+// ImportMediaNode 把原始文件挂成「文件链接节点」：左侧是一个节点，右侧点开直接预览。
+func (h *KnowledgeHandler) ImportMediaNode(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body ImportMediaNodeBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	rawParent := body.ParentID
+	parentID, err := parseOptionalUUIDField(&rawParent)
+	if err != nil {
+		BadRequest(c, "invalid parentId")
+		return
+	}
+	node, err := h.svc.ImportMediaNode(uid, projectID, service.MediaNodeInput{
+		ParentID: parentID,
+		Title:    body.Title,
+		Path:     body.Path,
+		Filename: body.Filename,
+		Size:     body.Size,
+		MimeType: body.MimeType,
+	})
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, node)
+}

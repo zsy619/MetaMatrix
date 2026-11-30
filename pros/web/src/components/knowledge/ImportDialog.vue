@@ -10,8 +10,8 @@
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Document, Paperclip, Picture, Upload } from '@element-plus/icons-vue'
-import { importKnowledgeFiles, previewImport } from '../../api/knowledge_v5'
-import { createKnowledgeNode, importFeishuDocs, importFeishuSpace, saveNodeData } from '../../api/knowledge'
+import { importKnowledgeFiles, importKnowledgeMediaNode, previewImport } from '../../api/knowledge_v5'
+import { importFeishuDocs, importFeishuSpace } from '../../api/knowledge'
 import { uploadMediaFile } from '../../api/mediaUpload'
 import type { FeishuImportResult, KnowledgeNode } from '../../api/knowledge'
 
@@ -299,29 +299,19 @@ async function run() {
 }
 
 /**
- * 文件 / 图片导入：进素材库 → 建一个附件节点 → 把文件信息写进节点数据。
- * 不创建文档，正文里也不会插入任何图片。
+ * 文件 / 图片导入：先进个人附件库 → 服务端建一个「文件链接节点」。
+ * 不创建文档，正文里也不会插入任何图片；删除左侧节点不会删掉附件库里的原件。
  */
 async function importAsAttachment(file: File): Promise<KnowledgeNode> {
   const stored = await uploadMediaFile(file)
-  const image = isImage(file.name)
-  const node = await createKnowledgeNode(props.projectId, {
+  return importKnowledgeMediaNode(props.projectId, {
     parentId: props.parentId ?? null,
-    nodeType: 'attachment',
     title: file.name,
-    icon: image ? '🖼️' : '📎',
+    path: stored.insertedPath,
+    filename: file.name,
+    size: file.size,
+    mimeType: file.type || '',
   })
-  await saveNodeData(props.projectId, node.id, 'attachment', {
-    files: [
-      {
-        path: stored.insertedPath,
-        name: file.name,
-        size: file.size,
-        mime: file.type || '',
-      },
-    ],
-  })
-  return node
 }
 
 if (props.initialFiles?.length) addFiles(props.initialFiles)

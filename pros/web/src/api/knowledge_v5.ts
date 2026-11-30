@@ -257,6 +257,28 @@ export async function importKnowledgeAttachment(
   })
 }
 
+/**
+ * 按文件导入：文件先上传到个人附件库，这里把它挂成「文件链接节点」。
+ *
+ * 不建文档、正文里没有附件卡片：左侧树里是一个节点，点开右侧直接预览文件。
+ */
+export async function importKnowledgeMediaNode(
+  projectId: string,
+  payload: {
+    parentId?: string | null
+    title: string
+    path: string
+    filename: string
+    size?: number
+    mimeType?: string
+  },
+) {
+  return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/import/media`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
 /** 导出 docx 的下载地址。 */
 export function docxExportUrl(documentId: string) {
   return `/api/documents/${documentId}/docx`

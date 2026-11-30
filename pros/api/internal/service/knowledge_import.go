@@ -939,6 +939,72 @@ func (s *KnowledgeService) requireOwnedMediaAsset(ownerID uuid.UUID, path string
 	return &asset, nil
 }
 
+// MediaNodeInput 是「文件链接节点」的入参：文件必须已经进入个人附件库。
+type MediaNodeInput struct {
+	ParentID *uuid.UUID `json:"parentId"`
+	Title    string     `json:"title"`
+	Path     string     `json:"path"`
+	Filename string     `json:"filename"`
+	Size     int64      `json:"size"`
+	MimeType string     `json:"mimeType"`
+}
+
+// ImportMediaNode 把个人附件库里的文件挂成左侧「文件链接节点」：
+// 不建文档、正文里也没有附件卡片，文件信息写在节点数据里，点开右侧直接预览。
+// 附件原件始终留在个人附件库，删除左侧节点只拆引用关系，不删原件。
+func (s *KnowledgeService) ImportMediaNode(ownerID, projectID uuid.UUID, in MediaNodeInput) (*model.KnowledgeNode, error) {
+	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	asset, err := s.requireOwnedMediaAsset(ownerID, in.Path)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(in.Filename)
+	if name == "" {
+		name = strings.TrimSpace(in.Title)
+	}
+	if name == "" {
+		return nil, ErrValidation
+	}
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = name
+	}
+	mime := strings.TrimSpace(in.MimeType)
+	if mime == "" {
+		mime = asset.MimeType
+	}
+	icon := "🔗"
+	if strings.HasPrefix(strings.ToLower(mime), "image/") {
+		icon = "🖼️"
+	}
+	node, err := s.Create(ownerID, projectID, KnowledgeNodeInput{
+		ParentID: in.ParentID,
+		NodeType: "attachment",
+		Title:    title,
+		Icon:     icon,
+	})
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(map[string]interface{}{
+		"files": []map[string]interface{}{
+			{"path": in.Path, "name": name, "size": in.Size, "mime": mime},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.SaveNodeData(ownerID, projectID, node.ID, "attachment", payload); err != nil {
+		return nil, err
+	}
+	if err := s.addKnowledgeMediaReference(ownerID, asset.ID, node.ID, in.Path); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
 func (s *KnowledgeService) addKnowledgeMediaReference(ownerID, assetID, nodeID uuid.UUID, path string) error {
 	if !s.db.Migrator().HasTable(&model.MediaReference{}) {
 		return nil
