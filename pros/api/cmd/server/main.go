@@ -475,6 +475,7 @@ func main() {
 		knowledge.POST("/import", knH.ImportFile)
 		knowledge.POST("/feishu/import", knH.ImportFeishuSpace)
 		knowledge.POST("/feishu/import-doc", knH.ImportFeishuDoc)
+		knowledge.POST("/feishu/import-docs", knH.ImportFeishuDocs)
 		knowledge.POST("/feishu/notify", knH.NotifyFeishu)
 		// 知识库 4.0：归档区、节点统计、关联推荐、模板维护、跨类型检索、
 		// 空间打包导出、敏感扫描、质量体检与回收站清理。

@@ -62,6 +62,8 @@ func handleKnowledgeErr(c *app.RequestContext, err error) bool {
 		Conflict(c, err.Error(), nil)
 	case errors.Is(err, service.ErrValidation):
 		Fail(c, http.StatusBadRequest, "validation failed", "validation_error")
+	case errors.Is(err, service.ErrFeishuNotConfigured):
+		Fail(c, http.StatusBadRequest, "未配置飞书应用凭证，请先在设置里填写 AppID 与 AppSecret", "feishu_not_configured")
 	case errors.Is(err, service.ErrShareForbidden):
 		Forbidden(c, "share not allowed for current user")
 	case errors.Is(err, service.ErrSpaceForbidden):

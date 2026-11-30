@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -248,41 +249,55 @@ func textToHTML(text string) string {
 	return b.String()
 }
 
-// markdownToHTML 支持标题、列表、代码块、粗体、斜体、行内代码与链接。
+// markdownToHTML 把 Markdown 转成 HTML：标题、列表、表格、引用、代码块、
+// 分割线、粗体、斜体、删除线、行内代码、链接与图片。
+//
+// 飞书 raw_content、Word 导出、Markdown 文件都走这一个转换器，
+// 所以行内解析要按「先代码、再链接图片、最后强调」的顺序做，避免互相吃掉。
 func markdownToHTML(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(text, "\n")
 	var b strings.Builder
+	listKind := ""
 	inCode := false
-	inList := false
+	codeLines := []string{}
+
 	closeList := func() {
-		if inList {
-			b.WriteString("</ul>")
-			inList = false
+		if listKind != "" {
+			b.WriteString("</" + listKind + ">")
+			listKind = ""
 		}
 	}
-	for _, line := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(trimmed, "```"):
+
+	for i := 0; i < len(lines); i++ {
+		raw := lines[i]
+		trimmed := strings.TrimSpace(raw)
+		if strings.HasPrefix(trimmed, "```") {
 			closeList()
 			if inCode {
-				b.WriteString("</code></pre>")
+				b.WriteString("<pre><code>" + escapeHTML(strings.Join(codeLines, "\n")) + "</code></pre>")
+				codeLines = nil
 				inCode = false
 			} else {
-				b.WriteString("<pre><code>")
 				inCode = true
 			}
 			continue
 		}
 		if inCode {
-			b.WriteString(escapeHTML(line))
-			b.WriteString("\n")
+			codeLines = append(codeLines, raw)
 			continue
 		}
 		if trimmed == "" {
 			closeList()
 			continue
 		}
+		// 分割线
+		if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+			closeList()
+			b.WriteString("<hr>")
+			continue
+		}
+		// 标题
 		if strings.HasPrefix(trimmed, "#") {
 			closeList()
 			level := 0
@@ -294,31 +309,140 @@ func markdownToHTML(text string) string {
 			b.WriteString(fmt.Sprintf("<h%d>%s</h%d>", level, inlineMarkdown(trimmed), level))
 			continue
 		}
+		// 引用
+		if strings.HasPrefix(trimmed, ">") {
+			closeList()
+			quote := strings.TrimSpace(strings.TrimPrefix(trimmed, ">"))
+			b.WriteString("<blockquote><p>" + inlineMarkdown(quote) + "</p></blockquote>")
+			continue
+		}
+		// 表格：当前行含 | 且下一行是分隔行
+		if strings.Contains(trimmed, "|") && i+1 < len(lines) && isTableDivider(lines[i+1]) {
+			closeList()
+			header := splitTableRow(trimmed)
+			b.WriteString("<table><thead><tr>")
+			for _, cell := range header {
+				b.WriteString("<th>" + inlineMarkdown(cell) + "</th>")
+			}
+			b.WriteString("</tr></thead><tbody>")
+			i += 2
+			for ; i < len(lines); i++ {
+				row := strings.TrimSpace(lines[i])
+				if row == "" || !strings.Contains(row, "|") {
+					i--
+					break
+				}
+				b.WriteString("<tr>")
+				for _, cell := range splitTableRow(row) {
+					b.WriteString("<td>" + inlineMarkdown(cell) + "</td>")
+				}
+				b.WriteString("</tr>")
+			}
+			b.WriteString("</tbody></table>")
+			continue
+		}
+		// 无序列表
 		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
-			if !inList {
+			if listKind != "ul" {
+				closeList()
 				b.WriteString("<ul>")
-				inList = true
+				listKind = "ul"
 			}
 			b.WriteString("<li>" + inlineMarkdown(strings.TrimSpace(trimmed[2:])) + "</li>")
+			continue
+		}
+		// 有序列表
+		if idx := orderedListItem(trimmed); idx > 0 {
+			if listKind != "ol" {
+				closeList()
+				b.WriteString("<ol>")
+				listKind = "ol"
+			}
+			item := strings.TrimSpace(trimmed[idx:])
+			b.WriteString("<li>" + inlineMarkdown(item) + "</li>")
 			continue
 		}
 		closeList()
 		b.WriteString("<p>" + inlineMarkdown(trimmed) + "</p>")
 	}
-	if inCode {
-		b.WriteString("</code></pre>")
+	if inCode && len(codeLines) > 0 {
+		b.WriteString("<pre><code>" + escapeHTML(strings.Join(codeLines, "\n")) + "</code></pre>")
 	}
 	closeList()
 	return b.String()
 }
 
+// orderedListItem 判断是否是有序列表项，返回内容起始下标（0 表示不是）。
+func orderedListItem(line string) int {
+	idx := 0
+	for idx < len(line) && line[idx] >= '0' && line[idx] <= '9' {
+		idx++
+	}
+	if idx == 0 || idx+1 >= len(line) {
+		return 0
+	}
+	if line[idx] != '.' || line[idx+1] != ' ' {
+		return 0
+	}
+	return idx + 2
+}
+
+// isTableDivider 判断是不是 Markdown 表格的分隔行（| --- | :--- |）。
+func isTableDivider(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if !strings.Contains(trimmed, "-") || !strings.Contains(trimmed, "|") {
+		return false
+	}
+	for _, ch := range trimmed {
+		if ch != '|' && ch != '-' && ch != ':' && ch != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+// splitTableRow 拆表格行，去掉首尾空单元格。
+func splitTableRow(line string) []string {
+	trimmed := strings.TrimSpace(line)
+	trimmed = strings.TrimPrefix(trimmed, "|")
+	trimmed = strings.TrimSuffix(trimmed, "|")
+	parts := strings.Split(trimmed, "|")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		out = append(out, strings.TrimSpace(part))
+	}
+	return out
+}
+
+var (
+	mdCodeRe   = regexp.MustCompile("`([^`]+)`")
+	mdImageRe  = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]+)\)`)
+	mdLinkRe   = regexp.MustCompile(`\[([^\]]*)\]\(([^)\s]+)\)`)
+	mdBoldRe   = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	mdStrikeRe = regexp.MustCompile(`~~([^~]+)~~`)
+	mdItalicRe = regexp.MustCompile(`\*([^*]+)\*`)
+)
+
 // inlineMarkdown 处理行内 Markdown 标记。
+//
+// 顺序：先摘出行内代码（占位保护），再图片与链接，最后强调标记；
+// 这样链接地址里的下划线、星号不会被误当成强调。
 func inlineMarkdown(text string) string {
 	text = escapeHTML(text)
-	text = strings.ReplaceAll(text, "**", "<strong>")
-	text = strings.ReplaceAll(text, "```", "<code>")
-	text = strings.ReplaceAll(text, "`", "<code>")
-	text = strings.ReplaceAll(text, "*", "<em>")
+	codes := []string{}
+	text = mdCodeRe.ReplaceAllStringFunc(text, func(m string) string {
+		inner := mdCodeRe.FindStringSubmatch(m)[1]
+		codes = append(codes, inner)
+		return "\x00CODE" + strconv.Itoa(len(codes)-1) + "\x00"
+	})
+	text = mdImageRe.ReplaceAllString(text, `<img src="$2" alt="$1">`)
+	text = mdLinkRe.ReplaceAllString(text, `<a href="$2">$1</a>`)
+	text = mdBoldRe.ReplaceAllString(text, "<strong>$1</strong>")
+	text = mdStrikeRe.ReplaceAllString(text, "<del>$1</del>")
+	text = mdItalicRe.ReplaceAllString(text, "<em>$1</em>")
+	for i, code := range codes {
+		text = strings.ReplaceAll(text, "\x00CODE"+strconv.Itoa(i)+"\x00", "<code>"+code+"</code>")
+	}
 	return text
 }
 
@@ -342,40 +466,163 @@ func (s *KnowledgeService) FeishuConfigured() bool {
 	return s.feishuAppID != "" && s.feishuAppSecret != ""
 }
 
-// ImportFeishuSpace 把飞书知识空间的一级节点导入成本项目的知识库节点。
-func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, projectID uuid.UUID, spaceToken string, parentID *uuid.UUID) (int, error) {
+// ErrFeishuNotConfigured 表示还没配置飞书应用凭证。
+var ErrFeishuNotConfigured = errors.New("feishu app is not configured")
+
+// FeishuImportResult 是单个飞书节点的导入结果。
+type FeishuImportResult struct {
+	Title  string `json:"title"`
+	Token  string `json:"token"`
+	NodeID string `json:"nodeId"`
+	Error  string `json:"error"`
+	// Note 说明「没导入」的原因（非文档节点、内容为空等）。
+	Note string `json:"note"`
+}
+
+// ImportFeishuSpace 把飞书知识空间整棵树导入知识库，并保持目录层级。
+//
+// 目录节点在知识库里建成文件夹，其子文档挂在文件夹下；文档节点取正文转成 HTML。
+func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, projectID uuid.UUID, spaceToken string, parentID *uuid.UUID) ([]FeishuImportResult, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if !s.FeishuConfigured() {
-		return 0, ErrValidation
+		return nil, ErrFeishuNotConfigured
 	}
 	client := feishu.New(s.feishuAppID, s.feishuAppSecret)
 	if s.feishuBaseURL != "" {
 		client.BaseURL = s.feishuBaseURL
 	}
-	nodes, err := client.ListSpaceNodes(ctx, spaceToken)
-	if err != nil {
-		return 0, err
+	spaceToken = ParseFeishuSpaceToken(spaceToken)
+	if spaceToken == "" {
+		return nil, fmt.Errorf("%w: 无法识别飞书知识空间链接", ErrValidation)
 	}
-	count := 0
-	for _, node := range nodes {
-		title := strings.TrimSpace(node.Title)
-		if title == "" {
-			title = "飞书文档"
+	results := []FeishuImportResult{}
+	var walk func(nodeToken string, parent *uuid.UUID, depth int) error
+	walk = func(nodeToken string, parent *uuid.UUID, depth int) error {
+		if depth > 6 {
+			return nil
 		}
-		html := ""
-		if node.ObjToken != "" {
-			if content, err := client.DocContent(ctx, node.ObjToken); err == nil {
+		nodes, err := client.ListSpaceNodes(ctx, spaceToken, nodeToken)
+		if err != nil {
+			return err
+		}
+		for _, node := range nodes {
+			title := strings.TrimSpace(node.Title)
+			if title == "" {
+				title = "飞书文档"
+			}
+			result := FeishuImportResult{Title: title, Token: node.ObjToken}
+			isFolder := node.HasChild || node.ObjType == "folder"
+			if isFolder {
+				// 目录：在知识库里建成文件夹，子文档挂进去。
+				folder, err := s.Create(ownerID, projectID, KnowledgeNodeInput{
+					ParentID: parent,
+					NodeType: "folder",
+					Title:    title,
+				})
+				if err != nil {
+					result.Error = err.Error()
+					results = append(results, result)
+					continue
+				}
+				result.NodeID = folder.ID.String()
+				result.Note = "已建成文件夹"
+				results = append(results, result)
+				if err := walk(node.NodeToken, &folder.ID, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+			if node.ObjType != "" && node.ObjType != "docx" {
+				result.Note = "暂不支持的节点类型：" + node.ObjType
+				results = append(results, result)
+				continue
+			}
+			html := ""
+			if node.ObjToken != "" {
+				content, err := client.DocContent(ctx, node.ObjToken)
+				if err != nil {
+					result.Error = err.Error()
+					results = append(results, result)
+					continue
+				}
 				html = markdownToHTML(content)
 			}
+			created, err := s.createImportedDoc(ownerID, projectID, parent, title, html)
+			if err != nil {
+				result.Error = err.Error()
+				results = append(results, result)
+				continue
+			}
+			result.NodeID = created.ID.String()
+			results = append(results, result)
 		}
-		if _, err := s.createImportedDoc(ownerID, projectID, parentID, title, html); err != nil {
+		return nil
+	}
+	if err := walk("", parentID, 0); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+// ImportFeishuDocs 批量导入飞书在线文档：一次可给多个链接或 token。
+func (s *KnowledgeService) ImportFeishuDocs(ctx context.Context, ownerID, projectID uuid.UUID, links []string, parentID *uuid.UUID) ([]FeishuImportResult, error) {
+	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	if !s.FeishuConfigured() {
+		return nil, ErrFeishuNotConfigured
+	}
+	if len(links) == 0 || len(links) > 50 {
+		return nil, ErrValidation
+	}
+	client := feishu.New(s.feishuAppID, s.feishuAppSecret)
+	if s.feishuBaseURL != "" {
+		client.BaseURL = s.feishuBaseURL
+	}
+	results := []FeishuImportResult{}
+	for _, raw := range links {
+		token := ParseFeishuDocToken(raw)
+		result := FeishuImportResult{Token: token, Title: strings.TrimSpace(raw)}
+		if token == "" {
+			result.Error = "无法识别飞书文档链接"
+			results = append(results, result)
 			continue
 		}
-		count++
+		content, err := client.DocContent(ctx, token)
+		if err != nil {
+			result.Error = err.Error()
+			results = append(results, result)
+			continue
+		}
+		title := strings.TrimSpace(feishuDocTitle(content))
+		if title == "" {
+			title = "飞书文档 " + token
+		}
+		result.Title = title
+		created, err := s.createImportedDoc(ownerID, projectID, parentID, title, markdownToHTML(content))
+		if err != nil {
+			result.Error = err.Error()
+			results = append(results, result)
+			continue
+		}
+		result.NodeID = created.ID.String()
+		results = append(results, result)
 	}
-	return count, nil
+	return results, nil
+}
+
+// feishuDocTitle 从飞书 raw_content 首行取标题。
+func feishuDocTitle(content string) string {
+	for _, line := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		return strings.TrimSpace(strings.TrimPrefix(trimmed, "#"))
+	}
+	return ""
 }
 
 // ImportFeishuDoc 导入单篇飞书文档：粘贴飞书文档链接即可（087）。
@@ -386,7 +633,7 @@ func (s *KnowledgeService) ImportFeishuDoc(ctx context.Context, ownerID, project
 		return nil, err
 	}
 	if !s.FeishuConfigured() {
-		return nil, ErrValidation
+		return nil, ErrFeishuNotConfigured
 	}
 	token := ParseFeishuDocToken(docToken)
 	if token == "" {
@@ -402,6 +649,25 @@ func (s *KnowledgeService) ImportFeishuDoc(ctx context.Context, ownerID, project
 	}
 	title := "飞书文档 " + token
 	return s.createImportedDoc(ownerID, projectID, parentID, title, markdownToHTML(content))
+}
+
+// ParseFeishuSpaceToken 从粘贴的知识空间链接里取出 space token。
+func ParseFeishuSpaceToken(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if idx := strings.Index(raw, "/wiki/"); idx >= 0 {
+		rest := raw[idx+len("/wiki/"):]
+		if end := strings.IndexAny(rest, "?#/"); end >= 0 {
+			rest = rest[:end]
+		}
+		return strings.TrimSpace(rest)
+	}
+	if strings.Contains(raw, "/") {
+		return ""
+	}
+	return raw
 }
 
 // ParseFeishuDocToken 从粘贴的链接或裸 token 里取出飞书文档 token。

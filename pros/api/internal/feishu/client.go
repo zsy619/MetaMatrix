@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 )
@@ -43,7 +44,9 @@ func (c *Client) Configured() bool { return c.AppID != "" && c.AppSecret != "" }
 
 // SpaceNode 是知识空间里的一个节点。
 type SpaceNode struct {
-	Token           string `json:"node_token"`
+	// NodeToken 是 wiki 节点号（用于继续列子节点）。
+	NodeToken string `json:"node_token"`
+	// ObjToken 是文档号（取正文用）。
 	ObjToken        string `json:"obj_token"`
 	ObjType         string `json:"obj_type"`
 	Title           string `json:"title"`
@@ -87,29 +90,47 @@ func (c *Client) TenantToken(ctx context.Context) (string, error) {
 	return resp.Data.TenantAccessToken, nil
 }
 
-// ListSpaceNodes 列出知识空间的一级节点。
-func (c *Client) ListSpaceNodes(ctx context.Context, spaceToken string) ([]SpaceNode, error) {
+// ListSpaceNodes 列出知识空间里的节点。
+//
+// parentNodeToken 为空时列一级节点；不为空时列该节点的子节点。
+// 飞书分页用 page_token 续页，这里一次性取完，避免导入到一半断掉。
+func (c *Client) ListSpaceNodes(ctx context.Context, spaceToken, parentNodeToken string) ([]SpaceNode, error) {
 	token, err := c.TenantToken(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
-		Data struct {
-			Items     []SpaceNode `json:"items"`
-			HasMore   bool        `json:"has_more"`
-			PageToken string      `json:"page_token"`
-		} `json:"data"`
+	items := []SpaceNode{}
+	pageToken := ""
+	for page := 0; page < 50; page++ {
+		var resp struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+			Data struct {
+				Items     []SpaceNode `json:"items"`
+				HasMore   bool        `json:"has_more"`
+				PageToken string      `json:"page_token"`
+			} `json:"data"`
+		}
+		path := fmt.Sprintf("/open-apis/wiki/v2/spaces/%s/nodes?page_size=50", spaceToken)
+		if parentNodeToken != "" {
+			path += "&parent_node_token=" + url.QueryEscape(parentNodeToken)
+		}
+		if pageToken != "" {
+			path += "&page_token=" + url.QueryEscape(pageToken)
+		}
+		if err := c.do(ctx, http.MethodGet, path, token, nil, &resp); err != nil {
+			return nil, err
+		}
+		if resp.Code != 0 {
+			return nil, fmt.Errorf("feishu list nodes failed: code=%d msg=%s", resp.Code, resp.Msg)
+		}
+		items = append(items, resp.Data.Items...)
+		if !resp.Data.HasMore || resp.Data.PageToken == "" {
+			break
+		}
+		pageToken = resp.Data.PageToken
 	}
-	path := fmt.Sprintf("/open-apis/wiki/v2/spaces/%s/nodes?page_size=50", spaceToken)
-	if err := c.do(ctx, http.MethodGet, path, token, nil, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Code != 0 {
-		return nil, fmt.Errorf("feishu list nodes failed: code=%d msg=%s", resp.Code, resp.Msg)
-	}
-	return resp.Data.Items, nil
+	return items, nil
 }
 
 // DocContent 取文档正文（飞书返回 Markdown 风格文本）。

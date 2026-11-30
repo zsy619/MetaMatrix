@@ -530,11 +530,50 @@ func (h *KnowledgeHandler) ImportFeishuSpace(ctx context.Context, c *app.Request
 		BadRequest(c, "invalid parentId")
 		return
 	}
-	count, err := h.svc.ImportFeishuSpace(ctx, uid, projectID, body.SpaceToken, parentID)
+	results, err := h.svc.ImportFeishuSpace(ctx, uid, projectID, body.SpaceToken, parentID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
-	c.JSON(http.StatusOK, map[string]int{"imported": count})
+	imported := 0
+	for _, item := range results {
+		if item.Error == "" && item.NodeID != "" && item.Note == "" {
+			imported++
+		}
+	}
+	c.JSON(http.StatusOK, map[string]any{"imported": imported, "results": results})
+}
+
+// feishuImportDocsBody 是批量导入飞书文档的入参。
+type feishuImportDocsBody struct {
+	Links    []string `json:"links"`
+	ParentID *string  `json:"parentId"`
+}
+
+// ImportFeishuDocs 批量导入飞书在线文档（可一次粘贴多个链接）。
+func (h *KnowledgeHandler) ImportFeishuDocs(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body feishuImportDocsBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	parentID, err := parseOptionalUUIDField(body.ParentID)
+	if err != nil {
+		BadRequest(c, "invalid parentId")
+		return
+	}
+	results, err := h.svc.ImportFeishuDocs(ctx, uid, projectID, body.Links, parentID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]any{"results": results})
 }
 
 type feishuNotifyBody struct {
