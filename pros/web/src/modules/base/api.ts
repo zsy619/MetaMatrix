@@ -264,6 +264,16 @@ export function createRecord(projectId: string, tableId: string, fields: Record<
   })
 }
 
+/**
+ * 读单条记录（走正常鉴权与字段策略）。
+ *
+ * 实时事件收到「某条记录变了」时用它就地替换那一行，
+ * 不用整表重查 —— 大表上每来一个事件就重拉整页会周期性闪烁。
+ */
+export function getRecord(projectId: string, recordId: string) {
+  return apiRequest<RecordRow>(`${baseUrl(projectId)}/records/${recordId}`)
+}
+
 /** 更新记录（带乐观锁版本）。 */
 export function updateRecord(
   projectId: string,

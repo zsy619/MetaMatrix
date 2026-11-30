@@ -609,6 +609,44 @@
   line-height: 1.6;
 }
 
+/* 查询失败提示：落到筛选面板里，并把出问题的条件行标红。 */
+.be-panel__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--tg-radius-sm, 8px);
+  background: rgba(245, 108, 108, 0.1);
+  color: var(--tg-danger, #e64340);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.be-panel__row.is-error {
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border-radius: var(--tg-radius-sm, 8px);
+  background: rgba(245, 108, 108, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(245, 108, 108, 0.35);
+}
+
+/* 工具栏里的查询失败入口：点开筛选面板能看到出错的那一行。 */
+.be-toolbar__error {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  align-self: center;
+  padding: 0 8px;
+  border: 1px solid rgba(245, 108, 108, 0.35);
+  border-radius: var(--tg-radius-xs, 6px);
+  background: rgba(245, 108, 108, 0.1);
+  color: var(--tg-danger, #e64340);
+  font-size: 12px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
 .be-chip-list {
   display: flex;
   flex-wrap: wrap;

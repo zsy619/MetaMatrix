@@ -6,7 +6,7 @@
  * 前端不执行任何数据运算，保证与后端口径一致。
  */
 import { ref, watch } from "vue";
-import { Delete, InfoFilled, Plus, Sort } from "@element-plus/icons-vue";
+import { Delete, InfoFilled, Plus, Sort, WarningFilled } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import type {
   Condition,
@@ -39,6 +39,13 @@ const props = defineProps<{
    * 非空时自动切到「筛选」页签，并给该字段补一条空条件。
    */
   focusFieldId?: string;
+  /**
+   * 上一次查询失败的原因。
+   *
+ * 之前只有一句「查询失败」的全局提示，用户不知道是哪条条件有问题；
+   * 这里把服务端给的原文带回来，并落到具体那一行条件上。
+   */
+  error?: { reason: string; fieldId?: string } | null;
 }>();
 
 const emit = defineEmits<{
@@ -247,6 +254,15 @@ function apply() {
     <el-tabs v-model="activeTab" class="be-panel">
       <el-tab-pane label="筛选" name="filter">
         <div class="be-panel">
+          <div v-if="props.error" class="be-panel__error">
+            <el-icon><WarningFilled /></el-icon>
+            <span>
+              查询失败：{{ props.error.reason
+              }}<template v-if="props.error.fieldId">
+                （问题出在这一行的筛选条件）</template
+              >
+            </span>
+          </div>
           <div class="be-panel__row">
             <el-radio-group v-model="logic" size="small">
               <el-radio-button value="AND">同时满足</el-radio-button>
@@ -265,6 +281,7 @@ function apply() {
             v-for="(cond, index) in conditions"
             :key="index"
             class="be-panel__row"
+            :class="{ 'is-error': !!props.error?.fieldId && props.error.fieldId === cond.fieldId }"
           >
             <el-select v-model="cond.fieldId" style="width: 160px">
               <el-option

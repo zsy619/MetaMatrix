@@ -60,6 +60,8 @@ import BaseViewSettings from "./panels/BaseViewSettings.vue";
 import BaseViewCreateDialog from "./panels/BaseViewCreateDialog.vue";
 import BaseSettingsDialog from "./panels/BaseSettingsDialog.vue";
 import { BaseRealtime, type BaseEvent } from "./realtime";
+import { decideRealtimeAction } from "./realtimePatch";
+import { attributeQueryError } from "./queryError";
 import {
   normalizeFilters as normalizeFiltersPure,
   normalizeCombine,
@@ -82,6 +84,7 @@ import {
   createView,
   deleteRecord,
   ensureBase,
+  getRecord,
   listFieldTypes,
   listTables,
   reorderRecords,
@@ -171,6 +174,11 @@ const filters = ref<FilterGroup>({
 });
 const sorts = ref<SortRule[]>([]);
 const groups = ref<GroupRule[]>([]);
+/**
+ * 上一次查询失败的原因（已归因到具体筛选条件时带 fieldId）。
+ * 展示在筛选面板里，而不是只弹一句「查询失败」。
+ */
+const queryError = ref<{ reason: string; fieldId?: string } | null>(null);
 /**
  * 查询条件（筛选 / 排序 / 分组）保存到哪里：
  * shared = 写进视图共享段（所有人看到的默认条件）；
@@ -636,8 +644,18 @@ async function runQuery(append = false) {
     cursor.value = result.page?.nextCursor;
     await loadLinkIndex();
     await loadSummary();
+    queryError.value = null;
   } catch (err) {
-    ElMessage.error((err as Error).message || "查询失败");
+    const apiErr = err as { message?: string; detail?: string };
+    const message = apiErr.message || "查询失败";
+    // 把失败归因到具体那条筛选条件：
+    // 服务端 message 是「invalid query」这类一句话，detail 才是带字段的原文。
+    queryError.value = attributeQueryError(
+      apiErr.detail || message,
+      filters.value.conditions,
+      fields.value,
+    );
+    ElMessage.error(message);
   } finally {
     loading.value = false;
   }
@@ -1697,17 +1715,82 @@ function scheduleRefresh() {
   refreshTimer = setTimeout(() => void runQuery(), 400);
 }
 
+/**
+ * 参与筛选 / 排序 / 分组的字段 ID。
+ *
+ * 改到这些字段时不能只替换一行：改动可能让这一行不再匹配条件、或让顺序错乱，
+ * 那种情况下仍然整表重查（见 realtimePatch.ts）。
+ */
+const queryFieldIds = computed(() => {
+  const ids = new Set<string>();
+  for (const cond of filters.value.conditions) {
+    if (cond?.fieldId) ids.add(cond.fieldId);
+  }
+  for (const sort of sorts.value) {
+    if (sort?.fieldId) ids.add(sort.fieldId);
+  }
+  for (const group of groups.value) {
+    if (group?.fieldId) ids.add(group.fieldId);
+  }
+  return [...ids];
+});
+
+/** 记录级事件的行内更新定时器（同一行 200ms 内的多次事件合并成一次拉取）。 */
+const recordPatchTimers = new Map<
+  string,
+  ReturnType<typeof setTimeout>
+>();
+
+/**
+ * 就地替换一行：只拉这一条记录（走正常鉴权与字段策略），不重拉整表。
+ *
+ * 大表上每来一个事件就整表重查，会表现为周期性闪烁与重复拉取。
+ * 记录已被删除 / 不再可见时（404）把这行从本地移除。
+ */
+function patchRecordInPlace(recordId: string) {
+  const pending = recordPatchTimers.get(recordId);
+  if (pending) clearTimeout(pending);
+  recordPatchTimers.set(
+    recordId,
+    setTimeout(() => {
+      recordPatchTimers.delete(recordId);
+      void applyRecordPatch(recordId);
+    }, 200),
+  );
+}
+
+async function applyRecordPatch(recordId: string) {
+  const tableId = activeTableId.value;
+  try {
+    const row = await getRecord(props.projectId, recordId);
+    if (tableId !== activeTableId.value) return;
+    const index = rows.value.findIndex((item) => item.id === row.id);
+    // 不在当前已加载的页里：不插进来（可能不匹配当前筛选），等下次分页或刷新。
+    if (index < 0) return;
+    rows.value = rows.value.map((item, i) => (i === index ? row : item));
+  } catch (err) {
+    if (tableId !== activeTableId.value) return;
+    const status = (err as { status?: number }).status;
+    // 404：记录被删或已不可见 → 本地移除这一行。
+    if (status === 404) {
+      rows.value = rows.value.filter((item) => item.id !== recordId);
+      return;
+    }
+    // 其他错误（网络等）不猜，交给下一次事件或手动刷新。
+  }
+}
+
 function onRealtimeEvent(event: BaseEvent) {
-  // 权限变更（字段策略 / 记录可见范围）会影响「能不能看见哪些列、哪些行」，
-  // 必须连字段元信息一起重新拉，否则页面会停留在旧权限下的视图里
-  // （技术方案第 8 章：权限变更后失效订阅）。
-  if (event.eventType === "permission.changed") {
-    if (event.tableId && event.tableId !== activeTableId.value) return;
-    // runQuery 会同时带回最新的字段元信息（权限变化会改变可见列）。
-    scheduleRefresh();
+  const action = decideRealtimeAction(event, {
+    activeTableId: activeTableId.value,
+    queryFieldIds: queryFieldIds.value,
+    hasKeyword: !!keyword.value.trim(),
+  });
+  if (action === "ignore") return;
+  if (action === "patch" && event.recordId) {
+    patchRecordInPlace(event.recordId);
     return;
   }
-  if (event.tableId && event.tableId !== activeTableId.value) return;
   scheduleRefresh();
 }
 
@@ -1852,6 +1935,15 @@ onBeforeUnmount(() => {
         </el-input>
         <!-- 查询组 -->
         <div class="be-btngroup">
+          <button
+            v-if="queryError"
+            type="button"
+            class="be-toolbar__error"
+            title="查看出错的筛选条件"
+            @click="showQueryPanel = true"
+          >
+            查询失败：{{ queryError.reason }}
+          </button>
           <el-button
             size="small"
             :icon="Filter"
@@ -2239,6 +2331,7 @@ onBeforeUnmount(() => {
       :filters="filters"
       :sorts="sorts"
       :groups="groups"
+      :error="queryError"
       :doc-options="docOptions"
       :scope="queryScope"
       :combine="combineMode"
