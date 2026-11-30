@@ -13,11 +13,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"metamatrix/api/internal/feishu"
 	"metamatrix/api/internal/model"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // 知识库导入：Word / Excel / Markdown / 纯文本 / HTML 落成知识库文档，
@@ -50,6 +52,11 @@ func (s *KnowledgeService) ImportFile(ownerID, projectID uuid.UUID, parentID *uu
 
 // createImportedDoc 建文档 + 目录节点的公共路径（导入与飞书同步共用）。
 func (s *KnowledgeService) createImportedDoc(ownerID, projectID uuid.UUID, parentID *uuid.UUID, title, html string) (*model.KnowledgeNode, error) {
+	return s.createImportedNode(ownerID, projectID, parentID, "doc", title, html)
+}
+
+// createImportedNode 建一篇文档并挂到目录树上；nodeType 决定左侧展示类型（doc / attachment）。
+func (s *KnowledgeService) createImportedNode(ownerID, projectID uuid.UUID, parentID *uuid.UUID, nodeType, title, html string) (*model.KnowledgeNode, error) {
 	payload, err := json.Marshal(map[string]interface{}{"type": "doc", "html": html})
 	if err != nil {
 		return nil, err
@@ -64,9 +71,12 @@ func (s *KnowledgeService) createImportedDoc(ownerID, projectID uuid.UUID, paren
 	if err != nil {
 		return nil, err
 	}
+	if nodeType == "" {
+		nodeType = "doc"
+	}
 	node, err := s.Create(ownerID, projectID, KnowledgeNodeInput{
 		ParentID:   parentID,
-		NodeType:   "doc",
+		NodeType:   nodeType,
 		Title:      title,
 		DocumentID: &doc.ID,
 	})
@@ -703,7 +713,7 @@ func (s *KnowledgeService) NotifyFeishu(ctx context.Context, text string) error 
 
 // ---------------------------------------------------------------- 按文件导入（不解析）
 
-// AttachmentInput 是「按文件导入」的入参：文件已上传到素材库，这里只落文档节点。
+// AttachmentInput 是「按文件导入」的入参：文件必须已经进入个人附件库。
 type AttachmentInput struct {
 	Title    string `json:"title"`
 	Path     string `json:"path"`
@@ -714,15 +724,19 @@ type AttachmentInput struct {
 
 var mediaPathRe = regexp.MustCompile(`^/media/[0-9a-zA-Z-]+$`)
 
-// ImportAttachment 把素材库里的原始文件挂成一篇文档：正文是一张附件卡片，
-// 点开即可在应用内预览（PDF / 图片 / 文本 / Office），不再做格式转换。
+const kbNodeMediaRefType = "kb_node"
+
+// ImportAttachment 把个人附件库里的原始文件挂成左侧「文件展示」节点：
+// 正文是一张附件卡片，点开即可在应用内预览，不再做格式转换。
+// 附件本身已在个人附件库中；删除左侧节点时不得删除库里的原件。
 func (s *KnowledgeService) ImportAttachment(ownerID, projectID uuid.UUID, parentID *uuid.UUID, in AttachmentInput) (*model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
 	path := strings.TrimSpace(in.Path)
-	if !mediaPathRe.MatchString(path) {
-		return nil, ErrValidation
+	asset, err := s.requireOwnedMediaAsset(ownerID, path)
+	if err != nil {
+		return nil, err
 	}
 	name := strings.TrimSpace(in.Filename)
 	if name == "" {
@@ -736,7 +750,50 @@ func (s *KnowledgeService) ImportAttachment(ownerID, projectID uuid.UUID, parent
 		title = name
 	}
 	html := attachmentCardHTML(name, path, in.Size, in.MimeType)
-	return s.createImportedDoc(ownerID, projectID, parentID, title, html)
+	node, err := s.createImportedNode(ownerID, projectID, parentID, "attachment", title, html)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.addKnowledgeMediaReference(ownerID, asset.ID, node.ID, path); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+// requireOwnedMediaAsset 确认路径对应的文件已在该用户的个人附件库中。
+func (s *KnowledgeService) requireOwnedMediaAsset(ownerID uuid.UUID, path string) (*model.MediaAsset, error) {
+	if !mediaPathRe.MatchString(path) {
+		return nil, ErrValidation
+	}
+	id, err := uuid.Parse(strings.TrimPrefix(path, "/media/"))
+	if err != nil {
+		return nil, ErrValidation
+	}
+	var asset model.MediaAsset
+	err = s.db.Where("id = ? AND user_id = ?", id, ownerID).First(&asset).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: 文件尚未进入个人附件库", ErrValidation)
+		}
+		return nil, err
+	}
+	return &asset, nil
+}
+
+func (s *KnowledgeService) addKnowledgeMediaReference(ownerID, assetID, nodeID uuid.UUID, path string) error {
+	if !s.db.Migrator().HasTable(&model.MediaReference{}) {
+		return nil
+	}
+	ref := &model.MediaReference{
+		ID:           uuid.New(),
+		UserID:       ownerID,
+		AssetID:      assetID,
+		RefType:      kbNodeMediaRefType,
+		RefID:        nodeID.String(),
+		InsertedPath: path,
+		CreatedAt:    time.Now().UTC(),
+	}
+	return s.db.Create(ref).Error
 }
 
 // attachmentCardHTML 生成附件卡片正文：标题链接 + 元信息。

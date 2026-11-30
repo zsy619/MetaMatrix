@@ -82,7 +82,56 @@ describe('文件导入面板', () => {
     expect(uploadMediaFile).toHaveBeenCalled()
     expect(importKnowledgeAttachment).toHaveBeenCalledWith(
       'p1',
-      expect.objectContaining({ path: '/media/m1', filename: 'b.zip' }),
+      expect.objectContaining({ path: '/media/m1', filename: 'b.zip', parentId: null }),
+    )
+  })
+
+  it('文件模式把附件挂到传入的父节点下', async () => {
+    const { importKnowledgeAttachment } = await import('../../api/knowledge_v5')
+    const { uploadMediaFile } = await import('../../api/mediaUpload')
+    vi.mocked(uploadMediaFile).mockResolvedValue({
+      id: 'm1',
+      insertedPath: '/media/m1',
+      previewUrl: '/media/m1',
+      sha256: 'x',
+      created: true,
+    })
+    vi.mocked(importKnowledgeAttachment).mockResolvedValue({ id: 'n2' } as never)
+    const wrapper = mount(ImportDialog, {
+      props: { projectId: 'p1', parentId: 'folder-1', initialFiles: [makeFile('b.zip')] },
+      global: { stubs },
+    })
+    await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    expect(importKnowledgeAttachment).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ parentId: 'folder-1', filename: 'b.zip' }),
+    )
+  })
+
+  it('无法解析为在线文档时改存个人附件库', async () => {
+    const { importKnowledgeFiles, importKnowledgeAttachment } = await import('../../api/knowledge_v5')
+    const { uploadMediaFile } = await import('../../api/mediaUpload')
+    vi.mocked(importKnowledgeFiles).mockResolvedValue([
+      { filename: 'a.pdf', nodeId: '', title: '', error: '无法解析' },
+    ])
+    vi.mocked(uploadMediaFile).mockResolvedValue({
+      id: 'm2',
+      insertedPath: '/media/m2',
+      previewUrl: '/media/m2',
+      sha256: 'y',
+      created: true,
+    })
+    vi.mocked(importKnowledgeAttachment).mockResolvedValue({ id: 'n3' } as never)
+    const wrapper = mount(ImportDialog, {
+      props: { projectId: 'p1', parentId: 'folder-1', initialFiles: [makeFile('a.pdf')] },
+      global: { stubs },
+    })
+    await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    expect(importKnowledgeFiles).toHaveBeenCalled()
+    expect(uploadMediaFile).toHaveBeenCalled()
+    expect(importKnowledgeAttachment).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ path: '/media/m2', filename: 'a.pdf', parentId: 'folder-1' }),
     )
   })
 

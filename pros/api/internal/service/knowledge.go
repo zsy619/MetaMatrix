@@ -359,7 +359,9 @@ func (s *KnowledgeService) Reorder(ownerID, projectID uuid.UUID, ids []uuid.UUID
 	})
 }
 
-// Delete 删节点并级联删它下面的全部子节点；只删节点，不删文档本身。
+// Delete 删节点并级联删它下面的全部子节点；只删节点，不删文档本身，
+// 也不删除个人附件库（media_assets）里对应的附件。
+// 文件展示节点从树上拿掉时，只解除引用，原件仍在个人附件库中统一管理。
 func (s *KnowledgeService) Delete(ownerID, projectID, nodeID uuid.UUID) error {
 	node, err := s.getWritableNode(ownerID, projectID, nodeID)
 	if err != nil {
@@ -371,9 +373,26 @@ func (s *KnowledgeService) Delete(ownerID, projectID, nodeID uuid.UUID) error {
 		if err != nil {
 			return err
 		}
-		return tx.Where("id IN ? AND project_id = ?", append(descendants, node.ID), projectID).
+		ids := append(descendants, node.ID)
+		if err := s.detachMediaReferences(tx, ids); err != nil {
+			return err
+		}
+		return tx.Where("id IN ? AND project_id = ?", ids, projectID).
 			Delete(&model.KnowledgeNode{}).Error
 	})
+}
+
+// detachMediaReferences 只拆掉树上的引用关系，绝不删除 media_assets 原件。
+func (s *KnowledgeService) detachMediaReferences(tx *gorm.DB, nodeIDs []uuid.UUID) error {
+	if len(nodeIDs) == 0 || !tx.Migrator().HasTable(&model.MediaReference{}) {
+		return nil
+	}
+	ids := make([]string, len(nodeIDs))
+	for i, id := range nodeIDs {
+		ids[i] = id.String()
+	}
+	return tx.Where("ref_type = ? AND ref_id IN ?", kbNodeMediaRefType, ids).
+		Delete(&model.MediaReference{}).Error
 }
 
 func (s *KnowledgeService) collectDescendants(tx *gorm.DB, projectID, nodeID uuid.UUID) ([]uuid.UUID, error) {

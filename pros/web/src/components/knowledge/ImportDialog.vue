@@ -202,6 +202,27 @@ async function runFeishuSpace() {
   }
 }
 
+async function saveAsLibraryFile(item: ImportItem, created: KnowledgeNode[], doneMessage = '已保存到个人附件库，可在线预览') {
+  item.status = 'running'
+  try {
+    const stored = await uploadMediaFile(item.file)
+    const node = await importKnowledgeAttachment(props.projectId, {
+      parentId: props.parentId ?? null,
+      title: item.file.name,
+      path: stored.insertedPath,
+      filename: item.file.name,
+      size: item.file.size,
+      mimeType: item.file.type,
+    })
+    created.push(node)
+    item.status = 'done'
+    item.message = doneMessage
+  } catch (err) {
+    item.status = 'failed'
+    item.message = (err as Error).message || '上传失败'
+  }
+}
+
 async function run() {
   if (!items.value.length || busy.value) return
   busy.value = true
@@ -237,23 +258,13 @@ async function run() {
   }
 
   for (const item of fileItems) {
-    item.status = 'running'
-    try {
-      const stored = await uploadMediaFile(item.file)
-      const node = await importKnowledgeAttachment(props.projectId, {
-        parentId: props.parentId ?? null,
-        title: item.file.name,
-        path: stored.insertedPath,
-        filename: item.file.name,
-        size: item.file.size,
-        mimeType: item.file.type,
-      })
-      created.push(node)
-      item.status = 'done'
-      item.message = '已保存为文件，可在线预览'
-    } catch (err) {
-      item.status = 'failed'
-      item.message = (err as Error).message || '上传失败'
+    await saveAsLibraryFile(item, created)
+  }
+
+  // 未能解析为在线预览的文件，改存个人附件库，保证统一管理。
+  for (const item of docItems) {
+    if (item.status === 'failed') {
+      await saveAsLibraryFile(item, created, '无法解析为在线文档，已保存到个人附件库')
     }
   }
 
