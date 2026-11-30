@@ -535,3 +535,47 @@ func (h *KnowledgeHandler) ExportDocx(ctx context.Context, c *app.RequestContext
 	c.Header("Content-Disposition", "attachment; filename=\""+filename+"\"")
 	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data)
 }
+
+// ImportAttachmentBody 是「按文件导入」的入参：文件已上传到素材库。
+type ImportAttachmentBody struct {
+	ParentID string `json:"parentId"`
+	Title    string `json:"title"`
+	Path     string `json:"path"`
+	Filename string `json:"filename"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mimeType"`
+}
+
+// ImportAttachment 把原始文件挂成文档节点，正文是附件卡片，可直接预览。
+func (h *KnowledgeHandler) ImportAttachment(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body ImportAttachmentBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	rawParent := body.ParentID
+	parentID, err := parseOptionalUUIDField(&rawParent)
+	if err != nil {
+		BadRequest(c, "invalid parentId")
+		return
+	}
+	node, err := h.svc.ImportAttachment(uid, projectID, parentID, service.AttachmentInput{
+		Title:    body.Title,
+		Path:     body.Path,
+		Filename: body.Filename,
+		Size:     body.Size,
+		MimeType: body.MimeType,
+	})
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, node)
+}

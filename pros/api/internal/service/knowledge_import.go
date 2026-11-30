@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -34,9 +35,14 @@ func (s *KnowledgeService) ImportFile(ownerID, projectID uuid.UUID, parentID *uu
 	if len(data) == 0 || len(data) > maxImportBytes {
 		return nil, ErrValidation
 	}
+	if !CanImportAsDocument(filename) {
+		return nil, fmt.Errorf("%w: 暂不支持「%s」转在线文档（可用格式：%s），请改用「文件」方式导入",
+			ErrValidation, filepath.Base(filename), strings.Join(ImportSupportedExt, " "))
+	}
 	title, html, err := parseImportFile(filename, data)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: 无法解析「%s」，扫描版 PDF、加密文档或异常文件请改用「文件」方式导入",
+			ErrValidation, filepath.Base(filename))
 	}
 	return s.createImportedDoc(ownerID, projectID, parentID, title, html)
 }
@@ -85,15 +91,39 @@ func parseImportFile(filename string, data []byte) (string, string, error) {
 	case ".pptx":
 		html, err := pptxToHTML(data)
 		return base, html, err
+	case ".pdf":
+		html, err := pdfToHTML(data)
+		return base, html, err
+	case ".csv":
+		html, err := csvToHTML(data, 0)
+		return base, html, err
+	case ".tsv":
+		html, err := csvToHTML(data, '\t')
+		return base, html, err
 	case ".md", ".markdown":
-		return base, markdownToHTML(string(data)), nil
+		// 标题沿用文件名：文档标题是知识库里的稳定标识，正文首行标题保留为 H1。
+		return base, markdownToHTML(decodeImportText(data)), nil
 	case ".html", ".htm":
 		return base, string(data), nil
 	case ".txt", ".text":
-		return base, textToHTML(string(data)), nil
+		return base, textToHTML(decodeImportText(data)), nil
 	default:
 		return "", "", ErrValidation
 	}
+}
+
+// ImportSupportedExt 是「可转为在线文档」的扩展名清单。
+var ImportSupportedExt = []string{".md", ".markdown", ".txt", ".text", ".pdf", ".docx", ".xlsx", ".pptx", ".csv", ".tsv", ".html", ".htm"}
+
+// CanImportAsDocument 判断文件能否转成在线文档。
+func CanImportAsDocument(filename string) bool {
+	ext := strings.ToLower(filepath.Ext(filename))
+	for _, item := range ImportSupportedExt {
+		if ext == item {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------------------------------------------------------------- Excel
@@ -403,4 +433,77 @@ func (s *KnowledgeService) NotifyFeishu(ctx context.Context, text string) error 
 		return ErrValidation
 	}
 	return feishu.SendWebhookText(ctx, s.feishuWebhook, text)
+}
+
+// ---------------------------------------------------------------- 按文件导入（不解析）
+
+// AttachmentInput 是「按文件导入」的入参：文件已上传到素材库，这里只落文档节点。
+type AttachmentInput struct {
+	Title    string `json:"title"`
+	Path     string `json:"path"`
+	Filename string `json:"filename"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mimeType"`
+}
+
+var mediaPathRe = regexp.MustCompile(`^/media/[0-9a-zA-Z-]+$`)
+
+// ImportAttachment 把素材库里的原始文件挂成一篇文档：正文是一张附件卡片，
+// 点开即可在应用内预览（PDF / 图片 / 文本 / Office），不再做格式转换。
+func (s *KnowledgeService) ImportAttachment(ownerID, projectID uuid.UUID, parentID *uuid.UUID, in AttachmentInput) (*model.KnowledgeNode, error) {
+	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	path := strings.TrimSpace(in.Path)
+	if !mediaPathRe.MatchString(path) {
+		return nil, ErrValidation
+	}
+	name := strings.TrimSpace(in.Filename)
+	if name == "" {
+		name = strings.TrimSpace(in.Title)
+	}
+	if name == "" {
+		return nil, ErrValidation
+	}
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = name
+	}
+	html := attachmentCardHTML(name, path, in.Size, in.MimeType)
+	return s.createImportedDoc(ownerID, projectID, parentID, title, html)
+}
+
+// attachmentCardHTML 生成附件卡片正文：标题链接 + 元信息。
+func attachmentCardHTML(name, path string, size int64, mimeType string) string {
+	safeName := escapeHTML(name)
+	safePath := escapeHTML(path)
+	var b strings.Builder
+	b.WriteString(`<p><a href="` + safePath + `" target="_blank" rel="noopener noreferrer nofollow" class="rte-attachment-link rte-link" title="` + safeName + `">📎 ` + safeName + `</a></p>`)
+	meta := []string{}
+	if size > 0 {
+		meta = append(meta, formatFileSize(size))
+	}
+	if mimeType != "" {
+		meta = append(meta, mimeType)
+	}
+	if len(meta) > 0 {
+		b.WriteString("<p>" + escapeHTML(strings.Join(meta, " · ")) + "</p>")
+	}
+	return b.String()
+}
+
+// formatFileSize 把字节数格式化成人看的体积。
+func formatFileSize(size int64) string {
+	const unit = 1024
+	if size < unit {
+		return fmt.Sprintf("%d B", size)
+	}
+	value := float64(size)
+	units := []string{"KB", "MB", "GB", "TB"}
+	index := -1
+	for value >= unit && index < len(units)-1 {
+		value /= unit
+		index++
+	}
+	return fmt.Sprintf("%.1f %s", value, units[index])
 }

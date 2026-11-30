@@ -510,6 +510,7 @@ func main() {
 		knowledge.DELETE("/tags/dict/:dictId", knH.DeleteTagDict)
 		knowledge.POST("/import/preview", knH.PreviewImport)
 		knowledge.POST("/import/batch", knH.ImportFiles)
+		knowledge.POST("/import/attachment", knH.ImportAttachment)
 	}
 
 	// 知识库文档级能力：属性、评论、最近浏览、导出。
