@@ -14,6 +14,10 @@ vi.mock('../../api/knowledge_v5', () => ({
 vi.mock('../../api/mediaUpload', () => ({
   uploadMediaFile: vi.fn(),
 }))
+vi.mock('../../api/knowledge', () => ({
+  importFeishuDocs: vi.fn(),
+  importFeishuSpace: vi.fn(),
+}))
 
 const stubs = {
   'el-dialog': { template: '<div><slot /><slot name="footer" /></div>' },
@@ -21,6 +25,10 @@ const stubs = {
   'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' },
   'el-radio-group': { template: '<div><slot /></div>' },
   'el-radio-button': { template: '<span><slot /></span>' },
+  'el-input': {
+    props: ['modelValue'],
+    template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+  },
 }
 
 function makeFile(name: string, type = '') {
@@ -76,5 +84,43 @@ describe('文件导入面板', () => {
       'p1',
       expect.objectContaining({ path: '/media/m1', filename: 'b.zip' }),
     )
+  })
+
+  it('飞书文档来源：一次提交多个链接', async () => {
+    const { importFeishuDocs } = await import('../../api/knowledge')
+    vi.mocked(importFeishuDocs).mockResolvedValue({
+      results: [{ title: '飞书文档 A', token: 't1', nodeId: 'n1', error: '', note: '' }],
+    })
+    const wrapper = mount(ImportDialog, {
+      props: {
+        projectId: 'p1',
+        initialSource: 'feishuDoc',
+        initialFeishuLinks: 'https://a.feishu.cn/docx/aaa\nhttps://a.feishu.cn/docx/bbb',
+      },
+      global: { stubs },
+    })
+    const button = wrapper.findAll('button').filter((b) => b.text() === '导入飞书文档')[0]
+    await button.trigger('click')
+    expect(importFeishuDocs).toHaveBeenCalledWith(
+      'p1',
+      ['https://a.feishu.cn/docx/aaa', 'https://a.feishu.cn/docx/bbb'],
+      null,
+    )
+  })
+
+  it('飞书知识空间来源：提交空间链接', async () => {
+    const { importFeishuSpace } = await import('../../api/knowledge')
+    vi.mocked(importFeishuSpace).mockResolvedValue({ imported: 1, results: [] })
+    const wrapper = mount(ImportDialog, {
+      props: {
+        projectId: 'p1',
+        initialSource: 'feishuSpace',
+        initialFeishuSpace: 'https://a.feishu.cn/wiki/spc123',
+      },
+      global: { stubs },
+    })
+    const button = wrapper.findAll('button').filter((b) => b.text() === '导入知识空间')[0]
+    await button.trigger('click')
+    expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', null)
   })
 })

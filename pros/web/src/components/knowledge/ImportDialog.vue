@@ -11,13 +11,20 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Document, Paperclip, Upload } from '@element-plus/icons-vue'
 import { importKnowledgeAttachment, importKnowledgeFiles, previewImport } from '../../api/knowledge_v5'
+import { importFeishuDocs, importFeishuSpace } from '../../api/knowledge'
 import { uploadMediaFile } from '../../api/mediaUpload'
-import type { KnowledgeNode } from '../../api/knowledge'
+import type { FeishuImportResult, KnowledgeNode } from '../../api/knowledge'
 
 const props = defineProps<{
   projectId: string
   parentId?: string | null
   initialFiles?: File[]
+  /** 打开时默认选中的来源。 */
+  initialSource?: ImportSource
+  /** 预填的飞书文档链接（每行一个）。 */
+  initialFeishuLinks?: string
+  /** 预填的飞书知识空间链接。 */
+  initialFeishuSpace?: string
 }>()
 
 const emit = defineEmits<{
@@ -26,6 +33,8 @@ const emit = defineEmits<{
 }>()
 
 type ImportMode = 'document' | 'file'
+/** 导入来源：本地文件 / 飞书在线文档 / 飞书知识空间。 */
+type ImportSource = 'local' | 'feishuDoc' | 'feishuSpace'
 
 type ImportItem = {
   id: string
@@ -44,6 +53,12 @@ const SCAN_RISK_EXT = ['.pdf']
 
 const items = ref<ImportItem[]>([])
 const busy = ref(false)
+const source = ref<ImportSource>('local')
+/** 飞书文档链接，一行一个。 */
+const feishuLinks = ref('')
+/** 飞书知识空间链接或 space token。 */
+const feishuSpace = ref('')
+const feishuResults = ref<FeishuImportResult[]>([])
 const dragging = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 
@@ -128,6 +143,65 @@ function removeItem(id: string) {
   items.value = items.value.filter((item) => item.id !== id)
 }
 
+function parseLinks(text: string) {
+  return text
+    .split(/[\n,，\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+/** 导入飞书在线文档：一次可粘贴多个链接。 */
+async function runFeishuDocs() {
+  const links = parseLinks(feishuLinks.value)
+  if (!links.length) {
+    ElMessage.warning('请粘贴飞书文档链接')
+    return
+  }
+  busy.value = true
+  try {
+    const res = await importFeishuDocs(props.projectId, links, props.parentId ?? null)
+    feishuResults.value = res.results || []
+    const failed = feishuResults.value.filter((item) => item.error)
+    if (failed.length) {
+      ElMessage.warning(`导入完成：成功 ${feishuResults.value.length - failed.length} 篇，失败 ${failed.length} 篇`)
+    } else {
+      ElMessage.success(`已导入 ${feishuResults.value.length} 篇飞书文档`)
+      emit('imported', [])
+      emit('close')
+    }
+  } catch (err) {
+    ElMessage.error((err as Error).message || '飞书文档导入失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 导入飞书知识空间：整棵树导入，目录在知识库里建成文件夹。 */
+async function runFeishuSpace() {
+  const value = feishuSpace.value.trim()
+  if (!value) {
+    ElMessage.warning('请填写飞书知识空间链接或 space token')
+    return
+  }
+  busy.value = true
+  try {
+    const res = await importFeishuSpace(props.projectId, value, props.parentId ?? null)
+    feishuResults.value = res.results || []
+    const failed = feishuResults.value.filter((item) => item.error)
+    if (failed.length) {
+      ElMessage.warning(`导入完成：成功 ${res.imported} 篇，失败 ${failed.length} 篇`)
+    } else {
+      ElMessage.success(`已导入 ${res.imported} 篇飞书文档`)
+      emit('imported', [])
+      emit('close')
+    }
+  } catch (err) {
+    ElMessage.error((err as Error).message || '飞书知识空间导入失败')
+  } finally {
+    busy.value = false
+  }
+}
+
 async function run() {
   if (!items.value.length || busy.value) return
   busy.value = true
@@ -195,6 +269,9 @@ async function run() {
 }
 
 if (props.initialFiles?.length) addFiles(props.initialFiles)
+if (props.initialSource) source.value = props.initialSource
+if (props.initialFeishuLinks) feishuLinks.value = props.initialFeishuLinks
+if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
 </script>
 
 <template>
@@ -206,6 +283,13 @@ if (props.initialFiles?.length) addFiles(props.initialFiles)
     destroy-on-close
     @close="emit('close')"
   >
+    <el-radio-group v-model="source" size="small" class="imp-source">
+      <el-radio-button value="local">本地文件</el-radio-button>
+      <el-radio-button value="feishuDoc">飞书在线文档</el-radio-button>
+      <el-radio-button value="feishuSpace">飞书知识空间</el-radio-button>
+    </el-radio-group>
+
+    <template v-if="source === 'local'">
     <div
       class="imp-drop"
       :class="{ 'imp-drop--active': dragging }"
@@ -274,13 +358,55 @@ if (props.initialFiles?.length) addFiles(props.initialFiles)
         />
       </div>
     </div>
+    </template>
+
+    <template v-else-if="source === 'feishuDoc'">
+      <div class="imp-form">
+        <div class="imp-form__label">飞书文档链接（一行一个，可批量）</div>
+        <el-input
+          v-model="feishuLinks"
+          type="textarea"
+          :rows="6"
+          placeholder="https://xxx.feishu.cn/docx/xxxxxxxx"
+        />
+        <div class="imp-form__hint">应用需开通「云文档」读取权限；导入后为可编辑的在线文档。</div>
+        <el-button type="primary" :loading="busy" @click="runFeishuDocs">导入飞书文档</el-button>
+      </div>
+    </template>
+
+    <template v-else>
+      <div class="imp-form">
+        <div class="imp-form__label">飞书知识空间链接或 space token</div>
+        <el-input v-model="feishuSpace" placeholder="https://xxx.feishu.cn/wiki/spcxxxx" />
+        <div class="imp-form__hint">
+          整棵目录树导入：飞书里的文件夹会在知识库中建成文件夹，文档挂在对应目录下。
+        </div>
+        <el-button type="primary" :loading="busy" @click="runFeishuSpace">导入知识空间</el-button>
+      </div>
+    </template>
+
+    <div v-if="feishuResults.length" class="imp-list">
+      <div v-for="(result, index) in feishuResults" :key="`${result.token}-${index}`" class="imp-item">
+        <div class="imp-item__main">
+          <div class="imp-item__name">{{ result.title || '（无标题）' }}</div>
+          <div class="imp-item__meta">
+            <span v-if="result.error" class="imp-item__error">{{ result.error }}</span>
+            <span v-else-if="result.note">{{ result.note }}</span>
+            <span v-else>已导入</span>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <template #footer>
       <span class="imp-foot">
-        {{ hasItems ? `在线文档 ${documentCount} 个 · 文件 ${fileCount} 个` : '还没有选择文件' }}
+        <template v-if="source === 'local'">
+          {{ hasItems ? `在线文档 ${documentCount} 个 · 文件 ${fileCount} 个` : '还没有选择文件' }}
+        </template>
+        <template v-else>导入内容会变成可编辑的在线文档</template>
       </span>
       <el-button @click="emit('close')">取消</el-button>
-      <el-button type="primary" :loading="busy" :disabled="!hasItems" @click="run">
+      <el-button v-if="source === 'local'" type="primary" :loading="busy" :disabled="!hasItems" @click="run">
         开始导入
       </el-button>
     </template>
@@ -321,6 +447,27 @@ if (props.initialFiles?.length) addFiles(props.initialFiles)
 }
 
 .imp-drop__hint {
+  font-size: 12px;
+  color: var(--tg-text-3, #64748b);
+}
+
+.imp-source {
+  margin-bottom: 14px;
+}
+
+.imp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.imp-form__label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.imp-form__hint {
   font-size: 12px;
   color: var(--tg-text-3, #64748b);
 }

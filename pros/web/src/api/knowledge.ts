@@ -708,11 +708,34 @@ export async function importKnowledgeFile(
   return (await res.json()) as KnowledgeNode
 }
 
+/** 飞书导入的逐条结果：成功给出 nodeId，失败给出原因，非文档节点给出说明。 */
+export type FeishuImportResult = {
+  title: string
+  token: string
+  nodeId: string
+  error: string
+  note: string
+}
+
 export function importFeishuSpace(projectId: string, spaceToken: string, parentId?: string | null) {
-  return apiRequest<{ imported: number }>(`/projects/${projectId}/knowledge/feishu/import`, {
-    method: 'POST',
-    body: { spaceToken, parentId: parentId ?? null },
-  })
+  return apiRequest<{ imported: number; results: FeishuImportResult[] }>(
+    `/projects/${projectId}/knowledge/feishu/import`,
+    {
+      method: 'POST',
+      body: { spaceToken, parentId: parentId ?? null },
+    },
+  )
+}
+
+/** 批量导入飞书在线文档：一次可粘贴多个文档链接（每行一个）。 */
+export function importFeishuDocs(projectId: string, links: string[], parentId?: string | null) {
+  return apiRequest<{ results: FeishuImportResult[] }>(
+    `/projects/${projectId}/knowledge/feishu/import-docs`,
+    {
+      method: 'POST',
+      body: { links, parentId: parentId ?? null },
+    },
+  )
 }
 
 /** 导入单篇飞书文档：粘贴飞书文档链接即可（087）。 */

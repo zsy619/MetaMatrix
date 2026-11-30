@@ -274,18 +274,12 @@ function detectFeishuLink(query: string) {
   feishuLink.value = /feishu\.cn\/(docx|docs)\//i.test(query) ? query.trim() : ''
 }
 
-/** 从飞书链接导入一篇文档。 */
-async function importFeishuDoc() {
-  try {
-    const node = await knowledgeApi.importFeishuDoc(props.projectId, feishuLink.value)
-    ElMessage.success(`已导入：${node.title}`)
-    feishuLink.value = ''
-    searchQuery.value = ''
-    await load()
-    emit('open-doc', node)
-  } catch {
-    ElMessage.error('导入失败，请确认已配置飞书应用凭证')
-  }
+/** 从飞书链接导入：打开导入面板并预填链接。 */
+function importFeishuDoc() {
+  const link = feishuLink.value
+  feishuLink.value = ''
+  searchQuery.value = ''
+  pickFeishu('feishuDoc', link)
 }
 
 /** 关键词高亮（054）：命中片段用 <mark> 标出。 */
@@ -758,23 +752,6 @@ async function convertToMindmap(node: KnowledgeNode) {
   }
 }
 
-/** 从飞书知识空间导入（需要配置飞书应用凭证）。 */
-async function importFromFeishu() {
-  try {
-    const { value } = await ElMessageBox.prompt('飞书知识空间 token', '从飞书导入', {
-      confirmButtonText: '导入',
-      cancelButtonText: '取消',
-      inputPlaceholder: '例如 7xxxxxxxxxxxx',
-    })
-    const res = await knowledgeApi.importFeishuSpace(props.projectId, value.trim())
-    ElMessage.success(`已导入 ${res.imported} 个文档`)
-    await load()
-  } catch (err) {
-    if (err === 'cancel' || err === 'close') return
-    ElMessage.error('飞书导入失败，请检查应用凭证与空间权限')
-  }
-}
-
 async function addDoc(parentId: string | null, tpl?: KnowledgeTemplate) {
   try {
     await addDocWithTemplate(parentId, tpl?.label || '无标题文档', tpl?.html || '')
@@ -1067,9 +1044,25 @@ async function saveAccess() {
   }
 }
 
-/** 打开文件导入面板（可选带上已选文件）。 */
+/** 打开文件导入面板（可选带上已选文件与来源）。 */
+const importSource = ref<'local' | 'feishuDoc' | 'feishuSpace'>('local')
+const importFeishuLinks = ref('')
+const importFeishuSpaceLink = ref('')
+
 function pickFiles(files?: File[]) {
   importFiles.value = files ?? []
+  importSource.value = 'local'
+  importFeishuLinks.value = ''
+  importFeishuSpaceLink.value = ''
+  importOpen.value = true
+}
+
+/** 从飞书导入：在线文档（粘贴链接）或知识空间（整棵树）。 */
+function pickFeishu(source: 'feishuDoc' | 'feishuSpace', preset = '') {
+  importFiles.value = []
+  importSource.value = source
+  importFeishuLinks.value = source === 'feishuDoc' ? preset : ''
+  importFeishuSpaceLink.value = source === 'feishuSpace' ? preset : ''
   importOpen.value = true
 }
 
@@ -1235,7 +1228,7 @@ const menuNodes = computed<MenuNode[]>(() => [
     icon: '⬆️',
     action: () => pickFiles(),
   },
-  { key: 'feishu', label: '从飞书知识空间导入', icon: '🛫', action: importFromFeishu },
+  { key: 'feishu', label: '从飞书导入（文档 / 知识空间）', icon: '🛫', action: () => pickFeishu('feishuDoc') },
 ])
 
 function onMenuSelect(node: MenuNode) {
@@ -1620,6 +1613,9 @@ onBeforeUnmount(() => {
       :project-id="props.projectId"
       :parent-id="quickParentId"
       :initial-files="importFiles"
+      :initial-source="importSource"
+      :initial-feishu-links="importFeishuLinks"
+      :initial-feishu-space="importFeishuSpaceLink"
       @close="importOpen = false"
       @imported="onImported"
     />
