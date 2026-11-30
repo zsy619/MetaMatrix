@@ -1174,8 +1174,6 @@ const editor = useRteExtensions({
   },
   initialEditorContent,
   insertFormula,
-  looksLikeMarkdown,
-  looksLikeRichHtml,
   openFormulaFromChip,
   openLinkDialog,
   onEditorLinkClick: (href: string) => {
@@ -2015,6 +2013,33 @@ function togglePastePlain() {
   ElMessage.success(
     pastePlainTextMode.value ? '已开启：粘贴为纯文本' : '已关闭：粘贴为纯文本',
   )
+}
+
+/**
+ * 读取剪贴板纯文本并按 Markdown 解析后插入光标处。
+ *
+ * 剪贴板同时带 text/plain 与 text/html 时（从网页、飞书、Notion 复制即是），
+ * 浏览器默认走富文本粘贴；这里显式走 Markdown 解析。
+ * 快捷键等价：⌘/Ctrl + ⇧ + M（对"下一次粘贴"生效）。
+ */
+async function pasteAsMarkdownNow() {
+  const ed = editor.value
+  if (!ed) return
+  let text = ''
+  try {
+    text = await navigator.clipboard.readText()
+  } catch {
+    ElMessage.warning('浏览器未授权读取剪贴板，请改用 ⌘/Ctrl + ⇧ + M 后再粘贴')
+    return
+  }
+  if (!text.trim()) {
+    ElMessage.info('剪贴板里没有文本内容')
+    return
+  }
+  const html = markdownToHtml(text)
+  ed.chain().focus().insertContent(html).run()
+  ElMessage.success(`已按 Markdown 粘贴：${text.length} 字符`)
+  moreOpen.value = false
 }
 
 /** 粘贴后格式：保留 / 纯文本 / Markdown 智能（下一轮粘贴生效） */
@@ -6057,7 +6082,9 @@ const {
   markdownHtml,
   markdownStats,
   markdownView,
+  markdownMode,
   openMarkdownImport,
+  openMarkdownPreview,
   closeMarkdownImport,
   confirmMarkdownImport,
 } = useImport({
@@ -6200,46 +6227,6 @@ watch(
   },
 )
 
-function looksLikeRichHtml(html: string): boolean {
-  const h = (html || '').trim()
-  if (!h) return false
-  // 浏览器常给纯文本也包一层 html/body；忽略空壳
-  const stripped = h
-    .replace(/<\/?!(DOCTYPE)[^>]*>/gi, '')
-    .replace(/<html[^>]*>/gi, '')
-    .replace(/<\/html>/gi, '')
-    .replace(/<head[\s\S]*?<\/head>/gi, '')
-    .replace(/<body[^>]*>/gi, '')
-    .replace(/<\/body>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .trim()
-  if (!stripped) return false
-  // 有实质块级/行内富文本标签才算「富文本粘贴」
-  return /<(p|div|span|table|ul|ol|li|h[1-6]|br|strong|em|b|i|a|img|pre|blockquote)\b/i.test(
-    stripped,
-  )
-}
-
-/** 粗判剪贴板纯文本是否为 Markdown（标题/列表/引用/代码/链接） */
-function looksLikeMarkdown(text: string): boolean {
-  const t = (text || '').replace(/\r\n/g, '\n')
-  if (!t.trim()) return false
-  const lines = t.split('\n').filter((l) => l.trim())
-  if (lines.length < 1) return false
-  let hits = 0
-  for (const line of lines.slice(0, 40)) {
-    if (/^#{1,6}\s+\S/.test(line)) hits += 2
-    else if (/^[-*+]\s+\S/.test(line)) hits += 1
-    else if (/^\d+\.\s+\S/.test(line)) hits += 1
-    else if (/^>\s+\S/.test(line)) hits += 1
-    else if (/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line)) hits += 3
-    else if (/^\s*\|.*\|\s*$/.test(line)) hits += 1
-    else if (/^```/.test(line)) hits += 2
-    else if (/\*\*[^*]+\*\*/.test(line) || /__[^_]+__/.test(line)) hits += 1
-    else if (/\[[^\]]+\]\(https?:[^)]+\)/.test(line)) hits += 1
-  }
-  return hits >= 2
-}
 
 function onDraftBackup() {
   ElMessage.success('草稿已保存在本地编辑状态')
@@ -7269,11 +7256,19 @@ const allTools = computed((): ToolItem[] => {
     {
       key: 'pasteFormat',
       label: pasteFormatMode.value === 'plain' ? '粘贴·纯文本' : pasteFormatMode.value === 'markdown' ? '粘贴·MD' : '粘贴·保留',
-      title: '再点一次，在保留格式、纯文本和 Markdown 之间切换',
+      title: '再点一次，在保留格式、纯文本和 Markdown 之间切换；选「粘贴·MD」后，之后每次粘贴都会按 Markdown 解析',
       icon: '📋',
       iconComp: ic('import'),
       active: () => pasteFormatMode.value !== 'keep',
       run: cyclePasteFormatMode,
+    },
+    {
+      key: 'pasteMarkdown',
+      label: '粘贴·MD源',
+      title: '读取剪贴板文本，按 Markdown 解析后插入光标处（快捷键 ⌘/Ctrl + ⇧ + M）',
+      icon: 'Md',
+      iconComp: ic('markdown'),
+      run: pasteAsMarkdownNow,
     },
     {
       key: 'markdownInline',
@@ -8179,6 +8174,10 @@ provideRteBindings({
   exportAsDocx,
   exportAsHtml,
   exportAsMarkdown,
+  openMarkdownPreviewDialog: () => {
+    const ed = editor.value
+    openMarkdownPreview(ed ? ed.getHTML() : '', '当前正文')
+  },
   exportAsPdf,
   exportAsPlainText,
   exportAsPng,
@@ -8328,7 +8327,9 @@ provideRteBindings({
   markdownHtml,
   markdownStats,
   markdownView,
+  markdownMode,
   openMarkdownImport,
+  openMarkdownPreview,
   closeMarkdownImport,
   confirmMarkdownImport,
   linkText,
@@ -8797,13 +8798,15 @@ defineExpose({ focusEditor, editor, onDraftBackup, openRtePrompt, openRteConfirm
           class="rte-md-import-dialog"
           role="dialog"
           aria-modal="true"
-          aria-label="导入 Markdown"
+          :aria-label="markdownMode === 'preview' ? 'Markdown 实时预览' : '导入 Markdown'"
           @mousedown.stop
           @keydown.esc.prevent="closeMarkdownImport"
         >
           <header class="rte-md-import-head">
             <div class="rte-md-import-title-wrap">
-              <h3 class="rte-md-import-title">导入 Markdown</h3>
+              <h3 class="rte-md-import-title">
+                {{ markdownMode === 'preview' ? 'Markdown 实时预览' : '导入 Markdown' }}
+              </h3>
               <span class="rte-md-import-file" :title="markdownFileName">{{ markdownFileName }}</span>
             </div>
             <button
@@ -8854,10 +8857,13 @@ defineExpose({ focusEditor, editor, onDraftBackup, openRtePrompt, openRteConfirm
           </div>
 
           <div class="rte-md-import-body" :data-view="markdownView">
-            <pre
+            <textarea
               v-show="markdownView !== 'preview'"
               class="rte-md-import-source"
-            >{{ markdownSource }}</pre>
+              spellcheck="false"
+              aria-label="Markdown 源码，可直接编辑，右侧实时预览"
+              v-model="markdownSource"
+            />
             <div class="rte-root rte-md-import-preview-root">
               <div
                 class="ProseMirror rte-md-import-preview"

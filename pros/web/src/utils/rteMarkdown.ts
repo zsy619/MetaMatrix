@@ -627,6 +627,17 @@ function parseList(lines: string[], start: number, ctx: Ctx): ListResult {
         i += 1
         continue
       }
+      /*
+       * 子列表：缩进比当前列表更深，但没到正文缩进（contentIndent）。
+       * 真实文档里常用 1 个空格做子项缩进（"- [x] 父项" + " - 子项"），
+       * 严格按 CommonMark 会被拍平成同级条目，这里放宽：只要比本层更深，
+       * 就当作当前条目的子列表，保留相对缩进交给 parseBlocks 递归解析。
+       */
+      if ((RE_UL.test(current) || RE_OL.test(current)) && currentIndent > indent) {
+        body.push(current.slice(indent))
+        i += 1
+        continue
+      }
       // 懒续行：非空且不是新块起点 → 并入当前项
       if (!isBlockStart(current) && !RE_UL.test(current) && !RE_OL.test(current)) {
         body.push(current.trim())

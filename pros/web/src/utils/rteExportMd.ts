@@ -76,27 +76,21 @@ function nodeToMd(root: HTMLElement, notes: Map<string, string>): string {
         const inner = inlineMd(e, notes).split('\n').map((l) => `> ${l}`).join('\n')
         parts.push(`${inner}\n\n`)
       } else if (tag === 'ul' && e.getAttribute('data-type') === 'taskList') {
-        e.querySelectorAll(':scope > li').forEach((li) => {
-          const checked = li.getAttribute('data-checked') === 'true'
-          parts.push(`- [${checked ? 'x' : ' '}] ${inlineMd(li as HTMLElement, notes)}\n`)
-        })
-        parts.push('\n')
+        const lines: string[] = []
+        listItemsToMd(e, notes, '', lines, false)
+        parts.push(`${lines.join('\n')}\n\n`)
       } else if (e.getAttribute('data-type') === 'image-group') {
         const layout = e.getAttribute('data-layout') || 'row'
         const images = [...e.querySelectorAll('img')].map((img) => imageMarkdown(img).trimEnd())
         parts.push(`<!-- image-group:${layout} -->\n${images.join('\n')}\n\n`)
       } else if (tag === 'ul') {
-        e.querySelectorAll(':scope > li').forEach((li) => {
-          parts.push(`- ${inlineMd(li as HTMLElement, notes)}\n`)
-        })
-        parts.push('\n')
+        const lines: string[] = []
+        listItemsToMd(e, notes, '', lines, false)
+        parts.push(`${lines.join('\n')}\n\n`)
       } else if (tag === 'ol') {
-        let i = 1
-        e.querySelectorAll(':scope > li').forEach((li) => {
-          parts.push(`${i}. ${inlineMd(li as HTMLElement, notes)}\n`)
-          i += 1
-        })
-        parts.push('\n')
+        const lines: string[] = []
+        listItemsToMd(e, notes, '', lines, true)
+        parts.push(`${lines.join('\n')}\n\n`)
       } else if (e.getAttribute('data-type') === 'math-display' || e.classList.contains('rte-math-display')) {
         const tex = e.getAttribute('data-tex') || ''
         parts.push(tex ? `$$\n${tex}\n$$\n\n` : '')
@@ -140,7 +134,45 @@ function imageMarkdown(img: HTMLElement): string {
   return `${linked}${captionLine}\n\n`
 }
 
-function inlineMd(el: HTMLElement, notes: Map<string, string>): string {
+/**
+ * 列表条目转 Markdown 行。
+ *
+ * 之前任务列表只取一层 `<li>` 的行内文本，嵌套的子任务会被拍平成纯文本，
+ * 再解析回来就丢了勾选框。这里逐层递归，嵌套列表按 4 空格缩进输出，
+ * 与 CommonMark 的缩进规则兼容，也保证 md → html → md → html 往返不丢结构。
+ */
+function listItemsToMd(
+  listEl: Element,
+  notes: Map<string, string>,
+  indent: string,
+  out: string[],
+  ordered: boolean,
+) {
+  let n = Number(listEl.getAttribute('start') || 1) || 1
+  for (const child of Array.from(listEl.children)) {
+    if (child.tagName.toLowerCase() !== 'li') continue
+    const li = child as HTMLElement
+    const isTask = li.getAttribute('data-type') === 'taskItem'
+    const checked = li.getAttribute('data-checked') === 'true'
+    const marker = isTask ? `- [${checked ? 'x' : ' '}]` : ordered ? `${n}.` : '-'
+    if (ordered) n += 1
+    const text = inlineMd(li, notes, true)
+    out.push(text ? `${indent}${marker} ${text}` : `${indent}${marker}`)
+    // 任务条目的正文包在 <div> 里，普通条目的正文就是 <li> 本身。
+    const container =
+      (isTask ? Array.from(li.children).find((c) => c.tagName.toLowerCase() === 'div') : li) ?? li
+    const nestedLists = Array.from(container.querySelectorAll('ul, ol')).filter(
+      (n) => n.closest('li') === li,
+    )
+    for (const nested of nestedLists) {
+      const tag = nested.tagName.toLowerCase()
+      if (tag !== 'ul' && tag !== 'ol') continue
+      listItemsToMd(nested, notes, `${indent}    `, out, tag === 'ol')
+    }
+  }
+}
+
+function inlineMd(el: HTMLElement, notes: Map<string, string>, skipLists = false): string {
   let out = ''
   for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) {
@@ -150,6 +182,8 @@ function inlineMd(el: HTMLElement, notes: Map<string, string>): string {
     if (child.nodeType !== Node.ELEMENT_NODE) continue
     const e = child as HTMLElement
     const tag = e.tagName.toLowerCase()
+    // 条目正文里不夹带嵌套列表：嵌套列表单独按缩进输出成子条目。
+    if (skipLists && (tag === 'ul' || tag === 'ol')) continue
     if (tag === 'strong' || tag === 'b') out += `**${inlineMd(e, notes)}**`
     else if (tag === 'em' || tag === 'i') out += `*${inlineMd(e, notes)}*`
     else if (tag === 'code') out += `\`${e.textContent || ''}\``
@@ -170,7 +204,7 @@ function inlineMd(el: HTMLElement, notes: Map<string, string>): string {
     else if (e.getAttribute('data-type') === 'footnote' || e.hasAttribute('data-fn-id')) {
       out += `[^${footnoteLabel(e, notes)}]`
     }
-    else out += inlineMd(e, notes)
+    else out += inlineMd(e, notes, skipLists)
   }
   return out.trim()
 }

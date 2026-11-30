@@ -1,8 +1,9 @@
-import { ref, type ShallowRef } from 'vue'
+import { ref, watch, type ShallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { Editor } from '@tiptap/core'
 import { escapeHtml } from '../../../utils/itemsHtml'
 import { markdownToHtml as rteMarkdownToHtml } from '../../../utils/rteMarkdown'
+import { htmlToMarkdown } from '../../../utils/rteExportMd'
 import JSZip from 'jszip'
 
 /** 导入 md/docx/链接。markdownToHtml 仍供粘贴路径使用。 */
@@ -23,6 +24,18 @@ const markdownSource = ref('')
 const markdownHtml = ref('')
 const markdownStats = ref('')
 const markdownView = ref<'split' | 'preview' | 'source'>('split')
+/** import=导入 .md 文件；preview=对当前正文做 Markdown 实时预览。 */
+const markdownMode = ref<'import' | 'preview'>('import')
+
+/*
+ * 实时预览：源码每改一个字就重新解析并刷新右侧预览。
+ * 解析器与粘贴路径共用 utils/rteMarkdown，所见即所得与粘贴结果一致。
+ */
+watch(markdownSource, (src) => {
+  if (!markdownImportOpen.value) return
+  markdownHtml.value = markdownToHtml(src)
+  markdownStats.value = describeMarkdown(markdownHtml.value)
+})
 
 function closeImportMenu() {
   importMenuOpen.value = false
@@ -31,7 +44,22 @@ function closeImportMenu() {
 function openMarkdownImport(source: string, fileName: string) {
   markdownSource.value = source
   markdownFileName.value = fileName
+  markdownMode.value = 'import'
   markdownHtml.value = markdownToHtml(source)
+  markdownStats.value = describeMarkdown(markdownHtml.value)
+  markdownView.value = 'split'
+  markdownImportOpen.value = true
+}
+
+/**
+ * 打开当前正文的 Markdown 实时预览。
+ * 源码可编辑，改动即时反映到右侧预览；确认后可整篇写回正文。
+ */
+function openMarkdownPreview(html: string, title = '当前正文') {
+  markdownSource.value = htmlToMarkdown(html || '')
+  markdownFileName.value = title
+  markdownMode.value = 'preview'
+  markdownHtml.value = markdownToHtml(markdownSource.value)
   markdownStats.value = describeMarkdown(markdownHtml.value)
   markdownView.value = 'split'
   markdownImportOpen.value = true
@@ -43,6 +71,7 @@ function closeMarkdownImport() {
   markdownHtml.value = ''
   markdownFileName.value = ''
   markdownStats.value = ''
+  markdownMode.value = 'import'
 }
 
 /**
@@ -53,8 +82,12 @@ function closeMarkdownImport() {
  */
 function confirmMarkdownImport(mode: 'cursor' | 'replace' | 'append') {
   const ed = deps.editor.value
-  if (!ed || !markdownHtml.value) return
-  const html = markdownHtml.value
+  if (!ed) return
+  // 以源码为准重新解析一次：用户可能刚改完源码就点了确认，不等 watch 刷新。
+  const html = markdownToHtml(markdownSource.value)
+  if (!html || html === '<p></p>') return
+  markdownHtml.value = html
+  markdownStats.value = describeMarkdown(html)
   if (mode === 'replace') {
     ed.chain().focus().setContent(html).run()
   } else if (mode === 'append') {
@@ -63,7 +96,11 @@ function confirmMarkdownImport(mode: 'cursor' | 'replace' | 'append') {
   } else {
     ed.chain().focus().insertContent(html).run()
   }
-  ElMessage.success(`已导入文档：${markdownFileName.value}（${markdownStats.value}）`)
+  ElMessage.success(
+    markdownMode.value === 'preview'
+      ? `已写回正文（${markdownStats.value}）`
+      : `已导入文档：${markdownFileName.value}（${markdownStats.value}）`,
+  )
   closeMarkdownImport()
 }
 
@@ -98,10 +135,14 @@ function describeMarkdown(html: string): string {
   const headings = (html.match(/<h[1-6][\s>]/g) || []).length
   const lists = (html.match(/<(ul|ol)[\s>]/g) || []).length
   const codes = (html.match(/<pre[\s>]/g) || []).length
+  const tasks = (html.match(/data-type="taskItem"/g) || []).length
+  const quotes = (html.match(/<blockquote[\s>]/g) || []).length
   const parts: string[] = []
   if (headings) parts.push(`${headings} 个标题`)
   if (tables) parts.push(`${tables} 个表格`)
   if (lists) parts.push(`${lists} 组列表`)
+  if (tasks) parts.push(`${tasks} 个任务项`)
+  if (quotes) parts.push(`${quotes} 个引用`)
   if (codes) parts.push(`${codes} 个代码块`)
   return parts.join(' · ') || '已按段落导入'
 }
@@ -272,6 +313,7 @@ async function confirmImportLink() {
     markdownHtml,
     markdownStats,
     markdownView,
+    markdownMode,
     closeImportMenu,
     onImport,
     pickImportDocument,
@@ -280,6 +322,7 @@ async function confirmImportLink() {
     onImportFileChange,
     confirmImportLink,
     openMarkdownImport,
+    openMarkdownPreview,
     closeMarkdownImport,
     confirmMarkdownImport,
     markdownToHtml,

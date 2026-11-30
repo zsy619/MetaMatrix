@@ -1485,6 +1485,13 @@ function toggleChartGroupMenu(key: string) {
                 </span>
                 <span data-rte-own class="rte-import-pill">公众号</span>
               </button>
+              <button data-rte-own type="button" class="rte-import-item" title="Markdown 实时预览：左边改源码，右边即时渲染" @click.stop="rte.openMarkdownPreviewDialog">
+                <span data-rte-own class="rte-import-left">
+                  <component data-rte-own :is="rte.toolIcon('exportText')" class="rte-ep-icon" />
+                  <span data-rte-own>Markdown 实时预览</span>
+                </span>
+                <span data-rte-own class="rte-import-pill">MD</span>
+              </button>
             </div>
           </Teleport>
         </div>

@@ -5253,6 +5253,21 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* 源码改成可编辑 textarea：占满分栏高度，等宽字体，聚焦转品牌蓝 */
+textarea.rte-md-import-source {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  box-sizing: border-box;
+  resize: none;
+  outline: none;
+  transition: border-color 160ms cubic-bezier(0.2, 0.8, 0.3, 1), box-shadow 160ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+textarea.rte-md-import-source:focus {
+  border-color: var(--tg-blue, #3390ec);
+  box-shadow: 0 0 0 3px rgba(51, 144, 236, 0.12);
+}
 .rte-md-import-preview-root {
   overflow: auto;
   max-height: 58vh;

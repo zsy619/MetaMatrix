@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { shallowRef } from 'vue'
+import { nextTick, shallowRef } from 'vue'
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Table } from '@tiptap/extension-table'
@@ -91,6 +91,34 @@ describe('导入 Markdown：所见即所得预览', () => {
     api.confirmMarkdownImport('append')
     const text = editor.value!.getText()
     expect(text.indexOf('原有正文')).toBeLessThan(text.indexOf('附录标题'))
+    editor.value!.destroy()
+  })
+
+  it('Markdown 实时预览：源码可改，预览即时刷新', async () => {
+    const { editor, api } = setup()
+    api.openMarkdownPreview('<h1>旧标题</h1><p>正文一段</p>', '当前正文')
+    expect(api.markdownMode.value).toBe('preview')
+    expect(api.markdownImportOpen.value).toBe(true)
+    expect(api.markdownSource.value).toContain('# 旧标题')
+    expect(api.markdownHtml.value).toContain('旧标题')
+
+    // 改源码 → 右侧预览实时刷新（无需再点任何按钮）
+    api.markdownSource.value = '## 改过的标题\n\n- 一项\n- 两项'
+    await nextTick()
+    expect(api.markdownHtml.value).toContain('改过的标题')
+    expect(api.markdownHtml.value).toContain('<li')
+    expect(api.markdownStats.value).toMatch(/标题/)
+    expect(api.markdownStats.value).toMatch(/列表/)
+    editor.value!.destroy()
+  })
+
+  it('实时预览里的源码可以直接写回正文', () => {
+    const { editor, api } = setup()
+    api.openMarkdownPreview('<p>原正文</p>', '当前正文')
+    api.markdownSource.value = '# 预览写回'
+    api.confirmMarkdownImport('replace')
+    expect(editor.value!.getText()).toContain('预览写回')
+    expect(editor.value!.getText()).not.toContain('原正文')
     editor.value!.destroy()
   })
 })

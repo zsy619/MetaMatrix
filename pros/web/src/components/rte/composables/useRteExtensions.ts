@@ -30,6 +30,7 @@ import { CommentAnchor } from '../../../extensions/commentAnchor'
 import { SuggestionInsert, SuggestionDelete } from '../../../extensions/suggestionMarks'
 import { SuggestionMode } from '../../../extensions/suggestionMode'
 import { syncCaretWhenEndIsNoop } from '../../../utils/rteCaret'
+import { decidePasteFormat } from '../../../utils/rtePasteMarkdown'
 import { installTransactionFallback } from '../../../utils/rtePmSafe'
 import { MathInline, MathDisplay } from '../../../extensions/math'
 import { DateChip } from '../../../extensions/dateChip'
@@ -158,8 +159,6 @@ export function useRteExtensions(deps: {
   cancelFormatPainter: () => boolean
   initialEditorContent: LateFn
   insertFormula: LateFn
-  looksLikeMarkdown: LateFn
-  looksLikeRichHtml: LateFn
   openFormulaFromChip: LateFn
   openLinkDialog: LateFn
   /** 正文里的链接点击。返回后由编辑器决定打开、确认或拦截。 */
@@ -239,8 +238,6 @@ export function useRteExtensions(deps: {
     applyFormatPainterIfNeeded,
     initialEditorContent,
     insertFormula,
-    looksLikeMarkdown,
-    looksLikeRichHtml,
     openFormulaFromChip,
     openLinkDialog,
     openPrintPreview,
@@ -279,6 +276,8 @@ export function useRteExtensions(deps: {
   const mentionDocuments = deps.mentionDocuments
   const mentionBaseEmbed = deps.mentionBaseEmbed
   let wordPasteHinted = false
+  /** ⌘/Ctrl + ⇧ + M 触发的一次性强制 Markdown 粘贴。 */
+  let forceMarkdownPaste = false
 
 function qrHref(node: Element | null): string {
   if (!node) return ''
@@ -287,6 +286,32 @@ function qrHref(node: Element | null): string {
     return String(meta.text || '')
   } catch {
     return ''
+  }
+}
+
+/**
+ * 粘贴 Markdown 后的结构反馈。
+ * 让用户确认"这段纯文本真的被当成 Markdown 解析了"，而不是原样落成一行。
+ */
+function notifyMarkdownParsed(html: string) {
+  try {
+    const count = (re: RegExp) => (html.match(re) || []).length
+    const parts: string[] = []
+    const headings = count(/<h[1-6][\s>]/g)
+    const lists = count(/<(ul|ol)[\s>]/g)
+    const tasks = count(/data-type="taskItem"/g)
+    const tables = count(/<table[\s>]/g)
+    const quotes = count(/<blockquote[\s>]/g)
+    const codes = count(/<pre[\s>]/g)
+    if (headings) parts.push(`${headings} 标题`)
+    if (lists) parts.push(`${lists} 组列表`)
+    if (tasks) parts.push(`${tasks} 任务项`)
+    if (tables) parts.push(`${tables} 表格`)
+    if (quotes) parts.push(`${quotes} 引用`)
+    if (codes) parts.push(`${codes} 代码块`)
+    ElMessage.success(`已按 Markdown 解析${parts.length ? `：${parts.join(' · ')}` : ''}`)
+  } catch {
+    /* ignore */
   }
 }
 
@@ -599,6 +624,19 @@ const editor = useEditor({
         const normalized = plain.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
         const mdHtml = markdownToHtml(normalized)
         ed.chain().focus().insertContent(mdHtml).run()
+        notifyMarkdownParsed(mdHtml)
+        return true
+      }
+      // ⌘/Ctrl + ⇧ + M：本次粘贴强制按 Markdown 解析（无视剪贴板里的 HTML）。
+      if (forceMarkdownPaste && plain) {
+        event.preventDefault()
+        const ed = editor.value
+        if (!ed) return true
+        const normalized = plain.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+        const mdHtml = markdownToHtml(normalized)
+        ed.chain().focus().insertContent(mdHtml).run()
+        notifyMarkdownParsed(mdHtml)
+        forceMarkdownPaste = false
         return true
       }
       // 纯文本模式：始终按纯文本插入
@@ -614,14 +652,23 @@ const editor = useEditor({
         chainCmd.insertContent(plainTextToPasteContent(plain)).run()
         return true
       }
-      // Markdown 智能粘贴：剪贴板无富文本 HTML（或仅碎片）且纯文本像 Markdown 时转 HTML
-      if (plain && looksLikeMarkdown(plain) && !looksLikeRichHtml(html)) {
+      /*
+       * Markdown 智能粘贴。
+       *
+       * 以前只要剪贴板里带 HTML（从网页、飞书、Notion 复制都会带），
+       * 就一律走富文本，Markdown 源码被原样贴成行文本 —— 这就是「粘贴没解析」。
+       * 现在统一交给 decidePasteFormat：纯文本有 Markdown 特征就按 Markdown 解析，
+       * 只有当 HTML 里带着图片 / 表格这类 Markdown 表达不了的富结构时才保留富文本。
+       */
+      const decision = plain ? decidePasteFormat(plain, html) : null
+      if (decision?.asMarkdown) {
         event.preventDefault()
         const ed = editor.value
         if (!ed) return true
         const normalized = plain.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
         const mdHtml = markdownToHtml(normalized)
         ed.chain().focus().insertContent(mdHtml).run()
+        notifyMarkdownParsed(mdHtml)
         return true
       }
       /*
@@ -864,6 +911,17 @@ const editor = useEditor({
       const ed = editor.value
       if (!ed) return false
       const key = event.key.toLowerCase()
+      /*
+       * ⌘/Ctrl + ⇧ + M：下一次粘贴强制按 Markdown 解析。
+       * 剪贴板里既带纯文本又带 HTML 时（从网页、飞书、Notion 复制即是），
+       * 用这个快捷键可以无视 HTML，明确把 Markdown 源码解析成结构化内容。
+       */
+      if (key === 'm' && event.shiftKey && !event.altKey && viewMode.value === 'edit') {
+        event.preventDefault()
+        forceMarkdownPaste = true
+        ElMessage.info('下一次粘贴将按 Markdown 解析')
+        return true
+      }
       if (
         viewMode.value !== 'edit' &&
         !previewShortcutAllowed({ key, alt: event.altKey, shift: event.shiftKey })

@@ -910,6 +910,15 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
           v-if="rte.expanded"
           type="button"
           class="rte-bottom-link"
+          title="Markdown 实时预览：左边改源码，右边即时渲染"
+          @click="rte.openMarkdownPreviewDialog"
+        >
+          Markdown 预览
+        </button>
+        <button data-rte-own
+          v-if="rte.expanded"
+          type="button"
+          class="rte-bottom-link"
           title="导出当前面板 Markdown (Ctrl/⌘+Alt+E)"
           @click="rte.exportAsMarkdown"
         >
