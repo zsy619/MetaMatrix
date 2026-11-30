@@ -14,6 +14,7 @@ import KnowledgeGraph from '../components/knowledge/KnowledgeGraph.vue'
 import BaseEngineView from '../modules/base/BaseEngineView.vue'
 import MindmapEditor from '../components/knowledge/MindmapEditor.vue'
 import FolderPanel from '../components/knowledge/FolderPanel.vue'
+import AttachmentPanel from '../components/knowledge/AttachmentPanel.vue'
 import type { KnowledgeNode } from '../api/knowledge'
 import { friendlyApiMessage } from '../utils/apiMessage'
 import { ElMessage } from 'element-plus'
@@ -42,6 +43,8 @@ const canvasNode = ref<KnowledgeNode | null>(null)
 const pendingEditorTemplate = ref('')
 // 打开的文件夹：右侧展示它的子节点列表。
 const folderView = ref<{ folder: KnowledgeNode; children: KnowledgeNode[] } | null>(null)
+// 附件 / 图片节点：右侧直接预览文件，不进文档。
+const attachmentNode = ref<KnowledgeNode | null>(null)
 
 async function loadProject() {
   try {
@@ -70,6 +73,7 @@ function openDoc(node: KnowledgeNode, editorTemplateId?: string) {
   structuredNode.value = null
   canvasNode.value = null
   folderView.value = null
+  attachmentNode.value = null
   pendingEditorTemplate.value = editorTemplateId ?? ''
   void router.replace({ name: 'knowledge-doc', params: { projectId: projectId.value, documentId: node.documentId ?? '' } })
 }
@@ -80,6 +84,7 @@ function openHome() {
   structuredNode.value = null
   canvasNode.value = null
   folderView.value = null
+  attachmentNode.value = null
   void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
 }
 
@@ -89,6 +94,7 @@ function openDocById(documentId: string) {
   structuredNode.value = null
   canvasNode.value = null
   folderView.value = null
+  attachmentNode.value = null
   void router.replace({ name: 'knowledge-doc', params: { projectId: projectId.value, documentId } })
 }
 
@@ -107,6 +113,10 @@ function openKnowledgeNodeById(nodeId: string) {
     openStructuredNode(node)
     return
   }
+  if (node.nodeType === 'attachment') {
+    openAttachmentNode(node)
+    return
+  }
   if (!node.documentId) {
     ElMessage.warning('该关联文档还没有正文，先在目录里写点内容再打开')
     return
@@ -120,7 +130,22 @@ function backToTree() {
 
 /** 表格 / 导图节点：右侧切换到结构化编辑器。 */
 function openStructuredNode(node: KnowledgeNode) {
+  if (node.nodeType === 'attachment') {
+    openAttachmentNode(node)
+    return
+  }
   structuredNode.value = node
+  canvasNode.value = null
+  folderView.value = null
+  mainTab.value = 'doc'
+  showHome.value = false
+  void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
+}
+
+/** 附件 / 图片节点：右侧用附件面板预览原始文件。 */
+function openAttachmentNode(node: KnowledgeNode) {
+  attachmentNode.value = node
+  structuredNode.value = null
   canvasNode.value = null
   folderView.value = null
   mainTab.value = 'doc'
@@ -148,6 +173,7 @@ function openCanvasNode(node: KnowledgeNode, templateId?: string) {
   canvasNode.value = node
   structuredNode.value = null
   folderView.value = null
+  attachmentNode.value = null
   showHome.value = false
   mainTab.value = 'doc'
   void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
@@ -158,6 +184,7 @@ function openFolder(folder: KnowledgeNode, children: KnowledgeNode[]) {
   folderView.value = { folder, children }
   structuredNode.value = null
   canvasNode.value = null
+  attachmentNode.value = null
   showHome.value = false
   mainTab.value = 'doc'
   void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
@@ -167,6 +194,7 @@ function openFolder(folder: KnowledgeNode, children: KnowledgeNode[]) {
 function openFolderChild(node: KnowledgeNode) {
   if (node.nodeType === 'canvas') return openCanvasNode(node)
   if (node.nodeType === 'sheet' || node.nodeType === 'mindmap') return openStructuredNode(node)
+  if (node.nodeType === 'attachment') return openAttachmentNode(node)
   if (node.nodeType === 'folder') return openFolder(node, treeRef.value?.childrenOf(node.id) ?? [])
   if (node.documentId) return openDoc(node)
 }
@@ -184,6 +212,9 @@ function onTreeUpdated() {
   }
   if (structuredNode.value) {
     structuredNode.value = treeRef.value?.nodeById(structuredNode.value.id) ?? structuredNode.value
+  }
+  if (attachmentNode.value) {
+    attachmentNode.value = treeRef.value?.nodeById(attachmentNode.value.id) ?? attachmentNode.value
   }
   const view = folderView.value
   if (!view) return
@@ -352,6 +383,12 @@ loadProject()
             :key="structuredNode.id"
             :project-id="projectId"
             :node-id="structuredNode.id"
+          />
+          <AttachmentPanel
+            v-else-if="attachmentNode"
+            :key="attachmentNode.id"
+            :project-id="projectId"
+            :node="attachmentNode"
           />
           <CanvasPanel
             v-else-if="canvasNode"

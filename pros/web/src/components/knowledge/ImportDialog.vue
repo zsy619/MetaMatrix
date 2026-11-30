@@ -4,14 +4,14 @@
  *
  * 转为在线文档：Word / Excel / PPT / PDF / Markdown / CSV / HTML / 纯文本
  *   —— 服务端解析成 HTML 正文，可以在知识库里继续编辑。
- * 保存为文件：原始文件进素材库，文档里是一张附件卡片，点开在应用内预览
- *   —— 适合排版复杂的 PDF、扫描件、以及暂不支持解析的格式。
+ * 保存为文件：原始文件进素材库，建成独立的附件节点（不创建任何文档），
+ *   图片在右侧面板直接预览，PDF / 文本在应用内预览，其它格式可下载。
  */
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Delete, Document, Paperclip, Upload } from '@element-plus/icons-vue'
-import { importKnowledgeAttachment, importKnowledgeFiles, previewImport } from '../../api/knowledge_v5'
-import { importFeishuDocs, importFeishuSpace } from '../../api/knowledge'
+import { Delete, Document, Paperclip, Picture, Upload } from '@element-plus/icons-vue'
+import { importKnowledgeFiles, previewImport } from '../../api/knowledge_v5'
+import { createKnowledgeNode, importFeishuDocs, importFeishuSpace, saveNodeData } from '../../api/knowledge'
 import { uploadMediaFile } from '../../api/mediaUpload'
 import type { FeishuImportResult, KnowledgeNode } from '../../api/knowledge'
 
@@ -25,6 +25,8 @@ const props = defineProps<{
   initialFeishuLinks?: string
   /** 预填的飞书知识空间链接。 */
   initialFeishuSpace?: string
+  /** 文件选择器的 accept 过滤（如 image/*）。 */
+  accept?: string
 }>()
 
 const emit = defineEmits<{
@@ -50,6 +52,8 @@ type ImportItem = {
 const DOCUMENT_EXT = ['.md', '.markdown', '.txt', '.text', '.pdf', '.docx', '.xlsx', '.pptx', '.csv', '.tsv', '.html', '.htm']
 /** PDF 扫描件没有文字层，只能走「保存为文件」。 */
 const SCAN_RISK_EXT = ['.pdf']
+/** 图片：永远按图片文件处理，直接预览，不插入任何文档。 */
+const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico', '.avif']
 
 const items = ref<ImportItem[]>([])
 const busy = ref(false)
@@ -75,7 +79,12 @@ function canDocument(name: string) {
   return DOCUMENT_EXT.includes(extOf(name))
 }
 
+function isImage(name: string) {
+  return IMAGE_EXT.includes(extOf(name))
+}
+
 function defaultMode(name: string): ImportMode {
+  if (isImage(name)) return 'file'
   return canDocument(name) ? 'document' : 'file'
 }
 
@@ -205,15 +214,8 @@ async function runFeishuSpace() {
 async function saveAsLibraryFile(item: ImportItem, created: KnowledgeNode[], doneMessage = '已保存到个人附件库，可在线预览') {
   item.status = 'running'
   try {
-    const stored = await uploadMediaFile(item.file)
-    const node = await importKnowledgeAttachment(props.projectId, {
-      parentId: props.parentId ?? null,
-      title: item.file.name,
-      path: stored.insertedPath,
-      filename: item.file.name,
-      size: item.file.size,
-      mimeType: item.file.type,
-    })
+    // 先进个人附件库，再挂独立附件节点（不建文档）；删除左侧节点时不删库内原件。
+    const node = await importAsAttachment(item.file)
     created.push(node)
     item.status = 'done'
     item.message = doneMessage
@@ -258,7 +260,8 @@ async function run() {
   }
 
   for (const item of fileItems) {
-    await saveAsLibraryFile(item, created)
+    const doneMessage = isImage(item.file.name) ? '已上传为图片，可直接预览' : '已保存到个人附件库，可在线预览'
+    await saveAsLibraryFile(item, created, doneMessage)
   }
 
   // 未能解析为在线预览的文件，改存个人附件库，保证统一管理。
@@ -277,6 +280,32 @@ async function run() {
     emit('imported', created)
     emit('close')
   }
+}
+
+/**
+ * 文件 / 图片导入：进素材库 → 建一个附件节点 → 把文件信息写进节点数据。
+ * 不创建文档，正文里也不会插入任何图片。
+ */
+async function importAsAttachment(file: File): Promise<KnowledgeNode> {
+  const stored = await uploadMediaFile(file)
+  const image = isImage(file.name)
+  const node = await createKnowledgeNode(props.projectId, {
+    parentId: props.parentId ?? null,
+    nodeType: 'attachment',
+    title: file.name,
+    icon: image ? '🖼️' : '📎',
+  })
+  await saveNodeData(props.projectId, node.id, 'attachment', {
+    files: [
+      {
+        path: stored.insertedPath,
+        name: file.name,
+        size: file.size,
+        mime: file.type || '',
+      },
+    ],
+  })
+  return node
 }
 
 if (props.initialFiles?.length) addFiles(props.initialFiles)
@@ -314,13 +343,14 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
       <div class="imp-drop__hint">
         可转在线文档：{{ DOCUMENT_EXT.join(' / ') }}
       </div>
-      <div class="imp-drop__hint">其它格式按原文件保存，文档内可直接预览</div>
+      <div class="imp-drop__hint">图片、其它格式按原文件保存成附件节点，不插入文档</div>
     </div>
 
     <input
       ref="fileInput"
       type="file"
       multiple
+      :accept="props.accept || undefined"
       class="imp-hidden"
       @change="onFilesPicked"
     />
@@ -328,7 +358,7 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
     <div v-if="hasItems" class="imp-list">
       <div v-for="item in items" :key="item.id" class="imp-item">
         <el-icon class="imp-item__icon">
-          <component :is="item.mode === 'document' ? Document : Paperclip" />
+          <component :is="item.mode === 'document' ? Document : isImage(item.file.name) ? Picture : Paperclip" />
         </el-icon>
         <div class="imp-item__main">
           <div class="imp-item__name">{{ item.file.name }}</div>
@@ -339,6 +369,9 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
             <span v-else-if="item.status === 'running'"> · 处理中…</span>
             <span v-else-if="SCAN_RISK_EXT.includes(extOf(item.file.name))" class="imp-item__warn">
               · 扫描件可能抽不出文字，可改存为文件
+            </span>
+            <span v-else-if="isImage(item.file.name)" class="imp-item__hint">
+              · 图片会作为图片文件上传，直接预览，不插入任何文档
             </span>
             <span v-else-if="!canDocument(item.file.name)" class="imp-item__warn">
               · 该格式只能按原文件保存
@@ -357,7 +390,7 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
           <el-radio-button value="document" :disabled="!canDocument(item.file.name)">
             在线文档
           </el-radio-button>
-          <el-radio-button value="file">文件</el-radio-button>
+          <el-radio-button value="file">{{ isImage(item.file.name) ? '图片' : '文件' }}</el-radio-button>
         </el-radio-group>
         <el-button
           size="small"
@@ -412,7 +445,7 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
     <template #footer>
       <span class="imp-foot">
         <template v-if="source === 'local'">
-          {{ hasItems ? `在线文档 ${documentCount} 个 · 文件 ${fileCount} 个` : '还没有选择文件' }}
+          {{ hasItems ? `在线文档 ${documentCount} 个 · 图片/文件 ${fileCount} 个` : '还没有选择文件' }}
         </template>
         <template v-else>导入内容会变成可编辑的在线文档</template>
       </span>
@@ -534,6 +567,10 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
 
 .imp-item__warn {
   color: var(--el-color-warning);
+}
+
+.imp-item__hint {
+  color: var(--tg-text-3, #64748b);
 }
 
 .imp-foot {

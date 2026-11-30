@@ -512,7 +512,8 @@ function focusNode(index: number) {
   focusedIndex.value = Math.max(0, Math.min(list.length - 1, index))
   const node = list[focusedIndex.value]
   if (node.documentId) emit('open-doc', node)
-  else if (node.nodeType === 'sheet' || node.nodeType === 'mindmap') emit('open-node', node)
+  else if (node.nodeType === 'sheet' || node.nodeType === 'mindmap' || node.nodeType === 'attachment')
+    emit('open-node', node)
   else if (node.nodeType === 'folder') emit('open-folder', node, childrenOf(node.id))
 }
 
@@ -633,7 +634,11 @@ function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, even
     emit('open-doc', data.node)
     return
   }
-  if (data.node.nodeType === 'sheet' || data.node.nodeType === 'mindmap') {
+  if (
+    data.node.nodeType === 'sheet' ||
+    data.node.nodeType === 'mindmap' ||
+    data.node.nodeType === 'attachment'
+  ) {
     emit('open-node', data.node)
   }
 }
@@ -1077,13 +1082,16 @@ async function saveAccess() {
 const importSource = ref<'local' | 'feishuDoc' | 'feishuSpace'>('local')
 const importFeishuLinks = ref('')
 const importFeishuSpaceLink = ref('')
+/** 文件选择器的 accept 过滤：导入图片时只让用户挑图片。 */
+const importAccept = ref('')
 
-function pickFiles(files?: File[]) {
+function pickFiles(files?: File[], accept = '') {
   if (!quickOpen.value) quickParentId.value = placementParentId()
   importFiles.value = files ?? []
   importSource.value = 'local'
   importFeishuLinks.value = ''
   importFeishuSpaceLink.value = ''
+  importAccept.value = accept
   importOpen.value = true
 }
 
@@ -1094,14 +1102,17 @@ function pickFeishu(source: 'feishuDoc' | 'feishuSpace', preset = '') {
   importSource.value = source
   importFeishuLinks.value = source === 'feishuDoc' ? preset : ''
   importFeishuSpaceLink.value = source === 'feishuSpace' ? preset : ''
+  importAccept.value = ''
   importOpen.value = true
 }
 
-/** 导入完成：刷新目录树并打开刚建的文档。 */
+/** 导入完成：刷新目录树并打开刚建的节点（附件节点走附件面板，不进文档）。 */
 async function onImported(nodes: KnowledgeNode[]) {
   await load()
   const first = nodes[0]
-  if (first) emit('open-doc', first)
+  if (!first) return
+  if (first.nodeType === 'attachment' || !first.documentId) emit('open-node', first)
+  else emit('open-doc', first)
 }
 
 /** 保存常用筛选视图（058）。 */
@@ -1258,6 +1269,12 @@ const menuNodes = computed<MenuNode[]>(() => [
     label: '导入文件（Word / Excel / PDF / Markdown…）',
     icon: '⬆️',
     action: () => pickFiles(),
+  },
+  {
+    key: 'import-image',
+    label: '导入图片（PNG / JPG / SVG…）',
+    icon: '🖼️',
+    action: () => pickFiles([], 'image/*'),
   },
   { key: 'feishu', label: '从飞书导入（文档 / 知识空间）', icon: '🛫', action: () => pickFeishu('feishuDoc') },
 ])
@@ -1647,6 +1664,7 @@ onBeforeUnmount(() => {
       :initial-source="importSource"
       :initial-feishu-links="importFeishuLinks"
       :initial-feishu-space="importFeishuSpaceLink"
+      :accept="importAccept"
       @close="importOpen = false"
       @imported="onImported"
     />
@@ -1666,6 +1684,9 @@ onBeforeUnmount(() => {
           </button>
           <button type="button" class="kn-quick__card" @click="pickFiles()">
             <span class="kn-quick__icon">⬆️</span><span>导入文件</span>
+          </button>
+          <button type="button" class="kn-quick__card" @click="quickOpen = false; pickFiles([], 'image/*')">
+            <span class="kn-quick__icon">🖼️</span><span>导入图片</span>
           </button>
           <button
             type="button"

@@ -8,7 +8,6 @@ import ImportDialog from './ImportDialog.vue'
 
 vi.mock('../../api/knowledge_v5', () => ({
   importKnowledgeFiles: vi.fn(),
-  importKnowledgeAttachment: vi.fn(),
   previewImport: vi.fn(),
 }))
 vi.mock('../../api/mediaUpload', () => ({
@@ -17,6 +16,8 @@ vi.mock('../../api/mediaUpload', () => ({
 vi.mock('../../api/knowledge', () => ({
   importFeishuDocs: vi.fn(),
   importFeishuSpace: vi.fn(),
+  createKnowledgeNode: vi.fn(),
+  saveNodeData: vi.fn(),
 }))
 
 const stubs = {
@@ -63,9 +64,9 @@ describe('文件导入面板', () => {
     expect(importKnowledgeFiles).toHaveBeenCalled()
   })
 
-  it('文件模式先上传素材库再建附件节点', async () => {
-    const { importKnowledgeAttachment } = await import('../../api/knowledge_v5')
+  it('文件模式上传素材库后建附件节点，不建文档', async () => {
     const { uploadMediaFile } = await import('../../api/mediaUpload')
+    const { createKnowledgeNode, saveNodeData } = await import('../../api/knowledge')
     vi.mocked(uploadMediaFile).mockResolvedValue({
       id: 'm1',
       insertedPath: '/media/m1',
@@ -73,22 +74,31 @@ describe('文件导入面板', () => {
       sha256: 'x',
       created: true,
     })
-    vi.mocked(importKnowledgeAttachment).mockResolvedValue({ id: 'n2' } as never)
+    vi.mocked(createKnowledgeNode).mockResolvedValue({ id: 'n2' } as never)
+    vi.mocked(saveNodeData).mockResolvedValue({ nodeId: 'n2' } as never)
     const wrapper = mount(ImportDialog, {
       props: { projectId: 'p1', initialFiles: [makeFile('b.zip')] },
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
     expect(uploadMediaFile).toHaveBeenCalled()
-    expect(importKnowledgeAttachment).toHaveBeenCalledWith(
+    expect(createKnowledgeNode).toHaveBeenCalledWith(
       'p1',
-      expect.objectContaining({ path: '/media/m1', filename: 'b.zip', parentId: null }),
+      expect.objectContaining({ nodeType: 'attachment', title: 'b.zip', parentId: null }),
+    )
+    expect(saveNodeData).toHaveBeenCalledWith(
+      'p1',
+      'n2',
+      'attachment',
+      expect.objectContaining({
+        files: [expect.objectContaining({ path: '/media/m1', name: 'b.zip' })],
+      }),
     )
   })
 
   it('文件模式把附件挂到传入的父节点下', async () => {
-    const { importKnowledgeAttachment } = await import('../../api/knowledge_v5')
     const { uploadMediaFile } = await import('../../api/mediaUpload')
+    const { createKnowledgeNode, saveNodeData } = await import('../../api/knowledge')
     vi.mocked(uploadMediaFile).mockResolvedValue({
       id: 'm1',
       insertedPath: '/media/m1',
@@ -96,21 +106,23 @@ describe('文件导入面板', () => {
       sha256: 'x',
       created: true,
     })
-    vi.mocked(importKnowledgeAttachment).mockResolvedValue({ id: 'n2' } as never)
+    vi.mocked(createKnowledgeNode).mockResolvedValue({ id: 'n2' } as never)
+    vi.mocked(saveNodeData).mockResolvedValue({ nodeId: 'n2' } as never)
     const wrapper = mount(ImportDialog, {
       props: { projectId: 'p1', parentId: 'folder-1', initialFiles: [makeFile('b.zip')] },
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
-    expect(importKnowledgeAttachment).toHaveBeenCalledWith(
+    expect(createKnowledgeNode).toHaveBeenCalledWith(
       'p1',
-      expect.objectContaining({ parentId: 'folder-1', filename: 'b.zip' }),
+      expect.objectContaining({ nodeType: 'attachment', parentId: 'folder-1', title: 'b.zip' }),
     )
   })
 
-  it('无法解析为在线文档时改存个人附件库', async () => {
-    const { importKnowledgeFiles, importKnowledgeAttachment } = await import('../../api/knowledge_v5')
+  it('无法解析为在线文档时改存个人附件库并建独立附件节点', async () => {
+    const { importKnowledgeFiles } = await import('../../api/knowledge_v5')
     const { uploadMediaFile } = await import('../../api/mediaUpload')
+    const { createKnowledgeNode, saveNodeData } = await import('../../api/knowledge')
     vi.mocked(importKnowledgeFiles).mockResolvedValue([
       { filename: 'a.pdf', nodeId: '', title: '', error: '无法解析' },
     ])
@@ -121,7 +133,8 @@ describe('文件导入面板', () => {
       sha256: 'y',
       created: true,
     })
-    vi.mocked(importKnowledgeAttachment).mockResolvedValue({ id: 'n3' } as never)
+    vi.mocked(createKnowledgeNode).mockResolvedValue({ id: 'n3' } as never)
+    vi.mocked(saveNodeData).mockResolvedValue({ nodeId: 'n3' } as never)
     const wrapper = mount(ImportDialog, {
       props: { projectId: 'p1', parentId: 'folder-1', initialFiles: [makeFile('a.pdf')] },
       global: { stubs },
@@ -129,10 +142,44 @@ describe('文件导入面板', () => {
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
     expect(importKnowledgeFiles).toHaveBeenCalled()
     expect(uploadMediaFile).toHaveBeenCalled()
-    expect(importKnowledgeAttachment).toHaveBeenCalledWith(
+    expect(createKnowledgeNode).toHaveBeenCalledWith(
       'p1',
-      expect.objectContaining({ path: '/media/m2', filename: 'a.pdf', parentId: 'folder-1' }),
+      expect.objectContaining({ nodeType: 'attachment', parentId: 'folder-1', title: 'a.pdf' }),
     )
+    expect(saveNodeData).toHaveBeenCalledWith(
+      'p1',
+      'n3',
+      'attachment',
+      expect.objectContaining({
+        files: [expect.objectContaining({ path: '/media/m2', name: 'a.pdf' })],
+      }),
+    )
+  })
+
+  it('图片按图片文件导入：建图片节点并直接预览', async () => {
+    const { uploadMediaFile } = await import('../../api/mediaUpload')
+    const { createKnowledgeNode, saveNodeData } = await import('../../api/knowledge')
+    vi.mocked(uploadMediaFile).mockResolvedValue({
+      id: 'm2',
+      insertedPath: '/media/m2',
+      previewUrl: '/media/m2',
+      sha256: 'y',
+      created: true,
+    })
+    vi.mocked(createKnowledgeNode).mockResolvedValue({ id: 'n3' } as never)
+    vi.mocked(saveNodeData).mockResolvedValue({ nodeId: 'n3' } as never)
+    const wrapper = mount(ImportDialog, {
+      props: { projectId: 'p1', initialFiles: [makeFile('shot.png', 'image/png')] },
+      global: { stubs },
+    })
+    // 图片默认就是「图片」模式，界面提示不插入文档
+    expect(wrapper.text()).toContain('图片会作为图片文件上传，直接预览，不插入任何文档')
+    await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    expect(createKnowledgeNode).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ nodeType: 'attachment', icon: '🖼️' }),
+    )
+    expect(saveNodeData).toHaveBeenCalled()
   })
 
   it('飞书文档来源：一次提交多个链接', async () => {
