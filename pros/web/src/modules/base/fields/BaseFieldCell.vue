@@ -332,13 +332,34 @@ const display = computed(() => {
 
 const isEmpty = computed(() => display.value === "");
 
+/** 中文输入法组合中：回车用来上屏，不能当成提交。 */
+const composing = ref(false);
+/** 组合过程中失焦时，等 compositionend 再决定是否提交，避免截断。 */
+const pendingBlurCommit = ref(false);
+/** 组合刚结束的短暂窗口内忽略 Enter，避免「上屏回车」再提交一次。 */
+let ignoreEnterUntil = 0;
+
+function isImeKeyEvent(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
 function startEdit() {
   // 计算字段（公式 / 引用 / 汇总 / 系统字段）一律不可就地编辑。
   if (!props.editable || isComputedField(props.field.type)) return;
   // 条件可见隐藏的值不允许就地编辑（服务端也会拒绝写入）。
   if (props.hiddenByCondition) return;
+  // 已在编辑中时不要用旧值覆盖草稿，否则二次 Enter / 编辑信号会丢掉正在输入的内容。
+  if (editing.value) return;
   editing.value = true;
+  pendingBlurCommit.value = false;
   draft.value = props.modelValue;
+  void nextTick(() => {
+    const el = textareaEl();
+    if (!el) return;
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+  });
 }
 
 /** 双击：可编辑字段直接进入编辑；只读字段（公式）交由上层打开详情。 */
@@ -350,15 +371,87 @@ function onDoubleClick() {
   startEdit();
 }
 
+function cancel() {
+  if (!editing.value) return;
+  pendingBlurCommit.value = false;
+  slashOpen.value = false;
+  bubbleOpen.value = false;
+  editing.value = false;
+  draft.value = props.modelValue;
+}
+
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length &&
+      left.every((item, index) => Object.is(item, right[index]))
+    );
+  }
+  return false;
+}
+
 function commit() {
   if (!editing.value) return;
   // 命令面板开着时回车是「选命令」，不是「提交单元格」。
   if (slashOpen.value) return;
+  // 输入法组合未结束：不提交，避免把拼音半成品写进去。
+  if (composing.value) return;
+  pendingBlurCommit.value = false;
   editing.value = false;
+  slashOpen.value = false;
+  bubbleOpen.value = false;
   const normalized =
     plugin.value?.normalize(draft.value, props.field.config ?? {}) ??
     draft.value;
+  if (sameValue(normalized, props.modelValue)) return;
   emit("update:modelValue", normalized);
+}
+
+function onCompositionStart() {
+  composing.value = true;
+}
+
+function onCompositionEnd() {
+  composing.value = false;
+  ignoreEnterUntil = Date.now() + 80;
+  if (pendingBlurCommit.value) {
+    pendingBlurCommit.value = false;
+    commit();
+  }
+}
+
+function onEditorBlur() {
+  if (composing.value) {
+    pendingBlurCommit.value = true;
+    return;
+  }
+  commit();
+}
+
+function onEditorKeydown(event: KeyboardEvent) {
+  onCommandKeydown(event);
+  if (event.defaultPrevented) return;
+  if (isImeKeyEvent(event)) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+    return;
+  }
+  if (event.key !== "Enter" || event.shiftKey) return;
+  // 长文本：回车换行，Ctrl/Cmd+Enter 才提交；其它文本回车即保存。
+  if (props.field.type === "long_text" && !event.ctrlKey && !event.metaKey) {
+    return;
+  }
+  if (Date.now() < ignoreEnterUntil) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  commit();
 }
 
 // —— 斜杠命令 / 浮动工具条（E-06）——
@@ -540,10 +633,11 @@ watch(
 <template>
   <div
     class="base-cell"
+    :data-editing="editing ? '1' : '0'"
     @dblclick.stop="onDoubleClick"
     :class="{
       'is-empty': isEmpty,
-      'is-computed': field.type === 'formula',
+      'is-computed': isComputedField(field.type),
       'is-focused': focused,
       'is-cond-hidden': hiddenByCondition,
     }"
@@ -718,9 +812,10 @@ watch(
           type="textarea"
           :rows="field.type === 'long_text' ? 3 : 1"
           :autosize="field.type !== 'long_text'"
-          @blur="commit"
-          @keyup.enter="commit"
-          @keydown="onCommandKeydown"
+          @blur="onEditorBlur"
+          @keydown="onEditorKeydown"
+          @compositionstart="onCompositionStart"
+          @compositionend="onCompositionEnd"
           @mouseup="onTextSelectionChange"
           @keyup="onTextSelectionChange"
         />
