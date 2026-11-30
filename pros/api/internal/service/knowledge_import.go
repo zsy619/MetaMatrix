@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"metamatrix/api/internal/feishu"
+	"metamatrix/api/internal/media"
 	"metamatrix/api/internal/model"
 
 	"github.com/google/uuid"
@@ -476,6 +477,17 @@ func (s *KnowledgeService) FeishuConfigured() bool {
 	return s.feishuAppID != "" && s.feishuAppSecret != ""
 }
 
+func (s *KnowledgeService) newFeishuClient() *feishu.Client {
+	client := feishu.New(s.feishuAppID, s.feishuAppSecret)
+	if s.feishuBaseURL != "" {
+		client.BaseURL = s.feishuBaseURL
+	}
+	if s.feishuPollWait > 0 {
+		client.PollWait = s.feishuPollWait
+	}
+	return client
+}
+
 // ErrFeishuNotConfigured 表示还没配置飞书应用凭证。
 var ErrFeishuNotConfigured = errors.New("feishu app is not configured")
 
@@ -485,13 +497,14 @@ type FeishuImportResult struct {
 	Token  string `json:"token"`
 	NodeID string `json:"nodeId"`
 	Error  string `json:"error"`
-	// Note 说明「没导入」的原因（非文档节点、内容为空等）。
+	// Note 是补充说明：文件夹为「已建成文件夹」，附件为「已保存到个人附件库」。
 	Note string `json:"note"`
 }
 
 // ImportFeishuSpace 把飞书知识空间整棵树导入知识库，并保持目录层级。
 //
-// 目录节点在知识库里建成文件夹，其子文档挂在文件夹下；文档节点取正文转成 HTML。
+// 目录节点建成文件夹；docx/doc 取正文转成在线文档；file 下载后进入个人附件库并挂独立附件节点；
+// sheet / bitable 经开放平台导出为 xlsx 后走同一附件通道；其余类型明确记为失败。
 func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, projectID uuid.UUID, spaceToken string, parentID *uuid.UUID) ([]FeishuImportResult, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
@@ -499,10 +512,7 @@ func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, proje
 	if !s.FeishuConfigured() {
 		return nil, ErrFeishuNotConfigured
 	}
-	client := feishu.New(s.feishuAppID, s.feishuAppSecret)
-	if s.feishuBaseURL != "" {
-		client.BaseURL = s.feishuBaseURL
-	}
+	client := s.newFeishuClient()
 	spaceToken = ParseFeishuSpaceToken(spaceToken)
 	if spaceToken == "" {
 		return nil, fmt.Errorf("%w: 无法识别飞书知识空间链接", ErrValidation)
@@ -544,31 +554,47 @@ func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, proje
 				}
 				continue
 			}
-			// 在线文档（新版 docx / 旧版 doc）走与本地文档上传相同的 createImportedDoc。
-			// 文件 / 表格等暂时还不能落到个人附件库（服务端没有飞书文件下载与素材库写入通道）。
-			if node.ObjType != "" && node.ObjType != "docx" && node.ObjType != "doc" {
-				result.Note = "暂不支持的节点类型：" + node.ObjType
-				results = append(results, result)
-				continue
-			}
-			html := ""
-			if node.ObjToken != "" {
-				content, err := client.DocContent(ctx, node.ObjToken)
+			switch node.ObjType {
+			case "", "docx", "doc":
+				html := ""
+				if node.ObjToken != "" {
+					content, err := client.DocContent(ctx, node.ObjToken)
+					if err != nil {
+						result.Error = err.Error()
+						results = append(results, result)
+						continue
+					}
+					html = markdownToHTML(content)
+				}
+				created, err := s.createImportedDoc(ownerID, projectID, parent, title, html)
 				if err != nil {
 					result.Error = err.Error()
 					results = append(results, result)
 					continue
 				}
-				html = markdownToHTML(content)
-			}
-			created, err := s.createImportedDoc(ownerID, projectID, parent, title, html)
-			if err != nil {
-				result.Error = err.Error()
+				result.NodeID = created.ID.String()
 				results = append(results, result)
-				continue
+			case "file", "sheet", "bitable":
+				file, err := s.downloadFeishuLibraryFile(ctx, client, node)
+				if err != nil {
+					result.Error = err.Error()
+					results = append(results, result)
+					continue
+				}
+				created, err := s.importFeishuLibraryFile(ctx, ownerID, projectID, parent, title, file)
+				if err != nil {
+					result.Error = err.Error()
+					results = append(results, result)
+					continue
+				}
+				result.NodeID = created.ID.String()
+				result.Note = feishuLibrarySavedNote
+				results = append(results, result)
+			default:
+				// 明确列入失败，不能只写 Note：否则前端 finishImport 会把无 error 的条目当成成功。
+				result.Error = "暂不支持的节点类型：" + node.ObjType + "，无法导入个人附件库"
+				results = append(results, result)
 			}
-			result.NodeID = created.ID.String()
-			results = append(results, result)
 		}
 		return nil
 	}
@@ -589,10 +615,7 @@ func (s *KnowledgeService) ImportFeishuDocs(ctx context.Context, ownerID, projec
 	if len(links) == 0 || len(links) > 50 {
 		return nil, ErrValidation
 	}
-	client := feishu.New(s.feishuAppID, s.feishuAppSecret)
-	if s.feishuBaseURL != "" {
-		client.BaseURL = s.feishuBaseURL
-	}
+	client := s.newFeishuClient()
 	results := []FeishuImportResult{}
 	for _, raw := range links {
 		token := ParseFeishuDocToken(raw)
@@ -651,10 +674,7 @@ func (s *KnowledgeService) ImportFeishuDoc(ctx context.Context, ownerID, project
 	if token == "" {
 		return nil, ErrValidation
 	}
-	client := feishu.New(s.feishuAppID, s.feishuAppSecret)
-	if s.feishuBaseURL != "" {
-		client.BaseURL = s.feishuBaseURL
-	}
+	client := s.newFeishuClient()
 	content, err := client.DocContent(ctx, token)
 	if err != nil {
 		return nil, err
@@ -711,6 +731,143 @@ func (s *KnowledgeService) NotifyFeishu(ctx context.Context, text string) error 
 		return ErrValidation
 	}
 	return feishu.SendWebhookText(ctx, s.feishuWebhook, text)
+}
+
+// feishuLibrarySavedNote 与前端 nodesFromFeishuResults 约定：该备注表示独立附件节点。
+const feishuLibrarySavedNote = "已保存到个人附件库"
+
+func (s *KnowledgeService) downloadFeishuLibraryFile(ctx context.Context, client *feishu.Client, node feishu.SpaceNode) (*feishu.DownloadedFile, error) {
+	if strings.TrimSpace(node.ObjToken) == "" {
+		return nil, fmt.Errorf("缺少文件 token，无法从飞书下载")
+	}
+	switch node.ObjType {
+	case "file":
+		return client.DownloadDriveFile(ctx, node.ObjToken)
+	case "sheet", "bitable":
+		return client.ExportToFile(ctx, node.ObjToken, node.ObjType, "xlsx")
+	default:
+		return nil, fmt.Errorf("暂不支持的节点类型：%s，无法导入个人附件库", node.ObjType)
+	}
+}
+
+// importFeishuLibraryFile 把飞书下载/导出的文件写入个人附件库，并挂独立附件节点。
+// 创建路径与本地「保存为文件」一致：素材库 Save → Create(attachment) → SaveNodeData(files) → 引用。
+func (s *KnowledgeService) importFeishuLibraryFile(ctx context.Context, ownerID, projectID uuid.UUID, parentID *uuid.UUID, title string, file *feishu.DownloadedFile) (*model.KnowledgeNode, error) {
+	if s.mediaLib == nil {
+		return nil, fmt.Errorf("个人附件库尚未就绪")
+	}
+	if file == nil || len(file.Data) == 0 {
+		return nil, fmt.Errorf("文件内容为空")
+	}
+	if len(file.Data) > maxImportBytes {
+		return nil, fmt.Errorf("文件超过 %d MB 限制，无法导入", maxImportBytes>>20)
+	}
+	name := feishuLibraryFilename(title, file)
+	saved, err := s.mediaLib.Save(ctx, ownerID, media.SaveInput{
+		OriginalName: name,
+		MimeType:     file.MimeType,
+		Body:         bytes.NewReader(file.Data),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("写入个人附件库失败: %w", err)
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = name
+	}
+	icon := "📎"
+	if isImageFilename(name) {
+		icon = "🖼️"
+	}
+	node, err := s.Create(ownerID, projectID, KnowledgeNodeInput{
+		ParentID: parentID,
+		NodeType: "attachment",
+		Title:    title,
+		Icon:     icon,
+	})
+	if err != nil {
+		return nil, err
+	}
+	path := saved.InsertedPath
+	if path == "" {
+		path = "/media/" + saved.ID
+	}
+	payload, err := json.Marshal(map[string]any{
+		"files": []map[string]any{{
+			"path": path,
+			"name": name,
+			"size": saved.SizeBytes,
+			"mime": saved.MimeType,
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.SaveNodeData(ownerID, projectID, node.ID, "attachment", payload); err != nil {
+		return nil, err
+	}
+	assetID, err := uuid.Parse(saved.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.addKnowledgeMediaReference(ownerID, assetID, node.ID, path); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+func feishuLibraryFilename(title string, file *feishu.DownloadedFile) string {
+	name := ""
+	if file != nil {
+		name = strings.TrimSpace(file.Name)
+	}
+	if name == "" {
+		name = strings.TrimSpace(title)
+	}
+	name = filepath.Base(name)
+	if name == "" || name == "." || name == ".." {
+		name = "飞书文件"
+	}
+	if filepath.Ext(name) == "" && file != nil {
+		if ext := filepath.Ext(file.Name); ext != "" {
+			name += ext
+		} else if ext := extFromMime(file.MimeType); ext != "" {
+			name += ext
+		}
+	}
+	return name
+}
+
+func extFromMime(mimeType string) string {
+	switch strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0])) {
+	case "application/pdf":
+		return ".pdf"
+	case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+		return ".xlsx"
+	case "application/vnd.ms-excel":
+		return ".xls"
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	case "text/plain":
+		return ".txt"
+	default:
+		return ""
+	}
+}
+
+func isImageFilename(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg":
+		return true
+	default:
+		return false
+	}
 }
 
 // ---------------------------------------------------------------- 按文件导入（不解析）

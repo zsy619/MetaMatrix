@@ -177,6 +177,8 @@ func main() {
 		},
 	}
 	mediaH := handler.NewMediaHandler(mediaSvc)
+	// 知识库飞书文件导入写入同一套个人附件库。
+	knSvc.SetMediaLibrary(mediaSvc)
 
 	// 过期分片不能等用户再次访问才回收：启动先清一次，之后每小时扫描。
 	// 单个损坏会话的错误由 CleanupExpiredChunks 汇总；这里记录告警而继续服务，

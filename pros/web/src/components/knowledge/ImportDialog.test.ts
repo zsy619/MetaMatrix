@@ -286,4 +286,54 @@ describe('文件导入面板', () => {
     ])
     expect(wrapper.emitted('close')).toBeFalsy()
   })
+
+  it('飞书知识空间文件节点按附件回传，并挂到传入的父节点', async () => {
+    const { importFeishuSpace } = await import('../../api/knowledge')
+    vi.mocked(importFeishuSpace).mockResolvedValue({
+      imported: 1,
+      results: [
+        { title: '合同.pdf', token: 'file1', nodeId: 'att-1', error: '', note: '已保存到个人附件库' },
+      ],
+    })
+    const wrapper = mount(ImportDialog, {
+      props: {
+        projectId: 'p1',
+        parentId: 'folder-1',
+        initialSource: 'feishuSpace',
+        initialFeishuSpace: 'https://a.feishu.cn/wiki/spc123',
+      },
+      global: { stubs },
+    })
+    await wrapper.findAll('button').filter((b) => b.text() === '导入知识空间')[0].trigger('click')
+    expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', 'folder-1')
+    expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
+      expect.objectContaining({ id: 'att-1', title: '合同.pdf', nodeType: 'attachment' }),
+    ])
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  it('飞书知识空间部分失败时刷新已成功的附件节点，不关面板', async () => {
+    const { importFeishuSpace } = await import('../../api/knowledge')
+    vi.mocked(importFeishuSpace).mockResolvedValue({
+      imported: 1,
+      results: [
+        { title: '合同.pdf', token: 'file1', nodeId: 'att-1', error: '', note: '已保存到个人附件库' },
+        { title: '思维导图', token: 'mind1', nodeId: '', error: '暂不支持的节点类型：mindnote，无法导入个人附件库', note: '' },
+      ],
+    })
+    const wrapper = mount(ImportDialog, {
+      props: {
+        projectId: 'p1',
+        parentId: 'folder-1',
+        initialSource: 'feishuSpace',
+        initialFeishuSpace: 'spc123',
+      },
+      global: { stubs },
+    })
+    await wrapper.findAll('button').filter((b) => b.text() === '导入知识空间')[0].trigger('click')
+    expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
+      expect.objectContaining({ id: 'att-1', nodeType: 'attachment', title: '合同.pdf' }),
+    ])
+    expect(wrapper.emitted('close')).toBeFalsy()
+  })
 })
