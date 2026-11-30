@@ -1,5 +1,5 @@
 // Package feishu 提供飞书开放平台的最小客户端：租户 token、知识空间节点列表、
-// 文档正文与群机器人通知。
+// 文档正文、云空间文件下载、云文档导出与群机器人通知。
 //
 // 只封装知识库导入需要的接口，避免引入完整 SDK。
 package feishu
@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -24,6 +26,11 @@ type Client struct {
 	BaseURL string
 	HTTP    *http.Client
 
+	// PollWait 是导出任务轮询间隔；零值时按 400ms。
+	PollWait time.Duration
+	// MaxExportPolls 是导出任务最多查询次数；零值时按 40 次。
+	MaxExportPolls int
+
 	mu       sync.Mutex
 	token    string
 	tokenExp time.Time
@@ -35,7 +42,8 @@ func New(appID, appSecret string) *Client {
 		AppID:     appID,
 		AppSecret: appSecret,
 		BaseURL:   "https://open.feishu.cn",
-		HTTP:      &http.Client{Timeout: 20 * time.Second},
+		HTTP:      &http.Client{Timeout: 60 * time.Second},
+		PollWait:  400 * time.Millisecond,
 	}
 }
 
@@ -156,6 +164,142 @@ func (c *Client) DocContent(ctx context.Context, objToken string) (string, error
 	return resp.Data.Content, nil
 }
 
+// DownloadedFile 是从飞书下载或导出得到的原始文件。
+type DownloadedFile struct {
+	Name     string
+	MimeType string
+	Data     []byte
+}
+
+// DownloadDriveFile 通过开放平台下载云空间文件（知识空间 file 节点的 obj_token）。
+func (c *Client) DownloadDriveFile(ctx context.Context, fileToken string) (*DownloadedFile, error) {
+	fileToken = strings.TrimSpace(fileToken)
+	if fileToken == "" {
+		return nil, fmt.Errorf("feishu file token is empty")
+	}
+	token, err := c.TenantToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	path := "/open-apis/drive/v1/files/" + url.PathEscape(fileToken) + "/download"
+	return c.doBinary(ctx, path, token)
+}
+
+// ExportToFile 创建导出任务、轮询结果并下载产物（sheet / bitable 导出为 xlsx）。
+func (c *Client) ExportToFile(ctx context.Context, objToken, typ, ext string) (*DownloadedFile, error) {
+	objToken = strings.TrimSpace(objToken)
+	typ = strings.TrimSpace(typ)
+	ext = strings.TrimSpace(ext)
+	if objToken == "" || typ == "" || ext == "" {
+		return nil, fmt.Errorf("feishu export requires token, type and extension")
+	}
+	token, err := c.TenantToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var created struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data struct {
+			Ticket string `json:"ticket"`
+		} `json:"data"`
+	}
+	body := map[string]string{
+		"file_extension": ext,
+		"token":          objToken,
+		"type":           typ,
+	}
+	if err := c.do(ctx, http.MethodPost, "/open-apis/drive/v1/export_tasks", token, body, &created); err != nil {
+		return nil, fmt.Errorf("创建飞书导出任务失败: %w", err)
+	}
+	if created.Code != 0 || created.Data.Ticket == "" {
+		return nil, fmt.Errorf("创建飞书导出任务失败: code=%d msg=%s", created.Code, created.Msg)
+	}
+	ticket := created.Data.Ticket
+	maxPolls := c.MaxExportPolls
+	if maxPolls <= 0 {
+		maxPolls = 40
+	}
+	var fileToken, fileName string
+	for i := 0; i < maxPolls; i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if i > 0 {
+			if err := c.waitPoll(ctx); err != nil {
+				return nil, err
+			}
+		}
+		var status struct {
+			Code int    `json:"code"`
+			Msg  string `json:"msg"`
+			Data struct {
+				Result struct {
+					FileToken   string `json:"file_token"`
+					FileName    string `json:"file_name"`
+					JobStatus   int    `json:"job_status"`
+					JobErrorMsg string `json:"job_error_msg"`
+				} `json:"result"`
+			} `json:"data"`
+		}
+		path := fmt.Sprintf("/open-apis/drive/v1/export_tasks/%s?token=%s", url.PathEscape(ticket), url.QueryEscape(objToken))
+		if err := c.do(ctx, http.MethodGet, path, token, nil, &status); err != nil {
+			return nil, fmt.Errorf("查询飞书导出任务失败: %w", err)
+		}
+		if status.Code != 0 {
+			return nil, fmt.Errorf("查询飞书导出任务失败: code=%d msg=%s", status.Code, status.Msg)
+		}
+		res := status.Data.Result
+		switch res.JobStatus {
+		case 0:
+			if res.FileToken == "" {
+				return nil, fmt.Errorf("飞书导出成功但未返回文件 token")
+			}
+			fileToken = res.FileToken
+			fileName = res.FileName
+		case 1, 2:
+			continue
+		default:
+			msg := strings.TrimSpace(res.JobErrorMsg)
+			if msg == "" {
+				msg = fmt.Sprintf("job_status=%d", res.JobStatus)
+			}
+			return nil, fmt.Errorf("飞书导出失败: %s", msg)
+		}
+		break
+	}
+	if fileToken == "" {
+		return nil, fmt.Errorf("飞书导出超时，未能在规定时间内完成")
+	}
+	path := "/open-apis/drive/v1/export_tasks/file/" + url.PathEscape(fileToken) + "/download"
+	file, err := c.doBinary(ctx, path, token)
+	if err != nil {
+		return nil, fmt.Errorf("下载飞书导出文件失败: %w", err)
+	}
+	if fileName != "" && file.Name == "" {
+		file.Name = fileName
+	}
+	if file.Name == "" {
+		file.Name = "export." + ext
+	}
+	return file, nil
+}
+
+func (c *Client) waitPoll(ctx context.Context) error {
+	wait := c.PollWait
+	if wait <= 0 {
+		wait = 400 * time.Millisecond
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // SendWebhookText 往群机器人 webhook 发一条文本消息。
 func SendWebhookText(ctx context.Context, webhookURL, text string) error {
 	if webhookURL == "" {
@@ -226,4 +370,93 @@ func (c *Client) do(ctx context.Context, method, path, token string, body interf
 		return fmt.Errorf("feishu status %d: %s", resp.StatusCode, string(raw))
 	}
 	return json.Unmarshal(raw, out)
+}
+
+const maxDownloadBytes = 20 << 20
+
+// doBinary 下载开放平台返回的原始文件（非 JSON）。
+func (c *Client) doBinary(ctx context.Context, path, token string) (*DownloadedFile, error) {
+	base := c.BaseURL
+	if base == "" {
+		base = "https://open.feishu.cn"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := c.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		msg := strings.TrimSpace(string(raw))
+		if len(msg) > 512 {
+			msg = msg[:512]
+		}
+		return nil, fmt.Errorf("feishu status %d: %s", resp.StatusCode, msg)
+	}
+	if len(raw) > maxDownloadBytes {
+		return nil, fmt.Errorf("飞书文件超过 %d MB 限制，无法导入", maxDownloadBytes>>20)
+	}
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("飞书文件内容为空")
+	}
+	name := filenameFromDisposition(resp.Header.Get("Content-Disposition"))
+	mimeType := resp.Header.Get("Content-Type")
+	if i := strings.Index(mimeType, ";"); i >= 0 {
+		mimeType = mimeType[:i]
+	}
+	mimeType = strings.TrimSpace(mimeType)
+	if mimeType == "application/octet-stream" {
+		mimeType = ""
+	}
+	return &DownloadedFile{Name: name, MimeType: mimeType, Data: raw}, nil
+}
+
+// filenameFromDisposition 从 Content-Disposition 里取出文件名。
+func filenameFromDisposition(header string) string {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return ""
+	}
+	lower := strings.ToLower(header)
+	if i := strings.Index(lower, "filename*="); i >= 0 {
+		rest := header[i+len("filename*="):]
+		if end := strings.Index(rest, ";"); end >= 0 {
+			rest = rest[:end]
+		}
+		rest = strings.Trim(strings.TrimSpace(rest), "\"")
+		if parts := strings.SplitN(rest, "'", 3); len(parts) == 3 {
+			if decoded, err := url.QueryUnescape(parts[2]); err == nil && decoded != "" {
+				return filepath.Base(decoded)
+			}
+		}
+		if decoded, err := url.QueryUnescape(strings.Trim(rest, "\"")); err == nil && decoded != "" {
+			return filepath.Base(decoded)
+		}
+	}
+	if i := strings.Index(lower, "filename="); i >= 0 {
+		rest := header[i+len("filename="):]
+		if end := strings.Index(rest, ";"); end >= 0 {
+			rest = rest[:end]
+		}
+		rest = strings.TrimSpace(rest)
+		rest = strings.Trim(rest, "\"")
+		if rest != "" {
+			return filepath.Base(rest)
+		}
+	}
+	return ""
 }

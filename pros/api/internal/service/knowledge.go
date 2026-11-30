@@ -9,6 +9,7 @@ import (
 
 	"metamatrix/api/internal/ai"
 	"metamatrix/api/internal/mail"
+	"metamatrix/api/internal/media"
 	"metamatrix/api/internal/model"
 
 	"github.com/google/uuid"
@@ -45,6 +46,15 @@ type KnowledgeService struct {
 	mailRetryWait time.Duration
 	mailOnce      sync.Once
 	mailLimiter   *mail.WindowLimiter
+	// feishuPollWait 覆盖飞书导出任务轮询间隔；测试设为极短，避免空等。
+	feishuPollWait time.Duration
+	// mediaLib 是个人附件库，飞书 file / 导出文件写入这里。
+	mediaLib *media.Service
+}
+
+// SetMediaLibrary 注入个人附件库，供飞书文件导入复用同一套保存通道。
+func (s *KnowledgeService) SetMediaLibrary(lib *media.Service) {
+	s.mediaLib = lib
 }
 
 func NewKnowledgeService(db *gorm.DB) *KnowledgeService {

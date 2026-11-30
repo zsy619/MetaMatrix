@@ -202,12 +202,17 @@ function importedNode(id: string, title: string, nodeType: KnowledgeNode['nodeTy
   return { id, title, nodeType } as KnowledgeNode
 }
 
+function nodeTypeFromFeishuNote(note: string | undefined): KnowledgeNode['nodeType'] {
+  if (note === '已建成文件夹') return 'folder'
+  if (note === '已保存到个人附件库') return 'attachment'
+  return 'doc'
+}
+
 function nodesFromFeishuResults(results: FeishuImportResult[]) {
   const created: KnowledgeNode[] = []
   for (const item of results) {
     if (!item.nodeId || item.error) continue
-    const nodeType: KnowledgeNode['nodeType'] = item.note === '已建成文件夹' ? 'folder' : 'doc'
-    created.push(importedNode(item.nodeId, item.title, nodeType))
+    created.push(importedNode(item.nodeId, item.title, nodeTypeFromFeishuNote(item.note)))
   }
   return created
 }
