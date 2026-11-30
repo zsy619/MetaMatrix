@@ -163,3 +163,59 @@ base_tables 3 / base_fields 12 / base_views 1 / base_operation_logs 750
   在人员字段里仍会退化成显示 ID（这是既有 `userNames.ts` 的老限制，本轮未改）。
 - `user_group` 的分组下拉只在**空间内**的通讯录分组存在时可选项；分组被删除后历史值退化成显示 ID。
 - 看板/画廊改成单击即编辑后，用户在卡片上想「点字段看详情」需要改点非字段区域或标题。
+
+---
+
+## 六、部署状态（2026-11-30 16:20）
+
+- **代码**：已提交并推送 `eadae33`（`8281cfb..eadae33` → `origin/main`），本地与远端 HEAD 一致。
+- **产物**：已构建并落到本地产物目录
+  - `pros/output/web/`（含本次 P0 全部改动；旧产物备份在 `pros/output/web.bak.20261130-161641/`）
+  - `pros/output/api/linux-amd64/metamatrix-api`
+  - 构建源为干净 worktree `/tmp/mm-deploy-1130`（`eadae33`），不掺入工作区里并行的 RTE 未提交改动。
+- **生产**：**尚未更新**。`https://metamatrix.yy24365.com` 与 `https://metamatrix.api.yy24365.com/health`
+  都是 200，但跑的是旧 bundle —— 实测生产 `KnowledgeView-C7mQypyP.js` 里 **没有** `本次导出`、
+  **没有** `选择通讯录分组`，即 P0-2 与 P0-4 未上线。
+
+### 阻塞原因：服务器 SSH 不可达
+
+证据（全部来自本机实测）：
+
+| 路径 | 结果 |
+| --- | --- |
+| 直连 `101.132.237.173:22`（Clash TUN 走 `GeoIP cn → DIRECT`） | TCP 握手成功，但服务端 **0 字节** 后直接关闭；`ssh-keyscan` 拿不到主机密钥 |
+| 关闭 Clash TUN 直连 | `Operation timed out`（本地网络封 22） |
+| `global` 模式 + 美国洛杉矶节点 / 新加坡节点 | `Operation timed out`（境外节点到该 IP 的 22 端口不通） |
+| 密码认证（expect） | `TIMEOUT`，连密码提示都没到 |
+| 同 IP 的 443 / HTTP | 正常（站点与 API 都是 200） |
+
+结论：**不是本机问题，也不是 Clash 配置问题**（Clash 已恢复 `mode=rule`、GLOBAL 复位 `DIRECT`），
+是生产机 SSH 服务侧不响应外部连接（sshd 未出 banner，或前置安全网关拦 22）。
+`119.45.44.126` 同样 kex 被 reset / 认证失败。
+
+### SSH 恢复后的部署命令
+
+```bash
+# 1) 前端：整目录原子替换（Caddy 直接托管 /home/metamatrix/web，无需 reload）
+cd /Volumes/E/JYW/创意项目/元矩阵/pros
+rsync -az --delete output/web/ root@101.132.237.173:/home/metamatrix/web.new/
+ssh root@101.132.237.173 'mv /home/metamatrix/web /home/metamatrix/web.bak.$(date +%Y%m%d-%H%M%S) \
+  && mv /home/metamatrix/web.new /home/metamatrix/web'
+
+# 2) 后端（本轮后端改动只影响 OpenAPI 快照工具，运行期无行为变化，可按需）
+scp output/api/linux-amd64/metamatrix-api root@101.132.237.173:/home/metamatrix/api/linux-amd64/metamatrix-api.new
+ssh root@101.132.237.173 'cd /home/metamatrix/api && cp linux-amd64/metamatrix-api linux-amd64/metamatrix-api.bak.$(date +%Y%m%d-%H%M%S) \
+  && mv linux-amd64/metamatrix-api.new linux-amd64/metamatrix-api && ./api.sh restart'
+
+# 3) 验证
+curl -s https://metamatrix.api.yy24365.com/health
+curl -s https://metamatrix.yy24365.com/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js'
+```
+
+### 若 SSH 短期修不好的替代方案
+
+1. **给仓库加 GitHub Actions 部署 job**：用 GitHub Runner 的出口 IP（与本机不同，可能不被拦），
+   需要把服务器 SSH Key 配成仓库 Secret；仓库当前没有 deploy job，`gh` 也未登录，需要用户提供 token。
+2. **服务器侧自查**：登录腾讯云控制台看安全组 22 端口规则、`journalctl -u sshd` 与 fail2ban 黑名单
+   （`fail2ban-client status sshd`），必要时 `fail2ban-client unban --ip <本机出口 IP>`。
+   注意本机出口 IP 在 Clash TUN 下会随节点变化，先用 `curl https://api.ipify.org` 确认。
