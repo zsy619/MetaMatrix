@@ -286,10 +286,15 @@ func (s *KnowledgeService) PurgeNode(ownerID, projectID, nodeID uuid.UUID) error
 		return ErrValidation
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		ids, err := s.collectDescendants(tx, projectID, nodeID)
+		descendants, err := s.collectDescendants(tx, projectID, nodeID)
 		if err != nil {
 			return err
 		}
+		ids := append(descendants, nodeID)
+		if err := s.detachMediaReferences(tx, ids); err != nil {
+			return err
+		}
+		// 只删节点，不删个人附件库里的原件。
 		return tx.Unscoped().Where("id IN ?", ids).Delete(&model.KnowledgeNode{}).Error
 	})
 }

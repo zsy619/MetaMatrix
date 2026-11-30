@@ -18,6 +18,7 @@ import {
   type TemplateId,
 } from '../../stores/document'
 import ImportDialog from './ImportDialog.vue'
+import { resolveCreateParent } from './treePlacement'
 import MenuCascade from './MenuCascade.vue'
 import type { MenuAnchor, MenuNode } from './MenuCascade.vue'
 import NodeMenu from './NodeMenu.vue'
@@ -102,6 +103,17 @@ const createOpen = ref(false)
 const createAnchor = ref<MenuAnchor | null>(null)
 const createBtn = ref<unknown>(null)
 const selectedIds = ref<string[]>([])
+/** 左侧目录树当前选中的节点：新建 / 导入挂到它下面；没有选中则挂到根。 */
+const selectedTreeId = ref<string | null>(null)
+
+function placementParentId() {
+  return resolveCreateParent(undefined, selectedTreeId.value)
+}
+
+function goHome() {
+  selectedTreeId.value = null
+  emit('home')
+}
 
 interface TreeNode {
   id: string
@@ -136,6 +148,14 @@ const counts = computed(() => ({
 }))
 const currentKey = computed(
   () => nodes.value.find((n) => n.documentId && n.documentId === props.activeDocumentId)?.id,
+)
+watch(
+  currentKey,
+  (id) => {
+    // 深链打开文档时同步选中；关掉文档时不要清掉用户刚点过的文件夹。
+    if (id) selectedTreeId.value = id
+  },
+  { immediate: true },
 )
 
 function buildTree(list: KnowledgeNode[]): TreeNode[] {
@@ -600,6 +620,7 @@ function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, even
   // 点「⋯」这类操作按钮时不打开文档，只让菜单自己处理。
   const target = event?.target as HTMLElement | undefined
   if (target?.closest?.('.kn-tree__node-tools')) return
+  selectedTreeId.value = data.node.id
   if (data.node.nodeType === 'folder') {
     emit('open-folder', data.node, childrenOf(data.node.id))
     return
@@ -632,6 +653,7 @@ async function addCanvasFromTemplate(templateId: string) {
       data,
     })
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      parentId: createParentId(),
       nodeType: 'canvas',
       title: meta.name,
       icon: '🎨',
@@ -674,6 +696,7 @@ async function addDocWithTemplate(parentId: string | null, title: string, html: 
 async function addDocFromEditorTemplate(title: string, editorTemplateId: string) {
   try {
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      parentId: createParentId(),
       nodeType: 'doc',
       title,
       createDoc: true,
@@ -690,6 +713,7 @@ async function addDocFromEditorTemplate(title: string, editorTemplateId: string)
 async function addSheetFromPreset(preset: SheetPreset) {
   try {
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      parentId: createParentId(),
       nodeType: 'sheet',
       title: preset.name,
       icon: preset.icon,
@@ -924,8 +948,13 @@ function pinyinOf(title: string) {
   return `${full} ${first}`.toLowerCase()
 }
 
-function openQuickCreate(parentId: string | null = null) {
-  quickParentId.value = parentId
+/** 本次新建/导入的父节点：快速创建面板打开时用已解析的父级，否则用当前选中节点。 */
+function createParentId() {
+  return quickOpen.value ? quickParentId.value : placementParentId()
+}
+
+function openQuickCreate(parentId?: string | null) {
+  quickParentId.value = resolveCreateParent(parentId, selectedTreeId.value)
   quickTitle.value = ''
   quickOpen.value = true
   void nextTick(() => quickTitleInput.value?.focus())
@@ -1050,6 +1079,7 @@ const importFeishuLinks = ref('')
 const importFeishuSpaceLink = ref('')
 
 function pickFiles(files?: File[]) {
+  if (!quickOpen.value) quickParentId.value = placementParentId()
   importFiles.value = files ?? []
   importSource.value = 'local'
   importFeishuLinks.value = ''
@@ -1059,6 +1089,7 @@ function pickFiles(files?: File[]) {
 
 /** 从飞书导入：在线文档（粘贴链接）或知识空间（整棵树）。 */
 function pickFeishu(source: 'feishuDoc' | 'feishuSpace', preset = '') {
+  if (!quickOpen.value) quickParentId.value = placementParentId()
   importFiles.value = []
   importSource.value = source
   importFeishuLinks.value = source === 'feishuDoc' ? preset : ''
@@ -1157,7 +1188,7 @@ function onNodeMenuCommand(cmd: string, node: KnowledgeNode) {
 
 /** 合并后的新建菜单：新建项 + 文档模板（分类→模板）+ 画布（分类→画布）+ 导入。 */
 const menuNodes = computed<MenuNode[]>(() => [
-  { key: 'folder', label: '文件夹', icon: '📁', action: () => addStructuredNode(null, 'folder') },
+  { key: 'folder', label: '文件夹', icon: '📁', action: () => addStructuredNode(createParentId(), 'folder') },
   {
     key: 'sheets',
     label: '多维表格',
@@ -1167,7 +1198,7 @@ const menuNodes = computed<MenuNode[]>(() => [
         key: 'sheet-blank',
         label: '空白多维表格',
         icon: '⬜',
-        action: () => addStructuredNode(null, 'sheet'),
+        action: () => addStructuredNode(createParentId(), 'sheet'),
       },
       ...SHEET_PRESETS.map((preset) => ({
         key: `sheet-preset-${preset.key}`,
@@ -1178,7 +1209,7 @@ const menuNodes = computed<MenuNode[]>(() => [
       })),
     ],
   },
-  { key: 'mindmap', label: '思维导图', icon: '🧠', action: () => addStructuredNode(null, 'mindmap') },
+  { key: 'mindmap', label: '思维导图', icon: '🧠', action: () => addStructuredNode(createParentId(), 'mindmap') },
   {
     key: 'docs',
     label: '文档',
@@ -1192,7 +1223,7 @@ const menuNodes = computed<MenuNode[]>(() => [
           label: tpl.label,
           icon: tpl.icon,
           desc: tpl.category,
-          action: () => addDoc(null, tpl),
+          action: () => addDoc(createParentId(), tpl),
         })),
       },
       ...RTE_DOC_TEMPLATE_GROUPS.map((group) => ({
@@ -1305,7 +1336,7 @@ onBeforeUnmount(() => {
     <div class="kn-tree__head">
       <span class="kn-tree__title">知识库</span>
       <div class="kn-tree__actions">
-        <el-button size="small" text @click="emit('home')">
+        <el-button size="small" text @click="goHome">
           <el-icon class="kn-tree__action-icon"><Odometer /></el-icon>概览
         </el-button>
         <el-button size="small" text @click="emit('graph')">
@@ -1322,7 +1353,7 @@ onBeforeUnmount(() => {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <el-button ref="createBtn" class="kn-create__btn" size="small" text @click="openQuickCreate(null)">
+        <el-button ref="createBtn" class="kn-create__btn" size="small" text @click="openQuickCreate()">
           + 新建
         </el-button>
         <MenuCascade
@@ -1639,21 +1670,21 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="kn-quick__card"
-            @click="quickOpen = false; addStructuredNode(null, 'sheet')"
+            @click="quickOpen = false; addStructuredNode(quickParentId, 'sheet')"
           >
             <span class="kn-quick__icon">📊</span><span>多维表格</span>
           </button>
           <button
             type="button"
             class="kn-quick__card"
-            @click="quickOpen = false; addStructuredNode(null, 'mindmap')"
+            @click="quickOpen = false; addStructuredNode(quickParentId, 'mindmap')"
           >
             <span class="kn-quick__icon">🧠</span><span>思维导图</span>
           </button>
           <button
             type="button"
             class="kn-quick__card"
-            @click="quickOpen = false; addStructuredNode(null, 'folder')"
+            @click="quickOpen = false; addStructuredNode(quickParentId, 'folder')"
           >
             <span class="kn-quick__icon">📁</span><span>文件夹</span>
           </button>
