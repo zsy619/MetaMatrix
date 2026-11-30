@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"metamatrix/api/internal/model"
 )
 
 // fakeFeishu 起一个假的飞书开放平台服务：知识空间两层 + 一篇文档。
@@ -116,5 +118,54 @@ func TestParseFeishuSpaceToken(t *testing.T) {
 	}
 	if got := ParseFeishuSpaceToken("https://x.feishu.cn/docx/d1"); got != "" {
 		t.Fatalf("doc link should not parse as space: %q", got)
+	}
+}
+
+func TestImportFileAndFeishuDocsShareParentAndCreatePath(t *testing.T) {
+	_, owner, project, svc := openKnowledgeV3SQLite(t)
+	srv := fakeFeishu(t)
+	svc.ConfigureFeishu("app-id", "app-secret", "", srv.URL)
+
+	parent, err := svc.Create(owner, project.ID, KnowledgeNodeInput{NodeType: "folder", Title: "资料"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	local, err := svc.ImportFile(owner, project.ID, &parent.ID, "本地.md", []byte("# 本地标题\n\n一段正文\n"))
+	if err != nil {
+		t.Fatalf("import file: %v", err)
+	}
+	if local.NodeType != "doc" || local.DocumentID == nil || local.ParentID == nil || *local.ParentID != parent.ID {
+		t.Fatalf("local node = %+v", local)
+	}
+
+	results, err := svc.ImportFeishuDocs(context.Background(), owner, project.ID,
+		[]string{"https://x.feishu.cn/docx/d1"}, &parent.ID)
+	if err != nil {
+		t.Fatalf("import feishu: %v", err)
+	}
+	if len(results) != 1 || results[0].Error != "" || results[0].NodeID == "" {
+		t.Fatalf("feishu results = %+v", results)
+	}
+
+	nodes, err := svc.Tree(owner, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feishuNode *model.KnowledgeNode
+	for i := range nodes {
+		if nodes[i].ID.String() == results[0].NodeID {
+			feishuNode = &nodes[i]
+			break
+		}
+	}
+	if feishuNode == nil {
+		t.Fatalf("feishu node missing: %+v", nodes)
+	}
+	if feishuNode.NodeType != "doc" || feishuNode.DocumentID == nil {
+		t.Fatalf("feishu node = %+v", feishuNode)
+	}
+	if feishuNode.ParentID == nil || *feishuNode.ParentID != parent.ID {
+		t.Fatalf("feishu parent = %v, want %s", feishuNode.ParentID, parent.ID)
 	}
 }

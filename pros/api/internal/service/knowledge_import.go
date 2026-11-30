@@ -544,7 +544,9 @@ func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, proje
 				}
 				continue
 			}
-			if node.ObjType != "" && node.ObjType != "docx" {
+			// 在线文档（新版 docx / 旧版 doc）走与本地文档上传相同的 createImportedDoc。
+			// 文件 / 表格等暂时还不能落到个人附件库（服务端没有飞书文件下载与素材库写入通道）。
+			if node.ObjType != "" && node.ObjType != "docx" && node.ObjType != "doc" {
 				result.Note = "暂不支持的节点类型：" + node.ObjType
 				results = append(results, result)
 				continue
