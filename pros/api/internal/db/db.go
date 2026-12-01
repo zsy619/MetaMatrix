@@ -178,6 +178,9 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureCommentBlockAnchors(gdb); err != nil {
 		log.Printf("ensureCommentBlockAnchors warning: %v", err)
 	}
+	if err := ensureAuditLogSchema(gdb); err != nil {
+		log.Printf("ensureAuditLogSchema warning: %v", err)
+	}
 	if err := ensureMarkdownSchema(gdb); err != nil {
 		log.Printf("ensureMarkdownSchema warning: %v", err)
 	}
@@ -296,6 +299,28 @@ func ensureResetIndexes(gdb *gorm.DB) error {
 	for _, stmt := range stmts {
 		if err := gdb.Exec(stmt).Error; err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// ensureAuditLogSchema 放宽审计表的文本列。
+//
+// 历史问题：core_activity_logs.action 是 varchar(96)，详情是 varchar(500)，
+// 遇到长路径 / 长详情会写不进去，而写入侧只打一行日志 → 审计静默丢失。
+// 这里把这两列放宽成 text，并加索引方便按用户/时间查。
+func ensureAuditLogSchema(gdb *gorm.DB) error {
+	stmts := []string{
+		`ALTER TABLE core_activity_logs ALTER COLUMN action TYPE text`,
+		`ALTER TABLE core_activity_logs ALTER COLUMN detail TYPE text`,
+		`ALTER TABLE core_activity_logs ALTER COLUMN path TYPE text`,
+		`ALTER TABLE core_activity_logs ALTER COLUMN user_agent TYPE text`,
+		`ALTER TABLE core_activity_logs ALTER COLUMN request_id TYPE text`,
+		`CREATE INDEX IF NOT EXISTS idx_activity_user_created ON core_activity_logs (user_id, created_at DESC)`,
+	}
+	for _, stmt := range stmts {
+		if err := gdb.Exec(stmt).Error; err != nil {
+			log.Printf("audit schema step skip/warn: %v (%s)", err, stmt)
 		}
 	}
 	return nil

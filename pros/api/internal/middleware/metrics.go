@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,9 +73,9 @@ func Snapshot() MetricsSnapshot {
 }
 
 // PrometheusText is a small exposition document for scrapers.
-func PrometheusText() string {
+func PrometheusText(extra ...string) string {
 	snap := Snapshot()
-	return fmt.Sprintf(`# HELP metamatrix_process_uptime_seconds Process uptime.
+	body := fmt.Sprintf(`# HELP metamatrix_process_uptime_seconds Process uptime.
 # TYPE metamatrix_process_uptime_seconds gauge
 metamatrix_process_uptime_seconds %d
 # HELP metamatrix_http_requests_total Completed HTTP responses.
@@ -96,4 +97,11 @@ metamatrix_login_rate_limited_total %d
 		snap.Auth.LoginFailures,
 		snap.Auth.RateLimited,
 	)
+	for _, line := range extra {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		body += strings.TrimRight(line, "\n") + "\n"
+	}
+	return body
 }

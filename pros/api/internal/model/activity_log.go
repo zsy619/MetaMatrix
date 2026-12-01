@@ -16,15 +16,18 @@ type ActivityLog struct {
 	// Category：login / logout / operation。
 	Category string `gorm:"type:varchar(32);not null;index" json:"category"`
 	// Action：login_success / login_failed / logout / 方法+路径。
-	Action string `gorm:"type:varchar(96);not null" json:"action"`
+	//
+	// 历史上是 varchar(96)，长路径（尤其是带中文与查询串的分享链接）
+	// 会写不进去，审计被静默丢弃。现在放宽成 text，写入侧另有截断兜底。
+	Action string `gorm:"type:text;not null" json:"action"`
 	// Status：success / failure。
 	Status    string `gorm:"type:varchar(16);not null" json:"status"`
 	Method    string `gorm:"type:varchar(8)" json:"method"`
-	Path      string `gorm:"type:varchar(255)" json:"path"`
-	Detail    string `gorm:"type:varchar(500)" json:"detail"`
+	Path      string `gorm:"type:text" json:"path"`
+	Detail    string `gorm:"type:text" json:"detail"`
 	IP        string `gorm:"type:varchar(64)" json:"ip"`
-	UserAgent string `gorm:"type:varchar(255)" json:"userAgent"`
-	RequestID string `gorm:"type:varchar(64)" json:"requestId"`
+	UserAgent string `gorm:"type:text" json:"userAgent"`
+	RequestID string `gorm:"type:text" json:"requestId"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null;index:idx_activity_user_created,priority:2,sort:desc" json:"createdAt"`
 }
 

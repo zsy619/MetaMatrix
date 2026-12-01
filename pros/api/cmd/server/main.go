@@ -256,7 +256,12 @@ func main() {
 	})
 	h.GET("/metrics", func(ctx context.Context, c *app.RequestContext) {
 		c.SetContentType("text/plain; version=0.0.4; charset=utf-8")
-		c.String(http.StatusOK, middleware.PrometheusText())
+		c.String(http.StatusOK, middleware.PrometheusText(fmt.Sprintf(
+			"# HELP metamatrix_audit_write_failures_total Activity log writes that failed at least once.\n"+
+				"# TYPE metamatrix_audit_write_failures_total counter\n"+
+				"metamatrix_audit_write_failures_total %d",
+			service.AuditWriteFailures(),
+		)))
 	})
 
 	h.POST("/auth/register", authH.Register)
