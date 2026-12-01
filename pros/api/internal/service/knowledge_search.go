@@ -62,9 +62,23 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 30
 	}
+	syn := ParseSearchSyntax(f.Query)
+	hasSyntax := syn.Title != "" || syn.Tag != "" || syn.From != ""
+	if hasSyntax {
+		f.Query = syn.Rest
+	}
 	query := strings.TrimSpace(f.Query)
 	like := "%" + strings.ToLower(query) + "%"
 	db := s.db.WithContext(ctx)
+	var syntaxAuthors []uuid.UUID
+	if syn.From != "" {
+		syntaxAuthors = s.usersByName(syn.From)
+		if len(syntaxAuthors) == 0 {
+			return []KnowledgeSearchHit{}, nil
+		}
+	}
+	titleLike := "%" + strings.ToLower(syn.Title) + "%"
+	tagLike := "%" + strings.ToLower(syn.Tag) + "%"
 	// Postgres 用 ILIKE（能命中 pg_trgm 索引）；SQLite（单测）退回 LOWER(...) LIKE。
 	titleMatch := s.ilike("title")
 	summaryMatch := s.ilike("summary")
@@ -88,6 +102,15 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 			return nil, ErrValidation
 		}
 		q = q.Where("created_by = ?", author)
+	}
+	if syn.Title != "" {
+		q = q.Where(titleMatch+" ?", titleLike)
+	}
+	if syn.Tag != "" {
+		q = q.Where("("+aliasMatch+" ? OR document_id IN (SELECT doc_id FROM kb_doc_properties WHERE "+s.ilike("tags")+" ?))", tagLike, tagLike)
+	}
+	if len(syntaxAuthors) > 0 {
+		q = q.Where("created_by IN ?", syntaxAuthors)
 	}
 	if f.From != nil {
 		q = q.Where("updated_at >= ?", *f.From)
@@ -144,12 +167,23 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	}
 
 	// 未挂进目录的文档也要能被搜到（跨类型检索）。
-	if query != "" {
+	if query != "" || hasSyntax {
 		docQ := db.Where("owner_user_id = ?", ownerID)
-		if fullText {
-			docQ = docQ.Where(contentMatch+" ?", like)
-		} else {
-			docQ = docQ.Where(titleMatch+" ?", like)
+		if query != "" {
+			if fullText {
+				docQ = docQ.Where(contentMatch+" ?", like)
+			} else {
+				docQ = docQ.Where(titleMatch+" ?", like)
+			}
+		}
+		if syn.Title != "" {
+			docQ = docQ.Where(titleMatch+" ?", titleLike)
+		}
+		if syn.Tag != "" {
+			docQ = docQ.Where("id IN (SELECT doc_id FROM kb_doc_properties WHERE "+s.ilike("tags")+" ?)", tagLike)
+		}
+		if len(syntaxAuthors) > 0 {
+			docQ = docQ.Where("owner_user_id IN ?", syntaxAuthors)
 		}
 		if projectID != nil {
 			docQ = docQ.Where("project_id = ?", *projectID)
@@ -213,6 +247,25 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Title < hits[j].Title })
 	}
 	return hits, nil
+}
+
+// usersByName 按显示名、邮箱或邮箱前缀精确匹配用户（不区分大小写），供 from: 语法使用。
+func (s *KnowledgeService) usersByName(name string) []uuid.UUID {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return nil
+	}
+	var rows []model.User
+	if err := s.db.Select("id", "display_name", "email").
+		Where("LOWER(display_name) = ? OR LOWER(email) = ? OR LOWER(email) LIKE ?", name, name, name+"@%").
+		Limit(20).Find(&rows).Error; err != nil {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, u := range rows {
+		ids = append(ids, u.ID)
+	}
+	return ids
 }
 
 // hitAuthorIDs 收集结果里出现过的作者 ID（去重）。

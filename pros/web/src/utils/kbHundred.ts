@@ -131,7 +131,7 @@ export function chineseTokens(text: string): string[] {
 
 export function createFolder(state: KbState, name: string, parentId: string | null = null): KbState {
   const next = clone(state)
-  const id = `folder-${next.folders.length + 1}`
+  const id = `folder-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   next.folders.push({ id, name: name.trim() || '未命名文件夹', parentId })
   return next
 }

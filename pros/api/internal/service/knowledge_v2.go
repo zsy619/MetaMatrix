@@ -849,7 +849,15 @@ func (s *KnowledgeService) AppendEvent(db *gorm.DB, projectID uuid.UUID, eventTy
 		Payload:     payload,
 		CreatedAt:   time.Now().UTC(),
 	}).Error
-	if err == nil && s.feishuWebhook != "" {
+	// 文档标成小改动时仍记事件，但不推飞书。表还没建或没有策略时照常推送。
+	minor := false
+	if err == nil && docID != nil {
+		var flags []bool
+		if qerr := db.Table("kb_doc_policies").Where("doc_id = ?", *docID).Limit(1).Pluck("minor_edit", &flags).Error; qerr == nil && len(flags) == 1 {
+			minor = flags[0]
+		}
+	}
+	if err == nil && s.feishuWebhook != "" && !minor {
 		text := fmt.Sprintf("知识库变更：%s（项目 %s）", eventType, projectID.String()[:8])
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

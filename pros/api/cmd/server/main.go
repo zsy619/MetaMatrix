@@ -524,6 +524,29 @@ func main() {
 		knowledge.POST("/import/batch", knH.ImportFiles)
 		knowledge.POST("/import/attachment", knH.ImportAttachment)
 		knowledge.POST("/import/media", knH.ImportMediaNode)
+		knowledge.GET("/workspace-state", knH.GetWorkspaceState)
+		knowledge.PUT("/workspace-state", knH.PutWorkspaceState)
+		knowledge.GET("/comments/open", knH.ListOpenComments)
+		knowledge.GET("/comments/assigned", knH.ListAssignedComments)
+		knowledge.PUT("/comments/:commentId/task", knH.PutCommentTask)
+		knowledge.GET("/reading/later", knH.ListReadLater)
+		knowledge.GET("/reading/:docId", knH.GetReading)
+		knowledge.PUT("/reading/:docId", knH.PutReading)
+		knowledge.GET("/highlights/:docId", knH.ListHighlights)
+		knowledge.POST("/highlights", knH.AddHighlight)
+		knowledge.GET("/docs/:docId/policy", knH.GetDocPolicy)
+		knowledge.PUT("/docs/:docId/policy", knH.PutDocPolicy)
+		knowledge.POST("/docs/:docId/review", knH.ActReview)
+		knowledge.GET("/docs/:docId/editable", knH.CheckDocEdit)
+		knowledge.POST("/titles/redirect", knH.RememberTitle)
+		knowledge.GET("/titles/resolve", knH.ResolveTitle)
+		knowledge.POST("/access-requests", knH.RequestAccess)
+		knowledge.POST("/access-requests/:requestId/decision", knH.DecideAccess)
+		knowledge.GET("/notify-pref", knH.GetNotifyPref)
+		knowledge.PUT("/notify-pref", knH.PutNotifyPref)
+		knowledge.GET("/catalog-views", knH.ListCatalogViews)
+		knowledge.PUT("/catalog-views", knH.SaveCatalogView)
+		knowledge.POST("/nodes/:nodeId/transfer", knH.MoveSubtree)
 	}
 
 	// 知识库文档级能力：属性、评论、最近浏览、导出。
@@ -591,6 +614,7 @@ func main() {
 
 	// 活动日志查询（当前账号自己的记录）。
 	h.GET("/logs", middleware.AuthRequired(cfg.JWTSecret), logsH.List)
+	h.POST("/client-errors", middleware.AuthRequired(cfg.JWTSecret), handler.NewClientErrorHandler().Report)
 	h.GET("/notifications", middleware.AuthRequired(cfg.JWTSecret), knH.ListNotifications)
 	h.POST("/notifications/:id/read", middleware.AuthRequired(cfg.JWTSecret), knH.MarkNotificationRead)
 

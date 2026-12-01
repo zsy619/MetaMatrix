@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
 import type { DocumentSummary } from '../../api/documents'
 import {
@@ -7,7 +7,11 @@ import {
   runHundred,
   type HundredCtx,
 } from '../../utils/hundredFeatures'
-import { loadKbState, saveKbState, type KbDocRef } from '../../utils/kbHundred'
+import { loadKbState, saveKbState, type KbDocRef, type KbState } from '../../utils/kbHundred'
+import { getWorkspaceState, putWorkspaceState } from '../../api/knowledgeWorkspace'
+import { createWorkspaceSync, type SyncStatus } from '../../utils/kbWorkspaceSync'
+import KbWorkbench from './KbWorkbench.vue'
+import { useDocumentStore } from '../../stores/document'
 
 const props = defineProps<{
   mode: 'kb' | 'editor'
@@ -20,6 +24,36 @@ const open = ref(false)
 const query = ref('')
 const log = ref('')
 const state = ref(loadKbState())
+const documentStore = useDocumentStore()
+const syncStatus = ref<SyncStatus>('idle')
+const projectId = computed(() => documentStore.loaded_project_id || '')
+let sync: ReturnType<typeof createWorkspaceSync> | null = null
+
+function adoptState(next: Record<string, unknown>) {
+  state.value = { ...state.value, ...(next as Partial<KbState>) } as KbState
+  saveKbState(state.value)
+}
+
+async function startSync(id: string) {
+  sync = createWorkspaceSync(
+    {
+      load: () => getWorkspaceState(id),
+      save: (payload, version) => putWorkspaceState(id, payload, version),
+    },
+    { onMerged: adoptState, onStatus: (s) => (syncStatus.value = s) },
+  )
+  adoptState(await sync.init(state.value as unknown as Record<string, unknown>))
+}
+
+onMounted(() => {
+  if (projectId.value) void startSync(projectId.value)
+})
+watch(projectId, (id, prev) => {
+  if (id && id !== prev) void startSync(id)
+})
+onBeforeUnmount(() => {
+  void sync?.flush()
+})
 
 const items = computed(() =>
   HUNDRED_TITLES.map((title, index) => ({ id: index + 1, title })).filter((item) => {
@@ -57,6 +91,7 @@ function apply(id: number) {
   const out = runHundred(id, ctx)
   state.value = out.state
   saveKbState(out.state)
+  sync?.push(out.state as unknown as Record<string, unknown>)
   log.value = `${id}. ${out.summary}`
   if (!ed) return
   if (out.block) {
@@ -86,7 +121,11 @@ function apply(id: number) {
         <strong>{{ mode === 'kb' ? '知识库' : '富文本' }}</strong>
         <button type="button" @click="open = false">关闭</button>
       </header>
+      <KbWorkbench v-if="mode === 'kb' && projectId" :project-id="projectId" :docs="docs || []" />
       <input v-model="query" type="search" placeholder="搜功能，例如 分享、目录、任务" aria-label="搜索功能" />
+      <p v-if="projectId" class="hundred-sync" :data-status="syncStatus">
+        {{ { idle: '已同步到云端', dirty: '等待同步…', saving: '同步中…', offline: '离线，仅保存在本机' }[syncStatus] }}
+      </p>
       <p v-if="log" class="hundred-log">{{ log }}</p>
       <ul>
         <li v-for="item in items" :key="item.id">
@@ -148,6 +187,14 @@ input {
   border-radius: 12px;
   height: 36px;
   padding: 0 12px;
+}
+.hundred-sync {
+  margin: 0;
+  font-size: 12px;
+  color: #646a73;
+}
+.hundred-sync[data-status='offline'] {
+  color: #d83931;
 }
 .hundred-log {
   margin: 0;

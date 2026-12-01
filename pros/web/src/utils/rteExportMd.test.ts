@@ -49,3 +49,55 @@ describe('导出 Markdown 和 HTML 链接', () => {
     expect(html).toContain('<a href="/local">丙</a>')
   })
 })
+
+describe('导出 Markdown：告示框、分栏、图表', () => {
+  it('告示框按类型导出成提示块', () => {
+    const md = htmlToMarkdown(
+      '<div data-type="callout" data-variant="warn"><p>小心</p><p>第二段</p></div>',
+    )
+    expect(md).toContain('> [!WARNING]\n> 小心\n>\n> 第二段')
+  })
+
+  it('提示块再导入回到告示框', async () => {
+    const { markdownToHtml } = await import('./rteMarkdown')
+    const html = markdownToHtml('> [!TIP]\n> 成功了\n')
+    expect(html).toContain('data-type="callout"')
+    expect(html).toContain('data-variant="success"')
+    expect(html).toContain('成功了')
+    expect(markdownToHtml('> 普通引用')).toContain('<blockquote>')
+  })
+
+  it('分栏按列顺序导出并标出边界', () => {
+    const md = htmlToMarkdown(
+      '<div data-type="columns" data-cols="2"><div data-type="column"><p>甲</p></div><div data-type="column"><p>乙</p></div></div>',
+    )
+    expect(md).toContain('<!-- columns:2 -->')
+    expect(md.indexOf('甲')).toBeLessThan(md.indexOf('<!-- column -->'))
+    expect(md.indexOf('<!-- column -->')).toBeLessThan(md.indexOf('乙'))
+    expect(md).toContain('<!-- /columns -->')
+  })
+
+  it('图表导出数据表和 echarts 配置', () => {
+    const option = JSON.stringify({
+      title: { text: '月度趋势' },
+      xAxis: { type: 'category', data: ['一月', '二月'] },
+      series: [{ type: 'line', name: '新增', data: [820, { value: 932 }] }],
+    })
+    const el = document.createElement('div')
+    el.setAttribute('data-type', 'echarts-block')
+    el.setAttribute('data-chart-type', 'line')
+    el.setAttribute('data-option', option)
+    const md = htmlToMarkdown(el.outerHTML)
+    expect(md).toContain('**月度趋势**')
+    expect(md).toContain('| 类别 | 新增 |')
+    expect(md).toContain('| 一月 | 820 |')
+    expect(md).toContain('| 二月 | 932 |')
+    expect(md).toContain('```echarts')
+    expect(md).toContain('<!-- chart:line -->')
+  })
+
+  it('图表配置损坏时不抛错也不输出代码块', () => {
+    const md = htmlToMarkdown('<div data-type="echarts-block" data-option="{坏"></div>')
+    expect(md).not.toContain('```echarts')
+  })
+})

@@ -58,6 +58,14 @@ func handleKnowledgeErr(c *app.RequestContext, err error) bool {
 		NotFound(c, "knowledge node not found")
 	case errors.Is(err, service.ErrProjectMissing):
 		NotFound(c, "project not found")
+	case errors.Is(err, service.ErrDocumentNotFound):
+		NotFound(c, "document not found")
+	case errors.Is(err, service.ErrDocFrozen):
+		Fail(c, http.StatusForbidden, "document is frozen", "doc_frozen")
+	case errors.Is(err, service.ErrShareClassified):
+		Fail(c, http.StatusForbidden, "classified document cannot be shared", "share_classified")
+	case errors.Is(err, service.ErrReviewBlocked):
+		Fail(c, http.StatusConflict, "review stage incomplete", "review_blocked")
 	case errors.Is(err, service.ErrNodeCycle):
 		Conflict(c, err.Error(), nil)
 	case errors.Is(err, service.ErrValidation):

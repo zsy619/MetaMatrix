@@ -24,6 +24,7 @@ import './styles/iconBadge.css'
 // 正文纸面排版（分享页 / 只读预览），取值对齐编辑器正文
 import './styles/rteDocSurface.css'
 import App from './App.vue'
+import { installErrorReporting } from './utils/errorReportInstall'
 import router from './router'
 import { pinia } from './stores'
 // v-loading 指令：整库引入被移除后必须单独注册（ElLoading.install 会注册
@@ -31,6 +32,7 @@ import { pinia } from './stores'
 import { ElLoading } from 'element-plus/es/components/loading/index'
 
 const app = createApp(App)
+installErrorReporting(app)
 // pinia 必须先于 router 挂载：路由守卫里要拿 auth store。
 app.use(pinia)
 app.use(ElLoading)

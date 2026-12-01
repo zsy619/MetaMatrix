@@ -262,6 +262,7 @@ type LexToken =
   | { t: 'colon' }
   | { t: 'pct' }
   | { t: 'cmp'; v: string }
+  | { t: 'str'; v: string }
   | { t: 'err'; v: FormulaErrorCode }
 
 class FormulaError extends Error {
@@ -293,6 +294,18 @@ function lex(src: string): LexToken[] {
       i += m[0].length
       continue
     }
+    if (ch === '"' || ch === '\u201c') {
+      let j = i + 1
+      let text = ''
+      while (j < src.length && src[j] !== '"' && src[j] !== '\u201d') {
+        text += src[j]
+        j += 1
+      }
+      if (j >= src.length) throw new FormulaError('#VALUE!')
+      tokens.push({ t: 'str', v: text })
+      i = j + 1
+      continue
+    }
     if (ch === '#') {
       const err = /^#(REF!|VALUE!|DIV\/0!|NUM!|NAME\?)/.exec(src.slice(i))
       if (!err) throw new FormulaError('#VALUE!')
@@ -322,6 +335,7 @@ function lex(src: string): LexToken[] {
 type Node =
   | { k: 'num'; v: number }
   | { k: 'err'; code: FormulaErrorCode }
+  | { k: 'str'; v: string }
   | { k: 'ref'; addr: CellAddress }
   | { k: 'range'; from: CellAddress; to: CellAddress }
   | { k: 'above' }
@@ -332,7 +346,7 @@ type Node =
   | { k: 'cmp'; op: string; l: Node; r: Node }
   | { k: 'call'; name: string; args: Node[] }
 
-const FUNC_NAMES = new Set(['SUM', 'AVERAGE', 'COUNT', 'MAX', 'MIN', 'IF', 'ROUND', 'AND', 'OR', 'ABS', 'INT', 'MOD', 'POWER', 'SQRT', 'SIGN', 'CEILING', 'FLOOR', 'NOT', 'PRODUCT', 'MEDIAN', 'COUNTA', 'ROUNDUP', 'ROUNDDOWN', 'PI', 'EXP', 'LN', 'LOG', 'LOG10', 'FACT', 'GCD', 'LCM', 'TRUNC', 'QUOTIENT', 'EVEN', 'ODD', 'COMBIN', 'PERMUT', 'DEGREES', 'RADIANS', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'ATAN2', 'SINH', 'COSH', 'TANH', 'ASINH', 'ACOSH', 'ATANH', 'COT', 'SEC', 'CSC', 'CSCH', 'SECH', 'COTH'])
+const FUNC_NAMES = new Set(['SUM', 'AVERAGE', 'COUNT', 'MAX', 'MIN', 'IF', 'ROUND', 'AND', 'OR', 'ABS', 'INT', 'MOD', 'POWER', 'SQRT', 'SIGN', 'CEILING', 'FLOOR', 'NOT', 'PRODUCT', 'MEDIAN', 'COUNTA', 'ROUNDUP', 'ROUNDDOWN', 'PI', 'EXP', 'LN', 'LOG', 'LOG10', 'FACT', 'GCD', 'LCM', 'TRUNC', 'QUOTIENT', 'EVEN', 'ODD', 'COMBIN', 'PERMUT', 'DEGREES', 'RADIANS', 'SIN', 'COS', 'TAN', 'ASIN', 'ACOS', 'ATAN', 'ATAN2', 'SINH', 'COSH', 'TANH', 'ASINH', 'ACOSH', 'ATANH', 'COT', 'SEC', 'CSC', 'CSCH', 'SECH', 'COTH', 'SUMIF', 'COUNTIF', 'AVERAGEIF', 'VLOOKUP', 'IFERROR', 'DATE', 'YEAR', 'MONTH', 'DAY', 'WEEKDAY', 'DAYS', 'TODAY'])
 
 class Parser {
   tokens: LexToken[]
@@ -405,6 +419,7 @@ class Parser {
     if (!t) throw new FormulaError('#VALUE!')
     if (t.t === 'err') return { k: 'err', code: t.v }
     if (t.t === 'num') return { k: 'num', v: t.v }
+    if (t.t === 'str') return { k: 'str', v: t.v }
     if (t.t === 'lp') {
       const inner = this.parseExpr()
       const close = this.next()
@@ -735,7 +750,229 @@ function evalIf(args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
   return evalNode(chosen, ctx, at)
 }
 
+/* ------------------------------------------------------------------ *
+ * 条件聚合、查找与日期函数
+ * ------------------------------------------------------------------ */
+
+const EXCEL_EPOCH_UTC = Date.UTC(1899, 11, 30)
+const DAY_MS = 86_400_000
+
+function dateToSerial(year: number, month: number, day: number): number {
+  return Math.round((Date.UTC(year, month - 1, day) - EXCEL_EPOCH_UTC) / DAY_MS)
+}
+
+function serialToDate(serial: number): Date {
+  return new Date(EXCEL_EPOCH_UTC + Math.trunc(serial) * DAY_MS)
+}
+
+/** 单元格里的日期文本：2026-12-01、2026/12/1、2026.12.01、2026年12月1日。 */
+function parseDateText(text: string): number | null {
+  const m = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/.exec(text.trim())
+  if (!m) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null
+  const serial = dateToSerial(y, mo, d)
+  const back = serialToDate(serial)
+  if (back.getUTCMonth() + 1 !== mo || back.getUTCDate() !== d) return null
+  return serial
+}
+
+function evalDateArg(node: Node, ctx: Ctx, at: CellAddress): EvalValue {
+  if (node.k === 'ref') {
+    const text = cellTextAt(ctx, node.addr)
+    if (text != null && !isFormulaCell(text.trim())) {
+      const serial = parseDateText(text)
+      if (serial != null) return serial
+    }
+  }
+  return evalNode(node, ctx, at)
+}
+
+type Criterion = (text: string, num: number | null) => boolean
+
+function buildCriterion(node: Node, ctx: Ctx, at: CellAddress): Criterion | EvalError {
+  if (node.k === 'str') {
+    const m = /^(>=|<=|<>|>|<|=)?\s*(.*)$/s.exec(node.v.trim())!
+    const op = m[1] ?? '='
+    const rest = (m[2] ?? '').trim()
+    const target = parseCellNumber(rest)
+    if (target != null) {
+      return (_text, num) => {
+        if (num == null) return op === '<>'
+        if (op === '>') return num > target
+        if (op === '<') return num < target
+        if (op === '>=') return num >= target
+        if (op === '<=') return num <= target
+        if (op === '<>') return num !== target
+        return num === target
+      }
+    }
+    const want = rest.toLowerCase()
+    return (text) => {
+      const same = text.trim().toLowerCase() === want
+      return op === '<>' ? !same : op === '=' ? same : false
+    }
+  }
+  const value = evalNode(node, ctx, at)
+  if (isError(value)) return value
+  return (_text, num) => num === value
+}
+
+function cellProbe(ctx: Ctx, addr: CellAddress): { text: string; num: number | null; err: FormulaErrorCode | null } {
+  const text = cellTextAt(ctx, addr) ?? ''
+  const cell = resolveCell(ctx, addr)
+  if (cell.kind === 'err') return { text, num: null, err: cell.error }
+  return { text, num: cell.kind === 'num' ? cell.v : null, err: null }
+}
+
+function evalConditional(name: 'SUMIF' | 'COUNTIF' | 'AVERAGEIF', args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
+  if (args.length < 2 || args.length > (name === 'COUNTIF' ? 2 : 3)) return { error: '#VALUE!' }
+  const testCells = cellsOf(args[0]!, at)
+  if (!testCells) return { error: '#VALUE!' }
+  const crit = buildCriterion(args[1]!, ctx, at)
+  if (typeof crit === 'object') return crit
+  const sumCells = args[2] ? cellsOf(args[2], at) : testCells
+  if (!sumCells) return { error: '#VALUE!' }
+  let sum = 0
+  let count = 0
+  for (let i = 0; i < testCells.length; i += 1) {
+    const probe = cellProbe(ctx, testCells[i]!)
+    if (probe.err) return { error: probe.err }
+    if (!crit(probe.text, probe.num)) continue
+    count += 1
+    if (name === 'COUNTIF') continue
+    const target = sumCells[i]
+    if (!target) continue
+    const value = cellProbe(ctx, target)
+    if (value.err) return { error: value.err }
+    if (value.num != null) sum += value.num
+    else count -= 1
+  }
+  if (name === 'COUNTIF') return count
+  if (name === 'SUMIF') return sum
+  if (count === 0) return { error: '#DIV/0!' }
+  return sum / count
+}
+
+function evalVlookup(args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
+  if (args.length < 3 || args.length > 4) return { error: '#VALUE!' }
+  const range = args[1]!
+  if (range.k !== 'range') return { error: '#VALUE!' }
+  const colIndex = evalNode(args[2]!, ctx, at)
+  if (isError(colIndex)) return colIndex
+  const width = Math.abs(range.to.col - range.from.col) + 1
+  const idx = Math.trunc(colIndex)
+  if (idx < 1 || idx > width) return { error: '#REF!' }
+  let approximate = false
+  if (args[3]) {
+    const flag = evalNode(args[3], ctx, at)
+    if (isError(flag)) return flag
+    approximate = flag !== 0
+  }
+  let matcher: (text: string, num: number | null) => boolean
+  let keyNum: number | null = null
+  if (args[0]!.k === 'str') {
+    const want = (args[0] as { v: string }).v.trim().toLowerCase()
+    matcher = (text) => text.trim().toLowerCase() === want
+  } else {
+    const key = evalNode(args[0]!, ctx, at)
+    if (isError(key)) return key
+    keyNum = key
+    matcher = (_text, num) => num === key
+  }
+  const rowFrom = Math.min(range.from.row, range.to.row)
+  const rowTo = Math.max(range.from.row, range.to.row)
+  const colFrom = Math.min(range.from.col, range.to.col)
+  let foundRow = -1
+  let bestApprox = -Infinity
+  for (let r = rowFrom; r <= rowTo; r += 1) {
+    const probe = cellProbe(ctx, { col: colFrom, row: r })
+    if (probe.err) return { error: probe.err }
+    if (matcher(probe.text, probe.num)) {
+      foundRow = r
+      break
+    }
+    if (approximate && keyNum != null && probe.num != null && probe.num <= keyNum && probe.num >= bestApprox) {
+      bestApprox = probe.num
+      foundRow = r
+    }
+  }
+  if (foundRow < 0) return { error: '#REF!' }
+  const hit = resolveCell(ctx, { col: colFrom + idx - 1, row: foundRow })
+  if (hit.kind === 'err') return { error: hit.error }
+  if (hit.kind === 'num') return hit.v
+  if (hit.kind === 'blank') return 0
+  return { error: '#VALUE!' }
+}
+
+function evalIfError(args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
+  if (args.length !== 2) return { error: '#VALUE!' }
+  try {
+    const value = evalNode(args[0]!, ctx, at)
+    if (!isError(value)) return value
+  } catch (err) {
+    if (!(err instanceof FormulaError)) throw err
+  }
+  return evalNode(args[1]!, ctx, at)
+}
+
+function evalDateFunction(name: string, args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
+  if (name === 'TODAY') {
+    if (args.length) return { error: '#VALUE!' }
+    const now = new Date()
+    return dateToSerial(now.getFullYear(), now.getMonth() + 1, now.getDate())
+  }
+  if (name === 'DATE') {
+    if (args.length !== 3) return { error: '#VALUE!' }
+    const parts: number[] = []
+    for (const arg of args) {
+      const v = evalNode(arg, ctx, at)
+      if (isError(v)) return v
+      parts.push(Math.trunc(v))
+    }
+    const serial = dateToSerial(parts[0]!, parts[1]!, parts[2]!)
+    return Number.isFinite(serial) ? serial : { error: '#NUM!' }
+  }
+  if (name === 'DAYS') {
+    if (args.length !== 2) return { error: '#VALUE!' }
+    const end = evalDateArg(args[0]!, ctx, at)
+    if (isError(end)) return end
+    const start = evalDateArg(args[1]!, ctx, at)
+    if (isError(start)) return start
+    return Math.trunc(end) - Math.trunc(start)
+  }
+  if (args.length < 1 || args.length > (name === 'WEEKDAY' ? 2 : 1)) return { error: '#VALUE!' }
+  const serial = evalDateArg(args[0]!, ctx, at)
+  if (isError(serial)) return serial
+  const date = serialToDate(serial)
+  if (name === 'YEAR') return date.getUTCFullYear()
+  if (name === 'MONTH') return date.getUTCMonth() + 1
+  if (name === 'DAY') return date.getUTCDate()
+  let type = 1
+  if (args[1]) {
+    const t = evalNode(args[1], ctx, at)
+    if (isError(t)) return t
+    type = Math.trunc(t)
+  }
+  const dow = date.getUTCDay()
+  if (type === 2) return dow === 0 ? 7 : dow
+  if (type === 3) return dow === 0 ? 6 : dow - 1
+  return dow + 1
+}
+
+function evalExtended(name: string, args: Node[], ctx: Ctx, at: CellAddress): EvalValue | undefined {
+  if (name === 'SUMIF' || name === 'COUNTIF' || name === 'AVERAGEIF') return evalConditional(name, args, ctx, at)
+  if (name === 'VLOOKUP') return evalVlookup(args, ctx, at)
+  if (name === 'IFERROR') return evalIfError(args, ctx, at)
+  if (['DATE', 'YEAR', 'MONTH', 'DAY', 'WEEKDAY', 'DAYS', 'TODAY'].includes(name)) return evalDateFunction(name, args, ctx, at)
+  return undefined
+}
+
 function evalCall(name: string, args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
+  const extended = evalExtended(name, args, ctx, at)
+  if (extended !== undefined) return extended
   if (name === 'IF') return evalIf(args, ctx, at)
   if (name === 'AND' || name === 'OR') return evalLogic(name, args, ctx, at)
   if (name === 'ABS') return evalAbs(args, ctx, at)

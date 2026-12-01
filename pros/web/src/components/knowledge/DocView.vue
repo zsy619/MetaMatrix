@@ -69,6 +69,8 @@ import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import type { PresenceUser } from '../../api/knowledge'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { htmlToMarkdown } from '../../utils/rteExportMd'
+import { getDocPolicy, getReadingState, putReadingState } from '../../api/knowledgeExpand'
+import { createDraftKeeper, defaultDraftAdapter, evaluateDraft, type RteDraft } from '../../utils/rteDraftStore'
 import AppLoading from '../common/AppLoading.vue'
 import SaveConflictPanel from './SaveConflictPanel.vue'
 import BlockPermissionPanel from './BlockPermissionPanel.vue'
@@ -151,6 +153,11 @@ const collabUser = computed(() => {
 })
 /** 切换协同时重挂编辑器，以便按需接入 Collaboration 扩展。 */
 const editorSessionKey = ref(0)
+const draftKeeper = createDraftKeeper(defaultDraftAdapter())
+const draftKey = () => `doc:${props.documentId}`
+const draftOffer = ref<RteDraft | null>(null)
+const policyFrozen = ref(false)
+const readingNote = ref('')
 const presence = ref<PresenceUser[]>([])
 const quote = ref('')
 /** 划线区间：正文字符偏移（041）。 */
@@ -250,6 +257,65 @@ const crumbTrail = computed(() => {
 const scrollMemoryKey = computed(() => `doc:${props.documentId}`)
 const router = useRouter()
 
+async function offerLocalDraft() {
+  draftOffer.value = null
+  const current = doc.value
+  if (!current) return
+  try {
+    const draft = await draftKeeper.read(draftKey())
+    const verdict = evaluateDraft(draft, { html: html.value, saveVersion: current.saveVersion })
+    if (verdict === 'restore') draftOffer.value = draft ?? null
+    else if (verdict === 'stale') await draftKeeper.clear(draftKey())
+  } catch {
+    draftOffer.value = null
+  }
+}
+
+function restoreLocalDraft() {
+  const draft = draftOffer.value
+  if (!draft) return
+  draftOffer.value = null
+  html.value = draft.html
+  dirty.value = true
+  editorSessionKey.value += 1
+  scheduleSave()
+}
+
+function discardLocalDraft() {
+  draftOffer.value = null
+  void draftKeeper.clear(draftKey())
+}
+
+async function loadExpandState() {
+  policyFrozen.value = false
+  readingNote.value = ''
+  const current = doc.value
+  if (!current || !props.projectId) return
+  try {
+    const [policy, reading] = await Promise.all([
+      getDocPolicy(props.projectId, props.documentId),
+      getReadingState(props.projectId, props.documentId),
+    ])
+    policyFrozen.value = !!policy.frozen
+    if (reading.seenVersion > 0 && reading.seenVersion < current.saveVersion) {
+      readingNote.value = `自版本 ${reading.seenVersion} 以来有新改动（当前 ${current.saveVersion}）`
+    }
+  } catch {
+    policyFrozen.value = false
+  }
+}
+
+function dismissReadingNote() {
+  const current = doc.value
+  readingNote.value = ''
+  if (!current || !props.projectId) return
+  void putReadingState(props.projectId, props.documentId, {
+    anchor: '',
+    seenVersion: current.saveVersion,
+    readLater: false,
+  }).catch(() => undefined)
+}
+
 async function load() {
   loading.value = true
   try {
@@ -258,6 +324,8 @@ async function load() {
     html.value = data.html ?? ''
     title.value = doc.value.title
     dirty.value = false
+    void loadExpandState()
+    void offerLocalDraft()
     void applyEditorTemplate()
     // 最近浏览：飞书知识库首页有「最近浏览」入口。
     void touchView(props.documentId).catch(() => undefined)
@@ -297,6 +365,7 @@ function onHtml(next: string) {
     return
   }
   dirty.value = true
+  if (doc.value) draftKeeper.queue(draftKey(), next, doc.value.saveVersion)
   scheduleSave()
 }
 
@@ -895,6 +964,10 @@ function onEditorBlur() {
 
 async function save() {
   if (!doc.value) return false
+  if (policyFrozen.value) {
+    ElMessage.warning('文档已冻结，不能保存')
+    return false
+  }
   if (saveTimer.value) {
     clearTimeout(saveTimer.value)
     saveTimer.value = null
@@ -914,6 +987,7 @@ async function save() {
     })
     doc.value = updated
     dirty.value = false
+    void draftKeeper.clear(draftKey())
     restoredSnapshot.value = null
     void refreshBlockPermissionGuard()
     return true
@@ -1088,6 +1162,7 @@ onUnmounted(() => {
 
 function onBeforeUnload(e: BeforeUnloadEvent) {
   if (dirty.value) {
+    void draftKeeper.flush(draftKey())
     e.preventDefault()
     e.returnValue = ''
   }
@@ -1271,6 +1346,15 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
     <div v-if="loading" class="doc-view__empty"><AppLoading /></div>
     <div v-else-if="!doc" class="doc-view__empty">文档不存在或已被删除。</div>
     <div v-else class="doc-view__body" :class="{ 'is-focus': focusMode }">
+      <div v-if="readingNote && !locked" class="doc-view__draft" role="status">
+        <span>{{ readingNote }}</span>
+        <button type="button" @click="dismissReadingNote">知道了</button>
+      </div>
+      <div v-if="draftOffer && !locked" class="doc-view__draft" role="status">
+        <span>发现 {{ new Date(draftOffer.at).toLocaleString() }} 的本地未保存草稿</span>
+        <button type="button" @click="restoreLocalDraft">恢复</button>
+        <button type="button" @click="discardLocalDraft">丢弃</button>
+      </div>
       <div v-if="locked" class="doc-view__readonly" v-html="html" />
       <RichTextEditor
         v-else
@@ -1563,6 +1647,16 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   background: #fff7e6;
   border-bottom: 1px solid #ffe0a3;
 }
+.doc-view__draft {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 6;
+  display: flex; align-items: center; gap: 10px; padding: 6px 12px;
+  background: #fff; border: 1px solid var(--mm-line, #dee0e3); border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); font-size: 13px;
+}
+.doc-view__draft + .doc-view__draft { top: 52px; }
+.doc-view__draft button {
+  border: 0; background: transparent; color: var(--tg-blue, #3390ec); cursor: pointer; font-size: 13px;
+}
 .doc-view__readonly {
   flex: 1; min-width: 0; padding: 24px 32px; overflow: auto;
   background: var(--mm-surface, #fff);
@@ -1578,6 +1672,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 .doc-view__related-empty { font-size: 12px; color: var(--tg-text-2, #707579); padding: 12px 12px 16px; }
 .doc-view__body.is-focus .doc-view__sidebar { display: none; }
 .doc-view__body {
+  position: relative;
   border-top: 1px solid var(--glass-ring, rgba(15, 23, 42, 0.09));
   flex: 1;
   display: flex;

@@ -55,6 +55,18 @@
       "model": "User"
     },
     {
+      "name": "kb_access_requests",
+      "domain": "kb",
+      "purpose": "文档访问申请（待批、通过、拒绝）",
+      "model": "KnowledgeAccessRequest"
+    },
+    {
+      "name": "kb_catalog_views",
+      "domain": "kb",
+      "purpose": "按检索式自动更新的目录视图",
+      "model": "KnowledgeCatalogView"
+    },
+    {
       "name": "kb_chunks",
       "domain": "kb",
       "purpose": "向量检索切片",
@@ -65,6 +77,12 @@
       "domain": "kb",
       "purpose": "评论已读位",
       "model": "DocCommentRead"
+    },
+    {
+      "name": "kb_comment_tasks",
+      "domain": "kb",
+      "purpose": "评论指派、截止日期与解决原因",
+      "model": "KnowledgeCommentTask"
     },
     {
       "name": "kb_comments",
@@ -115,6 +133,12 @@
       "model": "DocOperation"
     },
     {
+      "name": "kb_doc_policies",
+      "domain": "kb",
+      "purpose": "文档密级、冻结、保留期、评审阶段与小改动标记",
+      "model": "KnowledgeDocPolicy"
+    },
+    {
       "name": "kb_doc_properties",
       "domain": "kb",
       "purpose": "文档页面属性（状态、负责人、标签、封面）",
@@ -158,11 +182,29 @@
       "model": "KnowledgeNode"
     },
     {
+      "name": "kb_notify_prefs",
+      "domain": "kb",
+      "purpose": "个人在空间内的通知偏好（只收提及、免打扰、摘要）",
+      "model": "KnowledgeNotifyPref"
+    },
+    {
+      "name": "kb_personal_highlights",
+      "domain": "kb",
+      "purpose": "个人划线（不进入共享评论）",
+      "model": "KnowledgePersonalHighlight"
+    },
+    {
       "name": "kb_presence",
       "domain": "kb",
       "purpose": "在线状态与协同 presence",
       "model": "KnowledgePresence",
       "massNoun": true
+    },
+    {
+      "name": "kb_reading_states",
+      "domain": "kb",
+      "purpose": "个人阅读位置、已读版本与稍后读",
+      "model": "KnowledgeReadingState"
     },
     {
       "name": "kb_revisions",
@@ -195,10 +237,22 @@
       "model": "KnowledgeTemplate"
     },
     {
+      "name": "kb_title_redirects",
+      "domain": "kb",
+      "purpose": "文档旧标题到现文档的跳转",
+      "model": "KnowledgeTitleRedirect"
+    },
+    {
       "name": "kb_views",
       "domain": "kb",
       "purpose": "最近浏览记录",
       "model": "KnowledgeView"
+    },
+    {
+      "name": "kb_workspace_states",
+      "domain": "kb",
+      "purpose": "用户在空间内的个人工作台状态（文件夹视图、收藏、搜索历史等）",
+      "model": "KnowledgeWorkspaceState"
     },
     {
       "name": "base_apps",

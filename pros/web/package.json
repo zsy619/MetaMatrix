@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "node scripts/typecheck.mjs && vite build",
     "type-check": "node scripts/typecheck.mjs",
+    "budget": "node scripts/bundle-budget.mjs",
     "test": "vitest run",
     "test:baseline": "bash scripts/baseline.sh",
     "test:e2e": "node scripts/rte-baseline.mjs",

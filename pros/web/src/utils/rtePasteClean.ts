@@ -1,5 +1,6 @@
 /** 飞书日常编辑：粘贴清洗与裸链接识别。保留标题、列表、强调和安全颜色。 */
 import { imageLinkHref } from './rteImageLayout'
+import { convertWordPaste } from './rteWordPaste'
 
 export const FEISHU_TEXT_COLORS = [
   '#1f2329',
@@ -260,7 +261,7 @@ function sanitizeWithDom(html: string): string {
 }
 
 export function sanitizePastedHtml(html: string): string {
-  const stripped = stripDangerousMarkup(html)
+  const stripped = stripDangerousMarkup(convertWordPaste(html))
   if (typeof DOMParser !== 'undefined') return sanitizeWithDom(stripped)
   let out = stripped
     .replace(/\s(href|src)\s*=\s*(['"])([^'"]*)\2/gi, (_all, attr: string, quote: string, value: string) => {

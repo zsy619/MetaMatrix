@@ -1,0 +1,11 @@
+{
+  "_说明": "单位字节。chunks 按去掉哈希后的入口名匹配；未列出的 chunk 走 defaultChunk。先 npm run build 再 npm run budget。超预算先查是不是误引入了大依赖，再决定是否上调。",
+  "defaultChunk": { "raw": 800000, "gzip": 260000 },
+  "totalJs": { "raw": 13700000, "gzip": 4000000 },
+  "chunks": {
+    "RichTextEditor": { "raw": 2250000, "gzip": 660000 },
+    "KnowledgeView": { "raw": 1150000, "gzip": 350000 },
+    "BaseFieldCell": { "raw": 760000, "gzip": 230000 },
+    "echartsRuntime": { "raw": 750000, "gzip": 245000 }
+  }
+}
