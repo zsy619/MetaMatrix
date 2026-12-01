@@ -41,7 +41,6 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const open = ref(false)
 const triggerEl = ref<HTMLElement | null>(null)
-const panelEl = ref<HTMLElement | null>(null)
 const pos = ref({ top: 12, left: 12 })
 
 /** 面板尺寸固定；高度超出视口时收敛，其余情况恒定。 */
@@ -136,7 +135,6 @@ const panelStyle = computed(() => ({
     <Teleport to="body">
       <div v-if="open" class="icon-picker-pop__mask" @click.stop="close">
         <div
-          ref="panelEl"
           class="icon-picker-pop__panel"
           :style="panelStyle"
           @click.stop
