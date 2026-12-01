@@ -15,7 +15,7 @@ import { useDocumentStore } from '../../stores/document'
 import { useUiStore } from '../../stores/ui'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 // 图标库按需加载：面板首次打开时才下载图标数据。
-const IconPicker = defineAsyncComponent(() => import('../common/IconPicker.vue'))
+const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 import IconGlyph from '../common/IconGlyph.vue'
 import ShareDialog from './ShareDialog.vue'
 import AppLoading from '../common/AppLoading.vue'
@@ -94,18 +94,19 @@ defineExpose({ applyTitle, refreshSaveVersion })
   <section class="kn-canvas-panel">
     <header class="kn-canvas-panel__head">
       <div class="kn-canvas-panel__identity">
-        <el-popover trigger="click" placement="bottom-start" :width="340">
-          <template #reference>
+        <IconPickerPopover
+          :model-value="props.icon || '🎨'"
+          :width="320"
+          placement="bottom-start"
+          title="更换图标"
+          @update:model-value="(icon: string) => emit('icon-change', icon)"
+        >
+          <template #default>
             <button type="button" class="kn-canvas-panel__icon" title="更换图标" aria-label="更换图标">
               <IconGlyph :char="props.icon || '🎨'" :size="18" />
             </button>
           </template>
-          <IconPicker
-            :model-value="props.icon || '🎨'"
-            :width="320"
-            @update:model-value="(icon: string) => emit('icon-change', icon)"
-          />
-        </el-popover>
+        </IconPickerPopover>
         <input
           class="kn-canvas-panel__title"
           :value="title"

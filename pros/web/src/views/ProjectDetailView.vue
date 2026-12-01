@@ -12,6 +12,7 @@ import { friendlyApiMessage } from '../utils/apiMessage'
 import { NODE_GRAPH_TYPE, emptyNodeGraphDoc } from '../types/nodeGraph'
 // 图标库按需加载：点击画布图标 / 编辑项目时才下载。
 const IconPicker = defineAsyncComponent(() => import('../components/common/IconPicker.vue'))
+const IconPickerPopover = defineAsyncComponent(() => import('../components/common/IconPickerPopover.vue'))
 import AppLoading from '../components/common/AppLoading.vue'
 import IconGlyph from '../components/common/IconGlyph.vue'
 
@@ -115,7 +116,6 @@ async function createCanvas() {
 }
 
 /** 当前打开图标选择器的画布。 */
-const iconTarget = ref('')
 
 /** 画布标题图标：走统一的文档图标接口，改完立即回写列表。 */
 async function pickCanvasIcon(canvas: DocumentSummary, icon: string) {
@@ -248,14 +248,14 @@ onMounted(load)
         @keydown.enter="openCanvas(canvas)"
       >
         <div class="pg-canvas__main">
-          <el-popover
-            trigger="click"
+          <IconPickerPopover
+            :model-value="canvas.icon || '🎨'"
+            :width="320"
             placement="right-start"
-            :width="340"
-            @show="iconTarget = canvas.id"
-            @hide="iconTarget = ''"
+            title="更换图标"
+            @update:model-value="(icon: string) => pickCanvasIcon(canvas, icon)"
           >
-            <template #reference>
+            <template #default>
               <button
                 type="button"
                 class="pg-canvas__icon"
@@ -266,13 +266,7 @@ onMounted(load)
                 <IconGlyph :char="canvas.icon || '🎨'" :size="18" />
               </button>
             </template>
-            <IconPicker
-              v-if="iconTarget === canvas.id"
-              :model-value="canvas.icon || '🎨'"
-              :width="320"
-              @update:model-value="(icon: string) => pickCanvasIcon(canvas, icon)"
-            />
-          </el-popover>
+          </IconPickerPopover>
           <h2 class="pg-canvas__name">{{ canvas.title }}</h2>
           <p class="pg-canvas__meta">更新于 {{ new Date(canvas.updatedAt).toLocaleString() }}</p>
         </div>

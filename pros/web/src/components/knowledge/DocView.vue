@@ -35,7 +35,7 @@ import WriteAssist from './WriteAssist.vue'
 import MeetingMinutesDialog from './MeetingMinutesDialog.vue'
 import ShareDialog from './ShareDialog.vue'
 // 图标库按需加载。
-const IconPicker = defineAsyncComponent(() => import('../common/IconPicker.vue'))
+const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 import IconGlyph from '../common/IconGlyph.vue'
 import { getDocument, getDocumentBlock, listDocumentBlocks, updateBlockPermission, updateDocument } from '../../api/documents'
 import { apiRequestBlob, getToken } from '../../api/http'
@@ -117,7 +117,6 @@ const permSaving = ref(false)
 /** 已自动切到「权限」页的块 id，避免同一块反复切页。 */
 const lastPermissionTabBlockId = ref('')
 const exporting = ref(false)
-const iconOpen = ref(false)
 const sidebarTab = ref<'outline' | 'permission' | 'tasks' | 'properties' | 'comments' | 'backrefs' | 'history' | 'versions' | 'audit' | 'ai'>('outline')
 const shareVisible = ref(false)
 const minutesVisible = ref(false)
@@ -783,7 +782,6 @@ function onTitleInput(e: Event) {
 }
 
 function pickIcon(next: string) {
-  iconOpen.value = false
   emit('icon-change', next)
 }
 
@@ -1104,18 +1102,19 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
           <span v-if="index < crumbTrail.length - 1" class="doc-view__crumb-sep">/</span>
         </template>
       </nav>
-      <el-popover v-if="icon" v-model:visible="iconOpen" trigger="click" :width="420">
-        <template #reference>
+      <IconPickerPopover
+        v-if="icon"
+        :model-value="icon"
+        :width="420"
+        title="更换图标"
+        @update:model-value="pickIcon"
+      >
+        <template #default>
           <button type="button" class="doc-view__icon" title="更换图标" aria-label="更换图标">
             <IconGlyph :char="icon" :size="22" />
           </button>
         </template>
-        <IconPicker
-          :model-value="icon"
-          :width="420"
-          @update:model-value="pickIcon"
-        />
-      </el-popover>
+      </IconPickerPopover>
       <input
         class="doc-view__title"
         v-model="title"

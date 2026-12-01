@@ -34,7 +34,7 @@ import { SHEET_PRESETS, type SheetPreset } from './sheetModel'
 import { mindmapFromHeadings } from './mindmapModel'
 import IconGlyph from '../common/IconGlyph.vue'
 // 图标库按需加载：右键菜单里点「改图标」时才下载。
-const IconPicker = defineAsyncComponent(() => import('../common/IconPicker.vue'))
+const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 
 const props = defineProps<{ projectId: string; activeDocumentId?: string }>()
 const router = useRouter()
@@ -69,7 +69,6 @@ const archivedNodes = ref<KnowledgeNode[]>([])
 /** 目录排序视图：按树结构 / 按最近更新。 */
 const sortMode = ref<'tree' | 'updated'>('tree')
 /** 图标 Emoji 面板的目标节点。 */
-const emojiTarget = ref<KnowledgeNode | null>(null)
 /** 节点悬浮统计缓存（子节点数 / 字数 / 评论数）。 */
 const statsCache = new Map<string, knowledgeApi.KnowledgeNodeStats>()
 const hoveredStats = ref<knowledgeApi.KnowledgeNodeStats | null>(null)
@@ -563,9 +562,7 @@ async function onNodeHover(node: KnowledgeNode) {
   hoveredStats.value = statsCache.get(node.id) ?? null
 }
 
-async function applyEmoji(icon: string) {
-  const node = emojiTarget.value
-  emojiTarget.value = null
+async function applyEmoji(node: KnowledgeNode, icon: string) {
   if (!node) return
   try {
     const updated = await knowledgeApi.updateKnowledgeNode(props.projectId, node.id, { icon })
@@ -1798,24 +1795,17 @@ onBeforeUnmount(() => {
           @mouseleave="hoveredNodeId = ''"
           @contextmenu.prevent="openNodeMenu($event, data.node)"
         >
-            <el-popover
-              trigger="click"
+            <IconPickerPopover
+              :model-value="data.node.icon"
+              :width="300"
               placement="right-start"
-              :width="320"
-              popper-class="kn-emoji-popper"
-              @show="emojiTarget = data.node"
-              @hide="emojiTarget = null"
+              title="更换图标"
+              @update:model-value="(icon: string) => applyEmoji(data.node, icon)"
             >
-              <template #reference>
+              <template #default>
                 <span class="kn-tree__node-icon" title="更换图标"><IconGlyph :char="data.node.icon" :size="17" /></span>
               </template>
-              <IconPicker
-                v-if="emojiTarget && emojiTarget.id === data.node.id"
-                :model-value="data.node.icon"
-                :width="300"
-                @update:model-value="applyEmoji"
-              />
-            </el-popover>
+            </IconPickerPopover>
             <span
               v-if="hoveredNodeId === data.node.id && hoveredStats"
               class="kn-tree__node-stats"
