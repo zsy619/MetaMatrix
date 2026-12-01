@@ -18,6 +18,7 @@
 | [rte-block-panel-ui.md](./rte-block-panel-ui.md) | 「+」块操作面板：基础区四列带标签格子 + 分组发丝线层级 |
 | [rte-collab-block-roadmap.md](./rte-collab-block-roadmap.md) | 富文本协同与块实体化：修正后的实施顺序（A 块身份 ‖ 协同底座 ‖ 存储消息 → B 协作光标/块实体化 → C 收口） |
 | [rte-watermark-dialog.md](./rte-watermark-dialog.md) | 富文本「文档治理」弹窗（水印/外链/审计/文内 AI）改版：标题栏 + 分段控件 + 芯片预设 + 单一动作区；外链页改策略开关 + 白名单芯片 + 外链清单 |
+| [rte-dialog-unification.md](./rte-dialog-unification.md) | 富文本全部 19 类弹窗统一到全局设计规范：唯一皮肤层 + 标题栏/关闭按钮补齐 + 动作区右对齐 |
 | [rte-delete-rollback-fix.md](./rte-delete-rollback-fix.md) | 富文本「全选删除后内容立刻回来」的根因与修复：blockIdentity 越界取节点抛错导致用户事务被整笔回滚 |
 | [icon-picker-numeric-letter.md](./icon-picker-numeric-letter.md) | 图标选择器：数字 00~99 / 字母 A~Z 徽标分组 + 搜索排序打分 + 最近使用 |
 | [icon-badge-render-unified.md](./icon-badge-render-unified.md) | 图标徽标在选择器外的统一渲染（IconGlyph + 全局徽标样式） |

@@ -79,7 +79,19 @@ const echartsDialogTemplates = computed(() => {
           aria-label="插入注释"
           @mousedown.stop
         >
-          <h3 data-rte-own class="rte-note-title">插入注释</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">插入注释</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭插入注释"
+              @click="rte.closeNoteDialog"
+            >
+              ✕
+            </button>
+          </div>
 
           <div data-rte-own class="rte-note-row">
             <div data-rte-own class="rte-note-type-wrap">
@@ -243,7 +255,19 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.onPageSetupMask()"
       >
         <div data-rte-own class="rte-modal rte-pagesetup-modal" role="dialog" aria-modal="true" aria-label="页面设置" @mousedown.stop>
-          <h3 data-rte-own class="rte-modal-title">页面设置</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">页面设置</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭页面设置"
+              @click="rte.closePageSetup()"
+            >
+              ✕
+            </button>
+          </div>
           <label data-rte-own class="rte-pagesetup-field">
             <span data-rte-own>页面大小</span>
             <select
@@ -334,7 +358,19 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.closeCrossDoc()"
       >
         <div data-rte-own class="rte-modal rte-crossdoc-modal" role="dialog" aria-label="跨文档">
-          <h3 data-rte-own class="rte-modal-title">跨文档</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">跨文档</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭跨文档"
+              @click="rte.closeCrossDoc()"
+            >
+              ✕
+            </button>
+          </div>
           <p data-rte-own class="rte-modal-desc">
             搜索本账号可见的其它文档。点标题跳过去，点「插入同步块」把来源内容同步到本文。
           </p>
@@ -395,7 +431,19 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.mentionPermOpen = false"
       >
         <div data-rte-own class="rte-modal rte-mention-perm-modal" role="dialog" aria-label="@ 提及权限">
-          <h3 data-rte-own class="rte-modal-title">@ 提及权限</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">@ 提及权限</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭提及权限"
+              @click="rte.mentionPermOpen = false"
+            >
+              ✕
+            </button>
+          </div>
           <p data-rte-own class="rte-modal-desc">
             通讯录里的真人只在本文可见时才会出现在 @ 菜单里。不勾任何项表示不额外限制。
           </p>
@@ -455,7 +503,7 @@ const echartsDialogTemplates = computed(() => {
           @mousedown.stop
         >
           <div data-rte-own class="rte-formula-header">
-            <h3 data-rte-own class="rte-formula-title">公式编辑器</h3>
+            <h3 data-rte-own class="rte-dlg-title">公式编辑器</h3>
             <div data-rte-own class="rte-formula-modes">
               <span data-rte-own class="rte-formula-modes-label">公式排版</span>
               <button data-rte-own
@@ -477,6 +525,16 @@ const echartsDialogTemplates = computed(() => {
                 <span data-rte-own class="rte-mode-glyph">行间</span>
               </button>
             </div>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭公式编辑器"
+              @click="rte.closeFormulaDialog"
+            >
+              ✕
+            </button>
           </div>
 
           <div data-rte-own class="rte-formula-body">
@@ -652,7 +710,19 @@ const echartsDialogTemplates = computed(() => {
           aria-label="表格操作"
           @mousedown.stop
         >
-          <h3 data-rte-own class="rte-table-title">表格操作</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">表格操作</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭表格操作"
+              @click="rte.closeTableOpsSheet"
+            >
+              ✕
+            </button>
+          </div>
           <div data-rte-own class="rte-table-ops-list">
             <template v-for="group in TABLE_MENU_GROUPS" :key="'sheet-group-' + group.id">
               <div data-rte-own class="rte-table-cell-style-title" :title="group.title">{{ group.label }}</div>
@@ -782,7 +852,19 @@ const echartsDialogTemplates = computed(() => {
           aria-label="插入表格"
           @mousedown.stop
         >
-          <h3 data-rte-own class="rte-table-title">插入表格</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">插入表格</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭插入表格"
+              @click="rte.closeTableDialog"
+            >
+              ✕
+            </button>
+          </div>
 
           <div data-rte-own
             class="rte-table-grid-picker"
@@ -890,7 +972,19 @@ const echartsDialogTemplates = computed(() => {
           aria-label="导入链接"
           @mousedown.stop
         >
-          <h3 data-rte-own class="rte-table-title">导入链接</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">导入链接</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭导入链接"
+              @click="rte.closeImportLinkDialog"
+            >
+              ✕
+            </button>
+          </div>
           <p data-rte-own class="rte-link-import-hint">
             粘贴公众号文章 URL。若浏览器跨域无法抓取正文，将插入可点击链接占位。
           </p>
@@ -1059,7 +1153,7 @@ const echartsDialogTemplates = computed(() => {
           @mousedown.stop
         >
           <div data-rte-own class="rte-print-preview-bar">
-            <h3 data-rte-own class="rte-table-title">打印预览</h3>
+            <h3 data-rte-own class="rte-dlg-title">打印预览</h3>
             <div data-rte-own class="rte-print-preview-actions">
               <label data-rte-own class="rte-print-url-toggle">
                 <input data-rte-own v-model="rte.printLinkUrls" type="checkbox" title="打印时在链接后面印出网址" />
@@ -1068,6 +1162,16 @@ const echartsDialogTemplates = computed(() => {
               <button data-rte-own type="button" class="rte-modal-cancel" title="关掉预览，不打印" @click="rte.closePrintPreview">取消</button>
               <button data-rte-own type="button" class="rte-modal-confirm" title="按当前预览送去打印" @click="rte.confirmPrintFromPreview">打印</button>
             </div>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭打印预览"
+              @click="rte.closePrintPreview"
+            >
+              ✕
+            </button>
           </div>
           <div data-rte-own class="rte-print-preview-pages">
             <div
@@ -1098,7 +1202,19 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.bookmarkPanelOpen = false"
       >
         <div data-rte-own class="rte-link-dialog" role="dialog" aria-modal="true" aria-label="书签" @mousedown.stop>
-          <h3 data-rte-own class="rte-table-title">文档书签</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">文档书签</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭文档书签"
+              @click="rte.bookmarkPanelOpen = false"
+            >
+              ✕
+            </button>
+          </div>
           <div data-rte-own v-if="!rte.listBookmarks().length" class="rte-find-status">暂无书签，选中文字后点「书签」插入</div>
           <button data-rte-own
             v-for="b in rte.listBookmarks()"
@@ -1128,7 +1244,19 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.footnotePanelOpen = false"
       >
         <div data-rte-own class="rte-link-dialog" role="dialog" aria-modal="true" aria-label="脚注" @mousedown.stop>
-          <h3 data-rte-own class="rte-table-title">脚注</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">脚注</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭脚注"
+              @click="rte.footnotePanelOpen = false"
+            >
+              ✕
+            </button>
+          </div>
           <div data-rte-own v-if="!(rte.editor && rte.collectFootnotes(rte.editor).length)" class="rte-find-status">
             暂无脚注
           </div>
@@ -1439,7 +1567,19 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.wave21ReportOpen = false"
       >
         <div data-rte-own class="rte-link-dialog rte-optimize-dialog" role="dialog" aria-modal="true" @mousedown.stop>
-          <h3 data-rte-own class="rte-table-title">{{ rte.wave21ReportTitle }}</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">{{ rte.wave21ReportTitle }}</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭检查报告"
+              @click="rte.wave21ReportOpen = false"
+            >
+              ✕
+            </button>
+          </div>
           <div data-rte-own class="rte-wave21-report-list">
             <div data-rte-own
               v-for="(line, idx) in rte.wave21ReportLines"
@@ -1501,7 +1641,19 @@ const echartsDialogTemplates = computed(() => {
           @mousedown.stop
           @keydown="rte.onXrefDialogKeydown"
         >
-          <h3 data-rte-own class="rte-table-title">插入交叉引用</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">插入交叉引用</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭插入交叉引用"
+              @click="rte.xrefDialogOpen = false"
+            >
+              ✕
+            </button>
+          </div>
           <p data-rte-own class="rte-ask-message">选择标题、图或表。↑↓ 选择，Enter 插入，Esc 关闭</p>
           <input data-rte-own
             v-model="rte.xrefQuery"
@@ -1548,15 +1700,27 @@ const echartsDialogTemplates = computed(() => {
           @mousedown.stop
         >
           <header data-rte-own class="rte-echarts-head">
-            <span data-rte-own class="rte-echarts-head-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
-              </svg>
-            </span>
-            <span data-rte-own class="rte-echarts-head-text">
-              <strong data-rte-own class="rte-echarts-head-title">一键生成图表</strong>
-              <span data-rte-own class="rte-echarts-head-sub">插入后带示例数据，选中图表可在属性面板改类型 / 改数据</span>
-            </span>
+            <div data-rte-own class="rte-dlg-head-group">
+              <span data-rte-own class="rte-echarts-head-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+                </svg>
+              </span>
+              <span data-rte-own class="rte-echarts-head-text">
+                <strong data-rte-own class="rte-echarts-head-title">一键生成图表</strong>
+                <span data-rte-own class="rte-echarts-head-sub">插入后带示例数据，选中图表可在属性面板改类型 / 改数据</span>
+              </span>
+            </div>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭一键生成图表"
+              @click="rte.echartsDialogOpen = false"
+            >
+              ✕
+            </button>
           </header>
           <div data-rte-own class="rte-echarts-type-list">
             <div data-rte-own class="rte-echarts-col">
@@ -1646,7 +1810,19 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.readTimeDialogOpen = false"
       >
         <div data-rte-own class="rte-link-dialog" role="dialog" aria-modal="true" aria-label="阅读时长" @mousedown.stop>
-          <h3 data-rte-own class="rte-table-title">阅读时长估算</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">阅读时长估算</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭阅读时长估算"
+              @click="rte.readTimeDialogOpen = false"
+            >
+              ✕
+            </button>
+          </div>
           <p data-rte-own class="rte-ask-message">基于全文去空白字数 {{ rte.charCount }}</p>
           <div data-rte-own class="rte-readtime-row"><span data-rte-own>慢读（约 250 字/分）</span><strong data-rte-own>{{ rte.estimateReadingMinutes(rte.charCount, 250) }} 分钟</strong></div>
           <div data-rte-own class="rte-readtime-row"><span data-rte-own>常速（约 400 字/分）</span><strong data-rte-own>{{ rte.estimateReadingMinutes(rte.charCount, 400) }} 分钟</strong></div>
@@ -1666,7 +1842,19 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.snippetDialogOpen = false"
       >
         <div data-rte-own class="rte-link-dialog rte-snippet-dialog" role="dialog" aria-modal="true" aria-label="文本片段" @mousedown.stop>
-          <h3 data-rte-own class="rte-table-title">文本片段</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">文本片段</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭文本片段"
+              @click="rte.snippetDialogOpen = false"
+            >
+              ✕
+            </button>
+          </div>
           <button data-rte-own
             v-for="sn in rte.snippetList"
             :key="sn.id"
@@ -1738,7 +1926,19 @@ const echartsDialogTemplates = computed(() => {
           :aria-label="rte.askTitle"
           @mousedown.stop
         >
-          <h3 data-rte-own class="rte-table-title">{{ rte.askTitle }}</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">{{ rte.askTitle }}</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭对话框"
+              @click="rte.closeAskDialog('cancel')"
+            >
+              ✕
+            </button>
+          </div>
           <p data-rte-own v-if="rte.askMessage" class="rte-ask-message">{{ rte.askMessage }}</p>
           <div data-rte-own
             v-if="rte.askKind === 'prompt'"
@@ -1784,7 +1984,19 @@ const echartsDialogTemplates = computed(() => {
           aria-label="插入网页卡片"
           @mousedown.stop
         >
-          <h3 data-rte-own class="rte-table-title">插入网页卡片</h3>
+          <div data-rte-own class="rte-dlg-head">
+            <h3 data-rte-own class="rte-dlg-title">插入网页卡片</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭插入网页卡片"
+              @click="rte.closeLinkCardDialog"
+            >
+              ✕
+            </button>
+          </div>
           <p data-rte-own class="rte-ask-message">仅支持 http/https；iframe 为 sandbox 受控嵌入，部分站点可能拒绝。</p>
           <div data-rte-own class="rte-note-field rte-note-link-field" style="width: 100%; margin-bottom: 12px">
             <span data-rte-own class="rte-note-field-icon rte-note-link-icon" aria-hidden="true">🔗</span>
@@ -1920,7 +2132,19 @@ const echartsDialogTemplates = computed(() => {
           @mousedown.stop
         >
           <div data-rte-own class="rte-attach-title-bar">
-            <h3 data-rte-own class="rte-attach-title">选择附件</h3>
+            <div data-rte-own class="rte-dlg-head is-plain">
+              <h3 data-rte-own class="rte-dlg-title">选择附件</h3>
+              <button
+                data-rte-own
+                type="button"
+                class="rte-dlg-close"
+                title="关闭"
+                aria-label="关闭选择附件"
+                @click="rte.closeAttachDialog"
+              >
+                ✕
+              </button>
+            </div>
           </div>
 
           <div data-rte-own class="rte-image-personal">
@@ -2126,6 +2350,19 @@ const echartsDialogTemplates = computed(() => {
           aria-label="插入图片"
           @mousedown.stop
         >
+          <div data-rte-own class="rte-dlg-head is-plain" style="margin: 14px 20px 0">
+            <h3 data-rte-own class="rte-dlg-title">插入图片</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-dlg-close"
+              title="关闭"
+              aria-label="关闭插入图片"
+              @click="rte.closeImageDialog"
+            >
+              ✕
+            </button>
+          </div>
           <div data-rte-own class="rte-image-tabs">
             <button data-rte-own
               type="button"

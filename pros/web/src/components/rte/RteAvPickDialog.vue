@@ -26,6 +26,19 @@ useParentScopeStamp()
         :aria-label="picker.copy.ariaLabel"
         @mousedown.stop
       >
+        <div data-rte-own class="rte-dlg-head is-plain" style="margin: 14px 20px 0">
+          <h3 data-rte-own class="rte-dlg-title">{{ picker.copy.ariaLabel }}</h3>
+          <button
+            data-rte-own
+            type="button"
+            class="rte-dlg-close"
+            title="关闭"
+            :aria-label="'关闭' + picker.copy.ariaLabel"
+            @click="picker.close()"
+          >
+            ✕
+          </button>
+        </div>
         <div data-rte-own class="rte-image-tabs">
           <button
             data-rte-own

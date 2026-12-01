@@ -1,0 +1,408 @@
+/* ==========================================================================
+   RTE 弹窗统一皮肤（对齐 AGENTS.md §2「Telegram Web K」全局规范）
+   ----------------------------------------------------------------------------
+   本文件是富文本编辑器自绘弹窗的唯一统一皮肤，必须在
+   editor.scoped.css → editor.global.css → telegram.ui.css 之后加载
+   （在 RichTextEditor.vue 的 <style> 标签里排最后）。
+
+   规范要点（docs/design/telegram-design-system.md）：
+   - 纯白底 + 12px 圆角 + 中性投影 0 24px 64px rgba(15,23,42,.18)；
+   - 遮罩 rgba(0,0,0,.45) + blur(3px)（与 Element Plus 弹窗一致）；
+   - 标题 16px/600 左对齐，无竖条装饰，右侧 28×28 圆角 8px 关闭按钮；
+   - 输入 12px 圆角 + 1px 发丝线，聚焦转品牌蓝 + 3px 柔光环；
+   - 按钮 12px 圆角 / 36px 高 / 最小宽 88px，主按钮实心品牌蓝，次按钮白底发丝线；
+   - 弹窗底部动作区右对齐（不是等分两列）。
+
+   覆盖原因：这些外壳样式分散在 editor.global.css / editor.scoped.css /
+   各自 SFC 的 scoped 块里（带 data-v-hash，特异性更高），只能在本层用
+   !important 统一压住，避免 19 个弹窗各写一套。
+   ========================================================================== */
+
+:root {
+  --rte-dlg-radius: 12px;
+  --rte-dlg-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
+  --rte-dlg-backdrop: rgba(0, 0, 0, 0.45);
+  --rte-dlg-blur: 3px;
+  --rte-dlg-btn-h: 36px;
+  --rte-dlg-btn-min: 88px;
+  --rte-dlg-btn-radius: 12px;
+  --rte-dlg-focus: 0 0 0 3px rgba(51, 112, 255, 0.14);
+  --rte-dlg-surface: #fff;
+}
+
+/* --------------------------------------------------------------------------
+   1) 弹窗外壳：白底 + 12px 圆角 + 统一投影 + 发丝描边
+   -------------------------------------------------------------------------- */
+.rte-modal,
+.rte-link-dialog,
+.rte-table-dialog,
+.rte-table-ops-sheet,
+.rte-link-import-dialog,
+.rte-note-dialog,
+.rte-formula-dialog,
+.rte-image-dialog,
+.rte-attach-dialog,
+.rte-print-preview-dialog,
+.rte-md-import-dialog,
+.rte-snippet-dialog,
+.rte-qr-card,
+.rte-cp-panel,
+.rte-find-dialog,
+.rte-pagesetup-modal,
+.rte-mention-perm-modal,
+.rte-crossdoc-modal,
+.rte-optimize-dialog,
+.rte-echarts-dialog,
+.rte-modal-card {
+  background: var(--rte-dlg-surface) !important;
+  border: 1px solid var(--rte-tg-line, #e5e6eb) !important;
+  border-radius: var(--rte-dlg-radius) !important;
+  box-shadow: var(--rte-dlg-shadow) !important;
+  color: var(--rte-tg-text, #1d2129) !important;
+}
+
+/* 二维码 / 图表配置这类「浅灰页面底 + 白色分组卡」弹窗：
+   外壳已按规范改成白底，内层分组卡补发丝线，否则白底白卡会糊在一起。 */
+.rte-qr-card .rte-tg-card,
+.rte-cp-panel .rte-tg-card {
+  border: 1px solid var(--rte-tg-line, #e5e6eb);
+}
+
+/* 锚定在选区旁的小浮层（链接编辑）：按「浮层」规范，白底 12px + 发丝线 */
+.rte-link-popover {
+  background: #fff !important;
+  border: 1px solid var(--rte-tg-line, #e5e6eb) !important;
+  border-radius: var(--rte-dlg-radius) !important;
+  box-shadow: var(--rte-tg-shadow, 0 8px 24px rgba(15, 23, 42, 0.14)) !important;
+}
+
+/* --------------------------------------------------------------------------
+   2) 遮罩：暗化 45% + 3px 背景模糊（与 Element Plus 弹窗同一套）
+   -------------------------------------------------------------------------- */
+.rte-modal-overlay,
+.rte-note-overlay,
+.rte-print-preview-overlay,
+.rte-qr-mask {
+  background: var(--rte-dlg-backdrop) !important;
+  backdrop-filter: blur(var(--rte-dlg-blur)) !important;
+  -webkit-backdrop-filter: blur(var(--rte-dlg-blur)) !important;
+}
+
+/* --------------------------------------------------------------------------
+   3) 标题栏：16px/600 左对齐 + 底部发丝线 + 28×28 关闭按钮
+   -------------------------------------------------------------------------- */
+.rte-dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rte-tg-line, #e5e6eb);
+}
+.rte-dlg-head.is-plain {
+  padding-bottom: 0;
+  border-bottom: none;
+  margin-bottom: 12px;
+}
+/* 标题 + 关闭按钮的组合块（用于已有头部工具条的弹窗，如公式编辑器） */
+.rte-dlg-head-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rte-dlg-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--rte-tg-text, #1d2129);
+}
+.rte-dlg-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rte-tg-hint, #86909c);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--rte-tg-dur, 140ms) ease, color var(--rte-tg-dur, 140ms) ease;
+}
+.rte-dlg-close:hover {
+  background: var(--rte-tg-hover, #f2f3f5);
+  color: var(--rte-tg-text, #1d2129);
+}
+.rte-dlg-close:focus-visible {
+  outline: 2px solid var(--rte-tg-accent, #3370ff);
+  outline-offset: 1px;
+}
+
+/* 旧结构里的裸标题（没换成 .rte-dlg-head 的弹窗）也统一成规范样式 */
+.rte-modal-title,
+.rte-table-title,
+.rte-note-title,
+.rte-formula-title,
+.rte-attach-title,
+.rte-cp-title,
+.rte-qr-card h3,
+.rte-link-popover-title {
+  margin: 0 0 14px !important;
+  text-align: left !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  color: var(--rte-tg-text, #1d2129) !important;
+}
+.rte-qr-card > p {
+  text-align: left !important;
+}
+.rte-formula-title,
+.rte-link-popover-title {
+  margin-bottom: 0 !important;
+}
+.rte-formula-header {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--rte-tg-line, #e5e6eb);
+}
+.rte-formula-header .rte-dlg-title,
+.rte-print-preview-bar .rte-dlg-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rte-attach-title-bar {
+  padding: 14px 20px 12px;
+  border-bottom: 1px solid var(--rte-tg-line, #e5e6eb);
+}
+.rte-attach-title {
+  margin: 0 !important;
+}
+.rte-echarts-head {
+  justify-content: space-between;
+}
+.rte-echarts-head .rte-dlg-head-group {
+  min-width: 0;
+}
+/* 查找条自己的关闭按钮也统一成 28×28 / 8px 圆角 */
+.rte-find-close {
+  width: 28px !important;
+  height: 28px !important;
+  flex: 0 0 28px;
+  border-radius: 8px !important;
+}
+
+/* --------------------------------------------------------------------------
+   4) 输入类：12px 圆角 + 发丝线，聚焦转品牌蓝 + 3px 柔光环
+   -------------------------------------------------------------------------- */
+.rte-note-field,
+.rte-table-field {
+  border: 1px solid var(--rte-tg-line, #e5e6eb) !important;
+  border-radius: var(--rte-dlg-radius) !important;
+  background: #fff !important;
+  transition: border-color var(--rte-tg-dur, 140ms) ease, box-shadow var(--rte-tg-dur, 140ms) ease;
+}
+.rte-note-field:focus-within,
+.rte-table-field:focus-within {
+  border-color: var(--rte-tg-accent, #3370ff) !important;
+  box-shadow: var(--rte-dlg-focus) !important;
+}
+.rte-link-field input,
+.rte-image-url-textarea,
+.rte-cp-input,
+.rte-cp-textarea,
+.rte-qr-card input[type='text'],
+.rte-qr-card input[type='number'],
+.rte-find-input {
+  border: 1px solid var(--rte-tg-line, #e5e6eb) !important;
+  border-radius: var(--rte-dlg-radius) !important;
+  background: #fff !important;
+  color: var(--rte-tg-text, #1d2129) !important;
+  transition: border-color var(--rte-tg-dur, 140ms) ease, box-shadow var(--rte-tg-dur, 140ms) ease;
+}
+.rte-link-field input:focus,
+.rte-image-url-textarea:focus,
+.rte-cp-input:focus,
+.rte-cp-textarea:focus,
+.rte-qr-card input[type='text']:focus,
+.rte-qr-card input[type='number']:focus,
+.rte-find-input:focus {
+  outline: none !important;
+  border-color: var(--rte-tg-accent, #3370ff) !important;
+  box-shadow: var(--rte-dlg-focus) !important;
+}
+.rte-image-url-textarea {
+  border-radius: var(--rte-dlg-radius) !important;
+}
+
+/* --------------------------------------------------------------------------
+   5) 按钮：12px 圆角 / 36px 高 / 最小宽 88px；主按钮实心品牌蓝
+   -------------------------------------------------------------------------- */
+.rte-modal-actions button,
+.rte-note-actions button,
+.rte-btn,
+.rte-print-preview-actions button {
+  min-width: var(--rte-dlg-btn-min);
+  height: var(--rte-dlg-btn-h) !important;
+  min-height: var(--rte-dlg-btn-h) !important;
+  border-radius: var(--rte-dlg-btn-radius) !important;
+  font-size: 13px !important;
+  font-weight: 500;
+  transition: background-color var(--rte-tg-dur, 140ms) ease, border-color var(--rte-tg-dur, 140ms) ease,
+    color var(--rte-tg-dur, 140ms) ease, box-shadow var(--rte-tg-dur, 140ms) ease,
+    transform var(--rte-tg-dur, 140ms) ease;
+}
+.rte-modal-confirm,
+.rte-note-insert,
+.rte-btn.is-primary {
+  border: none !important;
+  background: var(--rte-tg-accent, #3370ff) !important;
+  color: #fff !important;
+  box-shadow: 0 4px 12px rgba(51, 112, 255, 0.28);
+}
+.rte-modal-confirm:hover:not(:disabled),
+.rte-note-insert:hover:not(:disabled),
+.rte-btn.is-primary:hover:not(:disabled) {
+  background: #2863e8 !important;
+  color: #fff !important;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(51, 112, 255, 0.36);
+}
+.rte-modal-confirm:disabled,
+.rte-note-insert:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.rte-modal-cancel,
+.rte-note-cancel {
+  border: 1px solid var(--rte-tg-line, #e5e6eb) !important;
+  background: #fff !important;
+  color: #4e5969 !important;
+}
+.rte-modal-cancel:hover:not(:disabled),
+.rte-note-cancel:hover:not(:disabled) {
+  background: var(--rte-tg-hover, #f2f3f5) !important;
+  color: var(--rte-tg-text, #1d2129) !important;
+}
+/* 链接编辑浮层里的紧凑按钮不走 88px 最小宽 */
+.rte-link-actions .rte-link-primary,
+.rte-link-actions .rte-link-text-btn {
+  min-width: 0;
+  height: 32px !important;
+  border-radius: var(--rte-dlg-btn-radius) !important;
+}
+
+/* --------------------------------------------------------------------------
+   6) 底部动作区：右对齐紧凑按钮（不再是左右等分两列）
+   -------------------------------------------------------------------------- */
+.rte-modal-actions {
+  display: flex !important;
+  grid-template-columns: none !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 8px !important;
+  margin-top: 16px !important;
+}
+.rte-note-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 8px !important;
+}
+/* 多按钮等分行（表格操作面板、文本片段）保持等宽列 */
+.rte-modal-actions.is-row {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)) !important;
+  justify-content: stretch !important;
+}
+.rte-snippet-dialog .rte-modal-actions {
+  display: grid !important;
+  grid-template-columns: repeat(3, 1fr) !important;
+  gap: 8px !important;
+}
+.rte-snippet-dialog .rte-modal-actions button {
+  min-width: 0;
+}
+.rte-snippet-dialog .rte-modal-actions:has(> :nth-child(4)) {
+  grid-template-columns: repeat(4, 1fr) !important;
+}
+
+/* --------------------------------------------------------------------------
+   7) 分段控件：灰底容器 + 白色药丸选中块（图片/附件弹窗的页签）
+   -------------------------------------------------------------------------- */
+.rte-image-tabs {
+  gap: 2px !important;
+  padding: 3px !important;
+  margin: 12px 20px 0 !important;
+  border: none !important;
+  border-radius: 10px !important;
+  background: var(--rte-tg-hover, #f2f3f5) !important;
+}
+.rte-image-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 6px !important;
+  height: 30px;
+  border-radius: 8px !important;
+  font-size: 13px !important;
+  color: #4e5969 !important;
+  transition: background var(--rte-tg-dur, 140ms) ease, color var(--rte-tg-dur, 140ms) ease,
+    box-shadow var(--rte-tg-dur, 140ms) ease;
+}
+/* 选择器与 telegram.ui.css 的 `.rte-image-tabs .rte-image-tab.active` 同特异性：
+   那条规则把选中项做成「主色字 + 主色浅面」，这里按 §2 的分段控件规格
+   改成「白色药丸 + 深色字」，靠加载顺序（同特异性时后者生效）覆盖。 */
+.rte-image-tabs .rte-image-tab.active {
+  background: #fff !important;
+  color: var(--rte-tg-text, #1d2129) !important;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+.rte-image-tabs .rte-image-tab.active::after {
+  display: none !important;
+}
+.rte-image-tabs .rte-image-tab:hover:not(.active) {
+  color: var(--rte-tg-accent, #3370ff) !important;
+}
+
+/* --------------------------------------------------------------------------
+   8) 打印预览：标题栏与正文同一套表面
+   -------------------------------------------------------------------------- */
+.rte-print-preview-dialog {
+  border: 1px solid var(--rte-tg-line, #e5e6eb) !important;
+}
+.rte-print-preview-bar {
+  padding: 12px 16px !important;
+  border-bottom: 1px solid var(--rte-tg-line-soft, #f0f1f3) !important;
+}
+.rte-print-preview-bar .rte-table-title {
+  margin: 0 !important;
+}
+.rte-print-preview-actions {
+  gap: 8px !important;
+}
+
+/* --------------------------------------------------------------------------
+   9) 减少动效偏好：关掉弹窗内的位移/缩放
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .rte-modal-actions button,
+  .rte-note-actions button,
+  .rte-modal-confirm,
+  .rte-note-insert,
+  .rte-btn.is-primary,
+  .rte-dlg-close,
+  .rte-image-tab {
+    transition: none !important;
+    transform: none !important;
+  }
+}
