@@ -97,11 +97,11 @@ watch([text, description, presetId, style, caption, errorLevel, quiet], () => {
   if (rte.qrDialogOpen) void refresh()
 })
 
-function close() {
+const close = () => {
   rte.qrDialogOpen = false
 }
 
-async function confirm() {
+const confirm = async () => {
   const value = text.value.trim()
   if (!value || !preview.value || busy.value) return
   busy.value = true
