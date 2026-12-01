@@ -2028,7 +2028,7 @@ onBeforeUnmount(() => {
               @click="quickFromTemplate(tpl)"
               @dblclick="previewTemplate = tpl"
             >
-              <span>{{ tpl.icon }}</span>
+              <span class="kn-quick__template-icon">{{ tpl.icon }}</span>
               <span class="kn-quick__template-label">{{ tpl.label }}</span>
               <el-button size="small" text @click.stop="previewTemplate = tpl">预览</el-button>
             </div>
@@ -2635,7 +2635,7 @@ onBeforeUnmount(() => {
   border-radius: 10px; cursor: grab; font-size: 13px;
   transition: background-color 0.16s ease;
 }
-.kn-quick__template:not(.kn-quick__template--canvas) > span:first-child {
+.kn-quick__template-icon {
   display: grid; place-items: center;
   width: 24px; height: 24px; border-radius: 7px; font-size: 14px;
   background: rgba(255, 255, 255, 0.72);
@@ -2668,7 +2668,8 @@ onBeforeUnmount(() => {
   transform: translateY(-1px);
 }
 .kn-quick__template--canvas .kn-quick__template-label {
-  flex: none; width: 100%; font-weight: 600; line-height: 1.4;
+  display: block; flex: none; width: 100%; font-weight: 600; line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .kn-quick__template-desc {
   font-size: 12px;
