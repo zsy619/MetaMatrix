@@ -36,7 +36,9 @@ import {
   Rank,
   Setting, MagicStick,
 } from "@element-plus/icons-vue";
+import { ElMessage } from "element-plus";
 import BaseFieldCell from "../fields/BaseFieldCell.vue";
+import { isEmptyFieldValue } from "../required";
 import BaseColumnMenu from "./BaseColumnMenu.vue";
 import { fieldTypeIcon } from "../fields/icons";
 import { fieldPlugin } from "../fields/registry";
@@ -349,11 +351,7 @@ function onKeydown(event: KeyboardEvent) {
       const row = props.rows.find((item) => item.id === focus.value?.rowId);
       if (!row) return;
       event.preventDefault();
-      emit("update-cell", {
-        recordId: row.id,
-        fieldId: focus.value.fieldId,
-        value: null,
-      });
+      onCellUpdate(row.id, focus.value.fieldId, null);
       break;
     }
     default:
@@ -376,11 +374,7 @@ function applyPaste(text: string) {
     isReadonly: (fieldId) => isComputedField(fieldOf(fieldId)?.type ?? ""),
   });
   for (const cell of cells) {
-    emit("update-cell", {
-      recordId: cell.recordId,
-      fieldId: cell.fieldId,
-      value: cell.value,
-    });
+    onCellUpdate(cell.recordId, cell.fieldId, cell.value);
   }
 }
 
@@ -833,6 +827,11 @@ function linkTargetTableOf(fieldId: string): string {
 }
 
 function onCellUpdate(recordId: string, fieldId: string, value: unknown) {
+  const field = fieldOf(fieldId);
+  if (field?.required && isEmptyFieldValue(field.type, value)) {
+    ElMessage.warning(`${field.name} 是必填项，不能留空`);
+    return;
+  }
   emit("update-cell", { recordId, fieldId, value });
 }
 
@@ -1100,11 +1099,7 @@ function ctxPaste() {
 /** 右键菜单动作：清空该单元格。 */
 function ctxClear() {
   if (!ctxMenu.value) return;
-  emit("update-cell", {
-    recordId: ctxMenu.value.recordId,
-    fieldId: ctxMenu.value.fieldId,
-    value: null,
-  });
+  onCellUpdate(ctxMenu.value.recordId, ctxMenu.value.fieldId, null);
   closeCtxMenu();
 }
 

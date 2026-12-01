@@ -11,6 +11,8 @@ import { computed, ref, watch } from 'vue'
 import { ArrowLeft, ArrowRight, Check, Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import BaseFieldCell from '../fields/BaseFieldCell.vue'
+import { issueFormLink } from '../api'
+import { missingRequiredFields } from '../required'
 import type { FieldMeta, RecordRow, ViewConfig } from '../types'
 
 const props = defineProps<{
@@ -21,6 +23,7 @@ const props = defineProps<{
   linkTitles?: Record<string, string>
   linkOptions?: Record<string, Array<{ id: string; title: string }>>
   projectId?: string
+  viewId?: string
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +37,7 @@ const emit = defineEmits<{
 const index = ref(-1)
 const draft = ref<Record<string, unknown>>({})
 const saving = ref(false)
+const missingNames = ref<string[]>([])
 
 /** 表单里显示哪些字段：优先取视图配置，否则取全部非计算字段。 */
 const formFields = computed<FieldMeta[]>(() => {
@@ -76,6 +80,13 @@ function go(delta: number) {
 
 /** 字段值变更：已存在的记录直接写回，新建时只改草稿。 */
 function onCellUpdate(fieldId: string, value: unknown) {
+  const field = props.fields.find((item) => item.id === fieldId)
+  if (field?.required && missingRequiredFields([field], { [fieldId]: value }).length) {
+    missingNames.value = [field.name]
+    ElMessage.warning(`请填写${field.name}`)
+    return
+  }
+  missingNames.value = missingNames.value.filter((name) => name !== field?.name)
   draft.value[fieldId] = value
   const row = current.value
   if (!row) return
@@ -91,7 +102,29 @@ function linkTargetTableOf(fieldId: string): string {
 }
 
 /** 提交：新建一条记录。 */
+async function copyFormLink() {
+  if (!props.projectId || !props.viewId) return
+  try {
+    const issued = await issueFormLink(props.projectId, props.viewId)
+    const url = `${location.origin}/form/${issued.token}`
+    await navigator.clipboard.writeText(url)
+    ElMessage.success('收集链接已复制，对方打开后可直接填写')
+  } catch (err) {
+    ElMessage.error((err as Error).message || '暂时无法生成收集链接')
+  }
+}
+
 function submit() {
+  const missing = missingRequiredFields(formFields.value, draft.value)
+  missingNames.value = missing.map((field) => field.name)
+  if (missing.length) {
+    ElMessage.warning(`还有必填项没写：${missingNames.value.join('、')}`)
+    return
+  }
+  if (current.value) {
+    ElMessage.success('已保存')
+    return
+  }
   saving.value = true
   try {
     emit('create-record', { fields: { ...draft.value } })
@@ -144,10 +177,14 @@ function submit() {
         </div>
       </div>
       <el-empty v-if="!formFields.length" description="该视图没有可填写的字段" :image-size="60" />
+      <p v-if="missingNames.length" class="be-form__missing" role="alert">
+        请先填写：{{ missingNames.join('、') }}
+      </p>
     </div>
 
     <div class="be-form__footer">
       <el-button v-if="current" @click="emit('open-record', current.id)">查看详情</el-button>
+      <el-button v-if="viewId" @click="copyFormLink">复制收集链接</el-button>
       <el-button type="primary" :icon="Check" :loading="saving" :disabled="!editable" @click="submit">
         提交
       </el-button>
@@ -209,6 +246,13 @@ function submit() {
 
 .be-form__required {
   color: var(--tg-danger, #e53935);
+}
+
+.be-form__missing {
+  margin: 0;
+  color: var(--tg-danger, #e53935);
+  font-size: 13px;
+  font-weight: 650;
 }
 
 .be-form__control {

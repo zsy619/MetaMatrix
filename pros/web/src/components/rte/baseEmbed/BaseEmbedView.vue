@@ -8,7 +8,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NodeViewWrapper } from '@tiptap/vue-3'
 import { Refresh, Grid } from '@element-plus/icons-vue'
-import { listViews, queryRecords } from '../../../modules/base/api'
+import { ElMessage } from 'element-plus'
+import { listViews, queryRecords, updateRecord } from '../../../modules/base/api'
+import { isEmptyFieldValue } from '../../../modules/base/required'
 import { getKnowledgeTree } from '../../../api/knowledge'
 import BaseFieldCell from '../../../modules/base/fields/BaseFieldCell.vue'
 import type { BaseView, FieldMeta, RecordRow } from '../../../modules/base/types'
@@ -38,6 +40,8 @@ const docTitles = ref<Record<string, string>>({})
 let timer: ReturnType<typeof setTimeout> | null = null
 
 /** 只读的视图列：主字段第一，其余按 sortOrder；视图里隐藏的列不显示。 */
+const canEdit = computed(() => Boolean((props.editor as { isEditable?: boolean } | null)?.isEditable))
+
 const columns = computed<FieldMeta[]>(() => {
   const vis = view.value?.config?.fieldVisibility ?? {}
   const list = [...fields.value].sort(
@@ -97,6 +101,20 @@ function onOpenDoc(nodeId: string) {
   )
 }
 
+async function onCell(row: RecordRow, field: FieldMeta, value: unknown) {
+  if (field.required && isEmptyFieldValue(field.type, value)) {
+    ElMessage.warning(`${field.name} 是必填项，不能留空`)
+    return
+  }
+  try {
+    const next = await updateRecord(projectId.value, row.id, { [field.id]: value }, row.version)
+    row.fields = { ...(row.fields ?? {}), [field.id]: value }
+    row.version = next.version
+  } catch (err) {
+    ElMessage.error((err as Error)?.message || '保存失败')
+  }
+}
+
 function onOpenSource() {
   if (!projectId.value || !nodeId.value) return
   window.dispatchEvent(
@@ -149,8 +167,9 @@ watch(() => props.node.attrs.viewId, () => void load())
               <BaseFieldCell
                 :field="field"
                 :model-value="row.fields?.[field.id]"
-                :editable="false"
+                :editable="canEdit && !field.readOnly && field.type !== 'formula'"
                 :doc-titles="docTitles"
+                @update:model-value="(value: unknown) => onCell(row, field, value)"
                 @open-doc="onOpenDoc"
               />
             </td>
@@ -160,7 +179,7 @@ watch(() => props.node.attrs.viewId, () => void load())
     </div>
 
     <div v-if="rows.length" class="rte-base-embed__foot">
-      共 {{ total }} 条{{ total > rows.length ? `，已显示前 ${rows.length} 条` : '' }} · 数据实时同步
+      共 {{ total }} 条{{ total > rows.length ? `，已显示前 ${rows.length} 条` : '' }} · {{ canEdit ? '可直接修改，会写回原表' : '数据实时同步' }}
     </div>
   </NodeViewWrapper>
 </template>

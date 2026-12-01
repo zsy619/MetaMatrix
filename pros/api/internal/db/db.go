@@ -229,6 +229,9 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureBaseViewScope(gdb); err != nil {
 		log.Printf("ensureBaseViewScope warning: %v", err)
 	}
+	if err := ensureBaseFormToken(gdb); err != nil {
+		log.Printf("ensureBaseFormToken warning: %v", err)
+	}
 	if err := ensureBaseViewPrefsSchema(gdb); err != nil {
 		log.Printf("ensureBaseViewPrefsSchema warning: %v", err)
 	}
@@ -690,6 +693,13 @@ func ensureBaseRecordGrants(gdb *gorm.DB) error {
 // ensureBaseViewScope 给视图表补「可见范围」列。
 //
 // shared —— 空间内共享；personal —— 仅创建者可见。
+func ensureBaseFormToken(gdb *gorm.DB) error {
+	if err := gdb.Exec(`ALTER TABLE base_views ADD COLUMN IF NOT EXISTS form_token varchar(64) NOT NULL DEFAULT ''`).Error; err != nil {
+		return err
+	}
+	return gdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uniq_base_views_form_token ON base_views (form_token) WHERE form_token <> ''`).Error
+}
+
 func ensureBaseViewScope(gdb *gorm.DB) error {
 	stmts := []string{
 		`ALTER TABLE base_views ADD COLUMN IF NOT EXISTS scope varchar(16) NOT NULL DEFAULT 'shared'`,

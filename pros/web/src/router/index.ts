@@ -63,7 +63,13 @@ const routes = [
     meta: { scrollable: true, requiresAuth: true },
   },
   {
-    // 分享页：公开入口，靠分享 token 授权，不需要登录态。
+    // 对外收集表单：凭链接填写，不需要登录。
+    path: '/form/:token',
+    name: 'form-fill',
+    component: () => import('../views/FormFillView.vue'),
+    meta: { scrollable: true },
+  },
+  {
     path: '/share/:token',
     name: 'share',
     component: () => import('../views/ShareView.vue'),

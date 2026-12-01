@@ -372,6 +372,8 @@ func main() {
 	// OpenAPI 文档（共享方案 §10.9）：接口元数据 + 前端类型生成的唯一来源。
 	h.GET("/openapi.json", api.OpenAPIHandler)
 
+	h.GET("/public/base-forms/:token", middleware.RateLimit(baseLimiter), baseH.DescribePublicForm)
+	h.POST("/public/base-forms/:token", middleware.RateLimit(baseLimiter), baseH.SubmitPublicForm)
 	baseGroup := h.Group("/projects/:projectId/base", middleware.AuthRequired(cfg.JWTSecret), middleware.RateLimit(baseLimiter))
 	{
 		baseGroup.POST("/ensure", baseH.EnsureBase)
@@ -387,6 +389,8 @@ func main() {
 		baseGroup.GET("/metrics/prometheus", baseH.MetricsPrometheus)
 		// 只读 GET 接口（技术文档 §10）：Base / 记录 / 视图详情。
 		baseGroup.GET("/bases/:baseId", baseH.GetBase)
+		baseGroup.POST("/bases/:baseId/retry-migration", baseH.RetryMigration)
+		baseGroup.POST("/views/:viewId/form-link", baseH.IssueFormLink)
 		baseGroup.GET("/records/:recordId", baseH.GetRecord)
 		baseGroup.GET("/views/:viewId", baseH.GetView)
 		baseGroup.POST("/views/:viewId/query", baseH.QueryView)

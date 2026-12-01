@@ -33,6 +33,16 @@ function baseUrl(projectId: string) {
 }
 
 /** 取（或创建）当前知识库节点对应的 Base。 */
+export function retryMigration(projectId: string, baseId: string) {
+  return apiRequest<BaseInfo>(`${baseUrl(projectId)}/bases/${baseId}/retry-migration`, { method: 'POST' })
+}
+
+export function issueFormLink(projectId: string, viewId: string) {
+  return apiRequest<{ token: string; path: string }>(`${baseUrl(projectId)}/views/${viewId}/form-link`, {
+    method: 'POST',
+  })
+}
+
 export function ensureBase(projectId: string, nodeId: string, name?: string) {
   return apiRequest<BaseInfo>(`${baseUrl(projectId)}/ensure`, {
     method: 'POST',

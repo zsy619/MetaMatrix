@@ -14,6 +14,7 @@ describe('shouldShowLaunch', () => {
   })
 
   it('intro=1 仍然可以再看开场', () => {
+    expect(shouldShowLaunch('?intro=1', '1', '/form/abc')).toBe(false)
     expect(shouldShowLaunch('?intro=1', '1')).toBe(true)
     expect(shouldShowLaunch('intro=1', '1')).toBe(true)
   })

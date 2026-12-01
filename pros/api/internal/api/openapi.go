@@ -89,9 +89,11 @@ var RouteTable = []Operation{
 	{Method: "DELETE", Path: "/projects/{projectId}/base/views/{viewId}", Summary: "删视图", Tag: "view", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}, {Name: "viewId", In: "path", Required: true, Schema: "string"}}, Response: "DeleteResult"},
 	// —— 只读 GET 接口（技术文档 §10）——
 	{Method: "GET", Path: "/projects/{projectId}/base/bases/{baseId}", Summary: "Base 详情", Tag: "base", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}, {Name: "baseId", In: "path", Required: true, Schema: "string"}}, Response: "BaseDetail"},
+	{Method: "POST", Path: "/projects/{projectId}/base/bases/{baseId}/retry-migration", Summary: "重试失败的旧表迁移", Tag: "base", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}, {Name: "baseId", In: "path", Required: true, Schema: "string"}}, Response: "BaseInfo"},
 	{Method: "GET", Path: "/projects/{projectId}/base/records/{recordId}", Summary: "记录详情", Tag: "record", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}, {Name: "recordId", In: "path", Required: true, Schema: "string"}}, Response: "RecordRow"},
 	{Method: "GET", Path: "/projects/{projectId}/base/views/{viewId}", Summary: "视图详情", Tag: "view", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}, {Name: "viewId", In: "path", Required: true, Schema: "string"}}, Response: "BaseView"},
 	{Method: "POST", Path: "/projects/{projectId}/base/views/{viewId}/query", Summary: "按视图配置查询记录", Tag: "view", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}, {Name: "viewId", In: "path", Required: true, Schema: "string"}}, RequestBody: "QueryRequest", Response: "QueryResult"},
+	{Method: "POST", Path: "/projects/{projectId}/base/views/{viewId}/form-link", Summary: "签发表单收集链接", Tag: "view", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}, {Name: "viewId", In: "path", Required: true, Schema: "string"}}, Response: "FormLink"},
 	// —— 兼容与可观测性 ——
 	{Method: "GET", Path: "/projects/{projectId}/base/fields/types", Summary: "字段类型与能力清单（兼容路径）", Tag: "base", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}}, Response: "FieldTypeDefinitionList"},
 	{Method: "GET", Path: "/projects/{projectId}/base/metrics", Summary: "Base Engine 指标快照", Tag: "base", Params: []Param{{Name: "projectId", In: "path", Required: true, Schema: "string"}}, Response: "BaseMetricsSnapshot"},
@@ -135,6 +137,7 @@ var Schemas = map[string]map[string]string{
 	"TransferResult":         {"sourceRecordId": "string", "targetTableId": "string", "targetRecordId": "string", "copiedFields": "object", "skippedFields": "object"},
 	"ImportConfigRequest":    {"baseId": "string", "bundle": "object"},
 	"BaseInfo":               {"id": "string", "projectId": "string", "nodeId": "string?", "name": "string", "description": "string", "icon": "string", "ownerId": "string", "schemaVersion": "number"},
+	"FormLink":               {"token": "string", "path": "string"},
 	"BaseTable":              {"id": "string", "baseId": "string", "name": "string", "description": "string", "primaryFieldId": "string?", "sortOrder": "number", "schemaVersion": "number", "fields": "FieldMeta[]", "recordCount": "number"},
 	"FieldMeta":              {"id": "string", "name": "string", "type": "string", "required": "boolean", "isPrimary": "boolean", "sortOrder": "number", "version": "number", "config": "object"},
 	"FieldTypeDefinition":    {"type": "string", "label": "string", "icon": "string", "color": "string", "capabilities": "object", "configSchema": "object"},
