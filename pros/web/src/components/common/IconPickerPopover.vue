@@ -21,12 +21,20 @@ const props = withDefaults(
     modelValue?: string
     /** 面板宽度（px）。 */
     width?: number
+    /** 面板固定高度（px）；超出视口时自动收敛到视口内。 */
+    height?: number
     /** 相对触发器的展开方向。 */
     placement?: 'bottom-start' | 'right-start'
     /** 面板标题。 */
     title?: string
   }>(),
-  { modelValue: '', width: 320, placement: 'bottom-start', title: '选择图标' },
+  {
+    modelValue: '',
+    width: 320,
+    height: 560,
+    placement: 'bottom-start',
+    title: '选择图标',
+  },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -36,8 +44,8 @@ const triggerEl = ref<HTMLElement | null>(null)
 const panelEl = ref<HTMLElement | null>(null)
 const pos = ref({ top: 12, left: 12 })
 
-/** 面板实际宽高（用于贴边收敛），挂载后量一次。 */
-const panelSize = ref({ width: props.width, height: 480 })
+/** 面板尺寸固定；高度超出视口时收敛，其余情况恒定。 */
+const panelSize = ref({ width: props.width, height: props.height })
 
 function toggle() {
   open.value ? close() : show()
@@ -56,9 +64,10 @@ function close() {
 }
 
 function measure() {
-  const el = panelEl.value
-  if (!el) return
-  panelSize.value = { width: el.offsetWidth, height: el.offsetHeight }
+  panelSize.value = {
+    width: props.width,
+    height: Math.min(props.height, window.innerHeight - 24),
+  }
 }
 
 /** 贴着触发器摆位，越界时收敛到视口内（留 12px 边距）。 */
@@ -117,6 +126,7 @@ const panelStyle = computed(() => ({
   top: `${pos.value.top}px`,
   left: `${pos.value.left}px`,
   width: `${props.width}px`,
+  height: `${panelSize.value.height}px`,
 }))
 </script>
 
@@ -169,12 +179,29 @@ const panelStyle = computed(() => ({
   z-index: 2401;
   display: flex;
   flex-direction: column;
-  max-height: min(78vh, 720px);
   overflow: hidden;
   background: var(--tg-surface, #fff);
   border-radius: 12px;
   box-shadow: var(--tg-shadow-3, 0 24px 64px rgba(15, 23, 42, 0.18));
   animation: icon-picker-pop-in 0.16s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+/* 面板尺寸固定：内部图标库撑满剩余高度，图标区自己滚动 */
+.icon-picker-pop__panel :deep(.icon-picker) {
+  flex: 1;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.icon-picker-pop__panel :deep(.icon-picker__grid) {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
 }
 
 .icon-picker-pop__head {
