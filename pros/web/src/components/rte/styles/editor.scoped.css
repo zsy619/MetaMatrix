@@ -537,43 +537,165 @@
   color: rgba(78, 89, 105, 0.22);
 }
 .rte-govern-dialog {
-  width: min(440px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
+  padding: 18px 20px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--rte-tg-line, #e5e6eb);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
 }
+/* 标题栏：16px/600 左对齐 + 28×28 关闭按钮 */
+.rte-govern-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.rte-govern-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--rte-tg-text, #1d2129);
+}
+.rte-govern-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rte-tg-hint, #86909c);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--rte-tg-dur, 140ms) ease, color var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-close:hover {
+  background: var(--rte-tg-hover, #f2f3f5);
+  color: var(--rte-tg-text, #1d2129);
+}
+/* 栏目切换：灰底分段控件，选中项是白色药丸（不再各自描边） */
 .rte-govern-tabs {
   display: flex;
-  gap: 6px;
-  margin-bottom: 10px;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: var(--rte-tg-hover, #f2f3f5);
 }
 .rte-govern-tabs button {
-  border: 1px solid var(--mm-line, #e8eaed);
-  background: #fff;
-  border-radius: 6px;
-  padding: 4px 10px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #4e5969;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background var(--rte-tg-dur, 140ms) ease, color var(--rte-tg-dur, 140ms) ease,
+    box-shadow var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-tabs button:hover:not(.active) {
+  color: var(--rte-tg-accent, #3370ff);
 }
 .rte-govern-tabs button.active {
-  background: #1f2329;
-  color: #fff;
-  border-color: #1f2329;
+  background: #fff;
+  color: var(--rte-tg-text, #1d2129);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
 }
 .rte-govern-note,
 .rte-govern-empty {
-  margin: 0 0 8px;
-  color: #646a73;
+  margin: 0 0 14px;
+  color: var(--rte-tg-hint, #86909c);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.rte-govern-field {
+  margin-bottom: 16px;
+}
+.rte-govern-label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--rte-tg-hint, #86909c);
   font-size: 12px;
-  line-height: 1.5;
 }
 .rte-govern-presets {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 8px;
+}
+.rte-govern-preset {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--rte-tg-line, #e5e6eb);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--rte-tg-text, #1d2129);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--rte-tg-dur, 140ms) ease, background var(--rte-tg-dur, 140ms) ease,
+    color var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-preset:hover {
+  border-color: var(--rte-tg-accent, #3370ff);
+  color: var(--rte-tg-accent, #3370ff);
+}
+.rte-govern-preset.is-active {
+  border-color: var(--rte-tg-accent, #3370ff);
+  background: var(--rte-tg-accent-soft, #eef3ff);
+  color: var(--rte-tg-accent, #3370ff);
+  font-weight: 600;
+}
+.rte-govern-input-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.rte-govern-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 60px 0 12px;
+  border: 1px solid var(--rte-tg-line, #e5e6eb);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--rte-tg-text, #1d2129);
+  font-size: 14px;
+  font-family: inherit;
+  transition: border-color var(--rte-tg-dur, 140ms) ease, box-shadow var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-input:focus {
+  outline: none;
+  border-color: var(--rte-tg-accent, #3370ff);
+  box-shadow: 0 0 0 3px rgba(51, 112, 255, 0.14);
+}
+.rte-govern-count {
+  position: absolute;
+  right: 12px;
+  color: var(--rte-tg-hint, #86909c);
+  font-size: 12px;
+  pointer-events: none;
+}
+.rte-govern-hint {
+  margin: 8px 0 0;
+  color: var(--rte-tg-hint, #86909c);
+  font-size: 12px;
+  line-height: 1.6;
 }
 .rte-govern-check {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 8px;
+  margin-bottom: 12px;
   font-size: 13px;
 }
 .rte-govern-hosts {
@@ -591,6 +713,41 @@
   width: 100%;
   margin-bottom: 6px;
   text-align: left;
+}
+/* 底部动作区：右对齐，主次按钮同高同宽（≥88px） */
+.rte-govern-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rte-tg-line-soft, #f0f1f3);
+}
+.rte-govern-actions .rte-modal-cancel,
+.rte-govern-actions .rte-modal-confirm {
+  min-width: 88px;
+  height: 36px;
+  /* !important：telegram.ui.css 的 `.rte-modal-actions button` 用了 !important
+     把圆角锁在 6px、字号锁在 13px，这里要按 §2 的按钮规格（12px 圆角 / 14px 字）覆盖。 */
+  border-radius: 12px !important;
+  font-size: 14px !important;
+  font-weight: 500;
+}
+.rte-govern-actions .rte-modal-cancel {
+  border: 1px solid var(--rte-tg-line, #e5e6eb);
+  background: #fff;
+  color: #4e5969;
+}
+.rte-govern-actions .rte-modal-cancel:hover {
+  background: var(--rte-tg-hover, #f2f3f5);
+}
+.rte-govern-actions .rte-modal-confirm {
+  border: none;
+  background: var(--rte-tg-accent, #3370ff);
+  color: #fff;
+}
+.rte-govern-actions .rte-modal-confirm:hover {
+  background: #2b7ae8;
 }
 .rte-audit-list {
   max-height: 280px;

@@ -1167,40 +1167,102 @@ const echartsDialogTemplates = computed(() => {
         @mousedown.self="rte.governOpen = false"
       >
         <div data-rte-own class="rte-link-dialog rte-govern-dialog" role="dialog" aria-modal="true" aria-label="文档治理" @mousedown.stop>
+          <div data-rte-own class="rte-govern-head">
+            <h3 data-rte-own class="rte-govern-title">文档治理</h3>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-govern-close"
+              title="关闭文档治理"
+              aria-label="关闭文档治理"
+              @click="rte.governOpen = false"
+            >
+              <span data-rte-own aria-hidden="true">✕</span>
+            </button>
+          </div>
           <div data-rte-own class="rte-govern-tabs">
-            <button data-rte-own type="button" :class="{ active: rte.governTab === 'watermark' }" title="设置盖在页面上的水印，不写进正文" @click="rte.governTab = 'watermark'">水印</button>
-            <button data-rte-own type="button" :class="{ active: rte.governTab === 'outbound' }" title="设置打开站外链接前是否确认，以及直接打开的主机" @click="rte.governTab = 'outbound'; rte.refreshExternalLinks()">外链</button>
-            <button data-rte-own type="button" :class="{ active: rte.governTab === 'audit' }" title="看水印、外链、改写和导出的记录" @click="rte.governTab = 'audit'">审计</button>
-            <button data-rte-own type="button" :class="{ active: rte.governTab === 'ai' }" title="用选中文字和紧挨着的上文改写，不调用外部模型" @click="rte.governTab = 'ai'">文内 AI</button>
+            <button
+              data-rte-own
+              type="button"
+              role="tab"
+              :aria-selected="rte.governTab === 'watermark'"
+              :class="{ active: rte.governTab === 'watermark' }"
+              title="设置盖在页面上的水印，不写进正文"
+              @click="rte.governTab = 'watermark'"
+            >
+              水印
+            </button>
+            <button
+              data-rte-own
+              type="button"
+              role="tab"
+              :aria-selected="rte.governTab === 'outbound'"
+              :class="{ active: rte.governTab === 'outbound' }"
+              title="设置打开站外链接前是否确认，以及直接打开的主机"
+              @click="rte.governTab = 'outbound'; rte.refreshExternalLinks()"
+            >
+              外链
+            </button>
+            <button
+              data-rte-own
+              type="button"
+              role="tab"
+              :aria-selected="rte.governTab === 'audit'"
+              :class="{ active: rte.governTab === 'audit' }"
+              title="看水印、外链、改写和导出的记录"
+              @click="rte.governTab = 'audit'"
+            >
+              审计
+            </button>
+            <button
+              data-rte-own
+              type="button"
+              role="tab"
+              :aria-selected="rte.governTab === 'ai'"
+              :class="{ active: rte.governTab === 'ai' }"
+              title="用选中文字和紧挨着的上文改写，不调用外部模型"
+              @click="rte.governTab = 'ai'"
+            >
+              文内 AI
+            </button>
           </div>
 
           <div v-if="rte.governTab === 'watermark'" data-rte-own class="rte-govern-pane">
             <p data-rte-own class="rte-govern-note">水印盖在页面上，不写进正文。</p>
-            <div data-rte-own class="rte-govern-presets">
-              <button
-                v-for="preset in rte.WATERMARK_PRESETS"
-                :key="preset"
-                data-rte-own
-                type="button"
-                class="rte-import-item"
-                :title="'把水印文字换成「' + preset + '」，还要点保存'"
-                @click="rte.applyWatermarkPreset(preset)"
-              >
-                {{ preset }}
-              </button>
+            <div data-rte-own class="rte-govern-field">
+              <span data-rte-own class="rte-govern-label">常用水印</span>
+              <div data-rte-own class="rte-govern-presets">
+                <button
+                  v-for="preset in rte.WATERMARK_PRESETS"
+                  :key="preset"
+                  data-rte-own
+                  type="button"
+                  class="rte-govern-preset"
+                  :class="{ 'is-active': rte.watermarkDraft.trim() === preset }"
+                  :title="'把水印文字换成「' + preset + '」，还要点保存'"
+                  @click="rte.applyWatermarkPreset(preset)"
+                >
+                  {{ preset }}
+                </button>
+              </div>
             </div>
-            <input
-              data-rte-own
-              class="rte-page-chrome-input"
-              type="text"
-              maxlength="24"
-              :value="rte.watermarkDraft"
-              title="水印文字，最多 24 字。留空再保存就关掉水印"
-              placeholder="水印文字，留空并保存即关闭"
-              @input="rte.onWatermarkDraftInput"
-            />
-            <div data-rte-own class="rte-modal-actions">
-              <button data-rte-own type="button" class="rte-modal-confirm" title="把上面的文字盖到页面上" @click="rte.saveWatermark">保存</button>
+            <div data-rte-own class="rte-govern-field">
+              <label data-rte-own class="rte-govern-label" for="rte-govern-watermark-text">水印文字</label>
+              <div data-rte-own class="rte-govern-input-row">
+                <input
+                  id="rte-govern-watermark-text"
+                  data-rte-own
+                  class="rte-govern-input"
+                  type="text"
+                  maxlength="24"
+                  :value="rte.watermarkDraft"
+                  title="水印文字，最多 24 字。留空再保存就关掉水印"
+                  placeholder="输入水印文字，留空并保存即关闭"
+                  @input="rte.onWatermarkDraftInput"
+                />
+                <span data-rte-own class="rte-govern-count">{{ rte.watermarkDraft.length }}/24</span>
+              </div>
+              <p data-rte-own class="rte-govern-hint">留空并保存即关闭水印；水印只盖在页面上，不会写进正文。</p>
             </div>
           </div>
 
@@ -1219,9 +1281,6 @@ const echartsDialogTemplates = computed(() => {
               placeholder="每行一个主机，例如 feishu.cn"
               @input="rte.onOutboundHostsInput"
             />
-            <div data-rte-own class="rte-modal-actions">
-              <button data-rte-own type="button" class="rte-modal-confirm" title="保存上面的主机白名单" @click="rte.saveOutboundPolicy">保存策略</button>
-            </div>
             <p data-rte-own class="rte-govern-note">本文中的外链</p>
             <p v-if="!rte.externalLinkRows.length" data-rte-own class="rte-govern-empty">还没有外链。</p>
             <button
@@ -1264,8 +1323,28 @@ const echartsDialogTemplates = computed(() => {
             </button>
           </div>
 
-          <div data-rte-own class="rte-modal-actions">
+          <div data-rte-own class="rte-modal-actions rte-govern-actions">
             <button data-rte-own type="button" class="rte-modal-cancel" title="关掉文档治理" @click="rte.governOpen = false">关闭</button>
+            <button
+              v-if="rte.governTab === 'watermark'"
+              data-rte-own
+              type="button"
+              class="rte-modal-confirm"
+              title="把上面的文字盖到页面上"
+              @click="rte.saveWatermark"
+            >
+              保存
+            </button>
+            <button
+              v-else-if="rte.governTab === 'outbound'"
+              data-rte-own
+              type="button"
+              class="rte-modal-confirm"
+              title="保存上面的主机白名单"
+              @click="rte.saveOutboundPolicy"
+            >
+              保存策略
+            </button>
           </div>
         </div>
       </div>
