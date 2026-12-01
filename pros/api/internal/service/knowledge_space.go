@@ -35,16 +35,17 @@ const (
 
 // KnowledgeSpaceSummary 是项目页知识库卡片用的摘要。
 type KnowledgeSpaceSummary struct {
-	ID        uuid.UUID `json:"id"`
-	ProjectID uuid.UUID `json:"projectId"`
-	Name      string    `json:"name"`
-	Icon      string    `json:"icon"`
-	Summary   string    `json:"summary"`
-	SortOrder int       `json:"sortOrder"`
-	Pinned    bool      `json:"pinned"`
-	NodeCount int64     `json:"nodeCount"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID                uuid.UUID `json:"id"`
+	ProjectID         uuid.UUID `json:"projectId"`
+	Name              string    `json:"name"`
+	Icon              string    `json:"icon"`
+	Summary           string    `json:"summary"`
+	SortOrder         int       `json:"sortOrder"`
+	Pinned            bool      `json:"pinned"`
+	NodeCount         int64     `json:"nodeCount"`
+	DefaultTemplateID string    `json:"defaultTemplateId"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
 }
 
 // KnowledgeSpaceInput 是新建 / 修改知识库的入参。
@@ -54,6 +55,8 @@ type KnowledgeSpaceInput struct {
 	Summary string
 	// Pinned 是固定到项目页顶部；nil 表示不改。
 	Pinned *bool
+	// DefaultTemplateID 非 nil 时更新新建文档用的模板。
+	DefaultTemplateID *string
 }
 
 // ListSpaces 列出项目的知识库：固定优先 → 手工顺序位 → 创建时间。
@@ -79,16 +82,17 @@ func (s *KnowledgeService) ListSpaces(ownerID, projectID uuid.UUID) ([]Knowledge
 			return nil, err
 		}
 		out = append(out, KnowledgeSpaceSummary{
-			ID:        sp.ID,
-			ProjectID: sp.ProjectID,
-			Name:      sp.Name,
-			Icon:      sp.Icon,
-			Summary:   sp.Summary,
-			SortOrder: sp.SortOrder,
-			Pinned:    sp.Pinned,
-			NodeCount: count,
-			CreatedAt: sp.CreatedAt,
-			UpdatedAt: sp.UpdatedAt,
+			ID:                sp.ID,
+			ProjectID:         sp.ProjectID,
+			Name:              sp.Name,
+			Icon:              sp.Icon,
+			Summary:           sp.Summary,
+			SortOrder:         sp.SortOrder,
+			Pinned:            sp.Pinned,
+			NodeCount:         count,
+			DefaultTemplateID: sp.DefaultTemplateID,
+			CreatedAt:         sp.CreatedAt,
+			UpdatedAt:         sp.UpdatedAt,
 		})
 	}
 	return out, nil
@@ -165,15 +169,22 @@ func (s *KnowledgeService) UpdateSpace(ownerID, projectID, spaceID uuid.UUID, in
 	if in.Pinned != nil {
 		sp.Pinned = *in.Pinned
 	}
+	if in.DefaultTemplateID != nil {
+		sp.DefaultTemplateID = strings.TrimSpace(*in.DefaultTemplateID)
+		if utf8.RuneCountInString(sp.DefaultTemplateID) > 64 {
+			return nil, ErrValidation
+		}
+	}
 	sp.UpdatedAt = time.Now()
 	if err := s.db.Model(&model.KnowledgeSpace{}).
 		Where("id = ? AND project_id = ?", sp.ID, projectID).
 		Updates(map[string]any{
-			"name":       sp.Name,
-			"icon":       sp.Icon,
-			"summary":    sp.Summary,
-			"pinned":     sp.Pinned,
-			"updated_at": sp.UpdatedAt,
+			"name":                sp.Name,
+			"icon":                sp.Icon,
+			"summary":             sp.Summary,
+			"pinned":              sp.Pinned,
+			"default_template_id": sp.DefaultTemplateID,
+			"updated_at":          sp.UpdatedAt,
 		}).Error; err != nil {
 		return nil, err
 	}
@@ -380,4 +391,56 @@ func topoNodes(nodes []model.KnowledgeNode) []model.KnowledgeNode {
 		}
 	}
 	return out
+}
+
+// MoveSpaceToProject 把知识库连同目录和正文挪到另一个项目。
+// 来源项目如果只剩这一个库，拒绝搬走，避免来源变成没有知识库。
+func (s *KnowledgeService) MoveSpaceToProject(userID, fromProject, spaceID, toProject uuid.UUID) error {
+	if fromProject == toProject {
+		return nil
+	}
+	if err := s.assertSpaceAccess(userID, fromProject, SpaceRoleEditor); err != nil {
+		return err
+	}
+	if err := s.assertSpaceAccess(userID, toProject, SpaceRoleEditor); err != nil {
+		return err
+	}
+	if _, err := s.loadSpace(userID, fromProject, spaceID); err != nil {
+		return err
+	}
+	var n int64
+	if err := s.db.Model(&model.KnowledgeSpace{}).Where("project_id = ? AND archived_at IS NULL", fromProject).Count(&n).Error; err != nil {
+		return err
+	}
+	if n <= 1 {
+		return ErrLastKnowledgeSpace
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.KnowledgeSpace{}).Where("id = ?", spaceID).Update("project_id", toProject).Error; err != nil {
+			return err
+		}
+		var docIDs []uuid.UUID
+		if err := tx.Model(&model.KnowledgeNode{}).Where("space_id = ? AND document_id IS NOT NULL", spaceID).
+			Pluck("document_id", &docIDs).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.KnowledgeNode{}).Where("space_id = ?", spaceID).Update("project_id", toProject).Error; err != nil {
+			return err
+		}
+		if len(docIDs) > 0 {
+			if err := tx.Table("kb_documents").Where("id IN ?", docIDs).Update("project_id", toProject).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// PurgeOrphanNodes 删掉所属项目已经不存在的目录节点，返回删除条数。
+func (s *KnowledgeService) PurgeOrphanNodes() (int64, error) {
+	res := s.db.Exec(`DELETE FROM kb_nodes WHERE project_id NOT IN (SELECT id FROM core_projects)`)
+	if res.Error != nil && missingRelation(res.Error) {
+		return 0, nil
+	}
+	return res.RowsAffected, res.Error
 }

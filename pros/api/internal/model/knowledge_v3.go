@@ -50,8 +50,10 @@ type KnowledgeShare struct {
 	// AllowUsers 是分享白名单（逗号分隔的用户 ID）：非空时仅名单内成员可访问。
 	AllowUsers string `gorm:"type:varchar(512);not null;default:''" json:"allowUsers"`
 	// OneTime 为真时，正文被成功打开一次后链接即失效。
-	OneTime   bool      `gorm:"not null;default:false" json:"oneTime"`
-	Consumed  bool      `gorm:"not null;default:false" json:"consumed"`
+	OneTime  bool `gorm:"not null;default:false" json:"oneTime"`
+	Consumed bool `gorm:"not null;default:false" json:"consumed"`
+	// Embed 是给调用方的 iframe 片段，不入库。
+	Embed     string    `gorm:"-" json:"embed,omitempty"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`
 }
 

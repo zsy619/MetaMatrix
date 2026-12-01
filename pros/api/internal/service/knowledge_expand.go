@@ -1162,6 +1162,72 @@ func (s *KnowledgeService) rejectClassifiedShare(docID uuid.UUID) error {
 	return CanShareClass(classes[0], true)
 }
 
+// rejectBeforePublish 还没到发布时间的文档不能对外分享。
+func (s *KnowledgeService) rejectBeforePublish(docID uuid.UUID) error {
+	type row struct {
+		PublishAt *time.Time
+	}
+	var rows []row
+	err := s.db.Table("kb_doc_policies").Select("publish_at").Where("doc_id = ?", docID).Limit(1).Scan(&rows).Error
+	if err != nil || len(rows) == 0 || rows[0].PublishAt == nil {
+		return nil
+	}
+	if !ScheduledLive(rows[0].PublishAt, time.Now().UTC()) {
+		return ErrReviewBlocked
+	}
+	return nil
+}
+
+// PromoteScheduled 把已到发布时间、且停在待发布阶段的文档标成已发布。
+func (s *KnowledgeService) PromoteScheduled(userID, projectID uuid.UUID, now time.Time) (int, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return 0, err
+	}
+	type row struct {
+		DocID     uuid.UUID
+		PublishAt *time.Time
+		Stage     string
+	}
+	var rows []row
+	err := s.db.Table("kb_doc_policies").
+		Select("doc_id, publish_at, review_stage AS stage").
+		Where("project_id = ? AND review_stage = ?", projectID, "approve").
+		Scan(&rows).Error
+	if missingRelation(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, row := range rows {
+		if row.PublishAt == nil || !ScheduledLive(row.PublishAt, now) {
+			continue
+		}
+		res := s.db.Table("kb_doc_policies").Where("doc_id = ? AND review_stage = ?", row.DocID, "approve").
+			Update("review_stage", "published")
+		if res.Error != nil {
+			return n, res.Error
+		}
+		n += int(res.RowsAffected)
+	}
+	return n, nil
+}
+
+// SuggestSearch 用当前项目的标题给一个接近的搜索词。没有接近项时返回空串。
+func (s *KnowledgeService) SuggestSearch(userID, projectID uuid.UUID, query string) (string, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return "", err
+	}
+	var titles []string
+	if err := s.db.Model(&model.KnowledgeNode{}).
+		Where("project_id = ? AND trashed_at IS NULL", projectID).
+		Limit(300).Pluck("title", &titles).Error; err != nil {
+		return "", err
+	}
+	return SuggestTitle(query, titles), nil
+}
+
 // allowInApp 按个人通知偏好决定要不要写站内通知。没有偏好或表不存在时照常发送。
 func (s *KnowledgeService) allowInApp(userID, docID uuid.UUID, kind string, now time.Time) bool {
 	if s.docMarkedMinor(docID) && kind != "mention" {

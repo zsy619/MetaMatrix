@@ -78,6 +78,7 @@ type shareBody struct {
 	Password string `json:"password"`
 	// AllowCopy=false 时分享页禁止复制与导出。
 	AllowCopy *bool `json:"allowCopy"`
+	OneTime   bool  `json:"oneTime"`
 }
 
 func (h *KnowledgeHandler) ListShares(ctx context.Context, c *app.RequestContext) {
@@ -125,10 +126,12 @@ func (h *KnowledgeHandler) CreateShare(ctx context.Context, c *app.RequestContex
 		ExpiresAt: expiresAt,
 		Password:  body.Password,
 		AllowCopy: allowCopy,
+		OneTime:   body.OneTime,
 	})
 	if handleKnowledgeErr(c, err) {
 		return
 	}
+	share.Embed = service.EmbedCode("/s/" + share.Token)
 	c.JSON(http.StatusCreated, share)
 }
 

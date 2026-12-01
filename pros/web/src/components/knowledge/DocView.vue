@@ -1148,6 +1148,14 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  const current = doc.value
+  if (current && props.projectId) {
+    void putReadingState(props.projectId, props.documentId, {
+      anchor: quote.value || title.value,
+      seenVersion: current.saveVersion,
+      readLater: false,
+    }).catch(() => undefined)
+  }
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener(DATABASE_BLOCK_SYNC_EVENT, onDatabaseBlockSync)
   window.removeEventListener('rte:open-base-node', onOpenBaseNode)

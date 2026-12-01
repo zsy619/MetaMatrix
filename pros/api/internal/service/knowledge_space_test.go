@@ -19,7 +19,8 @@ type knowledgeSpaceSQLite struct {
 	Summary   string         `gorm:"type:varchar(255);not null;default:''"`
 	SortOrder int            `gorm:"not null;default:0"`
 	Pinned     bool           `gorm:"not null;default:false"`
-	ArchivedAt *time.Time     `gorm:"index"`
+	ArchivedAt        *time.Time `gorm:"index"`
+	DefaultTemplateID string     `gorm:"type:varchar(64);not null;default:''"`
 	CreatedAt  time.Time      `gorm:"not null"`
 	UpdatedAt time.Time      `gorm:"not null"`
 	DeletedAt gorm.DeletedAt `gorm:"index"`

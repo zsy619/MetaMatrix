@@ -5,7 +5,7 @@ import type { DocumentSummary } from '../../api/documents'
 import { createKnowledgeNode, searchKnowledgeSpace, type KnowledgeSearchHit } from '../../api/knowledge'
 import { importKnowledgeFiles } from '../../api/knowledge_v5'
 import { listOpenComments, type OpenComment } from '../../api/knowledgeWorkspace'
-import { listReadLater, type ReadingState } from '../../api/knowledgeExpand'
+import { listAssignedComments, listReadLater, type AssignedComment, type ReadingState } from '../../api/knowledgeExpand'
 import {
   advanceImport,
   buildHomeDigest,
@@ -30,6 +30,7 @@ const searchError = ref('')
 const history = ref<string[]>(readHistory())
 const comments = ref<OpenComment[]>([])
 const later = ref<ReadingState[]>([])
+const assigned = ref<AssignedComment[]>([])
 const progress = ref<ImportProgress | null>(null)
 const importNote = ref('')
 
@@ -82,6 +83,11 @@ async function loadComments() {
     later.value = await listReadLater(props.projectId)
   } catch {
     later.value = []
+  }
+  try {
+    assigned.value = await listAssignedComments(props.projectId)
+  } catch {
+    assigned.value = []
   }
 }
 
@@ -194,6 +200,11 @@ watch(() => props.projectId, loadComments)
         </ul>
         <p v-if="!comments.length" class="kbw-stat">没有未解决的评论</p>
         <p v-if="later.length" class="kbw-stat">稍后读 {{ later.length }} 篇</p>
+        <ul v-if="assigned.length" class="kbw-list">
+          <li v-for="item in assigned" :key="item.commentId">
+            <button type="button" @click="openDoc(item.docId)">指派给我：{{ item.content }}</button>
+          </li>
+        </ul>
       </div>
     </div>
 

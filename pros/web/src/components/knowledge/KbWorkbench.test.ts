@@ -22,6 +22,7 @@ vi.mock('../../api/knowledgeWorkspace', () => ({
 }))
 vi.mock('../../api/knowledgeExpand', () => ({
   listReadLater: vi.fn(async () => []),
+  listAssignedComments: vi.fn(async () => []),
 }))
 
 const docs = [

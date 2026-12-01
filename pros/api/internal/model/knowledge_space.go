@@ -30,10 +30,12 @@ type KnowledgeSpace struct {
 	// Pinned 表示知识库在项目页被固定到顶部。
 	Pinned bool `gorm:"not null;default:false" json:"pinned"`
 	// ArchivedAt 非空表示知识库已归档：默认列表不显示，节点仍留在库里。
-	ArchivedAt *time.Time     `gorm:"index" json:"archivedAt,omitempty"`
-	CreatedAt  time.Time      `gorm:"type:timestamptz;not null" json:"createdAt"`
-	UpdatedAt  time.Time      `gorm:"type:timestamptz;not null" json:"updatedAt"`
-	DeletedAt  gorm.DeletedAt `gorm:"index" json:"-"`
+	ArchivedAt *time.Time `gorm:"index" json:"archivedAt,omitempty"`
+	// DefaultTemplateID 是这个库新建文档时优先使用的模板。
+	DefaultTemplateID string         `gorm:"type:varchar(64);not null;default:''" json:"defaultTemplateId"`
+	CreatedAt         time.Time      `gorm:"type:timestamptz;not null" json:"createdAt"`
+	UpdatedAt         time.Time      `gorm:"type:timestamptz;not null" json:"updatedAt"`
+	DeletedAt         gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (KnowledgeSpace) TableName() string { return "kb_spaces" }

@@ -263,6 +263,9 @@ func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateSh
 	if err := s.rejectClassifiedShare(docID); err != nil {
 		return nil, err
 	}
+	if err := s.rejectBeforePublish(docID); err != nil {
+		return nil, err
+	}
 	role := strings.TrimSpace(in.Role)
 	switch role {
 	case "", "view":

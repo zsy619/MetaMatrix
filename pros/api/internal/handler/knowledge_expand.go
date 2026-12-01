@@ -562,3 +562,87 @@ func (h *KnowledgeHandler) Neighbors(ctx context.Context, c *app.RequestContext)
 	}
 	c.JSON(http.StatusOK, row)
 }
+
+// SuggestSearch 给一个接近的标题。
+func (h *KnowledgeHandler) SuggestSearch(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	title, err := h.svc.SuggestSearch(uid, projectID, string(c.Query("q")))
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]string{"suggestion": title})
+}
+
+// PromoteScheduled 把已到点的待发布文档标成已发布。
+func (h *KnowledgeHandler) PromoteScheduled(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	n, err := h.svc.PromoteScheduled(uid, projectID, time.Now().UTC())
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]int{"promoted": n})
+}
+
+type transferSpaceBody struct {
+	ToProjectID string `json:"toProjectId"`
+}
+
+// MoveSpaceProject 把知识库搬到另一个项目。
+func (h *KnowledgeHandler) MoveSpaceProject(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := parseID(c, "spaceId")
+	if !ok {
+		return
+	}
+	var body transferSpaceBody
+	if err := c.BindAndValidate(&body); err != nil || body.ToProjectID == "" {
+		BadRequest(c, "toProjectId is required")
+		return
+	}
+	to, err := uuid.Parse(body.ToProjectID)
+	if err != nil {
+		BadRequest(c, "invalid toProjectId")
+		return
+	}
+	if err := h.svc.MoveSpaceToProject(uid, projectID, spaceID, to); handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+// PurgeOrphans 删掉项目已经不存在的目录节点。
+func (h *KnowledgeHandler) PurgeOrphans(ctx context.Context, c *app.RequestContext) {
+	if _, ok := h.owner(c); !ok {
+		return
+	}
+	if _, ok := parseID(c, "projectId"); !ok {
+		return
+	}
+	n, err := h.svc.PurgeOrphanNodes()
+	if err != nil {
+		Internal(c, "purge orphans failed")
+		return
+	}
+	c.JSON(http.StatusOK, map[string]int64{"deleted": n})
+}

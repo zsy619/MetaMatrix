@@ -17,6 +17,14 @@ export type DocPolicy = {
   publishAt?: string | null
 }
 
+export type AssignedComment = { commentId: string; docId: string; content: string; dueAt?: string }
+
+export function listAssignedComments(projectId: string) {
+  return apiRequest<AssignedComment[]>(`/projects/${projectId}/knowledge/comments/assigned`, {
+    cache: 'no-store',
+  })
+}
+
 export function listReadLater(projectId: string) {
   return apiRequest<ReadingState[]>(`/projects/${projectId}/knowledge/reading/later`, { cache: 'no-store' })
 }

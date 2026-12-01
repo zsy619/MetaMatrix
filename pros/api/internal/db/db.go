@@ -339,6 +339,7 @@ func ensureProjectItemsOrderingSchema(gdb *gorm.DB) error {
 func ensureKnowledgeSpaceSchema(gdb *gorm.DB) error {
 	stmts := []string{
 		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS archived_at timestamptz`,
+		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS default_template_id varchar(64) NOT NULL DEFAULT ''`,
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS one_time boolean NOT NULL DEFAULT false`,
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS consumed boolean NOT NULL DEFAULT false`,
 		`ALTER TABLE kb_nodes ADD COLUMN IF NOT EXISTS space_id uuid`,
