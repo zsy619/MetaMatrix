@@ -473,6 +473,7 @@ func main() {
 		knowledge.PATCH("/nodes/:nodeId", knH.Update)
 		knowledge.PATCH("/nodes/:nodeId/meta", knH.UpdateMeta)
 		knowledge.POST("/nodes/:nodeId/move", knH.Move)
+		knowledge.POST("/nodes/:nodeId/space", knH.MoveToSpace)
 		knowledge.POST("/nodes/:nodeId/copy", knH.Copy)
 		knowledge.POST("/reorder", knH.Reorder)
 		knowledge.DELETE("/nodes/:nodeId", knH.Delete)

@@ -62,6 +62,7 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 30
 	}
+	rawQuery := f.Query
 	syn := ParseSearchSyntax(f.Query)
 	hasSyntax := syn.Title != "" || syn.Tag != "" || syn.From != ""
 	if hasSyntax {
@@ -251,7 +252,7 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	case "title":
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Title < hits[j].Title })
 	}
-	return hits, nil
+	return filterSearchHits(rawQuery, hits), nil
 }
 
 // usersByName 按显示名、邮箱或邮箱前缀精确匹配用户（不区分大小写），供 from: 语法使用。

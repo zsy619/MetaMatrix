@@ -43,6 +43,11 @@ func (s *KnowledgeService) CreateShareForNode(ownerID, projectID, nodeID uuid.UU
 	if kind == "" {
 		return nil, ErrValidation
 	}
+	if node.DocumentID != nil {
+		if err := s.rejectClassifiedShare(*node.DocumentID); err != nil {
+			return nil, err
+		}
+	}
 	role := strings.TrimSpace(in.Role)
 	switch role {
 	case "", "view", "comment", "edit":

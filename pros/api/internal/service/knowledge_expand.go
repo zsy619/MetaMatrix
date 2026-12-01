@@ -1059,3 +1059,137 @@ func (s *KnowledgeService) MoveSubtree(userID, fromProject, toProject, root uuid
 	}
 	return ids, nil
 }
+
+func missingRelation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such table") || strings.Contains(msg, "does not exist")
+}
+
+// docsFrozen 判断这批节点里是否有冻结文档。策略表还没建时不拦截删除。
+func (s *KnowledgeService) docsFrozen(tx *gorm.DB, nodeIDs []uuid.UUID) (bool, error) {
+	if len(nodeIDs) == 0 {
+		return false, nil
+	}
+	var n int64
+	err := tx.Table("kb_doc_policies").
+		Where("frozen = ? AND doc_id IN (SELECT document_id FROM kb_nodes WHERE id IN ? AND document_id IS NOT NULL)", true, nodeIDs).
+		Count(&n).Error
+	if missingRelation(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// rejectClassifiedShare 密级为 secret，或 internal 的对外分享，直接拒绝。
+// 策略表不存在或这篇没有策略时保持原来的分享行为。
+func (s *KnowledgeService) rejectClassifiedShare(docID uuid.UUID) error {
+	var classes []string
+	err := s.db.Table("kb_doc_policies").Where("doc_id = ?", docID).Limit(1).Pluck("classification", &classes).Error
+	if err != nil || len(classes) == 0 || strings.TrimSpace(classes[0]) == "" {
+		return nil
+	}
+	return CanShareClass(classes[0], true)
+}
+
+// allowInApp 按个人通知偏好决定要不要写站内通知。没有偏好或表不存在时照常发送。
+func (s *KnowledgeService) allowInApp(userID, docID uuid.UUID, kind string, now time.Time) bool {
+	var projectID uuid.UUID
+	if err := s.db.Table("kb_documents").Select("project_id").Where("id = ?", docID).Scan(&projectID).Error; err != nil || projectID == uuid.Nil {
+		return true
+	}
+	var pref model.KnowledgeNotifyPref
+	err := s.db.Where("user_id = ? AND project_id = ?", userID, projectID).First(&pref).Error
+	if err != nil {
+		return true
+	}
+	return AllowPush(pref.MentionsOnly, pref.Digest, false, InQuietHours(now, pref.QuietStart, pref.QuietEnd), kind)
+}
+
+func searchBoolActive(raw string) bool {
+	padded := " " + strings.ToUpper(raw) + " "
+	return strings.Contains(padded, " OR ") || strings.Contains(padded, " NOT ") || strings.Contains(raw, "或") || strings.Contains(raw, " -") || strings.Contains(raw, "-tag:") || strings.Contains(raw, "-标题:")
+}
+
+// filterSearchHits 只在查询含 OR / NOT / 排除语法时收紧结果，普通关键词保持原样。
+func filterSearchHits(raw string, hits []KnowledgeSearchHit) []KnowledgeSearchHit {
+	if !searchBoolActive(raw) || len(hits) == 0 {
+		return hits
+	}
+	groups := ParseSearchBool(raw)
+	if len(groups) == 0 {
+		return hits
+	}
+	out := make([]KnowledgeSearchHit, 0, len(hits))
+	for _, hit := range hits {
+		groupsWithoutFolder := make([]SearchGroup, 0, len(groups))
+		for _, g := range groups {
+			ng := SearchGroup{}
+			for _, atom := range g.Atoms {
+				if atom.Field == "folder" {
+					continue
+				}
+				ng.Atoms = append(ng.Atoms, atom)
+			}
+			if len(ng.Atoms) > 0 {
+				groupsWithoutFolder = append(groupsWithoutFolder, ng)
+			}
+		}
+		if len(groupsWithoutFolder) == 0 || MatchSearch(groupsWithoutFolder, SearchDoc{
+			Title: hit.Title, Tags: strings.FieldsFunc(hit.Tags, func(r rune) bool { return r == ',' || r == ' ' }),
+			Author: hit.Author, Text: hit.Snippet + "\n" + hit.Summary,
+		}) {
+			out = append(out, hit)
+		}
+	}
+	return out
+}
+
+// MoveNodeToSpace 把节点和它的子孙挪到同一个项目的另一个知识库。
+func (s *KnowledgeService) MoveNodeToSpace(ownerID, projectID, nodeID, spaceID uuid.UUID, parentID *uuid.UUID) (*model.KnowledgeNode, error) {
+	if _, err := s.loadSpace(ownerID, projectID, spaceID); err != nil {
+		return nil, err
+	}
+	node, err := s.getWritableNode(ownerID, projectID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if parentID != nil {
+		if *parentID == nodeID {
+			return nil, ErrNodeCycle
+		}
+		parent, err := s.getWritableNode(ownerID, projectID, *parentID)
+		if err != nil {
+			return nil, err
+		}
+		if parent.SpaceID == nil || *parent.SpaceID != spaceID {
+			return nil, ErrValidation
+		}
+		if err := s.assertParentCycle(ownerID, projectID, parentID, &nodeID); err != nil {
+			return nil, err
+		}
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		descendants, err := s.collectDescendants(tx, projectID, node.ID)
+		if err != nil {
+			return err
+		}
+		ids := append(descendants, node.ID)
+		now := time.Now().UTC()
+		if err := tx.Model(&model.KnowledgeNode{}).Where("id IN ?", ids).
+			Updates(map[string]any{"space_id": spaceID, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.KnowledgeNode{}).Where("id = ?", nodeID).
+			Updates(map[string]any{"parent_id": parentID, "updated_at": now}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.getWritableNode(ownerID, projectID, nodeID)
+}

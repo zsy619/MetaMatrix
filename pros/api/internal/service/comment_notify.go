@@ -48,6 +48,9 @@ func (s *KnowledgeService) notifyNewComment(comment *model.DocComment) {
 			continue
 		}
 		kind := kindFor(userID)
+		if !s.allowInApp(userID, comment.DocID, kind, time.Now().UTC()) {
+			continue
+		}
 		body := strings.TrimSpace(comment.Content)
 		if utf8.RuneCountInString(body) > 200 {
 			body = string([]rune(body)[:200])

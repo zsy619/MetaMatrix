@@ -141,7 +141,11 @@ func (h *KnowledgeHandler) Trash(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
-	rows, err := h.svc.ListTrash(uid, projectID)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListTrash(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}

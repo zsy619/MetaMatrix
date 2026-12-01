@@ -300,6 +300,47 @@ func (h *KnowledgeHandler) Move(ctx context.Context, c *app.RequestContext) {
 	c.JSON(http.StatusOK, node)
 }
 
+type moveSpaceBody struct {
+	SpaceID  string  `json:"spaceId"`
+	ParentID *string `json:"parentId"`
+}
+
+// MoveToSpace 把节点连同子孙挪到同一项目的另一个知识库。
+func (h *KnowledgeHandler) MoveToSpace(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	nodeID, ok := parseID(c, "nodeId")
+	if !ok {
+		return
+	}
+	var body moveSpaceBody
+	if err := c.BindAndValidate(&body); err != nil || body.SpaceID == "" {
+		BadRequest(c, "spaceId is required")
+		return
+	}
+	spaceID, err := uuid.Parse(body.SpaceID)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	parentID, err := parseOptionalUUIDField(body.ParentID)
+	if err != nil {
+		BadRequest(c, "invalid parentId")
+		return
+	}
+	node, err := h.svc.MoveNodeToSpace(uid, projectID, nodeID, spaceID, parentID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, node)
+}
+
 type reorderBody struct {
 	IDs []string `json:"ids"`
 }

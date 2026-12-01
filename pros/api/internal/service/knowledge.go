@@ -510,6 +510,11 @@ func (s *KnowledgeService) Delete(ownerID, projectID, nodeID uuid.UUID) error {
 			return err
 		}
 		ids := append(descendants, node.ID)
+		if frozen, err := s.docsFrozen(tx, ids); err != nil {
+			return err
+		} else if frozen {
+			return ErrDocFrozen
+		}
 		if err := s.detachMediaReferences(tx, ids); err != nil {
 			return err
 		}

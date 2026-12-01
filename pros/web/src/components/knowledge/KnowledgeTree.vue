@@ -461,8 +461,8 @@ async function load() {
   error.value = ''
   try {
     nodes.value = await knowledgeApi.getKnowledgeTree(props.projectId, props.spaceId)
-    trashNodes.value = await knowledgeApi.listTrash(props.projectId)
-    archivedNodes.value = await knowledgeApi.listArchivedNodes(props.projectId)
+    trashNodes.value = await knowledgeApi.listTrash(props.projectId, props.spaceId)
+    archivedNodes.value = await knowledgeApi.listArchivedNodes(props.projectId, props.spaceId)
     // 选中的节点可能已经被删掉 / 移入回收站：新建与导入要回退到根，
     // 否则后端会因为父节点不存在直接报错。
     if (selectedTreeId.value && !nodes.value.some((n) => n.id === selectedTreeId.value)) {
@@ -715,7 +715,7 @@ async function fillSummaries() {
 /** 整空间打包导出。 */
 async function exportSpace() {
   try {
-    await knowledgeApi.exportKnowledgeSpaceZip(props.projectId)
+    await knowledgeApi.exportKnowledgeSpaceZip(props.projectId, props.spaceId)
     ElMessage.success('已导出知识空间压缩包')
   } catch {
     ElMessage.error('导出失败')

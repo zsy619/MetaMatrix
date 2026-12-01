@@ -26,7 +26,11 @@ func (h *KnowledgeHandler) Archived(ctx context.Context, c *app.RequestContext) 
 	if !ok {
 		return
 	}
-	rows, err := h.svc.ListArchived(uid, projectID)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListArchived(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}

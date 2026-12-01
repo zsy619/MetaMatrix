@@ -327,14 +327,17 @@ func (s *KnowledgeService) cascadeNodeState(projectID, nodeID uuid.UUID, fields 
 		Updates(cascade).Error
 }
 
-// ListTrash 返回回收站里的节点（含子孙）。
-func (s *KnowledgeService) ListTrash(ownerID, projectID uuid.UUID) ([]model.KnowledgeNode, error) {
+// ListTrash 返回回收站里的节点。spaceID 非空时只返回该知识库的节点。
+func (s *KnowledgeService) ListTrash(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) ([]model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
+	q := s.db.Where("project_id = ? AND trashed_at IS NOT NULL", projectID)
+	if spaceID != nil {
+		q = q.Where("space_id = ?", *spaceID)
+	}
 	var rows []model.KnowledgeNode
-	if err := s.db.Where("project_id = ? AND trashed_at IS NOT NULL", projectID).
-		Order("trashed_at DESC").Find(&rows).Error; err != nil {
+	if err := q.Order("trashed_at DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return s.overlayDocTitles(ownerID, rows)

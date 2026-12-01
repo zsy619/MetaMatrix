@@ -23,6 +23,7 @@ import {
   releaseLibraryCategory,
 } from '../utils/libraryDelete'
 import { looksLikeHtml, escapeHtml } from '../utils/itemsHtml'
+import { normalizePublishScope, publishStorageKey, readPublishSettings } from '../utils/rtePublish'
 import { formulaTexIssue, renderKatex } from '../extensions/math'
 import {
   collectFormIssues,
@@ -6320,7 +6321,22 @@ function onDraftBackup() {
   ElMessage.success('草稿已保存在本地编辑状态')
 }
 function onPublishSettings() {
-  ElMessage.info('发布设置即将支持')
+  const key = publishStorageKey(props.panelId || '')
+  const prev = readPublishSettings(typeof localStorage === 'undefined' ? null : localStorage.getItem(key))
+  void ElMessageBox.prompt('可见范围填写 space、internal 或 public', '发布设置', {
+    inputValue: prev?.scope || 'space',
+    confirmButtonText: '保存',
+    cancelButtonText: '取消',
+  })
+    .then(({ value }) => {
+      const scope = normalizePublishScope(String(value || ''))
+      localStorage.setItem(
+        key,
+        JSON.stringify({ scope, watermark: prev?.watermark || false, at: Date.now() }),
+      )
+      ElMessage.success(`发布设置已保存：${scope}`)
+    })
+    .catch(() => undefined)
 }
 function onPreview() {
   if (props.expanded) {

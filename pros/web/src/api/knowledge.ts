@@ -261,8 +261,9 @@ export function updateNodeMeta(
   })
 }
 
-export function listTrash(projectId: string) {
-  return apiRequest<KnowledgeNode[]>(`/projects/${projectId}/knowledge/trash`, {
+export function listTrash(projectId: string, spaceId?: string) {
+  const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<KnowledgeNode[]>(`/projects/${projectId}/knowledge/trash${query}`, {
     cache: 'no-store',
   })
 }
@@ -850,8 +851,9 @@ export function notifyFeishu(projectId: string, text: string) {
 // ---------------------------------------------------------------- 知识库 4.0
 
 /** 归档区节点。 */
-export function listArchivedNodes(projectId: string) {
-  return apiRequest<KnowledgeNode[]>(`/projects/${projectId}/knowledge/archived`, {
+export function listArchivedNodes(projectId: string, spaceId?: string) {
+  const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<KnowledgeNode[]>(`/projects/${projectId}/knowledge/archived${query}`, {
     cache: 'no-store',
   })
 }

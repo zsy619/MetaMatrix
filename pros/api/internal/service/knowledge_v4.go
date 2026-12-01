@@ -38,14 +38,17 @@ func (s *KnowledgeService) GetOwnedDocument(ownerID, docID uuid.UUID) (*model.Ca
 
 // ---------------------------------------------------------------- 目录增强
 
-// ListArchived 返回归档区节点（默认目录不显示，这里单独列出）。
-func (s *KnowledgeService) ListArchived(ownerID, projectID uuid.UUID) ([]model.KnowledgeNode, error) {
+// ListArchived 返回归档区节点。spaceID 非空时只返回该知识库的节点。
+func (s *KnowledgeService) ListArchived(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) ([]model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
+	q := s.db.Where("project_id = ? AND archived_at IS NOT NULL AND trashed_at IS NULL", projectID)
+	if spaceID != nil {
+		q = q.Where("space_id = ?", *spaceID)
+	}
 	var rows []model.KnowledgeNode
-	if err := s.db.Where("project_id = ? AND archived_at IS NOT NULL AND trashed_at IS NULL", projectID).
-		Order("archived_at DESC").Find(&rows).Error; err != nil {
+	if err := q.Order("archived_at DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return s.overlayDocTitles(ownerID, rows)
@@ -254,6 +257,9 @@ type CreateShareInput struct {
 func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateShareInput) (*model.KnowledgeShare, error) {
 	doc, err := s.docs().GetOwned(ownerID, docID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.rejectClassifiedShare(docID); err != nil {
 		return nil, err
 	}
 	role := strings.TrimSpace(in.Role)

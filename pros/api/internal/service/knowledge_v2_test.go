@@ -213,7 +213,7 @@ func TestKnowledgeV2NodeMetaTrashAndCopy(t *testing.T) {
 	if len(nodes) != 0 {
 		t.Fatalf("trashed node still in tree: %d", len(nodes))
 	}
-	trash, err := svc.ListTrash(owner, project.ID)
+	trash, err := svc.ListTrash(owner, project.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
