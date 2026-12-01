@@ -35,6 +35,17 @@ var knowledgeSearchTimeout = 2 * time.Second
 // 降级路径不扫正文，速度快得多，给的预算比全量路径宽一些。
 var knowledgeSearchFallbackTimeout = 3 * time.Second
 
+// ilike 返回"不区分大小写包含"的 SQL 片段。
+//
+// Postgres：`<col> ILIKE`，能命中 pg_trgm 的 GIN 索引；
+// 其它方言（单测用的 SQLite）：`LOWER(<col>) LIKE`，语义等价但走不了索引。
+func (s *KnowledgeService) ilike(col string) string {
+	if s != nil && s.db != nil && strings.EqualFold(s.db.Dialector.Name(), "postgres") {
+		return col + " ILIKE"
+	}
+	return "LOWER(" + col + ") LIKE"
+}
+
 // searchSpaceExtendedCtx 检索节点与文档。fullText=false 时只按标题类字段命中（降级模式）。
 func (s *KnowledgeService) searchSpaceExtendedCtx(
 	ctx context.Context,
@@ -54,6 +65,13 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	query := strings.TrimSpace(f.Query)
 	like := "%" + strings.ToLower(query) + "%"
 	db := s.db.WithContext(ctx)
+	// Postgres 用 ILIKE（能命中 pg_trgm 索引）；SQLite（单测）退回 LOWER(...) LIKE。
+	titleMatch := s.ilike("title")
+	summaryMatch := s.ilike("summary")
+	aliasMatch := s.ilike("alias")
+	pinyinMatch := s.ilike("pinyin")
+	contentMatch := s.ilike("content_text")
+	commentMatch := s.ilike("content")
 
 	q := db.Where("trashed_at IS NULL")
 	if projectID != nil {
@@ -79,13 +97,16 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	}
 	if query != "" {
 		// 拼音列由前端用 pinyin-pro 生成，中文场景可直接按拼音或首字母命中。
-		cond := "LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(alias) LIKE ? OR LOWER(pinyin) LIKE ?"
+		//
+		// 用 ILIKE（而不是 LOWER(x) LIKE）：ILIKE 能命中 pg_trgm 的 GIN 索引，
+		// 避免大表全表扫描；相关索引由 ensureKnowledgeSearchIndexes 建。
+		cond := titleMatch + " ? OR " + summaryMatch + " ? OR " + aliasMatch + " ? OR " + pinyinMatch + " ?"
 		args := []any{like, like, like, like}
 		if fullText {
 			// 正文与评论命中要扫 kb_documents.content_text，是最贵的一段，
 			// 只有在全量模式下才拼进去。
-			cond += " OR document_id IN (SELECT id FROM kb_documents WHERE LOWER(content_text) LIKE ?)" +
-				" OR document_id IN (SELECT doc_id FROM kb_comments WHERE LOWER(content) LIKE ?)"
+			cond += " OR document_id IN (SELECT id FROM kb_documents WHERE " + contentMatch + " ?)" +
+				" OR document_id IN (SELECT doc_id FROM kb_comments WHERE " + commentMatch + " ?)"
 			args = append(args, like, like)
 		}
 		q = q.Where(cond, args...)
@@ -126,9 +147,9 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	if query != "" {
 		docQ := db.Where("owner_user_id = ?", ownerID)
 		if fullText {
-			docQ = docQ.Where("LOWER(content_text) LIKE ?", like)
+			docQ = docQ.Where(contentMatch+" ?", like)
 		} else {
-			docQ = docQ.Where("LOWER(title) LIKE ?", like)
+			docQ = docQ.Where(titleMatch+" ?", like)
 		}
 		if projectID != nil {
 			docQ = docQ.Where("project_id = ?", *projectID)

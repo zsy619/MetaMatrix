@@ -163,6 +163,9 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureSearchSchema(gdb); err != nil {
 		log.Printf("ensureSearchSchema warning: %v", err)
 	}
+	if err := ensureKnowledgeSearchIndexes(gdb); err != nil {
+		log.Printf("ensureKnowledgeSearchIndexes warning: %v", err)
+	}
 	if err := ensureQueryIndexes(gdb); err != nil {
 		log.Printf("ensureQueryIndexes warning: %v", err)
 	}
@@ -363,6 +366,31 @@ ALTER TABLE kb_documents
 	for _, s := range indexStmts {
 		if err := gdb.Exec(s).Error; err != nil {
 			log.Printf("index step skip/warn: %v", err)
+		}
+	}
+	return nil
+}
+
+// ensureKnowledgeSearchIndexes 给知识库检索列补 pg_trgm 索引。
+//
+// 检索条件用的是 `col ILIKE '%kw%'`，只有在对应列上有 GIN(trgm) 索引时
+// 才能避免全表扫描。没有索引时，大空间检索会退化成顺序扫描（十几秒）。
+// 装不上 pg_trgm 时静默跳过：只是慢，不影响正确性。
+func ensureKnowledgeSearchIndexes(gdb *gorm.DB) error {
+	if err := gdb.Exec(`CREATE EXTENSION IF NOT EXISTS pg_trgm`).Error; err != nil {
+		log.Printf("ensureKnowledgeSearchIndexes: pg_trgm unavailable: %v", err)
+		return nil
+	}
+	stmts := []string{
+		`CREATE INDEX IF NOT EXISTS idx_nodes_title_trgm ON kb_nodes USING GIN (title gin_trgm_ops)`,
+		`CREATE INDEX IF NOT EXISTS idx_nodes_summary_trgm ON kb_nodes USING GIN (summary gin_trgm_ops)`,
+		`CREATE INDEX IF NOT EXISTS idx_nodes_alias_trgm ON kb_nodes USING GIN (alias gin_trgm_ops)`,
+		`CREATE INDEX IF NOT EXISTS idx_nodes_pinyin_trgm ON kb_nodes USING GIN (pinyin gin_trgm_ops)`,
+		`CREATE INDEX IF NOT EXISTS idx_comments_content_trgm ON kb_comments USING GIN (content gin_trgm_ops)`,
+	}
+	for _, stmt := range stmts {
+		if err := gdb.Exec(stmt).Error; err != nil {
+			log.Printf("ensureKnowledgeSearchIndexes skip/warn: %v (%s)", err, stmt)
 		}
 	}
 	return nil
