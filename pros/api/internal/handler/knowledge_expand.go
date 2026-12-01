@@ -1,0 +1,526 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"metamatrix/api/internal/model"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/google/uuid"
+)
+
+func (h *KnowledgeHandler) docParam(c *app.RequestContext) (uuid.UUID, uuid.UUID, bool) {
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return uuid.Nil, uuid.Nil, false
+	}
+	docID, ok := parseID(c, "docId")
+	if !ok {
+		return uuid.Nil, uuid.Nil, false
+	}
+	return projectID, docID, true
+}
+
+type readingBody struct {
+	Anchor      string `json:"anchor"`
+	SeenVersion int    `json:"seenVersion"`
+	ReadLater   bool   `json:"readLater"`
+}
+
+// PutReading 记下阅读位置、已读版本和稍后读。
+func (h *KnowledgeHandler) PutReading(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	var body readingBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	row, err := h.svc.PutReading(uid, projectID, docID, body.Anchor, body.SeenVersion, body.ReadLater)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// GetReading 读取阅读位置。
+func (h *KnowledgeHandler) GetReading(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	row, err := h.svc.GetReading(uid, projectID, docID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// ListReadLater 列出稍后读。
+func (h *KnowledgeHandler) ListReadLater(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListReadLater(uid, projectID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+type highlightBody struct {
+	DocID string `json:"docId"`
+	Quote string `json:"quote"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+}
+
+// AddHighlight 加一条个人划线。
+func (h *KnowledgeHandler) AddHighlight(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body highlightBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	docID, err := uuid.Parse(body.DocID)
+	if err != nil {
+		BadRequest(c, "invalid docId")
+		return
+	}
+	row, err := h.svc.AddHighlight(uid, projectID, docID, body.Quote, body.Start, body.End)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// ListHighlights 列出一篇文档上自己的划线。
+func (h *KnowledgeHandler) ListHighlights(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListHighlights(uid, projectID, docID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// PutDocPolicy 保存密级、冻结、保留期和评审阶段。
+func (h *KnowledgeHandler) PutDocPolicy(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	var body model.KnowledgeDocPolicy
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	row, err := h.svc.PutDocPolicy(uid, projectID, docID, body)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// GetDocPolicy 读取文档治理策略。
+func (h *KnowledgeHandler) GetDocPolicy(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	row, err := h.svc.GetDocPolicy(uid, projectID, docID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+type reviewBody struct {
+	Action string `json:"action"`
+}
+
+// ActReview 推进或退回评审。
+func (h *KnowledgeHandler) ActReview(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	var body reviewBody
+	if err := c.BindAndValidate(&body); err != nil || body.Action == "" {
+		BadRequest(c, "action is required")
+		return
+	}
+	row, err := h.svc.ActReview(uid, projectID, docID, body.Action)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// CheckDocEdit 冻结时返回 403。
+func (h *KnowledgeHandler) CheckDocEdit(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	if handleKnowledgeErr(c, h.svc.CheckDocEdit(uid, projectID, docID)) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+type redirectBody struct {
+	DocID string `json:"docId"`
+	From  string `json:"from"`
+}
+
+// RememberTitle 记下旧标题跳转。
+func (h *KnowledgeHandler) RememberTitle(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body redirectBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	docID, err := uuid.Parse(body.DocID)
+	if err != nil {
+		BadRequest(c, "invalid docId")
+		return
+	}
+	row, err := h.svc.RememberTitle(uid, projectID, docID, body.From)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// ResolveTitle 用标题或旧标题找到文档。
+func (h *KnowledgeHandler) ResolveTitle(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	row, err := h.svc.ResolveTitle(uid, projectID, string(c.Query("title")))
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+type accessBody struct {
+	DocID string `json:"docId"`
+}
+
+// RequestAccess 申请访问一篇文档。
+func (h *KnowledgeHandler) RequestAccess(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body accessBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	docID, err := uuid.Parse(body.DocID)
+	if err != nil {
+		BadRequest(c, "invalid docId")
+		return
+	}
+	row, err := h.svc.RequestAccess(uid, projectID, docID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+type decisionBody struct {
+	Approve bool `json:"approve"`
+}
+
+// DecideAccess 批准或拒绝访问申请。
+func (h *KnowledgeHandler) DecideAccess(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	requestID, ok := parseID(c, "requestId")
+	if !ok {
+		return
+	}
+	var body decisionBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	row, err := h.svc.DecideAccess(uid, projectID, requestID, body.Approve)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+type commentTaskBody struct {
+	AssigneeID string `json:"assigneeId"`
+	DueAt      string `json:"dueAt"`
+	Reason     string `json:"reason"`
+	Resolving  bool   `json:"resolving"`
+}
+
+// PutCommentTask 指派评论。解决时必须带原因。
+func (h *KnowledgeHandler) PutCommentTask(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	commentID, ok := parseID(c, "commentId")
+	if !ok {
+		return
+	}
+	var body commentTaskBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	var assignee *uuid.UUID
+	if body.AssigneeID != "" {
+		id, err := uuid.Parse(body.AssigneeID)
+		if err != nil {
+			BadRequest(c, "invalid assigneeId")
+			return
+		}
+		assignee = &id
+	}
+	var due *time.Time
+	if body.DueAt != "" {
+		t, err := time.Parse(time.RFC3339, body.DueAt)
+		if err != nil {
+			BadRequest(c, "invalid dueAt")
+			return
+		}
+		due = &t
+	}
+	row, err := h.svc.PutCommentTask(uid, projectID, commentID, assignee, due, body.Reason, body.Resolving)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// ListAssignedComments 列出指派给我的未解决评论。
+func (h *KnowledgeHandler) ListAssignedComments(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListAssignedComments(uid, projectID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// PutNotifyPref 保存通知偏好。
+func (h *KnowledgeHandler) PutNotifyPref(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body model.KnowledgeNotifyPref
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	row, err := h.svc.PutNotifyPref(uid, projectID, body)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// GetNotifyPref 读取通知偏好。
+func (h *KnowledgeHandler) GetNotifyPref(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	row, err := h.svc.GetNotifyPref(uid, projectID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+type catalogBody struct {
+	Name     string `json:"name"`
+	Query    string `json:"query"`
+	FolderID string `json:"folderId"`
+	Layout   string `json:"layout"`
+}
+
+// SaveCatalogView 保存目录视图。
+func (h *KnowledgeHandler) SaveCatalogView(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body catalogBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	row, err := h.svc.SaveCatalogView(uid, projectID, body.Name, body.Query, body.FolderID, body.Layout)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// ListCatalogViews 列出目录视图。
+func (h *KnowledgeHandler) ListCatalogViews(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListCatalogViews(uid, projectID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+type transferBody struct {
+	ToProjectID string  `json:"toProjectId"`
+	ParentID    *string `json:"parentId"`
+}
+
+// MoveSubtree 把目录子树搬到另一个项目或另一个父级。
+func (h *KnowledgeHandler) MoveSubtree(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	nodeID, ok := parseID(c, "nodeId")
+	if !ok {
+		return
+	}
+	var body transferBody
+	if err := c.BindAndValidate(&body); err != nil || body.ToProjectID == "" {
+		BadRequest(c, "toProjectId is required")
+		return
+	}
+	to, err := uuid.Parse(body.ToProjectID)
+	if err != nil {
+		BadRequest(c, "invalid toProjectId")
+		return
+	}
+	var parent *uuid.UUID
+	if body.ParentID != nil && *body.ParentID != "" {
+		id, err := uuid.Parse(*body.ParentID)
+		if err != nil {
+			BadRequest(c, "invalid parentId")
+			return
+		}
+		parent = &id
+	}
+	ids, err := h.svc.MoveSubtree(uid, projectID, to, nodeID, parent)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]any{"ids": ids})
+}

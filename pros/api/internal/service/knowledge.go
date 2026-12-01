@@ -393,6 +393,10 @@ func (s *KnowledgeService) Update(ownerID, projectID, nodeID uuid.UUID, title *s
 	if err != nil {
 		return nil, err
 	}
+	// 改名后保留旧标题跳转。表还没迁移时忽略错误，避免挡住改名。
+	if newTitle, renamed := fields["title"]; renamed && node.DocumentID != nil && node.Title != newTitle {
+		_, _ = s.RememberTitle(ownerID, projectID, *node.DocumentID, node.Title)
+	}
 	return s.getWritableNode(ownerID, projectID, nodeID)
 }
 
