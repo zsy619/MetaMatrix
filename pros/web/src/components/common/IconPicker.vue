@@ -18,6 +18,7 @@ import { ensurePinyin, matchesPinyin } from '../../utils/rtePinyin'
 import { CN_ALIAS } from '../../utils/iconAliases'
 import { rankIconResults, type IconCandidate } from '../../utils/iconSearch'
 import { clearIconRecents, pushIconRecent, readIconRecents } from '../../utils/iconRecents'
+import { iconBadgeKind, iconBadgeText } from '../../utils/iconBadge'
 
 const props = withDefaults(
   defineProps<{
@@ -111,9 +112,21 @@ const currentName = computed(
 
 /** 当前选中的是否是徽标型图标（数字 / 字母），决定底栏怎么渲染。 */
 const currentBadge = computed(() => {
-  const item = ICON_BY_CHAR.get(props.modelValue)
-  return item?.badge ? item : null
+  const kind = iconBadgeKind(props.modelValue)
+  return kind ? { kind, text: iconBadgeText(props.modelValue, kind) } : null
 })
+
+/**
+ * 单个图标的徽标判定。
+ *
+ * 数字 / 字母看库里的 badge 字段；方块字母（🅐~🅩）没有 badge 字段，
+ * 靠码点识别——它们在系统字体里只有 A/B/O/P 是彩色方块，26 个格式不统一，
+ * 统一改走 CSS 方块徽标（见 styles/iconBadge.css 的 is-square）。
+ */
+function badgeOf(char: string) {
+  const kind = iconBadgeKind(char)
+  return kind ? { kind, text: iconBadgeText(char, kind) } : null
+}
 
 function pick(char: string) {
   recents.value = pushIconRecent(char)
@@ -185,7 +198,11 @@ function clearRecents() {
             role="option"
             @click="pick(item.char)"
           >
-            <span v-if="item.badge" class="mm-icon-badge" :class="`is-${item.badge}`">{{ item.char }}</span>
+            <span
+              v-if="badgeOf(item.char)"
+              class="mm-icon-badge"
+              :class="`is-${badgeOf(item.char)!.kind}`"
+            >{{ badgeOf(item.char)!.text }}</span>
             <span v-else class="icon-picker__glyph">{{ item.char }}</span>
           </button>
         </div>
@@ -203,8 +220,8 @@ function clearRecents() {
           <span
             v-if="currentBadge"
             class="mm-icon-badge"
-            :class="`is-${currentBadge.badge}`"
-          >{{ currentBadge.char }}</span>
+            :class="`is-${currentBadge.kind}`"
+          >{{ currentBadge.text }}</span>
           <span v-else>{{ props.modelValue || '—' }}</span>
         </span>
         <span class="icon-picker__current-text">

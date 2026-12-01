@@ -7,7 +7,7 @@
  * 这里统一判定 + 渲染，选择器与所有展示位共用，杜绝两套样式漂移。
  */
 import { computed } from 'vue'
-import { iconBadgeKind, type IconBadgeKind } from '../../utils/iconBadge'
+import { iconBadgeKind, iconBadgeText, type IconBadgeKind } from '../../utils/iconBadge'
 
 const props = withDefaults(
   defineProps<{
@@ -23,11 +23,15 @@ const props = withDefaults(
 
 const kind = computed<IconBadgeKind | null>(() => iconBadgeKind(props.char))
 const text = computed(() => props.char || props.fallback)
+/** 方块字母徽标显示的是纯字母 A~Z，不是 🅐 这类原生字形。 */
+const badgeText = computed(() =>
+  kind.value ? iconBadgeText(props.char, kind.value) : text.value,
+)
 
-/** 徽标尺寸：直径随 size 缩放，字号取直径的 54%（数字）/ 58%（字母）。 */
+/** 徽标尺寸：直径随 size 缩放，字号取直径的 54%（数字）/ 58%（字母）/ 62%（方块字母）。 */
 const badgeStyle = computed(() => ({
   '--mm-badge-size': `${props.size}px`,
-  '--mm-badge-font': `${Math.max(9, Math.round(props.size * (kind.value === 'letter' ? 0.58 : 0.54)))}px`,
+  '--mm-badge-font': `${Math.max(9, Math.round(props.size * (kind.value === 'letter' ? 0.58 : kind.value === 'square' ? 0.62 : 0.54)))}px`,
 }))
 </script>
 
@@ -38,6 +42,6 @@ const badgeStyle = computed(() => ({
     :class="`is-${kind}`"
     :style="badgeStyle"
     :title="text"
-  >{{ text }}</span>
+  >{{ badgeText }}</span>
   <span v-else class="mm-icon-glyph">{{ text }}</span>
 </template>

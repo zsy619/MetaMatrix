@@ -38,6 +38,20 @@
   letter-spacing: 0;
 }
 
+/*
+ * 方块字母（🅐~🅩）：原生字形只有 A/B/O/P 是彩色方块，其余是黑底白字，
+ * 26 个字母格式不统一。这里统一渲染成红色圆角方块 + 白色字母，
+ * 与 A/B 的原生观感一致，且整排 26 个格式完全相同。
+ */
+.mm-icon-badge.is-square {
+  min-width: var(--mm-badge-size);
+  padding: 0;
+  border-radius: calc(var(--mm-badge-size) * 0.28);
+  background: var(--tg-red, #e53935);
+  font-size: calc(var(--mm-badge-font) * 1.08);
+  letter-spacing: 0;
+}
+
 /* 非徽标字符：保持普通文本渲染，不改变原有排版 */
 .mm-icon-glyph {
   display: inline;
