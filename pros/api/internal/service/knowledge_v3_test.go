@@ -35,7 +35,7 @@ type knowledgeShareSQLite struct {
 	CreatedBy    uuid.UUID  `gorm:"type:uuid;not null"`
 	ExpiresAt    *time.Time `gorm:"index"`
 	PasswordHash string     `gorm:"type:varchar(64);not null;default:''"`
-	AllowCopy    bool       `gorm:"not null;default:true"`
+	AllowCopy    bool       `gorm:"not null"`
 	AllowUsers   string     `gorm:"type:varchar(512);not null;default:''"`
 	CreatedAt    time.Time  `gorm:"not null"`
 }
@@ -43,15 +43,18 @@ type knowledgeShareSQLite struct {
 func (knowledgeShareSQLite) TableName() string { return "kb_shares" }
 
 type knowledgeDocVersionSQLite struct {
-	ID           uuid.UUID `gorm:"type:uuid;primaryKey"`
-	DocumentID   uuid.UUID `gorm:"type:uuid;not null;index"`
-	Title        string    `gorm:"type:varchar(255);not null;default:''"`
-	HTML         string    `gorm:"type:text;not null;default:''"`
-	AuthorUserID uuid.UUID `gorm:"type:uuid;not null;index"`
-	SaveVersion  int64     `gorm:"not null;default:0"`
-	Label        string    `gorm:"type:varchar(64);not null;default:''"`
-	YjsState     string    `gorm:"type:text;not null;default:''"`
-	CreatedAt    time.Time `gorm:"not null;index"`
+	ID            uuid.UUID  `gorm:"type:uuid;primaryKey"`
+	DocumentID    uuid.UUID  `gorm:"type:uuid;not null;index"`
+	Title         string     `gorm:"type:varchar(255);not null;default:''"`
+	HTML          string     `gorm:"type:text;not null;default:''"`
+	AuthorUserID  uuid.UUID  `gorm:"type:uuid;not null;index"`
+	SaveVersion   int64      `gorm:"not null;default:0"`
+	Label         string     `gorm:"type:varchar(64);not null;default:''"`
+	YjsState      string     `gorm:"type:text;not null;default:''"`
+	IsDelta       bool       `gorm:"not null;default:false"`
+	BaseVersionID *uuid.UUID `gorm:"type:uuid"`
+	HTMLDelta     string     `gorm:"type:text;not null;default:''"`
+	CreatedAt     time.Time  `gorm:"not null;index"`
 }
 
 func (knowledgeDocVersionSQLite) TableName() string { return "kb_doc_versions" }

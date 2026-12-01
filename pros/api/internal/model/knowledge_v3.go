@@ -68,7 +68,14 @@ type KnowledgeDocVersion struct {
 	// Label 是版本备注：如「发布版」。
 	Label string `gorm:"type:varchar(64);not null;default:''" json:"label"`
 	// YjsState 是协同整包（base64）。空表示该版本只有 HTML 快照，不是完整版本树。
-	YjsState  string    `gorm:"type:text;not null;default:''" json:"yjsState,omitempty"`
+	YjsState string `gorm:"type:text;not null;default:''" json:"yjsState,omitempty"`
+	// IsDelta=true 表示 HTML 为空，正文用 HTMLDelta 相对 BaseVersionID 重建。
+	// false 表示这条记录是完整正文关键帧。
+	IsDelta bool `gorm:"not null;default:false" json:"isDelta"`
+	// BaseVersionID 是增量正文的基线版本：沿链回溯到最近的关键帧。
+	BaseVersionID *uuid.UUID `gorm:"type:uuid" json:"baseVersionId,omitempty"`
+	// HTMLDelta 是相对 BaseVersionID 的行级 diff（JSON 数组），只存改动部分。
+	HTMLDelta string    `gorm:"type:text;not null;default:''" json:"-"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null;index:idx_kdv_doc,priority:2,sort:desc" json:"createdAt"`
 }
 

@@ -184,6 +184,9 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureAuditLogSchema(gdb); err != nil {
 		log.Printf("ensureAuditLogSchema warning: %v", err)
 	}
+	if err := ensureVersionSnapshotSchema(gdb); err != nil {
+		log.Printf("ensureVersionSnapshotSchema warning: %v", err)
+	}
 	if err := ensureMarkdownSchema(gdb); err != nil {
 		log.Printf("ensureMarkdownSchema warning: %v", err)
 	}
@@ -366,6 +369,26 @@ ALTER TABLE kb_documents
 	for _, s := range indexStmts {
 		if err := gdb.Exec(s).Error; err != nil {
 			log.Printf("index step skip/warn: %v", err)
+		}
+	}
+	return nil
+}
+
+// ensureVersionSnapshotSchema 给历史版本补增量快照列。
+//
+// 旧实现每次保存都整份存 HTML；改成「关键帧 + 增量」后，需要记录
+// 基线版本、增量内容与是否为增量。已存在的行按关键帧处理（is_delta=false）。
+func ensureVersionSnapshotSchema(gdb *gorm.DB) error {
+	stmts := []string{
+		`ALTER TABLE kb_doc_versions ADD COLUMN IF NOT EXISTS is_delta boolean NOT NULL DEFAULT false`,
+		`ALTER TABLE kb_doc_versions ADD COLUMN IF NOT EXISTS base_version_id uuid`,
+		`ALTER TABLE kb_doc_versions ADD COLUMN IF NOT EXISTS html_delta text NOT NULL DEFAULT ''`,
+		// 早期草案用过 is_snapshot（语义与 is_delta 相反），已被 is_delta 取代。
+		`ALTER TABLE kb_doc_versions DROP COLUMN IF EXISTS is_snapshot`,
+	}
+	for _, stmt := range stmts {
+		if err := gdb.Exec(stmt).Error; err != nil {
+			log.Printf("version snapshot schema skip/warn: %v (%s)", err, stmt)
 		}
 	}
 	return nil

@@ -376,15 +376,20 @@ func SnapshotDocVersion(tx *gorm.DB, doc *model.CanvasDocument) error {
 	if exists > 0 {
 		return nil
 	}
+	// 关键帧 / 增量二选一：大多数版本只存相对上一版的行级 diff。
+	body, delta, baseID, isSnapshot := buildVersionBody(tx, doc.ID, html, versionSequence(tx, doc.ID))
 	version := &model.KnowledgeDocVersion{
-		ID:           uuid.New(),
-		DocumentID:   doc.ID,
-		Title:        doc.Title,
-		HTML:         html,
-		AuthorUserID: doc.OwnerUserID,
-		SaveVersion:  doc.SaveVersion,
-		YjsState:     yjsStateForDoc(tx, doc),
-		CreatedAt:    time.Now().UTC(),
+		ID:            uuid.New(),
+		DocumentID:    doc.ID,
+		Title:         doc.Title,
+		HTML:          body,
+		AuthorUserID:  doc.OwnerUserID,
+		SaveVersion:   doc.SaveVersion,
+		YjsState:      yjsStateForDoc(tx, doc),
+		IsDelta:       !isSnapshot,
+		BaseVersionID: baseID,
+		HTMLDelta:     delta,
+		CreatedAt:     time.Now().UTC(),
 	}
 	if err := tx.Create(version).Error; err != nil {
 		return err
@@ -398,6 +403,21 @@ func SnapshotDocVersion(tx *gorm.DB, doc *model.CanvasDocument) error {
 		return err
 	}
 	if len(stale) > 0 {
+		// 删除旧版本前，把保留区最旧的一条提升为关键帧：
+		// 它的基线可能在 stale 里，删掉后增量就再也还原不出来。
+		var oldest model.KnowledgeDocVersion
+		if err := tx.Where("document_id = ? AND id NOT IN ?", doc.ID, stale).
+			Order("created_at ASC").First(&oldest).Error; err == nil && oldest.IsDelta {
+			if html, mErr := materializeVersionHTML(tx, &oldest); mErr == nil {
+				_ = tx.Model(&model.KnowledgeDocVersion{}).Where("id = ?", oldest.ID).
+					Updates(map[string]interface{}{
+						"html":            html,
+						"is_delta":        false,
+						"base_version_id": nil,
+						"html_delta":      "",
+					}).Error
+			}
+		}
 		if err := tx.Unscoped().Where("id IN ?", stale).Delete(&model.KnowledgeDocVersion{}).Error; err != nil {
 			return err
 		}
@@ -434,7 +454,16 @@ func (s *KnowledgeService) ListDocVersions(ownerID, docID uuid.UUID, limit int) 
 	var rows []model.KnowledgeDocVersion
 	err := s.db.Where("document_id = ?", docID).
 		Order("created_at DESC").Limit(limit).Find(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	// 增量版本在返回前还原成完整 HTML：前端只消费 html 字段。
+	for i := range rows {
+		if html, err := materializeVersionHTML(s.db, &rows[i]); err == nil {
+			rows[i].HTML = html
+		}
+	}
+	return rows, nil
 }
 
 // VersionDiff 对比两个历史快照，返回统一 diff 文本。
@@ -457,6 +486,13 @@ func (s *KnowledgeService) VersionDiff(ownerID, docID, fromID, toID uuid.UUID) (
 	to, err := load(toID)
 	if err != nil {
 		return "", err
+	}
+	// 增量版本先还原成完整正文再比对。
+	if html, err := materializeVersionHTML(s.db, &from); err == nil {
+		from.HTML = html
+	}
+	if html, err := materializeVersionHTML(s.db, &to); err == nil {
+		to.HTML = html
 	}
 	ops := content.DiffTextLines(stripHTML(from.HTML), stripHTML(to.HTML))
 	return content.UnifiedDiff(ops), nil
