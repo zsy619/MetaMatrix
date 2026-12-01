@@ -5493,6 +5493,13 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
 .rte-root.is-dark-editor .rte-toolbar:not(.is-one-row) .rte-tool-group {
   border-right-color: #3a3f47;
 }
+.rte-root :deep(.rte-hundred-block) {
+  border: 1px solid #dee0e3;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  background: #f8fafc;
+}
 
 
 /* —— 导入 Markdown：所见即所得预览弹窗 —— */

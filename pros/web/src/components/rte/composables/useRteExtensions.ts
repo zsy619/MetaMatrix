@@ -93,6 +93,7 @@ import { SensitiveHighlight } from '../../../extensions/sensitiveHighlight'
 import { RevisionHighlight } from '../../../extensions/revisionHighlight'
 import { Ruby } from '../../../extensions/ruby'
 import { StatusChip } from '../../../extensions/statusChip'
+import { HundredBlock } from '../../../extensions/hundredBlock'
 import { ProgressBar } from '../../../extensions/progressBar'
 import { Timeline, TimelineItem } from '../../../extensions/timeline'
 import { TabsBlock, TabPane } from '../../../extensions/tabsBlock'
@@ -385,6 +386,7 @@ const editor = useEditor({
     RevisionHighlight,
     Ruby,
     StatusChip,
+    HundredBlock,
     ProgressBar,
     Timeline,
     TimelineItem,
