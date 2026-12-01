@@ -2,7 +2,25 @@
 
 export const WATERMARK_TEXT_MAX = 24
 
-export const WATERMARK_PRESETS = ['机密', '内部', '草稿', '样本'] as const
+/**
+ * 常用水印文字。
+ *
+ * 前四个是基础密级，后四个是流转 / 分发场景里最常用的补充，
+ * 长度控制在 2~4 个字，和面板里的 chip 排布一致。
+ */
+export const WATERMARK_PRESETS = [
+  '机密',
+  '内部',
+  '草稿',
+  '样本',
+  '绝密',
+  '禁止外传',
+  '请勿外传',
+  '仅供参考',
+  '作废',
+  '打印稿',
+  '待审核',
+] as const
 
 export type PanelWatermark = {
   enabled: boolean
