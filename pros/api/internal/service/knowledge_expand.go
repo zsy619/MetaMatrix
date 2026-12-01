@@ -1,0 +1,1061 @@
+package service
+
+import (
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"metamatrix/api/internal/model"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+var (
+	ErrDocFrozen       = errors.New("document frozen")
+	ErrShareClassified = errors.New("classified document cannot be shared")
+	ErrReviewBlocked   = errors.New("review stage incomplete")
+)
+
+// ---- 纯规则 ---------------------------------------------------------------
+
+var wikiLinkRe = regexp.MustCompile(`\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]`)
+
+// WikiLink 是正文里的一处 [[标题]] 或 [[标题|显示文字]]。
+type WikiLink struct {
+	Title string
+	Label string
+	DocID string
+	Red   bool
+}
+
+// ParseWikiLinks 抽出双链。标题前后的空白去掉，空标题忽略。
+func ParseWikiLinks(text string) []WikiLink {
+	var out []WikiLink
+	for _, m := range wikiLinkRe.FindAllStringSubmatch(text, -1) {
+		title := strings.TrimSpace(m[1])
+		if title == "" {
+			continue
+		}
+		out = append(out, WikiLink{Title: title, Label: strings.TrimSpace(m[2])})
+	}
+	return out
+}
+
+// RewriteWikiTitle 把双链里的旧标题换成新标题，显示文字保持不动。
+func RewriteWikiTitle(text, from, to string) string {
+	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+	if from == "" || from == to {
+		return text
+	}
+	return wikiLinkRe.ReplaceAllStringFunc(text, func(raw string) string {
+		m := wikiLinkRe.FindStringSubmatch(raw)
+		if m == nil || strings.TrimSpace(m[1]) != from {
+			return raw
+		}
+		if strings.TrimSpace(m[2]) == "" {
+			return "[[" + to + "]]"
+		}
+		return "[[" + to + "|" + m[2] + "]]"
+	})
+}
+
+// SuggestTitleMentions 找出正文里出现、但还没写成双链的文档标题。
+func SuggestTitleMentions(text string, titles []string) []string {
+	linked := map[string]bool{}
+	for _, link := range ParseWikiLinks(text) {
+		linked[link.Title] = true
+	}
+	masked := wikiLinkRe.ReplaceAllString(text, "")
+	var out []string
+	seen := map[string]bool{}
+	for _, title := range titles {
+		title = strings.TrimSpace(title)
+		if utf8.RuneCountInString(title) < 2 || linked[title] || seen[title] {
+			continue
+		}
+		if strings.Contains(masked, title) {
+			seen[title] = true
+			out = append(out, title)
+		}
+	}
+	return out
+}
+
+// DocSection 是按标题切开的一节。
+type DocSection struct {
+	Level   int
+	Heading string
+	Body    string
+}
+
+var headingLine = regexp.MustCompile(`(?m)^(#{1,6})\s+(.+?)\s*$`)
+
+// SplitByHeadings 按 Markdown 标题把一篇切成多节。开头没有标题的文字放在 Level 0。
+func SplitByHeadings(text string) []DocSection {
+	idx := headingLine.FindAllStringSubmatchIndex(text, -1)
+	if len(idx) == 0 {
+		body := strings.TrimSpace(text)
+		if body == "" {
+			return nil
+		}
+		return []DocSection{{Body: body}}
+	}
+	var out []DocSection
+	if idx[0][0] > 0 {
+		if lead := strings.TrimSpace(text[:idx[0][0]]); lead != "" {
+			out = append(out, DocSection{Body: lead})
+		}
+	}
+	for i, m := range idx {
+		end := len(text)
+		if i+1 < len(idx) {
+			end = idx[i+1][0]
+		}
+		level := m[3] - m[2]
+		heading := strings.TrimSpace(text[m[4]:m[5]])
+		body := strings.TrimSpace(text[m[1]:end])
+		out = append(out, DocSection{Level: level, Heading: heading, Body: body})
+	}
+	return out
+}
+
+// MergeDocs 用空行把几篇正文连成一篇。
+func MergeDocs(parts []string) string {
+	var kept []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, "\n\n")
+}
+
+// SiblingNav 在已排好序的 id 里找上一篇和下一篇。
+func SiblingNav(ids []string, current string) (prev, next string) {
+	for i, id := range ids {
+		if id != current {
+			continue
+		}
+		if i > 0 {
+			prev = ids[i-1]
+		}
+		if i+1 < len(ids) {
+			next = ids[i+1]
+		}
+		return prev, next
+	}
+	return "", ""
+}
+
+// DocChange 是一条版本说明。
+type DocChange struct {
+	Version int
+	Summary string
+	Minor   bool
+}
+
+// ChangesSince 返回读者上次看到的版本之后的改动。
+func ChangesSince(seen int, items []DocChange) []DocChange {
+	var out []DocChange
+	for _, item := range items {
+		if item.Version > seen {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// UnreadDocs 返回当前版本比读者看过的版本新的文档。
+func UnreadDocs(seen, current map[string]int) []string {
+	var out []string
+	for id, ver := range current {
+		if seen[id] < ver {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+var classifications = map[string]bool{"public": true, "internal": true, "secret": true}
+
+// CanShareClass 按密级决定能不能分享。secret 不能对外也不能对空间；internal 只能给空间成员。
+func CanShareClass(class string, external bool) error {
+	if class == "" {
+		class = "public"
+	}
+	if !classifications[class] {
+		return ErrValidation
+	}
+	if class == "secret" || (class == "internal" && external) {
+		return ErrShareClassified
+	}
+	return nil
+}
+
+// AdvanceReview 推进评审。publish 前必须有负责人和标签。
+func AdvanceReview(stage, action, owner, tags string) (string, error) {
+	switch action {
+	case "submit":
+		if stage == "draft" || stage == "write" || stage == "" {
+			return "review", nil
+		}
+	case "approve":
+		if stage == "review" {
+			return "approve", nil
+		}
+	case "publish":
+		if stage == "approve" {
+			if strings.TrimSpace(owner) == "" || strings.TrimSpace(tags) == "" {
+				return stage, ErrReviewBlocked
+			}
+			return "published", nil
+		}
+	case "retract":
+		if stage == "published" {
+			return "retracted", nil
+		}
+	case "back":
+		if stage == "review" || stage == "approve" || stage == "retracted" {
+			return "write", nil
+		}
+	}
+	return stage, ErrReviewBlocked
+}
+
+// RetentionDue 判断从 updated 起算，保留天数是否已经到期。0 表示不启用。
+func RetentionDue(updated time.Time, days int, now time.Time) bool {
+	if days <= 0 || updated.IsZero() {
+		return false
+	}
+	return !updated.Add(time.Duration(days) * 24 * time.Hour).After(now)
+}
+
+// ScheduledLive 到了发布时间才算对外可见。
+func ScheduledLive(publishAt *time.Time, now time.Time) bool {
+	return publishAt == nil || !publishAt.After(now)
+}
+
+var clockRe = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
+
+// InQuietHours 判断现在是否落在免打扰时段。结束小于开始表示跨过午夜。
+func InQuietHours(now time.Time, start, end string) bool {
+	if start == "" && end == "" {
+		return false
+	}
+	if !clockRe.MatchString(start) || !clockRe.MatchString(end) || start == end {
+		return false
+	}
+	cur := now.Format("15:04")
+	if start < end {
+		return cur >= start && cur < end
+	}
+	return cur >= start || cur < end
+}
+
+// AllowPush 决定这一条要不要立刻推送。摘要模式只放行 @。
+func AllowPush(mentionsOnly, digest bool, muted bool, quiet bool, kind string) bool {
+	if quiet || muted {
+		return false
+	}
+	if mentionsOnly || digest {
+		return kind == "mention"
+	}
+	return true
+}
+
+func splitExpandField(tok string) (key, val string, ok bool) {
+	tok = strings.ReplaceAll(tok, "：", ":")
+	i := strings.Index(tok, ":")
+	if i <= 0 {
+		return "", "", false
+	}
+	key = strings.ToLower(tok[:i])
+	switch key {
+	case "title", "tag", "from", "folder":
+	default:
+		return "", "", false
+	}
+	val = strings.Trim(tok[i+1:], "\"“”")
+	if val == "" {
+		return "", "", false
+	}
+	return key, val, true
+}
+
+// SearchAtom 是检索式里的一个条件。Groups 之间是 OR，组内是 AND。
+type SearchAtom struct {
+	Neg   bool
+	Field string
+	Value string
+}
+
+// SearchGroup 是一组 AND 条件。
+type SearchGroup struct {
+	Atoms []SearchAtom
+}
+
+// ParseSearchBool 解析 title/tag/from/folder、NOT、-tag: 和 OR。
+func ParseSearchBool(raw string) []SearchGroup {
+	var groups []SearchGroup
+	var cur SearchGroup
+	neg := false
+	flush := func() {
+		if len(cur.Atoms) > 0 {
+			groups = append(groups, cur)
+			cur = SearchGroup{}
+		}
+	}
+	for _, tok := range splitSearchTokens(raw) {
+		low := strings.ToLower(tok)
+		if low == "or" || tok == "或" {
+			flush()
+			neg = false
+			continue
+		}
+		if low == "not" || low == "and" || tok == "非" || tok == "且" {
+			if low == "not" || tok == "非" {
+				neg = true
+			}
+			continue
+		}
+		atom := SearchAtom{Neg: neg || strings.HasPrefix(tok, "-")}
+		body := strings.TrimPrefix(tok, "-")
+		if key, val, ok := splitExpandField(body); ok {
+			atom.Field, atom.Value = key, val
+		} else if strings.Contains(strings.ReplaceAll(body, "：", ":"), ":") {
+			neg = false
+			continue
+		} else {
+			atom.Value = strings.Trim(body, "\"“”")
+		}
+		if atom.Value != "" {
+			cur.Atoms = append(cur.Atoms, atom)
+		}
+		neg = false
+	}
+	flush()
+	return groups
+}
+
+// SearchDoc 是给检索式匹配的一篇文档。
+type SearchDoc struct {
+	Title  string
+	Tags   []string
+	Author string
+	Folder string
+	Text   string
+}
+
+// MatchSearch 任一 OR 组全部命中即算命中。没有条件时不命中。
+func MatchSearch(groups []SearchGroup, doc SearchDoc) bool {
+	if len(groups) == 0 {
+		return false
+	}
+	hay := strings.ToLower(doc.Title + "\n" + doc.Text)
+	for _, g := range groups {
+		ok := true
+		for _, a := range g.Atoms {
+			hit := false
+			val := strings.ToLower(a.Value)
+			switch a.Field {
+			case "title":
+				hit = strings.Contains(strings.ToLower(doc.Title), val)
+			case "tag":
+				for _, t := range doc.Tags {
+					if strings.EqualFold(t, a.Value) {
+						hit = true
+					}
+				}
+			case "from":
+				hit = strings.Contains(strings.ToLower(doc.Author), val)
+			case "folder":
+				hit = strings.Contains(strings.ToLower(doc.Folder), val)
+			default:
+				hit = strings.Contains(hay, val)
+			}
+			if hit == a.Neg {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// TreeNode 是目录上的一个节点，Parent 为空表示根。
+type TreeNode struct {
+	ID     string
+	Parent string
+	Title  string
+	Type   string
+}
+
+// SubtreeIDs 返回根及其全部子孙。父级成环时停住。
+func SubtreeIDs(nodes []TreeNode, root string) []string {
+	byParent := map[string][]string{}
+	for _, n := range nodes {
+		byParent[n.Parent] = append(byParent[n.Parent], n.ID)
+	}
+	var out []string
+	seen := map[string]bool{}
+	var walk func(string)
+	walk = func(id string) {
+		if seen[id] || id == "" {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+		for _, child := range byParent[id] {
+			walk(child)
+		}
+	}
+	walk(root)
+	return out
+}
+
+// ShareLockout 连续失败达到上限就锁定。
+func ShareLockout(failures, max int) bool {
+	return max > 0 && failures >= max
+}
+
+// EmbedCode 生成分享页的 iframe 片段。
+func EmbedCode(url string) string {
+	url = strings.ReplaceAll(url, `"`, "%22")
+	return `<iframe src="` + url + `" title="分享" width="800" height="600" loading="lazy"></iframe>`
+}
+
+// OneTimeOpen 一次性链接用过之后不能再打开。
+func OneTimeOpen(consumed bool) bool { return !consumed }
+
+// CatalogLayout 只接受这四种排法。
+func CatalogLayout(layout string) string {
+	switch layout {
+	case "gallery", "calendar", "board", "list":
+		return layout
+	default:
+		return "list"
+	}
+}
+
+// ---- 落库 -----------------------------------------------------------------
+
+func (s *KnowledgeService) assertDocInProject(docID, projectID uuid.UUID) error {
+	var n int64
+	if err := s.db.Table("kb_documents").Where("id = ? AND project_id = ?", docID, projectID).Count(&n).Error; err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrDocumentNotFound
+	}
+	return nil
+}
+
+// PutReading 记下阅读位置。文档冻结与否不影响阅读。
+func (s *KnowledgeService) PutReading(userID, projectID, docID uuid.UUID, anchor string, seen int, later bool) (*model.KnowledgeReadingState, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	if err := s.assertDocInProject(docID, projectID); err != nil {
+		return nil, err
+	}
+	if utf8.RuneCountInString(anchor) > 128 || seen < 0 {
+		return nil, ErrValidation
+	}
+	now := time.Now().UTC()
+	var row model.KnowledgeReadingState
+	err := s.db.Where("user_id = ? AND doc_id = ?", userID, docID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = model.KnowledgeReadingState{
+			ID: uuid.New(), ProjectID: projectID, UserID: userID, DocID: docID,
+			Anchor: anchor, SeenVersion: seen, ReadLater: later, UpdatedAt: now,
+		}
+		if err := s.db.Create(&row).Error; err != nil {
+			return nil, err
+		}
+		return &row, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	row.Anchor, row.SeenVersion, row.ReadLater, row.UpdatedAt = anchor, seen, later, now
+	if err := s.db.Save(&row).Error; err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// GetReading 没有记录时返回零值，不报错。
+func (s *KnowledgeService) GetReading(userID, projectID, docID uuid.UUID) (*model.KnowledgeReadingState, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var row model.KnowledgeReadingState
+	err := s.db.Where("user_id = ? AND doc_id = ? AND project_id = ?", userID, docID, projectID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return &model.KnowledgeReadingState{UserID: userID, DocID: docID, ProjectID: projectID}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// ListReadLater 返回这个人标记为稍后读的文档。
+func (s *KnowledgeService) ListReadLater(userID, projectID uuid.UUID) ([]model.KnowledgeReadingState, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var rows []model.KnowledgeReadingState
+	err := s.db.Where("user_id = ? AND project_id = ? AND read_later = ?", userID, projectID, true).
+		Order("updated_at DESC").Find(&rows).Error
+	return rows, err
+}
+
+// AddHighlight 加一条个人划线。同一篇最多 200 条。
+func (s *KnowledgeService) AddHighlight(userID, projectID, docID uuid.UUID, quote string, start, end int) (*model.KnowledgePersonalHighlight, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	if err := s.assertDocInProject(docID, projectID); err != nil {
+		return nil, err
+	}
+	quote = strings.TrimSpace(quote)
+	if quote == "" || utf8.RuneCountInString(quote) > 500 || start < 0 || end < start {
+		return nil, ErrValidation
+	}
+	var n int64
+	if err := s.db.Model(&model.KnowledgePersonalHighlight{}).Where("user_id = ? AND doc_id = ?", userID, docID).Count(&n).Error; err != nil {
+		return nil, err
+	}
+	if n >= 200 {
+		return nil, ErrValidation
+	}
+	row := model.KnowledgePersonalHighlight{
+		ID: uuid.New(), ProjectID: projectID, UserID: userID, DocID: docID,
+		Quote: quote, Start: start, End: end, CreatedAt: time.Now().UTC(),
+	}
+	if err := s.db.Create(&row).Error; err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// ListHighlights 只返回本人的划线。
+func (s *KnowledgeService) ListHighlights(userID, projectID, docID uuid.UUID) ([]model.KnowledgePersonalHighlight, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var rows []model.KnowledgePersonalHighlight
+	err := s.db.Where("user_id = ? AND project_id = ? AND doc_id = ?", userID, projectID, docID).
+		Order("start ASC").Find(&rows).Error
+	return rows, err
+}
+
+// DeleteHighlight 只能删自己的。
+func (s *KnowledgeService) DeleteHighlight(userID, projectID, id uuid.UUID) error {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return err
+	}
+	res := s.db.Where("id = ? AND user_id = ? AND project_id = ?", id, userID, projectID).Delete(&model.KnowledgePersonalHighlight{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrDocumentNotFound
+	}
+	return nil
+}
+
+// PutDocPolicy 保存治理策略。冻结后仍然允许改策略本身，便于解冻。
+func (s *KnowledgeService) PutDocPolicy(userID, projectID, docID uuid.UUID, in model.KnowledgeDocPolicy) (*model.KnowledgeDocPolicy, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	if err := s.assertDocInProject(docID, projectID); err != nil {
+		return nil, err
+	}
+	class := in.Classification
+	if class == "" {
+		class = "public"
+	}
+	if !classifications[class] || in.RetentionDays < 0 || in.RetentionDays > 3650 {
+		return nil, ErrValidation
+	}
+	stage := in.ReviewStage
+	if stage == "" {
+		stage = "draft"
+	}
+	switch stage {
+	case "draft", "write", "review", "approve", "published", "retracted":
+	default:
+		return nil, ErrValidation
+	}
+	now := time.Now().UTC()
+	var row model.KnowledgeDocPolicy
+	err := s.db.Where("doc_id = ?", docID).First(&row).Error
+	fresh := false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = model.KnowledgeDocPolicy{ID: uuid.New(), ProjectID: projectID, DocID: docID}
+		fresh = true
+	} else if err != nil {
+		return nil, err
+	}
+	row.Classification = class
+	row.Frozen = in.Frozen
+	row.RetentionDays = in.RetentionDays
+	row.ReviewStage = stage
+	row.PublishAt = in.PublishAt
+	row.MinorEdit = in.MinorEdit
+	row.OwnerID = in.OwnerID
+	row.Tags = strings.TrimSpace(in.Tags)
+	row.UpdatedAt = now
+	if fresh {
+		err = s.db.Create(&row).Error
+	} else {
+		err = s.db.Save(&row).Error
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// GetDocPolicy 没有策略时返回公开、未冻结的默认值。
+func (s *KnowledgeService) GetDocPolicy(userID, projectID, docID uuid.UUID) (*model.KnowledgeDocPolicy, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var row model.KnowledgeDocPolicy
+	err := s.db.Where("doc_id = ? AND project_id = ?", docID, projectID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return &model.KnowledgeDocPolicy{ProjectID: projectID, DocID: docID, Classification: "public", ReviewStage: "draft"}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// CheckDocEdit 冻结中的文档拒绝覆盖保存。
+func (s *KnowledgeService) CheckDocEdit(userID, projectID, docID uuid.UUID) error {
+	row, err := s.GetDocPolicy(userID, projectID, docID)
+	if err != nil {
+		return err
+	}
+	if row.Frozen {
+		return ErrDocFrozen
+	}
+	return nil
+}
+
+// ActReview 按动作推进评审阶段。
+func (s *KnowledgeService) ActReview(userID, projectID, docID uuid.UUID, action string) (*model.KnowledgeDocPolicy, error) {
+	row, err := s.GetDocPolicy(userID, projectID, docID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	owner := ""
+	if row.OwnerID != nil {
+		owner = row.OwnerID.String()
+	}
+	next, err := AdvanceReview(row.ReviewStage, action, owner, row.Tags)
+	if err != nil {
+		return nil, err
+	}
+	row.ReviewStage = next
+	return s.PutDocPolicy(userID, projectID, docID, *row)
+}
+
+// RememberTitle 记录旧标题到文档的跳转。新旧相同则不记。
+func (s *KnowledgeService) RememberTitle(userID, projectID, docID uuid.UUID, from string) (*model.KnowledgeTitleRedirect, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	if err := s.assertDocInProject(docID, projectID); err != nil {
+		return nil, err
+	}
+	from = strings.TrimSpace(from)
+	if from == "" || utf8.RuneCountInString(from) > 255 {
+		return nil, ErrValidation
+	}
+	var row model.KnowledgeTitleRedirect
+	err := s.db.Where("project_id = ? AND from_title = ?", projectID, from).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = model.KnowledgeTitleRedirect{
+			ID: uuid.New(), ProjectID: projectID, FromTitle: from, ToDocID: docID, CreatedAt: time.Now().UTC(),
+		}
+		if err := s.db.Create(&row).Error; err != nil {
+			return nil, err
+		}
+		return &row, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	row.ToDocID = docID
+	if err := s.db.Save(&row).Error; err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// ResolveTitle 先看跳转表，再看现用标题。都没有则 Red 为 true。
+func (s *KnowledgeService) ResolveTitle(userID, projectID uuid.UUID, title string) (WikiLink, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return WikiLink{}, err
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return WikiLink{}, ErrValidation
+	}
+	var redir model.KnowledgeTitleRedirect
+	err := s.db.Where("project_id = ? AND from_title = ?", projectID, title).First(&redir).Error
+	if err == nil {
+		return WikiLink{Title: title, DocID: redir.ToDocID.String()}, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return WikiLink{}, err
+	}
+	var ids []string
+	err = s.db.Table("kb_nodes").
+		Where("project_id = ? AND title = ? AND trashed_at IS NULL AND document_id IS NOT NULL", projectID, title).
+		Limit(1).Pluck("document_id", &ids).Error
+	if err != nil {
+		return WikiLink{}, err
+	}
+	if len(ids) == 0 || ids[0] == "" {
+		return WikiLink{Title: title, Red: true}, nil
+	}
+	return WikiLink{Title: title, DocID: ids[0]}, nil
+}
+
+// RequestAccess 对一篇文档发起访问申请。已有待处理申请时返回原来的那条。
+func (s *KnowledgeService) RequestAccess(userID, projectID, docID uuid.UUID) (*model.KnowledgeAccessRequest, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	if err := s.assertDocInProject(docID, projectID); err != nil {
+		return nil, err
+	}
+	var row model.KnowledgeAccessRequest
+	err := s.db.Where("doc_id = ? AND requester_id = ? AND status = ?", docID, userID, "pending").First(&row).Error
+	if err == nil {
+		return &row, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	row = model.KnowledgeAccessRequest{
+		ID: uuid.New(), ProjectID: projectID, DocID: docID, RequesterID: userID,
+		Status: "pending", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.db.Create(&row).Error; err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// DecideAccess 批准或拒绝。批准时把申请人写进节点的可见名单。
+func (s *KnowledgeService) DecideAccess(userID, projectID, requestID uuid.UUID, approve bool) (*model.KnowledgeAccessRequest, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	var row model.KnowledgeAccessRequest
+	if err := s.db.Where("id = ? AND project_id = ?", requestID, projectID).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrDocumentNotFound
+		}
+		return nil, err
+	}
+	if row.Status != "pending" {
+		return nil, ErrValidation
+	}
+	if approve {
+		row.Status = "approved"
+		if err := s.grantNodeReader(projectID, row.DocID, row.RequesterID); err != nil {
+			return nil, err
+		}
+	} else {
+		row.Status = "rejected"
+	}
+	row.UpdatedAt = time.Now().UTC()
+	if err := s.db.Save(&row).Error; err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (s *KnowledgeService) grantNodeReader(projectID, docID, userID uuid.UUID) error {
+	type row struct {
+		ID           uuid.UUID
+		AllowedUsers string
+	}
+	var nodes []row
+	if err := s.db.Table("kb_nodes").Select("id, allowed_users").
+		Where("project_id = ? AND document_id = ?", projectID, docID).Find(&nodes).Error; err != nil {
+		return err
+	}
+	uid := userID.String()
+	for _, n := range nodes {
+		parts := strings.FieldsFunc(n.AllowedUsers, func(r rune) bool { return r == ',' || r == ' ' })
+		has := false
+		for _, p := range parts {
+			if p == uid {
+				has = true
+			}
+		}
+		if has {
+			continue
+		}
+		next := uid
+		if strings.TrimSpace(n.AllowedUsers) != "" {
+			next = strings.Trim(n.AllowedUsers, ",") + "," + uid
+		}
+		if err := s.db.Table("kb_nodes").Where("id = ?", n.ID).Update("allowed_users", next).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PutCommentTask 给评论指定负责人、截止日期。解决时必须写原因。
+func (s *KnowledgeService) PutCommentTask(userID, projectID, commentID uuid.UUID, assignee *uuid.UUID, due *time.Time, reason string, resolving bool) (*model.KnowledgeCommentTask, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	var n int64
+	err := s.db.Table("kb_comments").
+		Where("id = ? AND doc_id IN (SELECT id FROM kb_documents WHERE project_id = ?)", commentID, projectID).
+		Count(&n).Error
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, ErrDocumentNotFound
+	}
+	reason = strings.TrimSpace(reason)
+	if resolving && reason == "" {
+		return nil, ErrValidation
+	}
+	if utf8.RuneCountInString(reason) > 200 {
+		return nil, ErrValidation
+	}
+	var row model.KnowledgeCommentTask
+	err = s.db.Where("comment_id = ?", commentID).First(&row).Error
+	fresh := false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = model.KnowledgeCommentTask{ID: uuid.New(), CommentID: commentID}
+		fresh = true
+	} else if err != nil {
+		return nil, err
+	}
+	row.AssigneeID = assignee
+	row.DueAt = due
+	row.ResolveReason = reason
+	row.UpdatedAt = time.Now().UTC()
+	if fresh {
+		err = s.db.Create(&row).Error
+	} else {
+		err = s.db.Save(&row).Error
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// AssignedComment 是指派给某人的未解决评论。
+type AssignedComment struct {
+	CommentID string     `json:"commentId"`
+	DocID     string     `json:"docId"`
+	Content   string     `json:"content"`
+	DueAt     *time.Time `json:"dueAt,omitempty"`
+}
+
+// ListAssignedComments 返回指派给这个人、且评论尚未解决的条目。
+func (s *KnowledgeService) ListAssignedComments(userID, projectID uuid.UUID) ([]AssignedComment, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	type join struct {
+		CommentID uuid.UUID
+		DocID     uuid.UUID
+		Content   string
+		DueAt     *time.Time
+	}
+	var rows []join
+	err := s.db.Table("kb_comment_tasks AS t").
+		Select("t.comment_id AS comment_id, c.doc_id AS doc_id, c.content AS content, t.due_at AS due_at").
+		Joins("JOIN kb_comments c ON c.id = t.comment_id").
+		Where("t.assignee_id = ? AND c.resolved = ? AND c.doc_id IN (SELECT id FROM kb_documents WHERE project_id = ?)", userID, false, projectID).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AssignedComment, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, AssignedComment{CommentID: r.CommentID.String(), DocID: r.DocID.String(), Content: r.Content, DueAt: r.DueAt})
+	}
+	return out, nil
+}
+
+// PutNotifyPref 保存通知偏好。
+func (s *KnowledgeService) PutNotifyPref(userID, projectID uuid.UUID, in model.KnowledgeNotifyPref) (*model.KnowledgeNotifyPref, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	if (in.QuietStart != "" || in.QuietEnd != "") && (!clockRe.MatchString(in.QuietStart) || !clockRe.MatchString(in.QuietEnd)) {
+		return nil, ErrValidation
+	}
+	now := time.Now().UTC()
+	var row model.KnowledgeNotifyPref
+	err := s.db.Where("user_id = ? AND project_id = ?", userID, projectID).First(&row).Error
+	fresh := false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = model.KnowledgeNotifyPref{ID: uuid.New(), UserID: userID, ProjectID: projectID}
+		fresh = true
+	} else if err != nil {
+		return nil, err
+	}
+	row.MentionsOnly = in.MentionsOnly
+	row.QuietStart = in.QuietStart
+	row.QuietEnd = in.QuietEnd
+	row.MutedFolders = in.MutedFolders
+	row.Digest = in.Digest
+	row.UpdatedAt = now
+	if fresh {
+		err = s.db.Create(&row).Error
+	} else {
+		err = s.db.Save(&row).Error
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// GetNotifyPref 没有偏好时返回全开的默认值。
+func (s *KnowledgeService) GetNotifyPref(userID, projectID uuid.UUID) (*model.KnowledgeNotifyPref, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var row model.KnowledgeNotifyPref
+	err := s.db.Where("user_id = ? AND project_id = ?", userID, projectID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return &model.KnowledgeNotifyPref{UserID: userID, ProjectID: projectID}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// SaveCatalogView 保存一个会按检索式自动更新的视图。
+func (s *KnowledgeService) SaveCatalogView(userID, projectID uuid.UUID, name, query, folder, layout string) (*model.KnowledgeCatalogView, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 64 || utf8.RuneCountInString(query) > 255 {
+		return nil, ErrValidation
+	}
+	now := time.Now().UTC()
+	var row model.KnowledgeCatalogView
+	err := s.db.Where("user_id = ? AND project_id = ? AND name = ?", userID, projectID, name).First(&row).Error
+	fresh := false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = model.KnowledgeCatalogView{ID: uuid.New(), UserID: userID, ProjectID: projectID, Name: name, CreatedAt: now}
+		fresh = true
+	} else if err != nil {
+		return nil, err
+	}
+	row.Query, row.FolderID, row.Layout, row.UpdatedAt = query, folder, CatalogLayout(layout), now
+	if fresh {
+		err = s.db.Create(&row).Error
+	} else {
+		err = s.db.Save(&row).Error
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// ListCatalogViews 返回这个人在空间里保存的视图。
+func (s *KnowledgeService) ListCatalogViews(userID, projectID uuid.UUID) ([]model.KnowledgeCatalogView, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var rows []model.KnowledgeCatalogView
+	err := s.db.Where("user_id = ? AND project_id = ?", userID, projectID).Order("name ASC").Find(&rows).Error
+	return rows, err
+}
+
+// MoveSubtree 把一棵目录连同正文搬到另一个项目（也可以仍在本项目里换父级）。
+func (s *KnowledgeService) MoveSubtree(userID, fromProject, toProject, root uuid.UUID, newParent *uuid.UUID) ([]uuid.UUID, error) {
+	if err := s.assertSpaceAccess(userID, fromProject, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	if toProject != fromProject {
+		if err := s.assertSpaceAccess(userID, toProject, SpaceRoleEditor); err != nil {
+			return nil, err
+		}
+	}
+	type nrow struct {
+		ID       uuid.UUID
+		ParentID *uuid.UUID
+	}
+	var nodes []nrow
+	if err := s.db.Table("kb_nodes").Select("id, parent_id").Where("project_id = ?", fromProject).Find(&nodes).Error; err != nil {
+		return nil, err
+	}
+	trees := make([]TreeNode, 0, len(nodes))
+	for _, n := range nodes {
+		parent := ""
+		if n.ParentID != nil {
+			parent = n.ParentID.String()
+		}
+		trees = append(trees, TreeNode{ID: n.ID.String(), Parent: parent})
+	}
+	raw := SubtreeIDs(trees, root.String())
+	if len(raw) == 0 {
+		return nil, ErrNodeNotFound
+	}
+	ids := make([]uuid.UUID, 0, len(raw))
+	for _, id := range raw {
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return nil, err
+		}
+		if newParent != nil && parsed == *newParent {
+			return nil, ErrNodeCycle
+		}
+		ids = append(ids, parsed)
+	}
+	if err := s.db.Table("kb_nodes").Where("id IN ?", ids).Update("project_id", toProject).Error; err != nil {
+		return nil, err
+	}
+	if err := s.db.Table("kb_nodes").Where("id = ?", root).Update("parent_id", newParent).Error; err != nil {
+		return nil, err
+	}
+	var docIDs []uuid.UUID
+	if err := s.db.Table("kb_nodes").Where("id IN ? AND document_id IS NOT NULL", ids).Pluck("document_id", &docIDs).Error; err != nil {
+		return nil, err
+	}
+	if len(docIDs) > 0 {
+		if err := s.db.Table("kb_documents").Where("id IN ?", docIDs).Update("project_id", toProject).Error; err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}

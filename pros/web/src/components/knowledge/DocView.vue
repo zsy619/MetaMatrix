@@ -69,6 +69,7 @@ import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import type { PresenceUser } from '../../api/knowledge'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { htmlToMarkdown } from '../../utils/rteExportMd'
+import { getDocPolicy, getReadingState, putReadingState } from '../../api/knowledgeExpand'
 import { createDraftKeeper, defaultDraftAdapter, evaluateDraft, type RteDraft } from '../../utils/rteDraftStore'
 import AppLoading from '../common/AppLoading.vue'
 import SaveConflictPanel from './SaveConflictPanel.vue'
@@ -155,6 +156,8 @@ const editorSessionKey = ref(0)
 const draftKeeper = createDraftKeeper(defaultDraftAdapter())
 const draftKey = () => `doc:${props.documentId}`
 const draftOffer = ref<RteDraft | null>(null)
+const policyFrozen = ref(false)
+const readingNote = ref('')
 const presence = ref<PresenceUser[]>([])
 const quote = ref('')
 /** 划线区间：正文字符偏移（041）。 */
@@ -283,6 +286,36 @@ function discardLocalDraft() {
   void draftKeeper.clear(draftKey())
 }
 
+async function loadExpandState() {
+  policyFrozen.value = false
+  readingNote.value = ''
+  const current = doc.value
+  if (!current || !props.projectId) return
+  try {
+    const [policy, reading] = await Promise.all([
+      getDocPolicy(props.projectId, props.documentId),
+      getReadingState(props.projectId, props.documentId),
+    ])
+    policyFrozen.value = !!policy.frozen
+    if (reading.seenVersion > 0 && reading.seenVersion < current.saveVersion) {
+      readingNote.value = `自版本 ${reading.seenVersion} 以来有新改动（当前 ${current.saveVersion}）`
+    }
+  } catch {
+    policyFrozen.value = false
+  }
+}
+
+function dismissReadingNote() {
+  const current = doc.value
+  readingNote.value = ''
+  if (!current || !props.projectId) return
+  void putReadingState(props.projectId, props.documentId, {
+    anchor: '',
+    seenVersion: current.saveVersion,
+    readLater: false,
+  }).catch(() => undefined)
+}
+
 async function load() {
   loading.value = true
   try {
@@ -291,6 +324,7 @@ async function load() {
     html.value = data.html ?? ''
     title.value = doc.value.title
     dirty.value = false
+    void loadExpandState()
     void offerLocalDraft()
     void applyEditorTemplate()
     // 最近浏览：飞书知识库首页有「最近浏览」入口。
@@ -930,6 +964,10 @@ function onEditorBlur() {
 
 async function save() {
   if (!doc.value) return false
+  if (policyFrozen.value) {
+    ElMessage.warning('文档已冻结，不能保存')
+    return false
+  }
   if (saveTimer.value) {
     clearTimeout(saveTimer.value)
     saveTimer.value = null
@@ -1308,6 +1346,10 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
     <div v-if="loading" class="doc-view__empty"><AppLoading /></div>
     <div v-else-if="!doc" class="doc-view__empty">文档不存在或已被删除。</div>
     <div v-else class="doc-view__body" :class="{ 'is-focus': focusMode }">
+      <div v-if="readingNote && !locked" class="doc-view__draft" role="status">
+        <span>{{ readingNote }}</span>
+        <button type="button" @click="dismissReadingNote">知道了</button>
+      </div>
       <div v-if="draftOffer && !locked" class="doc-view__draft" role="status">
         <span>发现 {{ new Date(draftOffer.at).toLocaleString() }} 的本地未保存草稿</span>
         <button type="button" @click="restoreLocalDraft">恢复</button>
@@ -1611,6 +1653,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   background: #fff; border: 1px solid var(--mm-line, #dee0e3); border-radius: 12px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); font-size: 13px;
 }
+.doc-view__draft + .doc-view__draft { top: 52px; }
 .doc-view__draft button {
   border: 0; background: transparent; color: var(--tg-blue, #3390ec); cursor: pointer; font-size: 13px;
 }
