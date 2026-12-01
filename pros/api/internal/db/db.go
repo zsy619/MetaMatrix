@@ -112,6 +112,8 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&model.UserNotification{},
 		&model.KnowledgeEvent{},
 		&model.KnowledgeView{},
+		// 个人工作台状态：按用户+空间落库，替代浏览器本机存储。
+		&model.KnowledgeWorkspaceState{},
 		// 知识库 6.0：空间成员、presence 共享存储、协同增量、向量切片。
 		&model.KnowledgeMember{},
 		&model.KnowledgePresence{},

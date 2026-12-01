@@ -373,6 +373,14 @@ function isBlockStart(line: string): boolean {
 }
 
 /** 解析块级结构，返回 HTML 片段数组。 */
+const ALERT_VARIANT: Record<string, string> = {
+  NOTE: 'info',
+  IMPORTANT: 'info',
+  TIP: 'success',
+  WARNING: 'warn',
+  CAUTION: 'error',
+}
+
 function parseBlocks(lines: string[], ctx: Ctx): string[] {
   const out: string[] = []
   let i = 0
@@ -457,6 +465,12 @@ function parseBlocks(lines: string[], ctx: Ctx): string[] {
           continue
         }
         break
+      }
+      const alert = /^\[!(NOTE|IMPORTANT|TIP|WARNING|CAUTION)\]\s*$/i.exec(body[0] ?? '')
+      if (alert) {
+        const variant = ALERT_VARIANT[alert[1]!.toUpperCase()] ?? 'info'
+        out.push(`<div data-type="callout" data-variant="${variant}">${parseBlocks(body.slice(1), ctx).join('\n')}</div>`)
+        continue
       }
       out.push(`<blockquote>${parseBlocks(body, ctx).join('\n')}</blockquote>`)
       continue

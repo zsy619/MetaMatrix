@@ -201,6 +201,12 @@
       "model": "KnowledgeView"
     },
     {
+      "name": "kb_workspace_states",
+      "domain": "kb",
+      "purpose": "用户在空间内的个人工作台状态（文件夹视图、收藏、搜索历史等）",
+      "model": "KnowledgeWorkspaceState"
+    },
+    {
       "name": "base_apps",
       "domain": "base",
       "purpose": "多维表格应用（Base）",

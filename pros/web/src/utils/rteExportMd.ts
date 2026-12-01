@@ -67,7 +67,13 @@ function nodeToMd(root: HTMLElement, notes: Map<string, string>): string {
       if (child.nodeType !== Node.ELEMENT_NODE) continue
       const e = child as HTMLElement
       const tag = e.tagName.toLowerCase()
-      if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') {
+      if (e.getAttribute('data-type') === 'callout') {
+        parts.push(calloutToMd(e, notes))
+      } else if (e.getAttribute('data-type') === 'columns') {
+        parts.push(columnsToMd(e, notes))
+      } else if (e.getAttribute('data-type') === 'echarts-block') {
+        parts.push(chartToMd(e))
+      } else if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') {
         const n = Number(tag[1])
         parts.push(`${'#'.repeat(n)} ${inlineMd(e, notes)}\n\n`)
       } else if (tag === 'p') {
@@ -221,4 +227,60 @@ function tableToMd(table: HTMLElement, notes: Map<string, string>): string {
     if (i === 0) lines.push(`| ${cells.map(() => '---').join(' | ')} |`)
   })
   return lines.join('\n')
+}
+
+const CALLOUT_ALERT: Record<string, string> = {
+  info: 'NOTE',
+  success: 'TIP',
+  warn: 'WARNING',
+  error: 'CAUTION',
+}
+
+/** 告示框导出成 GitHub 提示块：`> [!NOTE]`，正文逐行加引用前缀。 */
+function calloutToMd(el: HTMLElement, notes: Map<string, string>): string {
+  const alert = CALLOUT_ALERT[el.getAttribute('data-variant') || 'info'] || 'NOTE'
+  const inner = nodeToMd(el, notes).replace(/\n{3,}/g, '\n\n').trim()
+  const lines = inner ? inner.split('\n').map((line) => (line ? `> ${line}` : '>')) : []
+  return [`> [!${alert}]`, ...lines].join('\n') + '\n\n'
+}
+
+/** 分栏导出成按列顺序排列的正文，用注释标出栏边界，方便再导入时识别。 */
+function columnsToMd(el: HTMLElement, notes: Map<string, string>): string {
+  const cols = Array.from(el.children).filter((c) => c.getAttribute('data-type') === 'column')
+  if (!cols.length) return nodeToMd(el, notes)
+  const bodies = cols.map((col) => nodeToMd(col as HTMLElement, notes).replace(/\n{3,}/g, '\n\n').trim())
+  return `<!-- columns:${cols.length} -->\n\n${bodies.join('\n\n<!-- column -->\n\n')}\n\n<!-- /columns -->\n\n`
+}
+
+type ChartSeries = { name?: unknown; data?: unknown }
+
+/** 图表导出：标题 + 数据表（纯文本读者也能看到数据）+ 可还原的 echarts 配置代码块。 */
+function chartToMd(el: HTMLElement): string {
+  const raw = el.getAttribute('data-option') || ''
+  const chartType = el.getAttribute('data-chart-type') || ''
+  let option: Record<string, unknown> | null = null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) option = parsed as Record<string, unknown>
+  } catch {
+    option = null
+  }
+  const title =
+    (el.getAttribute('data-chart-title') || '').trim() ||
+    String((option?.title as { text?: unknown } | undefined)?.text ?? '').trim()
+  const out: string[] = []
+  if (title) out.push(`**${title}**`)
+  const cell = (v: unknown) => String(v ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+  const axis = option?.xAxis as { data?: unknown } | undefined
+  const cats = Array.isArray(axis?.data) ? (axis!.data as unknown[]) : null
+  const series = (Array.isArray(option?.series) ? option!.series : []) as ChartSeries[]
+  const valueOf = (item: unknown) =>
+    Array.isArray(item) ? item[item.length - 1] : item && typeof item === 'object' ? (item as { value?: unknown }).value : item
+  if (cats && series.length && series.every((one) => Array.isArray(one.data))) {
+    const head = ['类别', ...series.map((one, i) => cell(one.name || `系列${i + 1}`))]
+    const rows = cats.map((cat, row) => [cell(cat), ...series.map((one) => cell(valueOf((one.data as unknown[])[row])))])
+    out.push([head, ['---', ...head.slice(1).map(() => '---')], ...rows].map((r) => `| ${r.join(' | ')} |`).join('\n'))
+  }
+  if (option) out.push(`<!-- chart:${chartType || 'bar'} -->\n\`\`\`echarts\n${JSON.stringify(option, null, 2)}\n\`\`\``)
+  return out.length ? `${out.join('\n\n')}\n\n` : ''
 }

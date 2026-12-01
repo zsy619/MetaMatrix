@@ -74,6 +74,7 @@ var TableRegistry = []TableEntry{
 	{Name: "kb_tags", Domain: "kb", Purpose: "业务标签词库", Model: "KnowledgeTagDict"},
 	{Name: "kb_templates", Domain: "kb", Purpose: "文档模板（内置 / 团队 / 个人）", Model: "KnowledgeTemplate"},
 	{Name: "kb_views", Domain: "kb", Purpose: "最近浏览记录", Model: "KnowledgeView"},
+	{Name: "kb_workspace_states", Domain: "kb", Purpose: "用户在空间内的个人工作台状态（文件夹视图、收藏、搜索历史等）", Model: "KnowledgeWorkspaceState"},
 	{Name: "base_apps", Domain: "base", Purpose: "多维表格应用（Base）", Model: "BaseApp"},
 	{Name: "base_event_outboxes", Domain: "base", Purpose: "多维表格事件发件箱", Model: "BaseEventOutbox"},
 	{Name: "base_field_formulas", Domain: "base", Purpose: "字段公式定义", Model: "BaseFieldFormula"},

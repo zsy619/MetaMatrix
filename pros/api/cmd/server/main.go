@@ -520,6 +520,9 @@ func main() {
 		knowledge.POST("/import/batch", knH.ImportFiles)
 		knowledge.POST("/import/attachment", knH.ImportAttachment)
 		knowledge.POST("/import/media", knH.ImportMediaNode)
+		knowledge.GET("/workspace-state", knH.GetWorkspaceState)
+		knowledge.PUT("/workspace-state", knH.PutWorkspaceState)
+		knowledge.GET("/comments/open", knH.ListOpenComments)
 	}
 
 	// 知识库文档级能力：属性、评论、最近浏览、导出。
