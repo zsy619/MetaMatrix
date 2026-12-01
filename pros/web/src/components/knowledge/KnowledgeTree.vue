@@ -799,7 +799,7 @@ function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, even
 }
 
 /** 把画布模板复制一份到本项目，并作为节点挂进目录树。 */
-async function addCanvasFromTemplate(templateId: string) {
+async function addCanvasFromTemplate(templateId: string, parentId?: string | null) {
   const id = templateId as TemplateId
   const meta = TEMPLATE_META[id]
   const data = TEMPLATES[id]
@@ -813,7 +813,7 @@ async function addCanvasFromTemplate(templateId: string) {
       data,
     })
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
-      parentId: createParentId(),
+      parentId: parentId !== undefined ? parentId : createParentId(),
       nodeType: 'canvas',
       title: meta.name,
       icon: '🎨',
@@ -1268,14 +1268,39 @@ function pickFiles(files?: File[], accept = '') {
 }
 
 /** 从飞书导入：在线文档（粘贴链接）或知识空间（整棵树）。 */
-function pickFeishu(source: 'feishuDoc' | 'feishuSpace', preset = '') {
-  if (!quickOpen.value) quickParentId.value = placementParentId()
+function pickFeishu(source: 'feishuDoc' | 'feishuSpace', preset = '', parentId?: string | null) {
+  if (parentId !== undefined) quickParentId.value = parentId
+  else if (!quickOpen.value) quickParentId.value = placementParentId()
   importFiles.value = []
   importSource.value = source
   importFeishuLinks.value = source === 'feishuDoc' ? preset : ''
   importFeishuSpaceLink.value = source === 'feishuSpace' ? preset : ''
   importAccept.value = ''
   importOpen.value = true
+}
+
+// ------------------------------------------------- 快速创建：画布模板选择
+// 快速创建面板里的「画布」卡片：按分类挑一个画布模板直接建到目录树。
+const canvasPickerOpen = ref(false)
+const canvasPickerCategory = ref<'all' | TemplateCategory>('all')
+/** 画布模板落点：快速创建面板打开时已解析好的父节点。 */
+const canvasPickerParentId = ref<string | null>(null)
+const canvasPickerTemplates = computed(() => {
+  if (canvasPickerCategory.value === 'all') {
+    return canvasGroups.value.flatMap((g) => g.items)
+  }
+  return canvasGroups.value.find((g) => g.id === canvasPickerCategory.value)?.items ?? []
+})
+
+function openCanvasTemplatePicker() {
+  canvasPickerParentId.value = quickParentId.value
+  canvasPickerCategory.value = 'all'
+  canvasPickerOpen.value = true
+}
+
+async function createCanvasFromTemplate(templateId: TemplateId) {
+  canvasPickerOpen.value = false
+  await addCanvasFromTemplate(templateId, canvasPickerParentId.value)
 }
 
 /** 导入完成：刷新目录树并打开刚建的节点。本地上传与飞书导入共用这条回写。 */
@@ -1950,8 +1975,22 @@ onBeforeUnmount(() => {
           >
             <span class="kn-quick__icon">📁</span><span>文件夹</span>
           </button>
+          <button
+            type="button"
+            class="kn-quick__card"
+            @click="quickOpen = false; openCanvasTemplatePicker()"
+          >
+            <span class="kn-quick__icon">🎨</span><span>画布</span>
+          </button>
+          <button
+            type="button"
+            class="kn-quick__card"
+            @click="quickOpen = false; pickFeishu('feishuDoc', '', quickParentId)"
+          >
+            <span class="kn-quick__icon">🛫</span><span>从飞书导入</span>
+          </button>
           <button type="button" class="kn-quick__card" @click="quickOpen = false; toggleCreate()">
-            <span class="kn-quick__icon">🎨</span><span>高级创建</span>
+            <span class="kn-quick__icon">🧩</span><span>高级创建</span>
           </button>
         </div>
         <div class="kn-quick__templates">
@@ -1995,6 +2034,52 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="!filteredTemplates.length" class="kn-quick__template-empty">该分类下还没有模板。</p>
           </div>
+        </div>
+      </div>
+    </el-dialog>
+
+    <!-- 画布模板选择：快速创建面板「画布」卡片进入 -->
+    <el-dialog
+      v-model="canvasPickerOpen"
+      title="选择画布模板"
+      width="640px"
+      append-to-body
+    >
+      <div class="kn-quick">
+        <div class="kn-quick__template-cats">
+          <button
+            type="button"
+            class="kn-quick__template-cat"
+            :class="{ 'is-active': canvasPickerCategory === 'all' }"
+            @click="canvasPickerCategory = 'all'"
+          >
+            全部<span class="kn-quick__template-cat-count">{{ canvasPickerTemplates.length }}</span>
+          </button>
+          <button
+            v-for="group in canvasGroups"
+            :key="group.id"
+            type="button"
+            class="kn-quick__template-cat"
+            :class="{ 'is-active': canvasPickerCategory === group.id }"
+            @click="canvasPickerCategory = group.id"
+          >
+            {{ group.label }}<span class="kn-quick__template-cat-count">{{ group.items.length }}</span>
+          </button>
+        </div>
+        <div class="kn-quick__template-list kn-quick__template-list--canvas">
+          <button
+            v-for="item in canvasPickerTemplates"
+            :key="item.id"
+            type="button"
+            class="kn-quick__template kn-quick__template--canvas"
+            @click="createCanvasFromTemplate(item.id)"
+          >
+            <span class="kn-quick__template-label">{{ item.name }}</span>
+            <span class="kn-quick__template-desc">{{ item.description }}</span>
+          </button>
+          <p v-if="!canvasPickerTemplates.length" class="kn-quick__template-empty">
+            该分类下还没有画布模板。
+          </p>
         </div>
       </div>
     </el-dialog>
@@ -2550,7 +2635,7 @@ onBeforeUnmount(() => {
   border-radius: 10px; cursor: grab; font-size: 13px;
   transition: background-color 0.16s ease;
 }
-.kn-quick__template > span:first-child {
+.kn-quick__template:not(.kn-quick__template--canvas) > span:first-child {
   display: grid; place-items: center;
   width: 24px; height: 24px; border-radius: 7px; font-size: 14px;
   background: rgba(255, 255, 255, 0.72);
@@ -2558,6 +2643,43 @@ onBeforeUnmount(() => {
 }
 .kn-quick__template:hover { background: rgba(15, 23, 42, 0.045); }
 .kn-quick__template-label { flex: 1; }
+/* 画布模板：两列卡片网格，信息密度比文档模板高 */
+.kn-quick__template-list--canvas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 360px;
+}
+.kn-quick__template--canvas {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--glass-ring, rgba(15, 23, 42, 0.09));
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+.kn-quick__template--canvas:hover {
+  border-color: rgba(51, 144, 236, 0.45);
+  background: rgba(255, 255, 255, 0.78);
+  transform: translateY(-1px);
+}
+.kn-quick__template--canvas .kn-quick__template-label {
+  flex: none; width: 100%; font-weight: 600; line-height: 1.4;
+}
+.kn-quick__template-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ent-text-3, #86909c);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .kn-preview { max-height: 420px; overflow: auto; font-size: 13px; }
 .kn-preview__hint { font-size: 12px; color: var(--ent-text-2, #5a6472); }
 .kn-preview__item {
