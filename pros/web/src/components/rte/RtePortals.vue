@@ -14,17 +14,11 @@ useParentScopeStamp()
 
 const previewPages = computed(() => splitPreviewPages(String(rte.printPreviewHtml || '')))
 
-function previewHeader(page: number) {
-  return headerForPage(rte.pageChrome, page)
-}
+const previewHeader = (page: number) => headerForPage(rte.pageChrome, page)
 
-function previewFooter(page: number) {
-  return footerForPage(rte.pageChrome, page)
-}
+const previewFooter = (page: number) => footerForPage(rte.pageChrome, page)
 
-function previewLabel(page: number) {
-  return formatPageNumber(rte.pageChrome.pageNumber, page, previewPages.value.length)
-}
+const previewLabel = (page: number) => formatPageNumber(rte.pageChrome.pageNumber, page, previewPages.value.length)
 
 const tableCtxGroup = ref('')
 const tableCtxFlyout = ref({ top: 0, left: 0 })
@@ -39,10 +33,12 @@ function openTableCtxGroup(id: string, event: MouseEvent) {
   tableCtxFlyout.value = placeMenuFlyout(el)
 }
 
-function tableCtxOps(keys: readonly string[]) {
+const tableCtxOps = (keys: readonly string[]) => {
   const items = rte.tableOpItems as Array<{
     key: string
     label: string
+    title?: string
+    sepBefore?: boolean
     run: () => void
     insertCount?: boolean
     danger?: boolean
