@@ -19,6 +19,13 @@ import {
 } from '../../stores/document'
 import ImportDialog from './ImportDialog.vue'
 import { resolveCreateParent } from './treePlacement'
+import {
+  collapsedStorageKey,
+  computeExpandedKeys,
+  parseCollapsed,
+  pruneCollapsed,
+  serializeCollapsed,
+} from './treeCollapse'
 import MenuCascade from './MenuCascade.vue'
 import type { MenuAnchor, MenuNode } from './MenuCascade.vue'
 import NodeMenu from './NodeMenu.vue'
@@ -110,6 +117,56 @@ const createBtn = ref<unknown>(null)
 const selectedIds = ref<string[]>([])
 /** 左侧目录树当前选中的节点：新建 / 导入挂到它下面；没有选中则挂到根。 */
 const selectedTreeId = ref<string | null>(null)
+/** el-tree 实例：折叠状态回放时需要直接操作节点。 */
+const treeRef = ref<{
+  store?: {
+    getNode: (
+      id: string,
+    ) => { expand: (cb?: () => void, expandParent?: boolean) => void; collapse: () => void } | null
+  }
+} | null>(null)
+/** 被折叠的节点 id：只存折叠项，展开项是它的补集（新增节点默认展开）。 */
+const collapsedIds = ref<string[]>([])
+
+function loadCollapsedState() {
+  try {
+    const raw = localStorage.getItem(collapsedStorageKey(props.projectId))
+    collapsedIds.value = parseCollapsed(raw)
+  } catch {
+    collapsedIds.value = []
+  }
+}
+
+/** 节点被删 / 拖走以后，对应的折叠记录要清掉，否则存储里会一直堆垃圾。 */
+function pruneCollapsedState() {
+  const next = pruneCollapsed(collapsedIds.value, nodes.value.map((n) => n.id))
+  if (next.length === collapsedIds.value.length) return
+  collapsedIds.value = next
+  persistCollapsedState()
+}
+
+function persistCollapsedState() {
+  try {
+    localStorage.setItem(
+      collapsedStorageKey(props.projectId),
+      serializeCollapsed(collapsedIds.value),
+    )
+  } catch {
+    /* 隐私模式下忽略 */
+  }
+}
+
+function onNodeExpand(data: TreeNode) {
+  if (!collapsedIds.value.includes(data.id)) return
+  collapsedIds.value = collapsedIds.value.filter((id) => id !== data.id)
+  persistCollapsedState()
+}
+
+function onNodeCollapse(data: TreeNode) {
+  if (collapsedIds.value.includes(data.id)) return
+  collapsedIds.value = [...collapsedIds.value, data.id]
+  persistCollapsedState()
+}
 
 function placementParentId() {
   // 带上当前树上的有效节点：选中节点已被删除 / 移入回收站时回退到根。
@@ -146,6 +203,31 @@ const treeData = computed<TreeNode[]>(() => {
   }
   return buildTree(visibleNodes.value)
 })
+/** 需要默认展开的节点 id：折叠集合的补集。 */
+const expandedKeys = computed(() => computeExpandedKeys(treeData.value, collapsedIds.value))
+
+/**
+ * 把折叠状态回放到 el-tree。
+ * el-tree 的 default-expanded-keys 只在节点创建时生效，数据刷新后不会重新展开，
+ * 所以这里在数据加载完成 / 视图切换后显式设置每个节点的 expanded。
+ */
+async function applyExpandedState() {
+  await nextTick()
+  const store = treeRef.value?.store
+  if (!store) return
+  const want = new Set(expandedKeys.value)
+  const visit = (list: TreeNode[]) => {
+    for (const item of list) {
+      const node = store.getNode(item.id)
+      if (node && item.children?.length) {
+        if (want.has(item.id)) node.expand(undefined, false)
+        else node.collapse()
+      }
+      visit(item.children || [])
+    }
+  }
+  visit(treeData.value)
+}
 /** 顶部角标：收藏 / 归档 / 回收站各自的数量。 */
 const counts = computed(() => ({
   favorite: nodes.value.filter((n) => n.favorite).length,
@@ -372,6 +454,10 @@ async function load() {
     if (selectedTreeId.value && !nodes.value.some((n) => n.id === selectedTreeId.value)) {
       selectedTreeId.value = null
     }
+    // 折叠状态：先读回本地记录，再按当前节点集合裁剪，最后回放到树上。
+    loadCollapsedState()
+    pruneCollapsedState()
+    void applyExpandedState()
     emit('tree-updated')
   } catch {
     error.value = '加载目录失败'
@@ -415,6 +501,8 @@ function templateCategoryCount(name: string): number {
 watch(
   () => props.projectId,
   () => {
+    // 先读回折叠记录，再拉数据：首屏展开集合就能算对。
+    loadCollapsedState()
     void load()
     void loadTemplates()
     void loadAuthors()
@@ -423,6 +511,8 @@ watch(
 )
 
 watch(view, () => void load())
+// 排序方式 / 视图切换会重建树数据，需要重新回放折叠状态。
+watch(treeData, () => void applyExpandedState())
 
 /** 右侧编辑器改标题：先本地回写左侧，再防抖落库到节点（否则刷新后标题回退）。 */
 let titleSyncTimer: ReturnType<typeof setTimeout> | null = null
@@ -1657,6 +1747,7 @@ onBeforeUnmount(() => {
       @drop="onTemplateDrop"
     >
     <el-tree
+      ref="treeRef"
       :data="treeData"
       node-key="id"
       draggable
@@ -1668,7 +1759,10 @@ onBeforeUnmount(() => {
       @node-click="onNodeClick"
       @selection-change="onSelectionChange"
       :expand-on-click-node="false"
-      default-expand-all
+      :auto-expand-parent="false"
+      :default-expanded-keys="expandedKeys"
+      @node-expand="onNodeExpand"
+      @node-collapse="onNodeCollapse"
       @keydown="onTreeKeydown"
     >
       <template #default="{ data }">
