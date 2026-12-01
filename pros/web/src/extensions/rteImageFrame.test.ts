@@ -591,7 +591,7 @@ describe('图片边框和圆角', () => {
       ],
       content: `<img src="${PIXEL}" width="50%" height="180" alt="说明">`,
     })
-    await new Promise((resolve) => queueMicrotask(resolve))
+    await new Promise<void>((resolve) => queueMicrotask(() => resolve()))
     const html = editor.getHTML()
     expect(html).toContain('data-display-width="50%"')
     expect(html).not.toContain('height="180"')

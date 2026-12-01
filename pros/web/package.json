@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build",
-    "type-check": "vue-tsc -b --pretty false",
+    "build": "node scripts/typecheck.mjs && vite build",
+    "type-check": "node scripts/typecheck.mjs",
     "test": "vitest run",
     "test:baseline": "bash scripts/baseline.sh",
     "test:e2e": "node scripts/rte-baseline.mjs",

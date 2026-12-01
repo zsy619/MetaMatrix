@@ -429,7 +429,7 @@ const weakest = computed(() => {
             <div><dt>每月节省工时</dt><dd>{{ roiOf(scenario).hours.toFixed(0) }} 小时</dd></div>
             <div><dt>每月毛价值</dt><dd>{{ money(roiOf(scenario).gross) }}</dd></div>
             <div><dt>每月净价值</dt><dd>{{ money(roiOf(scenario).net) }}</dd></div>
-            <div><dt>回本</dt><dd>{{ roiOf(scenario).payback == null ? '净值为负' : `${roiOf(scenario).payback.toFixed(1)} 个月` }}</dd></div>
+            <div><dt>回本</dt><dd>{{ roiOf(scenario).payback == null ? '净值为负' : `${roiOf(scenario).payback?.toFixed(1)} 个月` }}</dd></div>
             <div><dt>首年净价值</dt><dd>{{ money(roiOf(scenario).year) }}</dd></div>
           </dl>
         </article>

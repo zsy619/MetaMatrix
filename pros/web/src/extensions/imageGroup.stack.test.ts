@@ -57,7 +57,7 @@ function srcs(ed: Editor): string[] {
 describe('图片组 12 / 21', () => {
   it('把右侧图拖到中间图下沿，排成 12', () => {
     const ed = makeEditor(groupHtml())
-    const [left, middle, right] = imagePositions(ed)
+    const [, middle, right] = imagePositions(ed)
     expect(stackInGroup(ed.view, right!, middle!, 'below')).toBe(true)
     expect(ed.state.doc.firstChild?.attrs.layout).toBe('12')
     expect(srcs(ed)).toEqual(['https://example.com/a.png', 'https://example.com/b.png', 'https://example.com/c.png'])

@@ -35,19 +35,20 @@ function mount() {
   return editor
 }
 
-function imageNode(ed: Editor) {
+function imageNode(ed: Editor): { pos: number; attrs: Record<string, unknown> } | null {
   let found: { pos: number; attrs: Record<string, unknown> } | null = null
   ed.state.doc.descendants((node, pos) => {
     if (found || node.type.name !== 'image') return
     found = { pos, attrs: node.attrs as Record<string, unknown> }
   })
-  return found
+  // 闭包里赋值，TS 的控制流分析看不到，这里显式声明返回类型。
+  return found as { pos: number; attrs: Record<string, unknown> } | null
 }
 
 describe('图片尺寸预设和拖拽', () => {
   it('已经拖出像素宽高时清掉百分比，画面用像素', async () => {
     const ed = mount()
-    await new Promise((resolve) => queueMicrotask(resolve))
+    await new Promise<void>((resolve) => queueMicrotask(() => resolve()))
     const current = imageNode(ed)
     expect(current?.attrs.displayWidth).toBeNull()
     expect(current?.attrs.width).toBe(320)
@@ -56,14 +57,14 @@ describe('图片尺寸预设和拖拽', () => {
     expect(img.style.height).toBe('180px')
 
     ed.chain().focus().setNodeSelection(current!.pos).updateAttributes('image', imageDisplayWidthPatch('50%')).run()
-    await new Promise((resolve) => queueMicrotask(resolve))
+    await new Promise<void>((resolve) => queueMicrotask(() => resolve()))
     expect(imageNode(ed)?.attrs.displayWidth).toBe('50%')
     expect(imageNode(ed)?.attrs.width).toBeNull()
     expect(img.style.width).toBe('50%')
     expect(img.style.height).toBe('auto')
 
     ed.chain().focus().updateAttributes('image', imageDisplayWidthPatch('')).run()
-    await new Promise((resolve) => queueMicrotask(resolve))
+    await new Promise<void>((resolve) => queueMicrotask(() => resolve()))
     expect(imageNode(ed)?.attrs.displayWidth).toBeNull()
     expect(img.style.width).toBe('')
     expect(img.style.height).toBe('')
@@ -86,7 +87,7 @@ describe('图片尺寸预设和拖拽', () => {
       content: `<img src="${PIXEL}" width="320" height="180" data-crop-aspect="1/1" data-crop-focus-x="0.2" data-crop-focus-y="0.8">`,
     })
     editor = ed
-    await new Promise((resolve) => queueMicrotask(resolve))
+    await new Promise<void>((resolve) => queueMicrotask(() => resolve()))
     const img = ed.view.dom.querySelector('img') as HTMLImageElement
     expect(img.style.width).toBe('320px')
     expect(img.style.height).toBe('auto')

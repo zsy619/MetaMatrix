@@ -142,15 +142,17 @@ export function tableSortKey(text: string): SortKey {
 export function compareTableCellText(a: string, b: string, asc = true): number {
   const ka = tableSortKey(a)
   const kb = tableSortKey(b)
-  if (ka.kind === kb.kind && ka.kind !== 'text') {
-    const diff = ka.value - kb.value
+  const rank = { num: 0, date: 1, text: 2 } as const
+  if (ka.kind !== kb.kind) {
+    const diff = rank[ka.kind] - rank[kb.kind]
     return asc ? diff : -diff
   }
-  if (ka.kind !== kb.kind) {
-    const rank = { num: 0, date: 1, text: 2 } as const
-    return rank[ka.kind] - rank[kb.kind]
+  if (ka.kind === 'text' && kb.kind === 'text') {
+    const diff = ka.value.localeCompare(kb.value, 'zh')
+    return asc ? diff : -diff
   }
-  const diff = ka.value.localeCompare(kb.value, 'zh')
+  // 同为数字或日期：按数值比较（两种 kind 的 value 都是 number）。
+  const diff = (ka.value as number) - (kb.value as number)
   return asc ? diff : -diff
 }
 

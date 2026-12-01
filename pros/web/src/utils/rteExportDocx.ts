@@ -262,7 +262,7 @@ function parseBlocks(root: HTMLElement): Block[] {
         continue
       }
       if (node.getAttribute('data-type') === 'columns' || node.classList.contains('rte-columns')) {
-        const columnNodes = Array.from(node.children).filter((col) => {
+        const columnNodes = Array.from(node.children).filter((col): col is HTMLElement => {
           if (!(col instanceof HTMLElement)) return false
           return col.getAttribute('data-type') === 'column' || col.classList.contains('rte-column') || col.tagName === 'DIV'
         })

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
+import type { AnyExtension } from '@tiptap/core'
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Table } from '@tiptap/extension-table'
@@ -19,7 +20,7 @@ afterEach(() => {
   editor = undefined
 })
 
-function mount(content: string, extra: unknown[] = []) {
+function mount(content: string, extra: AnyExtension[] = []) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   editor = new Editor({
@@ -82,7 +83,7 @@ describe('列表、表格粘贴和换图', () => {
       if (node.type.name === 'image') caption = String(node.attrs.caption || '')
     })
     expect(caption).toBe('销售趋势')
-    await new Promise((resolve) => queueMicrotask(resolve))
+    await new Promise<void>((resolve) => queueMicrotask(() => resolve()))
     const group = sanitizePastedHtml(
       '<div data-type="image-group" data-layout="mix" data-ratios="1,2,1" data-stack-at="1" data-stack-side="right"><img src="data:image/png;base64,aaaa" alt="甲"></div>',
     )

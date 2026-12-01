@@ -40,8 +40,9 @@ async function mountEditor() {
 }
 
 function editorOf(wrapper: ReturnType<typeof mount>): Editor {
-  const vm = wrapper.vm as unknown as { editor?: Editor & { value?: Editor } }
-  const editor = vm.editor && 'state' in vm.editor ? vm.editor : vm.editor?.value
+  const vm = wrapper.vm as unknown as { editor?: Editor | { value?: Editor } }
+  const raw = vm.editor
+  const editor = raw && 'value' in raw ? raw.value : (raw as Editor | undefined)
   if (!editor) throw new Error('编辑器还没挂上')
   return editor
 }
@@ -286,7 +287,9 @@ describe('新功能区按钮', () => {
     expect(header).toBeTruthy()
     header.value = '机密'
     header.dispatchEvent(new Event('input', { bubbles: true }))
-    const confirm = [...document.querySelectorAll('[aria-label="页面设置"] button')].find((button) => button.textContent?.trim() === '确认')
+    const confirm = [...document.querySelectorAll('[aria-label="页面设置"] button')].find(
+      (button): button is HTMLButtonElement => button.textContent?.trim() === '确认',
+    )
     expect(confirm).toBeTruthy()
     confirm!.click()
     await nextTick()
@@ -526,8 +529,10 @@ describe('新功能区按钮', () => {
     localStorage.removeItem('rte-writing-paper:panel-a')
     const wrapper = await mountEditor()
     await openRibbon(wrapper, '书写')
-    const paperChip = (label: string) =>
-      [...document.body.querySelectorAll('button.rte-paper-chip')].find((button) => button.textContent?.includes(label))
+    const paperChip = (label: string): HTMLButtonElement | undefined =>
+      [...document.body.querySelectorAll('button.rte-paper-chip')].find(
+        (button): button is HTMLButtonElement => button.textContent?.includes(label),
+      )
     expect(paperChip('小红书')?.querySelector('.rte-paper-swatch')?.getAttribute('data-paper')).toBe('xhs')
     expect(paperChip('默认')?.classList.contains('active')).toBe(true)
     paperChip('小红书')!.click()

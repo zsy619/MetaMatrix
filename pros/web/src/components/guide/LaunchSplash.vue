@@ -58,7 +58,9 @@ function onKey(event: KeyboardEvent) {
     return
   }
   if (event.key !== 'Tab') return
-  const nodes = [skipBtn.value, skipNextInput.value, enterBtn.value].filter((node): node is HTMLElement => node != null)
+  const nodes = [skipBtn.value, skipNextInput.value, enterBtn.value].filter(
+    (node): node is HTMLButtonElement | HTMLInputElement => node != null,
+  )
   if (nodes.length < 2) return
   const first = nodes[0]
   const last = nodes[nodes.length - 1]

@@ -275,7 +275,7 @@ describe('dataset 里的表', () => {
       ['绿茶', 50, 85],
       ['奶茶', 83, 73],
     ])
-    const series = next.series as Array<{ data?: unknown }>
+    const series = next.series as Array<{ data?: unknown; type?: string }>
     expect(series[0]!.data).toBeUndefined()
     expect(series[1]!.type).toBe('bar')
   })

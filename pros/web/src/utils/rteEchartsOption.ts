@@ -2278,7 +2278,13 @@ export function retypeEchartsOption(
   }
   if (usable && type === 'pie') {
     const first = model.series[0]!
-    return buildPieFromModel(titleText, first.name, model.categories, first.data)
+    // 饼图不接受 null 值：空值按 0 参与占比计算。
+    return buildPieFromModel(
+      titleText,
+      first.name,
+      model.categories,
+      first.data.map((value) => (value === null ? 0 : value)),
+    )
   }
   return buildTemplateOption(type, { title: titleText })
 }

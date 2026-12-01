@@ -26,5 +26,7 @@ export default defineConfig({
     passWithNoTests: true,
     testTimeout: 30000,
     hookTimeout: 30000,
+    // 固定时区：日期相关断言在 CI(UTC) 与本地(Asia/Shanghai) 结果一致。
+    env: { TZ: 'Asia/Shanghai' },
   },
 })

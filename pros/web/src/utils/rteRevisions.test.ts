@@ -10,7 +10,17 @@ import {
 
 assert.equal(revisionHtmlIsEmpty('<p></p>'), true)
 assert.equal(revisionHtmlIsEmpty('<p>甲</p>'), false)
-assert.equal(formatRevisionTime(Date.UTC(2026, 10, 2, 7, 5)), '2026-11-02 07:05')
+// formatRevisionTime 按本地时区格式化：用同一个 Date 推出期望值，
+// 这样无论 CI（UTC）还是本地（Asia/Shanghai）都断言成立，不再是时区炸弹。
+{
+  const ts = Date.UTC(2026, 10, 2, 7, 5)
+  const local = new Date(ts)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const expected =
+    `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())} ` +
+    `${pad(local.getHours())}:${pad(local.getMinutes())}`
+  assert.equal(formatRevisionTime(ts), expected)
+}
 
 const first = rememberRevision([], '<p>甲</p>', 1_000, { id: 'a' })
 assert.equal(first.reason, 'stored')

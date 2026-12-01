@@ -4,8 +4,10 @@ import { inject, ref, watch } from 'vue'
 import { RTE_BINDINGS } from './bindings'
 import { QR_PRESETS, QR_PRESET_ROWS, QR_STYLES, makeQrArtwork, qrQuietModules, type QrModuleStyle } from '../../utils/rteQrArtwork'
 
-const rte = inject(RTE_BINDINGS)
-if (!rte) throw new Error('RteQrDialog 必须放在 RichTextEditor 里')
+const injected = inject(RTE_BINDINGS)
+if (!injected) throw new Error('RteQrDialog 必须放在 RichTextEditor 里')
+// 判空后单独取常量别名：闭包里 TS 不会保留对可空变量的收窄。
+const rte = injected
 
 const text = ref('https://')
 const description = ref('')

@@ -16,7 +16,7 @@ export type RteMentionItem = {
   /** 可选角色/部门，展示在副标题 */
   role?: string
   kind?: RteMentionKind
-  blockKind?: 'heading' | 'figure' | 'table'
+  blockKind?: 'heading' | 'figure' | 'table' | 'bookmark'
   targetId?: string
   /** document mention 指向的知识库文档 id */
   documentId?: string
@@ -29,7 +29,8 @@ export type RteMentionItem = {
 type RteBlockCandidate = {
   id: string
   label: string
-  kind: 'heading' | 'figure' | 'table'
+  /** 与 crossRef 的 kind 对齐（含书签）。 */
+  kind: 'heading' | 'figure' | 'table' | 'bookmark'
 }
 
 /** 知识库里的文档候选（@ 文档 mention）。 */
@@ -122,7 +123,14 @@ export function mergeMentionCandidates(
     .map((block) => ({
       id: `block:${block.kind}:${block.id}`,
       label: block.label.replace(/^§\s*/, ''),
-      role: block.kind === 'heading' ? '标题' : block.kind === 'figure' ? '图片' : '表格',
+      role:
+        block.kind === 'heading'
+          ? '标题'
+          : block.kind === 'figure'
+            ? '图片'
+            : block.kind === 'table'
+              ? '表格'
+              : '书签',
       kind: 'block' as const,
       blockKind: block.kind,
       targetId: block.id,

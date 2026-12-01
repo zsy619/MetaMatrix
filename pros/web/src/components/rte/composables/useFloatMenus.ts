@@ -375,7 +375,9 @@ function onDocPointerDownForMenus(e: PointerEvent) {
   const FLOAT_MENU_SELECTOR = '.rte-menu, .rte-more-menu, .rte-import-menu, .rte-emoji-panel, .rte-specialchars-panel, .rte-spacing-panel'
 
   function menuButtons(root: ParentNode): HTMLElement[] {
-    return [...root.querySelectorAll('button')].filter((el): el is HTMLElement => el instanceof HTMLElement && !el.hasAttribute('disabled'))
+    return [...root.querySelectorAll('button')].filter(
+      (el): el is HTMLButtonElement => el instanceof HTMLElement && !el.hasAttribute('disabled'),
+    )
   }
   function openMenuRoots(): HTMLElement[] {
     return [...document.querySelectorAll(FLOAT_MENU_SELECTOR)].filter((el): el is HTMLElement => el instanceof HTMLElement)

@@ -17,8 +17,10 @@ import RteSpecialCharsPicker from './RteSpecialCharsPicker.vue'
 import { buildWordStatsPanelData } from '../../utils/rteWordStats'
 import { formatExportStats } from '../../utils/rteExportStats'
 
-const rte = inject(RTE_BINDINGS)
-if (!rte) throw new Error('RteToolbar 必须放在 RichTextEditor 里')
+const injected = inject(RTE_BINDINGS)
+if (!injected) throw new Error('RteToolbar 必须放在 RichTextEditor 里')
+// 判空后单独取常量别名：闭包里 TS 不会保留对可空变量的收窄。
+const rte = injected
 /* —— 个性化设置面板：组内按钮的显隐与顺序 —— */
 type GroupButtonEntry = {
   key: string
@@ -83,6 +85,11 @@ function tableMenuOps(keys: readonly string[]) {
   }>
   return keys.map((key) => items.find((op) => op.key === key)).filter((op): op is NonNullable<typeof op> => !!op)
 }
+/** Ribbon 标签页列表：显式类型，避免模板里 map/filter 的参数退化成隐式 any。 */
+const ribbonTabs = computed<Array<{ id: string; label: string }>>(
+  () => (rte.ribbonTabs || []) as Array<{ id: string; label: string }>,
+)
+
 /** 把导出内部阶段转换为可理解的中文状态，不向用户暴露英文实现标识。 */
 function exportPhaseLabel() {
   const labels: Record<string, string> = {
@@ -281,7 +288,9 @@ function onGroupContextMenu(id: string, event: MouseEvent) {
 function moreMenuButtons(): HTMLElement[] {
   const root = document.querySelector('.rte-more-menu')
   if (!root) return []
-  return [...root.querySelectorAll('button')].filter((el): el is HTMLElement => el instanceof HTMLElement && !el.hasAttribute('disabled'))
+  return [...root.querySelectorAll('button')].filter(
+    (el): el is HTMLButtonElement => el instanceof HTMLElement && !el.hasAttribute('disabled'),
+  )
 }
 function onMoreMenuKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
@@ -544,7 +553,7 @@ function toggleChartGroupMenu(key: string) {
             @mouseenter="showRibbonHint(tab, $event)"
             @mouseleave="hideRibbonHint"
             :aria-label="ribbonSearchLabel(tab.label, ribbonHitCount(tab.id))"
-            :aria-keyshortcuts="ribbonTabForDigit((rte.ribbonTabs || []).map((item) => item.id), (rte.ribbonTabs || []).findIndex((item) => item.id === tab.id) + 1) ? 'Alt+' + ((rte.ribbonTabs || []).findIndex((item) => item.id === tab.id) + 1) : undefined"
+            :aria-keyshortcuts="ribbonTabForDigit(ribbonTabs.map((item) => item.id), ribbonTabs.findIndex((item) => item.id === tab.id) + 1) ? 'Alt+' + (ribbonTabs.findIndex((item) => item.id === tab.id) + 1) : undefined"
             :aria-controls="'rte-group-' + tab.id"
             @click="onRibbonTab(tab.id, $event)"
           >

@@ -33,7 +33,7 @@ describe('拖动图片保留环绕', () => {
       if (node.type.name === 'image') from = pos
     })
     expect(extractOrMoveImage(editor.view, from, editor.state.doc.content.size)).toBe(true)
-    await new Promise((resolve) => queueMicrotask(resolve))
+    await new Promise<void>((resolve) => queueMicrotask(() => resolve()))
     let attrs: Record<string, unknown> = {}
     let imagePos = -1
     editor.state.doc.descendants((node, pos) => {
