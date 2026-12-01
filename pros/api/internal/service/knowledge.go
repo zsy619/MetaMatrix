@@ -1,8 +1,8 @@
 package service
 
 import (
-	"fmt"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -146,15 +146,18 @@ func (s *KnowledgeService) Tree(ownerID, projectID uuid.UUID) ([]model.Knowledge
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
-	var nodes []model.KnowledgeNode
 	// 回收站里的节点不在默认目录里：软删除后仍可从回收站恢复。
-	err := s.db.Where("project_id = ? AND trashed_at IS NULL AND archived_at IS NULL", projectID).
-		Order("parent_id NULLS FIRST").
-		Order("sort_order ASC").
-		Order("id ASC").
-		Find(&nodes).Error
+	//
+	// 目录树只需要节点自身 + 文档标题/类型，用一条 LEFT JOIN 一次取齐：
+	// 之前是「查节点 + 再查一次文档表拼标题」两轮往返，空间越大越慢。
+	var rows []treeNodeRow
+	err := s.db.Raw(s.treeQuery(), ownerID, projectID).Scan(&rows).Error
 	if err != nil {
 		return nil, err
+	}
+	nodes := make([]model.KnowledgeNode, 0, len(rows))
+	for _, row := range rows {
+		nodes = append(nodes, row.toNode())
 	}
 	// 私有节点对未授权用户不可见（节点级权限）。
 	visible := nodes[:0]
@@ -163,7 +166,90 @@ func (s *KnowledgeService) Tree(ownerID, projectID uuid.UUID) ([]model.Knowledge
 			visible = append(visible, n)
 		}
 	}
-	return s.overlayDocTitles(ownerID, visible)
+	return visible, nil
+}
+
+// treeQuery 拼目录树的一次性查询。
+//
+// Postgres 用 NULLS FIRST、::text；SQLite（单测）没有这些语法，用 CASE / CAST 代替。
+func (s *KnowledgeService) treeQuery() string {
+	orderBy := "n.parent_id NULLS FIRST, n.sort_order ASC, n.id ASC"
+	templateID := "COALESCE(d.template_id::text, '')"
+	if s.db != nil && !strings.EqualFold(s.db.Dialector.Name(), "postgres") {
+		orderBy = "CASE WHEN n.parent_id IS NULL THEN 0 ELSE 1 END, n.sort_order ASC, n.id ASC"
+		templateID = "CAST(COALESCE(d.template_id, '') AS TEXT)"
+	}
+	return `
+SELECT n.id, n.project_id, n.parent_id, n.node_type, n.document_id, n.title,
+       n.created_by, n.sort_order, n.icon, n.alias, n.pinyin, n.visibility,
+       n.allowed_users, n.summary, n.favorite, n.locked,
+       n.trashed_at, n.archived_at, n.created_at, n.updated_at,
+       CASE WHEN d.id IS NULL THEN NULL ELSE d.title END AS doc_title,
+       CASE WHEN d.id IS NULL THEN '' ELSE d.canvas_type END AS doc_canvas_type,
+       CASE WHEN d.id IS NULL THEN '' ELSE ` + templateID + ` END AS doc_template_id
+FROM kb_nodes n
+LEFT JOIN kb_documents d ON d.id = n.document_id AND d.owner_user_id = ?
+WHERE n.project_id = ? AND n.trashed_at IS NULL AND n.archived_at IS NULL
+ORDER BY ` + orderBy
+}
+
+// treeNodeRow 是目录树一次查询的行结构：节点列 + 拼上来的文档信息。
+type treeNodeRow struct {
+	ID            uuid.UUID
+	ProjectID     uuid.UUID
+	ParentID      *uuid.UUID
+	NodeType      string
+	DocumentID    *uuid.UUID
+	Title         string
+	CreatedBy     *uuid.UUID
+	SortOrder     int
+	Icon          string
+	Alias         string
+	Pinyin        string
+	Visibility    string
+	AllowedUsers  string
+	Summary       string
+	Favorite      bool
+	Locked        bool
+	TrashedAt     *time.Time
+	ArchivedAt    *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	DocTitle      *string
+	DocCanvasType string
+	DocTemplateID string
+}
+
+// toNode 把查询行转成节点：文档标题是文档的唯一事实来源，有文档就用文档标题。
+func (r treeNodeRow) toNode() model.KnowledgeNode {
+	title := r.Title
+	if r.DocTitle != nil {
+		title = *r.DocTitle
+	}
+	return model.KnowledgeNode{
+		ID:                 r.ID,
+		ProjectID:          r.ProjectID,
+		ParentID:           r.ParentID,
+		NodeType:           r.NodeType,
+		DocumentID:         r.DocumentID,
+		Title:              title,
+		CreatedBy:          r.CreatedBy,
+		SortOrder:          r.SortOrder,
+		Icon:               r.Icon,
+		Alias:              r.Alias,
+		Pinyin:             r.Pinyin,
+		Visibility:         r.Visibility,
+		AllowedUsers:       r.AllowedUsers,
+		Summary:            r.Summary,
+		Favorite:           r.Favorite,
+		Locked:             r.Locked,
+		TrashedAt:          r.TrashedAt,
+		ArchivedAt:         r.ArchivedAt,
+		CreatedAt:          r.CreatedAt,
+		UpdatedAt:          r.UpdatedAt,
+		DocumentCanvasType: r.DocCanvasType,
+		DocumentTemplateID: r.DocTemplateID,
+	}
 }
 
 // overlayDocTitles 用文档标题覆盖文档节点的标题：标题只有文档这一个数据源，
