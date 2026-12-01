@@ -33,6 +33,10 @@ export function suggestSearch(projectId: string, query: string) {
   )
 }
 
+export function listSearchHistory(projectId: string) {
+  return apiRequest<string[]>(`/projects/${projectId}/knowledge/search/history`, { cache: 'no-store' })
+}
+
 export function listUnread(projectId: string) {
   return apiRequest<{ docId: string; title: string; seen: number; current: number }[]>(
     `/projects/${projectId}/knowledge/unread`,

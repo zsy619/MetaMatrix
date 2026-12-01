@@ -35,6 +35,9 @@ export type KnowledgeNode = {
   locked: boolean
   /** 非空表示在回收站里。 */
   trashedAt: string | null
+  /** 回收站附注：谁删的、原来的父级标题。 */
+  trashActor?: string
+  trashParent?: string
   /** 非空表示已归档。 */
   archivedAt: string | null
   /** 指向的文档是什么类型的画布（画布节点用）。 */
@@ -60,6 +63,8 @@ export type KnowledgeSpace = {
   pinned?: boolean
   /** 库里的节点数（不含回收站）。 */
   nodeCount: number
+  /** 新建文档时优先使用的模板。 */
+  defaultTemplateId?: string
   createdAt: string
   updatedAt: string
 }

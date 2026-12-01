@@ -83,6 +83,7 @@ var TableRegistry = []TableEntry{
 	{Name: "kb_tags", Domain: "kb", Purpose: "业务标签词库", Model: "KnowledgeTagDict"},
 	{Name: "kb_templates", Domain: "kb", Purpose: "文档模板（内置 / 团队 / 个人）", Model: "KnowledgeTemplate"},
 	{Name: "kb_title_redirects", Domain: "kb", Purpose: "文档旧标题到现文档的跳转", Model: "KnowledgeTitleRedirect"},
+	{Name: "kb_trash_marks", Domain: "kb", Purpose: "回收站节点的删除人与原父级标题", Model: "KnowledgeTrashMark"},
 	{Name: "kb_views", Domain: "kb", Purpose: "最近浏览记录", Model: "KnowledgeView"},
 	{Name: "kb_workspace_states", Domain: "kb", Purpose: "用户在空间内的个人工作台状态（文件夹视图、收藏、搜索历史等）", Model: "KnowledgeWorkspaceState"},
 	{Name: "base_apps", Domain: "base", Purpose: "多维表格应用（Base）", Model: "BaseApp"},

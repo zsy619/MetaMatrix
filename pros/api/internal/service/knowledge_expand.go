@@ -1568,3 +1568,61 @@ func (s *KnowledgeService) Neighbors(userID, projectID, nodeID uuid.UUID) (*Neig
 	prev, next := SiblingNav(ids, nodeID.String())
 	return &NeighborDocs{PrevID: prev, NextID: next}, nil
 }
+
+func (s *KnowledgeService) markTrashed(projectID uuid.UUID, node *model.KnowledgeNode, actor uuid.UUID) error {
+	parentTitle := ""
+	if node.ParentID != nil {
+		var title string
+		_ = s.db.Table("kb_nodes").Select("title").Where("id = ?", *node.ParentID).Scan(&title)
+		parentTitle = title
+	}
+	now := time.Now().UTC()
+	var existing model.KnowledgeTrashMark
+	err := s.db.Where("node_id = ?", node.ID).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = s.db.Create(&model.KnowledgeTrashMark{
+			ID: uuid.New(), ProjectID: projectID, NodeID: node.ID,
+			DeletedBy: actor, ParentTitle: parentTitle, CreatedAt: now,
+		}).Error
+	} else if err == nil {
+		err = s.db.Model(&existing).Updates(map[string]any{
+			"deleted_by": actor, "parent_title": parentTitle, "created_at": now,
+		}).Error
+	}
+	if missingRelation(err) {
+		return nil
+	}
+	return err
+}
+
+func (s *KnowledgeService) clearTrashMark(nodeID uuid.UUID) error {
+	err := s.db.Where("node_id = ?", nodeID).Delete(&model.KnowledgeTrashMark{}).Error
+	if missingRelation(err) {
+		return nil
+	}
+	return err
+}
+
+func (s *KnowledgeService) attachTrashMarks(nodes []model.KnowledgeNode) {
+	if len(nodes) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(nodes))
+	for _, n := range nodes {
+		ids = append(ids, n.ID)
+	}
+	var marks []model.KnowledgeTrashMark
+	if err := s.db.Where("node_id IN ?", ids).Find(&marks).Error; err != nil {
+		return
+	}
+	byNode := map[uuid.UUID]model.KnowledgeTrashMark{}
+	for _, m := range marks {
+		byNode[m.NodeID] = m
+	}
+	for i := range nodes {
+		if m, ok := byNode[nodes[i].ID]; ok {
+			nodes[i].TrashActor = m.DeletedBy.String()
+			nodes[i].TrashParent = m.ParentTitle
+		}
+	}
+}

@@ -47,6 +47,9 @@ type KnowledgeNode struct {
 	ArchivedAt *time.Time `gorm:"index" json:"archivedAt"`
 	// DocumentCanvasType / DocumentTemplateID 是拼上来的文档信息，不是本表的列：
 	// 目录树要靠它判断节点指向的是哪张画布、用哪个模板打开。
+	// TrashActor / TrashParent 是回收站附注，不入库。
+	TrashActor         string    `gorm:"-" json:"trashActor,omitempty"`
+	TrashParent        string    `gorm:"-" json:"trashParent,omitempty"`
 	DocumentCanvasType string    `gorm:"-" json:"documentCanvasType"`
 	DocumentTemplateID string    `gorm:"-" json:"documentTemplateId"`
 	CreatedAt          time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`

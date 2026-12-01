@@ -70,6 +70,7 @@ import type { PresenceUser } from '../../api/knowledge'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { htmlToMarkdown } from '../../utils/rteExportMd'
 import { addHighlight, getDocPolicy, getNeighbors, getReadingState, putReadingState } from '../../api/knowledgeExpand'
+import { claimDocTab } from '../../utils/rteExpand'
 import { createDraftKeeper, defaultDraftAdapter, evaluateDraft, type RteDraft } from '../../utils/rteDraftStore'
 import AppLoading from '../common/AppLoading.vue'
 import SaveConflictPanel from './SaveConflictPanel.vue'
@@ -160,6 +161,9 @@ const policyFrozen = ref(false)
 const readingNote = ref('')
 const neighborPrev = ref('')
 const neighborNext = ref('')
+const otherTabOpen = ref(false)
+const tabSession = typeof sessionStorage === 'undefined' ? '' : sessionStorage.getItem('mm.tab') || `${Date.now()}`
+if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('mm.tab')) sessionStorage.setItem('mm.tab', tabSession)
 const presence = ref<PresenceUser[]>([])
 const quote = ref('')
 /** 划线区间：正文字符偏移（041）。 */
@@ -1165,6 +1169,17 @@ function onOpenBaseNode(e: Event) {
 }
 
 onMounted(() => {
+  if (typeof localStorage !== 'undefined' && tabSession) {
+    let open: Record<string, string> = {}
+    try {
+      open = JSON.parse(localStorage.getItem('mm.doc.tabs') || '{}')
+    } catch {
+      open = {}
+    }
+    const claimed = claimDocTab(open, props.documentId, tabSession)
+    otherTabOpen.value = claimed.conflict
+    localStorage.setItem('mm.doc.tabs', JSON.stringify(claimed.open))
+  }
   window.addEventListener('beforeunload', onBeforeUnload)
   window.addEventListener(DATABASE_BLOCK_SYNC_EVENT, onDatabaseBlockSync)
   window.addEventListener('rte:open-base-node', onOpenBaseNode)
@@ -1175,6 +1190,17 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  if (typeof localStorage !== 'undefined' && tabSession) {
+    try {
+      const open = JSON.parse(localStorage.getItem('mm.doc.tabs') || '{}') as Record<string, string>
+      if (open[props.documentId] === tabSession) {
+        delete open[props.documentId]
+        localStorage.setItem('mm.doc.tabs', JSON.stringify(open))
+      }
+    } catch {
+      /* 忽略坏掉的本地记录 */
+    }
+  }
   const current = doc.value
   if (current && props.projectId) {
     void putReadingState(props.projectId, props.documentId, {
@@ -1384,6 +1410,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
     <div v-if="loading" class="doc-view__empty"><AppLoading /></div>
     <div v-else-if="!doc" class="doc-view__empty">文档不存在或已被删除。</div>
     <div v-else class="doc-view__body" :class="{ 'is-focus': focusMode }">
+      <div v-if="otherTabOpen" class="doc-view__draft" role="status">这篇文档也在另一个标签页打开，同时编辑可能互相覆盖。</div>
       <div v-if="readingNote && !locked" class="doc-view__draft" role="status">
         <span>{{ readingNote }}</span>
         <button type="button" @click="dismissReadingNote">知道了</button>

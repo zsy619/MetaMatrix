@@ -8,6 +8,7 @@ import { listOpenComments, type OpenComment } from '../../api/knowledgeWorkspace
 import {
   listAssignedComments,
   listReadLater,
+  listSearchHistory,
   listUnread,
   rememberSearch,
   suggestSearch,
@@ -40,6 +41,7 @@ const comments = ref<OpenComment[]>([])
 const later = ref<ReadingState[]>([])
 const assigned = ref<AssignedComment[]>([])
 const unreadCount = ref(0)
+const unreadItems = ref<{ docId: string; title: string }[]>([])
 const suggestion = ref('')
 const progress = ref<ImportProgress | null>(null)
 const importNote = ref('')
@@ -88,6 +90,19 @@ async function runSearch() {
   }
 }
 
+async function loadSearchHistory() {
+  if (!props.projectId) return
+  try {
+    const remote = await listSearchHistory(props.projectId)
+    if (remote.length) {
+      history.value = remote
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(remote))
+    }
+  } catch {
+    /* 沿用本机历史 */
+  }
+}
+
 async function loadComments() {
   if (!props.projectId) return
   try {
@@ -101,9 +116,12 @@ async function loadComments() {
     later.value = []
   }
   try {
-    unreadCount.value = (await listUnread(props.projectId)).length
+    const unread = await listUnread(props.projectId)
+    unreadItems.value = unread.map((item) => ({ docId: item.docId, title: item.title || '未命名' }))
+    unreadCount.value = unreadItems.value.length
   } catch {
     unreadCount.value = 0
+    unreadItems.value = []
   }
   try {
     assigned.value = await listAssignedComments(props.projectId)
@@ -159,7 +177,10 @@ async function importFolder(ev: Event) {
   }
 }
 
-onMounted(loadComments)
+onMounted(() => {
+  void loadSearchHistory()
+  void loadComments()
+})
 watch(() => props.projectId, loadComments)
 </script>
 
@@ -223,6 +244,11 @@ watch(() => props.projectId, loadComments)
         <p v-if="!comments.length" class="kbw-stat">没有未解决的评论</p>
         <p v-if="later.length" class="kbw-stat">稍后读 {{ later.length }} 篇</p>
         <p v-if="unreadCount" class="kbw-stat">未读更新 {{ unreadCount }} 篇</p>
+        <ul v-if="unreadItems.length" class="kbw-list">
+          <li v-for="item in unreadItems" :key="item.docId">
+            <button type="button" @click="openDoc(item.docId)">{{ item.title }}</button>
+          </li>
+        </ul>
         <ul v-if="assigned.length" class="kbw-list">
           <li v-for="item in assigned" :key="item.commentId">
             <button type="button" @click="openDoc(item.docId)">指派给我：{{ item.content }}</button>

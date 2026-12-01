@@ -1170,6 +1170,21 @@ function openQuickCreate(parentId?: string | null) {
 async function quickBlankDoc() {
   const title = quickTitle.value.trim() || '无标题文档'
   try {
+    if (props.spaceId) {
+      const spaces = await knowledgeApi.listKnowledgeSpaces(props.projectId)
+      const current = spaces.find((space) => space.id === props.spaceId)
+      if (current?.defaultTemplateId) {
+        const node = await knowledgeApiV5.createDocFromTemplate(props.projectId, current.defaultTemplateId, {
+          parentId: quickParentId.value,
+          title,
+        })
+        quickOpen.value = false
+        ElMessage.success('已按知识库默认模板创建')
+        await load()
+        emit('open-doc', node)
+        return
+      }
+    }
     await loadPinyin()
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
       spaceId: props.spaceId,
@@ -1787,7 +1802,10 @@ onBeforeUnmount(() => {
       </div>
       <div v-for="node in trashNodes" :key="node.id" class="kn-tree__trash-row">
         <span class="kn-tree__node-icon"><IconGlyph :char="node.icon" :size="17" /></span>
-        <span class="kn-tree__node-label">{{ node.title }}</span>
+        <span class="kn-tree__node-label">
+          {{ node.title }}
+          <small v-if="node.trashParent">来自 {{ node.trashParent }}</small>
+        </span>
         <el-button size="small" text @click="restoreNode(node)">恢复</el-button>
         <el-button size="small" text type="danger" @click="purgeNode(node)">彻底删除</el-button>
       </div>

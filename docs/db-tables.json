@@ -255,6 +255,12 @@
       "model": "KnowledgeTitleRedirect"
     },
     {
+      "name": "kb_trash_marks",
+      "domain": "kb",
+      "purpose": "回收站节点的删除人与原父级标题",
+      "model": "KnowledgeTrashMark"
+    },
+    {
       "name": "kb_views",
       "domain": "kb",
       "purpose": "最近浏览记录",

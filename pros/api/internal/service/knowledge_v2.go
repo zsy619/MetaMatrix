@@ -275,6 +275,12 @@ func (s *KnowledgeService) UpdateNodeMeta(ownerID, projectID, nodeID uuid.UUID, 
 			return nil, err
 		}
 	}
+	if in.Trashed != nil && *in.Trashed {
+		_ = s.markTrashed(projectID, node, ownerID)
+	}
+	if in.Trashed != nil && !*in.Trashed {
+		_ = s.clearTrashMark(nodeID)
+	}
 	_ = s.AppendEvent(s.db, projectID, "node.meta", &nodeID, node.DocumentID, ownerID, "")
 	return s.getWritableNode(ownerID, projectID, nodeID)
 }
@@ -340,7 +346,12 @@ func (s *KnowledgeService) ListTrash(ownerID, projectID uuid.UUID, spaceID *uuid
 	if err := q.Order("trashed_at DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return s.overlayDocTitles(ownerID, rows)
+	rows, err := s.overlayDocTitles(ownerID, rows)
+	if err != nil {
+		return nil, err
+	}
+	s.attachTrashMarks(rows)
+	return rows, nil
 }
 
 // PurgeNode 彻底删除回收站里的节点（连带子孙）。
