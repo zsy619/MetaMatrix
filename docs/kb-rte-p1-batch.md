@@ -88,3 +88,21 @@
 - 导出统计的页数是估算公式（900 字/页），没有做真实分页排版测量；图片按固定 0.5 页折算。
 - 检索降级的 2s / 3s 是固定值，未做成按项目规模或配置项自适应。
 - 模板分类取自模板自身的 `category`，没有做「同名分类合并」与多标签筛选。
+
+## 六、部署记录（2026-12-01）
+
+- 提交：`426fc60`（已推 `origin/main`）。
+- 前端：`pros/output/web` 重建 → 上传 `/home/metamatrix/web.new` → 原子换目录
+  （Caddy `root * /home/metamatrix/web`，换目录即生效，无需 reload）；
+  旧包备份 `/home/metamatrix/web.bak.2026-12-01-095114`。
+- 后端：`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 -trimpath -ldflags="-s -w"` 交叉编译 →
+  `/home/metamatrix/api/linux-amd64/metamatrix-api` → `api.sh restart`；
+  旧二进制备份 `metamatrix-api.bak.2026-12-01-095118`。
+- 顺带修复生产库缺 `uuid-ossp` 扩展的问题（`ensureBaseFieldPolicies` 回填 SQL 用了 `uuid_nil()`，
+  扩展缺失会让回填整条失败，只留告警）：已在生产库 `CREATE EXTENSION "uuid-ossp"` 并重启复验，
+  重启日志不再出现该告警。
+- 生产验证：`https://metamatrix.api.yy24365.com/health` → 200；
+  `https://metamatrix.yy24365.com/` → 200；
+  线上产物 `RichTextEditor-7Oet5TId.js` 含「导出前预估」、`KnowledgeView-Jpd-LRf_.js` 含
+  「已降级为标题匹配」「本次检索超时」，确认新包已生效；
+  数据抽查：`kb_documents 85 / kb_nodes 49 / core_users 2`，无丢失。
