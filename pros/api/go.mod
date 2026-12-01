@@ -14,6 +14,7 @@ require (
 	github.com/redis/go-redis/v9 v9.14.0
 	github.com/wI2L/jsondiff v0.6.0
 	golang.org/x/crypto v0.58.0
+	golang.org/x/net v0.60.0
 	golang.org/x/text v0.43.0
 	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/datatypes v1.2.7

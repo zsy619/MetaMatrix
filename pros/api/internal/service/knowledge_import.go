@@ -116,7 +116,7 @@ func parseImportFile(filename string, data []byte) (string, string, error) {
 		// 标题沿用文件名：文档标题是知识库里的稳定标识，正文首行标题保留为 H1。
 		return base, markdownToHTML(decodeImportText(data)), nil
 	case ".html", ".htm":
-		return base, string(data), nil
+		return base, sanitizeHTML(string(data)), nil
 	case ".txt", ".text":
 		return base, textToHTML(decodeImportText(data)), nil
 	default:
