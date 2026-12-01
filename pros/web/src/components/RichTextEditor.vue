@@ -117,6 +117,7 @@ import {
   hostAllowed,
   linkHost,
   normalizeHost,
+  OUTBOUND_HOST_LIMIT,
   readOutboundPolicy,
   type OutboundPolicy,
 } from '../utils/rteOutbound'
@@ -3295,6 +3296,7 @@ function openGovern(tab: 'watermark' | 'outbound' | 'audit' | 'ai') {
   governTab.value = tab
   watermarkDraft.value = watermark.value.text
   outboundHostsDraft.value = outboundPolicy.value.hosts.join('\n')
+  outboundHostInput.value = ''
   if (tab === 'outbound') refreshExternalLinks()
   governOpen.value = true
   moreOpen.value = false
@@ -3326,8 +3328,57 @@ function onWatermarkDraftInput(event: Event) {
   watermarkDraft.value = (event.target as HTMLInputElement).value
 }
 
-function onOutboundHostsInput(event: Event) {
-  outboundHostsDraft.value = (event.target as HTMLTextAreaElement).value
+/** 白名单主机输入框（新增主机用）。 */
+const outboundHostInput = ref('')
+
+/**
+ * 白名单主机列表（草稿态）。
+ * 直接从 outboundHostsDraft 解析，保证「看到的芯片」和「保存时写入的名单」始终一致。
+ */
+const outboundHostList = computed(() => {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const part of outboundHostsDraft.value.split(/[\s,，]+/)) {
+    const host = normalizeHost(part)
+    if (!host || seen.has(host)) continue
+    seen.add(host)
+    out.push(host)
+  }
+  return out
+})
+
+function onOutboundHostInput(event: Event) {
+  outboundHostInput.value = (event.target as HTMLInputElement).value
+}
+
+/** 加入一个白名单主机。 */
+function addOutboundHost() {
+  const host = normalizeHost(outboundHostInput.value)
+  if (!host) {
+    ElMessage.warning('请输入主机名，例如 feishu.cn')
+    return
+  }
+  if (outboundHostList.value.includes(host)) {
+    ElMessage.info('这个主机已经在白名单里了')
+    outboundHostInput.value = ''
+    return
+  }
+  if (outboundHostList.value.length >= OUTBOUND_HOST_LIMIT) {
+    ElMessage.warning(`白名单最多 ${OUTBOUND_HOST_LIMIT} 个主机`)
+    return
+  }
+  outboundHostsDraft.value = [...outboundHostList.value, host].join('\n')
+  outboundHostInput.value = ''
+}
+
+/** 移除一个白名单主机。 */
+function removeOutboundHost(host: string) {
+  outboundHostsDraft.value = outboundHostList.value.filter((item) => item !== host).join('\n')
+}
+
+/** 某个链接是否命中白名单（命中则直接打开，不弹确认）。 */
+function isOutboundHostAllowed(href: string) {
+  return hostAllowed(outboundPolicy.value, href)
 }
 
 function saveOutboundPolicy() {
@@ -8071,7 +8122,12 @@ provideRteBindings({
   WATERMARK_PRESETS,
   applyWatermarkPreset,
   onWatermarkDraftInput,
-  onOutboundHostsInput,
+  outboundHostInput,
+  outboundHostList,
+  onOutboundHostInput,
+  addOutboundHost,
+  removeOutboundHost,
+  isOutboundHostAllowed,
   saveWatermark,
   outboundPolicy,
   outboundHostsDraft,

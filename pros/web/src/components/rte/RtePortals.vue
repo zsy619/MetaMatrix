@@ -1267,33 +1267,114 @@ const echartsDialogTemplates = computed(() => {
           </div>
 
           <div v-else-if="rte.governTab === 'outbound'" data-rte-own class="rte-govern-pane">
-            <p data-rte-own class="rte-govern-note">站外的 http(s) 链接打开前需要确认。白名单里的主机直接打开。</p>
-            <label data-rte-own class="rte-govern-check">
-              <input data-rte-own type="checkbox" title="勾上后，打开站外链接前要再确认一次。改完立即生效" :checked="rte.outboundPolicy.confirmExternal" @change="rte.toggleOutboundConfirm" />
-              打开外链前确认
-            </label>
-            <textarea
-              data-rte-own
-              class="rte-govern-hosts"
-              rows="4"
-              :value="rte.outboundHostsDraft"
-              title="每行一个主机。这些地址直接打开，不用再确认"
-              placeholder="每行一个主机，例如 feishu.cn"
-              @input="rte.onOutboundHostsInput"
-            />
-            <p data-rte-own class="rte-govern-note">本文中的外链</p>
-            <p v-if="!rte.externalLinkRows.length" data-rte-own class="rte-govern-empty">还没有外链。</p>
-            <button
-              v-for="row in rte.externalLinkRows"
-              :key="row.href"
-              data-rte-own
-              type="button"
-              class="rte-import-item rte-govern-link"
-              :title="'打开 ' + row.host"
-              @click="rte.requestOpenHref(row.href)"
-            >
-              {{ row.host }} · {{ row.href }}
-            </button>
+            <p data-rte-own class="rte-govern-note">站外的 http(s) 链接打开前需要确认；白名单里的主机直接打开。</p>
+
+            <section data-rte-own class="rte-govern-block">
+              <div data-rte-own class="rte-govern-block-head">
+                <span data-rte-own class="rte-govern-block-title">打开策略</span>
+                <span
+                  data-rte-own
+                  class="rte-govern-badge"
+                  :class="rte.outboundPolicy.confirmExternal ? 'is-warn' : 'is-ok'"
+                >
+                  {{ rte.outboundPolicy.confirmExternal ? '需确认' : '直接打开' }}
+                </span>
+              </div>
+              <button
+                data-rte-own
+                type="button"
+                role="switch"
+                class="rte-govern-switch"
+                :aria-checked="rte.outboundPolicy.confirmExternal"
+                title="开启后打开站外链接前要再确认一次，改完立即生效"
+                @click="rte.toggleOutboundConfirm"
+              >
+                <span data-rte-own class="rte-govern-switch-track" aria-hidden="true">
+                  <span data-rte-own class="rte-govern-switch-knob"></span>
+                </span>
+                <span data-rte-own class="rte-govern-switch-text">打开外链前确认</span>
+              </button>
+              <p data-rte-own class="rte-govern-hint">
+                {{ rte.outboundPolicy.confirmExternal
+                  ? '点站外链接会先弹确认框，确认后才离开本文。'
+                  : '站外链接会直接在新标签打开，不再二次确认。' }}
+              </p>
+            </section>
+
+            <section data-rte-own class="rte-govern-block">
+              <div data-rte-own class="rte-govern-block-head">
+                <span data-rte-own class="rte-govern-block-title">白名单主机</span>
+                <span data-rte-own class="rte-govern-block-count">{{ rte.outboundHostList.length }}</span>
+              </div>
+              <div v-if="rte.outboundHostList.length" data-rte-own class="rte-govern-host-chips">
+                <span v-for="host in rte.outboundHostList" :key="host" data-rte-own class="rte-govern-host-chip">
+                  {{ host }}
+                  <button
+                    data-rte-own
+                    type="button"
+                    class="rte-govern-host-remove"
+                    :title="'把 ' + host + ' 移出白名单'"
+                    @click="rte.removeOutboundHost(host)"
+                  >
+                    <span data-rte-own aria-hidden="true">✕</span>
+                  </button>
+                </span>
+              </div>
+              <p v-else data-rte-own class="rte-govern-empty">还没有白名单主机。</p>
+              <div data-rte-own class="rte-govern-host-add">
+                <input
+                  data-rte-own
+                  class="rte-govern-input"
+                  type="text"
+                  :value="rte.outboundHostInput"
+                  title="输入主机名，回车加入白名单"
+                  placeholder="输入主机名，例如 feishu.cn"
+                  @input="rte.onOutboundHostInput"
+                  @keydown.enter.prevent="rte.addOutboundHost"
+                />
+                <button
+                  data-rte-own
+                  type="button"
+                  class="rte-govern-add-btn"
+                  title="把输入的主机加入白名单"
+                  @click="rte.addOutboundHost"
+                >
+                  添加
+                </button>
+              </div>
+              <p data-rte-own class="rte-govern-hint">最多 20 个主机；命中白名单的链接直接打开，不弹确认。</p>
+            </section>
+
+            <section data-rte-own class="rte-govern-block">
+              <div data-rte-own class="rte-govern-block-head">
+                <span data-rte-own class="rte-govern-block-title">本文中的外链</span>
+                <span data-rte-own class="rte-govern-block-count">{{ rte.externalLinkRows.length }}</span>
+              </div>
+              <p v-if="!rte.externalLinkRows.length" data-rte-own class="rte-govern-empty">还没有外链。</p>
+              <div v-else data-rte-own class="rte-govern-link-list">
+                <button
+                  v-for="row in rte.externalLinkRows"
+                  :key="row.href"
+                  data-rte-own
+                  type="button"
+                  class="rte-govern-link-row"
+                  :title="'打开 ' + row.href"
+                  @click="rte.requestOpenHref(row.href)"
+                >
+                  <span
+                    data-rte-own
+                    class="rte-govern-link-host"
+                    :class="{ 'is-allowed': rte.isOutboundHostAllowed(row.href) }"
+                  >
+                    {{ row.host }}
+                  </span>
+                  <span data-rte-own class="rte-govern-link-href">{{ row.href }}</span>
+                  <span data-rte-own class="rte-govern-link-act">
+                    {{ rte.isOutboundHostAllowed(row.href) ? '直接打开' : '打开' }}
+                  </span>
+                </button>
+              </div>
+            </section>
           </div>
 
           <div v-else-if="rte.governTab === 'audit'" data-rte-own class="rte-govern-pane">

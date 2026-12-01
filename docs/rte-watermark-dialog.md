@@ -64,3 +64,64 @@
   后续可以按同一套规范收口。
 - 外链页签里的主机白名单仍是原生 `textarea`（未换成分段开关 + 主机列表）；
   审计页的行样式也没动，这次只统一了外壳。
+
+---
+
+## 七、外链面板改版（同属「文档治理」弹窗的第二页）
+
+> 结论：把「外链」从「一个原生勾选框 + 一个 textarea + 一堆纯文字链接」改成
+> **策略开关 + 白名单芯片 + 外链清单**三段式面板，主次信息一眼可辨。
+
+### 改前实测的问题
+
+- 「打开外链前确认」是**原生勾选框**（蓝底方块），和弹窗里其它控件不是一个设计语言。
+- 白名单是一个 `rows=4` 的原生 `textarea`（浏览器默认样式，底部还有拉伸把手），
+  一行一个主机要手打，回车会变成换行，粘多行还要自己清理。
+- 「本文中的外链」标题与「还没有外链。」都是灰色说明文字，和正文标题同字号，
+  **层级完全分不出来**；有链接时每条只是 `host · url` 纯文字按钮，看不出哪些是白名单、
+  点下去会发生什么。
+- 「保存策略」夹在 textarea 与「本文中的外链」之间，位置飘忽（改版前已统一到底部动作区）。
+
+### 变更
+
+**结构（`pros/web/src/components/rte/RtePortals.vue`）**
+
+- 面板拆成三段（`.rte-govern-block`，块间 1px 发丝线）：
+  1. **打开策略**：自定义开关（`role="switch"` + `aria-checked`）+ 状态徽标
+     （`需确认` 琥珀 / `直接打开` 绿）+ 一句随状态变化的说明；
+  2. **白名单主机**：已加主机显示为**芯片**（浅蓝底 + 蓝字 + ✕ 移除），
+     下方「输入主机名 + 添加」行（回车即添加），标题右侧带数量徽标；
+  3. **本文中的外链**：每条一行，主机徽标 + 省略的完整 URL + 右侧动作
+     （命中白名单显示「直接打开」，否则「打开」）。
+- 新增绑定（`pros/web/src/components/RichTextEditor.vue`）：
+  `outboundHostList`（从草稿解析出的主机芯片列表）、`outboundHostInput`、
+  `onOutboundHostInput`、`addOutboundHost`、`removeOutboundHost`、`isOutboundHostAllowed`。
+- 删除：原生 `textarea` 与 `onOutboundHostsInput` 绑定（连同 `.rte-govern-hosts`、
+  `.rte-govern-check` 样式），不做残留。
+
+**样式（`pros/web/src/components/rte/styles/editor.scoped.css`）**
+
+- 开关：`36 × 20` 轨道 + `16px` 滑块，开启 `#3370ff`、关闭 `#d5d8dd`，
+  滑块位移用 `transform: translateX(16px)`，过渡 `140ms`。
+- 芯片：`28px` 高、`8px` 圆角、`#eef3ff` 底 + `#3370ff` 字；移除按钮 `20 × 20`、
+  `6px` 圆角，hover 加深底色。
+- 外链行：`10px` 圆角 + 发丝边，hover 转主色浅面；主机徽标灰底，命中白名单转绿；
+  URL 单行省略；右侧动作主色。
+
+### 验证（Playwright，临时文档 ZZ-外链弹窗验证，验后已删）
+
+- 弹窗 `520 × 611`；开关初始 `aria-checked=true`、轨道 `#3370ff`、滑块 `translateX(16px)`、
+  徽标「需确认」；点开关后 → `false`、轨道 `#d5d8dd`、徽标「直接打开」，说明文案同步变化。
+- 白名单：输入 `https://Feishu.cn/path` 回车 → 芯片 `feishu.cn`（已归一化去协议/去路径），
+  计数 `0 → 1`；点芯片 ✕ → 计数回 `0`、芯片清空。
+- 本文外链：正文敲两个 URL 自动成链后，计数 `2`，两行分别显示
+  `www.feishu.cn` / `github.com` 徽标 + 完整 URL + 「打开」，行宽 `478`、行高 `38`、圆角 `10px`。
+- 输入框 `408 × 36`，「添加」按钮 `62 × 36`；底部动作区 `[关闭, 保存策略]`。
+- 截图：`/tmp/wm-outbound-1.png`（初始）、`/tmp/wm-outbound-2.png`（加主机 + 关策略）。
+
+### 遗留
+
+- 白名单是**精确主机匹配**：`feishu.cn` 不会命中 `www.feishu.cn`。
+  这是既有策略语义（`utils/rteOutbound.ts` 的 `hostAllowed`），本次没改，
+  后续可以加「同主域子域」匹配或在本行给出「域名不同但同属 feishu.cn」的提示。
+- 审计页与「文内 AI」页本次没动，仍是列表 + 说明文字的旧版式。

@@ -691,22 +691,205 @@
   font-size: 12px;
   line-height: 1.6;
 }
-.rte-govern-check {
+/* 分块：策略 / 白名单 / 本文外链，块间用发丝线分隔 */
+.rte-govern-block {
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--rte-tg-line-soft, #f0f1f3);
+}
+.rte-govern-block:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+.rte-govern-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.rte-govern-block-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rte-tg-text, #1d2129);
+}
+.rte-govern-block-count {
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--rte-tg-hover, #f2f3f5);
+  color: var(--rte-tg-hint, #86909c);
+  font-size: 12px;
+  text-align: center;
+}
+.rte-govern-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.rte-govern-badge.is-warn {
+  background: rgba(247, 188, 47, 0.16);
+  color: #b07503;
+}
+.rte-govern-badge.is-ok {
+  background: rgba(79, 174, 78, 0.14);
+  color: #2f7a2e;
+}
+/* 开关：36×20 轨道 + 16px 滑块，关闭态灰、开启态品牌蓝 */
+.rte-govern-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.rte-govern-switch-track {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex: 0 0 36px;
+  border-radius: 999px;
+  background: #d5d8dd;
+  transition: background var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+  transition: transform var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-switch[aria-checked='true'] .rte-govern-switch-track {
+  background: var(--rte-tg-accent, #3370ff);
+}
+.rte-govern-switch[aria-checked='true'] .rte-govern-switch-knob {
+  transform: translateX(16px);
+}
+.rte-govern-switch-text {
+  font-size: 13px;
+  color: var(--rte-tg-text, #1d2129);
+}
+.rte-govern-host-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.rte-govern-host-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+  background: var(--rte-tg-accent-soft, #eef3ff);
+  color: var(--rte-tg-accent, #3370ff);
+  font-size: 12.5px;
+}
+.rte-govern-host-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-host-remove:hover {
+  background: rgba(51, 112, 255, 0.16);
+}
+.rte-govern-host-add {
+  display: flex;
+  gap: 8px;
+}
+.rte-govern-host-add .rte-govern-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rte-govern-add-btn {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--rte-tg-line, #e5e6eb);
+  border-radius: 12px;
+  background: #fff;
+  color: #4e5969;
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color var(--rte-tg-dur, 140ms) ease, color var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-add-btn:hover {
+  border-color: var(--rte-tg-accent, #3370ff);
+  color: var(--rte-tg-accent, #3370ff);
+}
+/* 本文外链：主机徽标 + 省略的地址 + 打开动作 */
+.rte-govern-link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+.rte-govern-link-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
-  font-size: 13px;
-}
-.rte-govern-hosts {
   width: 100%;
-  box-sizing: border-box;
-  margin-bottom: 8px;
-  padding: 8px;
-  border: 1px solid var(--mm-line, #e8eaed);
+  padding: 7px 10px;
+  border: 1px solid var(--rte-tg-line-soft, #f0f1f3);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--rte-tg-dur, 140ms) ease, background var(--rte-tg-dur, 140ms) ease;
+}
+.rte-govern-link-row:hover {
+  border-color: var(--rte-tg-accent-line, rgba(51, 112, 255, 0.28));
+  background: var(--rte-tg-accent-soft, #eef3ff);
+}
+.rte-govern-link-host {
+  flex: 0 0 auto;
+  max-width: 40%;
+  overflow: hidden;
+  padding: 2px 8px;
   border-radius: 6px;
-  font: inherit;
-  resize: vertical;
+  background: var(--rte-tg-hover, #f2f3f5);
+  color: #4e5969;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rte-govern-link-host.is-allowed {
+  background: rgba(79, 174, 78, 0.14);
+  color: #2f7a2e;
+}
+.rte-govern-link-href {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rte-tg-hint, #86909c);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rte-govern-link-act {
+  flex: 0 0 auto;
+  color: var(--rte-tg-accent, #3370ff);
+  font-size: 12px;
 }
 .rte-govern-link {
   display: block;
