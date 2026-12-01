@@ -19,6 +19,41 @@ export type DocPolicy = {
 
 export type AssignedComment = { commentId: string; docId: string; content: string; dueAt?: string }
 
+export function rememberSearch(projectId: string, query: string) {
+  return apiRequest(`/projects/${projectId}/knowledge/search/history`, {
+    method: 'POST',
+    body: { query },
+  })
+}
+
+export function suggestSearch(projectId: string, query: string) {
+  return apiRequest<{ suggestion: string }>(
+    `/projects/${projectId}/knowledge/search/suggest?q=${encodeURIComponent(query)}`,
+    { cache: 'no-store' },
+  )
+}
+
+export function listUnread(projectId: string) {
+  return apiRequest<{ docId: string; title: string; seen: number; current: number }[]>(
+    `/projects/${projectId}/knowledge/unread`,
+    { cache: 'no-store' },
+  )
+}
+
+export function addHighlight(projectId: string, docId: string, quote: string, start: number, end: number) {
+  return apiRequest(`/projects/${projectId}/knowledge/highlights`, {
+    method: 'POST',
+    body: { docId, quote, start, end },
+  })
+}
+
+export function getNeighbors(projectId: string, nodeId: string) {
+  return apiRequest<{ prevId: string; nextId: string }>(
+    `/projects/${projectId}/knowledge/nodes/${nodeId}/neighbors`,
+    { cache: 'no-store' },
+  )
+}
+
 export function listAssignedComments(projectId: string) {
   return apiRequest<AssignedComment[]>(`/projects/${projectId}/knowledge/comments/assigned`, {
     cache: 'no-store',

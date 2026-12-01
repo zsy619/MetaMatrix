@@ -1228,6 +1228,168 @@ func (s *KnowledgeService) SuggestSearch(userID, projectID uuid.UUID, query stri
 	return SuggestTitle(query, titles), nil
 }
 
+// RememberSearch 记下一次检索。同一个人同一个词只保留最新一条。
+func (s *KnowledgeService) RememberSearch(userID, projectID uuid.UUID, query string) error {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return err
+	}
+	query = strings.TrimSpace(query)
+	if query == "" || utf8.RuneCountInString(query) > 255 {
+		return ErrValidation
+	}
+	now := time.Now().UTC()
+	res := s.db.Model(&model.KnowledgeSearchHistory{}).
+		Where("user_id = ? AND project_id = ? AND query = ?", userID, projectID, query).
+		Update("created_at", now)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected > 0 {
+		return nil
+	}
+	return s.db.Create(&model.KnowledgeSearchHistory{
+		ID: uuid.New(), UserID: userID, ProjectID: projectID, Query: query, CreatedAt: now,
+	}).Error
+}
+
+// ListSearchHistory 返回这个人最近搜过的词，新的在前。
+func (s *KnowledgeService) ListSearchHistory(userID, projectID uuid.UUID, limit int) ([]string, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	var rows []model.KnowledgeSearchHistory
+	if err := s.db.Where("user_id = ? AND project_id = ?", userID, projectID).
+		Order("created_at DESC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.Query)
+	}
+	return out, nil
+}
+
+// UnreadDoc 是读者还没看过最新版本的文档。
+type UnreadDoc struct {
+	DocID   uuid.UUID `json:"docId"`
+	Title   string    `json:"title"`
+	Seen    int       `json:"seen"`
+	Current int       `json:"current"`
+}
+
+// ListUnread 比较阅读记录和文档版本。没读过的文档也算未读。
+func (s *KnowledgeService) ListUnread(userID, projectID uuid.UUID) ([]UnreadDoc, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	type row struct {
+		ID      uuid.UUID
+		Title   string
+		Version int
+		Seen    int
+	}
+	var rows []row
+	err := s.db.Table("kb_documents AS d").
+		Select("d.id AS id, d.title AS title, d.save_version AS version, COALESCE(r.seen_version, 0) AS seen").
+		Joins("LEFT JOIN kb_reading_states r ON r.doc_id = d.id AND r.user_id = ?", userID).
+		Where("d.project_id = ? AND d.save_version > COALESCE(r.seen_version, 0)", projectID).
+		Order("d.updated_at DESC").Limit(50).
+		Scan(&rows).Error
+	if missingRelation(err) {
+		return []UnreadDoc{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UnreadDoc, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, UnreadDoc{DocID: row.ID, Title: row.Title, Seen: row.Seen, Current: row.Version})
+	}
+	return out, nil
+}
+
+// EvidenceText 把标题、评论和版本备注收成一段文字，便于取证导出。
+func (s *KnowledgeService) EvidenceText(userID, projectID, docID uuid.UUID) (string, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return "", err
+	}
+	if err := s.assertDocInProject(docID, projectID); err != nil {
+		return "", err
+	}
+	var title string
+	_ = s.db.Table("kb_documents").Select("title").Where("id = ?", docID).Scan(&title)
+	var comments []string
+	_ = s.db.Table("kb_comments").Where("doc_id = ?", docID).Order("created_at ASC").Pluck("content", &comments)
+	var labels []string
+	_ = s.db.Table("kb_doc_versions").Where("document_id = ?", docID).Order("created_at ASC").Pluck("label", &labels)
+	var b strings.Builder
+	b.WriteString("# ")
+	if title == "" {
+		title = "未命名"
+	}
+	b.WriteString(title)
+	b.WriteString("\n\n## 评论\n")
+	if len(comments) == 0 {
+		b.WriteString("（无）\n")
+	}
+	for _, c := range comments {
+		b.WriteString("- ")
+		b.WriteString(c)
+		b.WriteString("\n")
+	}
+	b.WriteString("\n## 版本\n")
+	if len(labels) == 0 {
+		b.WriteString("（无）\n")
+	}
+	for _, label := range labels {
+		if strings.TrimSpace(label) == "" {
+			label = "未命名版本"
+		}
+		b.WriteString("- ")
+		b.WriteString(label)
+		b.WriteString("\n")
+	}
+	return b.String(), nil
+}
+
+// TransferDocument 把文档所有权交给另一个用户。只有当前所有者可以转。
+func (s *KnowledgeService) TransferDocument(actor, docID, newOwner uuid.UUID) error {
+	if newOwner == uuid.Nil || newOwner == actor {
+		return ErrValidation
+	}
+	var owners []string
+	err := s.db.Table("kb_documents").Where("id = ?", docID).Limit(1).Pluck("owner_user_id", &owners).Error
+	if err != nil || len(owners) == 0 || strings.TrimSpace(owners[0]) == "" {
+		return ErrDocumentNotFound
+	}
+	owner, err := uuid.Parse(owners[0])
+	if err != nil {
+		return ErrDocumentNotFound
+	}
+	if owner != actor {
+		return ErrSpaceForbidden
+	}
+	return s.db.Table("kb_documents").Where("id = ?", docID).Update("owner_user_id", newOwner).Error
+}
+
+// RecordEditSummary 把一句编辑摘要写进知识库事件流。
+func (s *KnowledgeService) RecordEditSummary(userID, projectID, docID uuid.UUID, summary string) error {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return err
+	}
+	summary = strings.TrimSpace(summary)
+	if summary == "" || utf8.RuneCountInString(summary) > 200 {
+		return ErrValidation
+	}
+	if err := s.assertDocInProject(docID, projectID); err != nil {
+		return err
+	}
+	return s.AppendEvent(s.db, projectID, "doc.summary", nil, &docID, userID, summary)
+}
+
 // allowInApp 按个人通知偏好决定要不要写站内通知。没有偏好或表不存在时照常发送。
 func (s *KnowledgeService) allowInApp(userID, docID uuid.UUID, kind string, now time.Time) bool {
 	if s.docMarkedMinor(docID) && kind != "mention" {

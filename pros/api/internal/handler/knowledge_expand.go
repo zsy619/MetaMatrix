@@ -646,3 +646,134 @@ func (h *KnowledgeHandler) PurgeOrphans(ctx context.Context, c *app.RequestConte
 	}
 	c.JSON(http.StatusOK, map[string]int64{"deleted": n})
 }
+
+type searchHistoryBody struct {
+	Query string `json:"query"`
+}
+
+// RememberSearch 记下一次检索。
+func (h *KnowledgeHandler) RememberSearch(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body searchHistoryBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	if err := h.svc.RememberSearch(uid, projectID, body.Query); handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ListSearchHistory 返回最近的检索词。
+func (h *KnowledgeHandler) ListSearchHistory(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListSearchHistory(uid, projectID, 20)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// ListUnread 返回还没看过最新版本的文档。
+func (h *KnowledgeHandler) ListUnread(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListUnread(uid, projectID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// Evidence 导出一篇文档的标题、评论和版本备注。
+func (h *KnowledgeHandler) Evidence(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	text, err := h.svc.EvidenceText(uid, projectID, docID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]string{"text": text})
+}
+
+type transferDocBody struct {
+	UserID string `json:"userId"`
+}
+
+// TransferDocument 把文档所有权交给另一个用户。
+func (h *KnowledgeHandler) TransferDocument(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "docId")
+	if !ok {
+		return
+	}
+	var body transferDocBody
+	if err := c.BindAndValidate(&body); err != nil || body.UserID == "" {
+		BadRequest(c, "userId is required")
+		return
+	}
+	next, err := uuid.Parse(body.UserID)
+	if err != nil {
+		BadRequest(c, "invalid userId")
+		return
+	}
+	if err := h.svc.TransferDocument(uid, docID, next); handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+type editSummaryBody struct {
+	Summary string `json:"summary"`
+}
+
+// RecordEditSummary 记下一次编辑摘要。
+func (h *KnowledgeHandler) RecordEditSummary(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	var body editSummaryBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	if err := h.svc.RecordEditSummary(uid, projectID, docID, body.Summary); handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}

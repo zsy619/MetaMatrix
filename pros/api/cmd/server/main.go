@@ -502,6 +502,12 @@ func main() {
 		// 知识库 3.0：图谱、作者维度检索、节点数据、导入与飞书同步。
 		knowledge.GET("/graph", knH.Graph)
 		knowledge.GET("/search", knH.SearchSpace)
+		knowledge.GET("/search/history", knH.ListSearchHistory)
+		knowledge.POST("/search/history", knH.RememberSearch)
+		knowledge.GET("/unread", knH.ListUnread)
+		knowledge.GET("/docs/:docId/evidence", knH.Evidence)
+		knowledge.POST("/docs/:docId/transfer", knH.TransferDocument)
+		knowledge.POST("/docs/:docId/summary", knH.RecordEditSummary)
 		knowledge.POST("/ask", knH.Ask)
 		knowledge.GET("/nodes/:nodeId/data", knH.GetNodeData)
 		knowledge.PUT("/nodes/:nodeId/data", knH.SaveNodeData)

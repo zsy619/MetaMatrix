@@ -219,6 +219,12 @@
       "model": "DocumentSaveOperation"
     },
     {
+      "name": "kb_search_histories",
+      "domain": "kb",
+      "purpose": "用户在空间内的检索历史",
+      "model": "KnowledgeSearchHistory"
+    },
+    {
       "name": "kb_shares",
       "domain": "kb",
       "purpose": "文档与节点分享链接",

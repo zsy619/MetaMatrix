@@ -5,7 +5,15 @@ import type { DocumentSummary } from '../../api/documents'
 import { createKnowledgeNode, searchKnowledgeSpace, type KnowledgeSearchHit } from '../../api/knowledge'
 import { importKnowledgeFiles } from '../../api/knowledge_v5'
 import { listOpenComments, type OpenComment } from '../../api/knowledgeWorkspace'
-import { listAssignedComments, listReadLater, type AssignedComment, type ReadingState } from '../../api/knowledgeExpand'
+import {
+  listAssignedComments,
+  listReadLater,
+  listUnread,
+  rememberSearch,
+  suggestSearch,
+  type AssignedComment,
+  type ReadingState,
+} from '../../api/knowledgeExpand'
 import {
   advanceImport,
   buildHomeDigest,
@@ -31,6 +39,8 @@ const history = ref<string[]>(readHistory())
 const comments = ref<OpenComment[]>([])
 const later = ref<ReadingState[]>([])
 const assigned = ref<AssignedComment[]>([])
+const unreadCount = ref(0)
+const suggestion = ref('')
 const progress = ref<ImportProgress | null>(null)
 const importNote = ref('')
 
@@ -63,6 +73,12 @@ async function runSearch() {
   searchError.value = ''
   try {
     hits.value = await searchKnowledgeSpace(props.projectId, { q, limit: 30 })
+    suggestion.value = ''
+    void rememberSearch(props.projectId, q).catch(() => undefined)
+    if (!hits.value.length) {
+      const hinted = await suggestSearch(props.projectId, q).catch(() => ({ suggestion: '' }))
+      suggestion.value = hinted.suggestion
+    }
     history.value = pushSearchHistory(history.value, q)
     localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value))
   } catch (err) {
@@ -83,6 +99,11 @@ async function loadComments() {
     later.value = await listReadLater(props.projectId)
   } catch {
     later.value = []
+  }
+  try {
+    unreadCount.value = (await listUnread(props.projectId)).length
+  } catch {
+    unreadCount.value = 0
   }
   try {
     assigned.value = await listAssignedComments(props.projectId)
@@ -157,6 +178,7 @@ watch(() => props.projectId, loadComments)
       </datalist>
       <button type="submit" :disabled="searching">搜索</button>
     </form>
+    <p v-if="suggestion" class="kbw-stat">是不是要找「{{ suggestion }}」</p>
     <p v-if="searchError" class="kbw-err">{{ searchError }}</p>
     <ul v-if="hits.length" class="kbw-list">
       <li v-for="hit in hits" :key="hit.nodeId">
@@ -200,6 +222,7 @@ watch(() => props.projectId, loadComments)
         </ul>
         <p v-if="!comments.length" class="kbw-stat">没有未解决的评论</p>
         <p v-if="later.length" class="kbw-stat">稍后读 {{ later.length }} 篇</p>
+        <p v-if="unreadCount" class="kbw-stat">未读更新 {{ unreadCount }} 篇</p>
         <ul v-if="assigned.length" class="kbw-list">
           <li v-for="item in assigned" :key="item.commentId">
             <button type="button" @click="openDoc(item.docId)">指派给我：{{ item.content }}</button>

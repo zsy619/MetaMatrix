@@ -22,6 +22,7 @@ type searchDocSQLite struct {
 	CurrentData datatypes.JSON `gorm:"type:jsonb;not null"`
 	ContentText string         `gorm:"type:text;not null;default:''"`
 	ProjectID   *uuid.UUID     `gorm:"type:uuid"`
+	SaveVersion int            `gorm:"not null;default:0"`
 	CreatedAt   time.Time      `gorm:"not null"`
 	UpdatedAt   time.Time      `gorm:"not null"`
 }

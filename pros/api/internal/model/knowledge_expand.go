@@ -6,6 +6,17 @@ import (
 	"github.com/google/uuid"
 )
 
+// KnowledgeSearchHistory 是一个人在一个空间里搜过的词。
+type KnowledgeSearchHistory struct {
+	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ProjectID uuid.UUID `gorm:"type:uuid;not null;index:idx_kb_search_histories_user,priority:1" json:"projectId"`
+	UserID    uuid.UUID `gorm:"type:uuid;not null;index:idx_kb_search_histories_user,priority:2" json:"userId"`
+	Query     string    `gorm:"type:varchar(255);not null" json:"query"`
+	CreatedAt time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`
+}
+
+func (KnowledgeSearchHistory) TableName() string { return "kb_search_histories" }
+
 // KnowledgeCatalogView 是会自动更新的目录视图：保存检索式、文件夹和排法。
 type KnowledgeCatalogView struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`

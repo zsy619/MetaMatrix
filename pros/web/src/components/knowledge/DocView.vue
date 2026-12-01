@@ -69,7 +69,7 @@ import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import type { PresenceUser } from '../../api/knowledge'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { htmlToMarkdown } from '../../utils/rteExportMd'
-import { getDocPolicy, getReadingState, putReadingState } from '../../api/knowledgeExpand'
+import { addHighlight, getDocPolicy, getNeighbors, getReadingState, putReadingState } from '../../api/knowledgeExpand'
 import { createDraftKeeper, defaultDraftAdapter, evaluateDraft, type RteDraft } from '../../utils/rteDraftStore'
 import AppLoading from '../common/AppLoading.vue'
 import SaveConflictPanel from './SaveConflictPanel.vue'
@@ -158,6 +158,8 @@ const draftKey = () => `doc:${props.documentId}`
 const draftOffer = ref<RteDraft | null>(null)
 const policyFrozen = ref(false)
 const readingNote = ref('')
+const neighborPrev = ref('')
+const neighborNext = ref('')
 const presence = ref<PresenceUser[]>([])
 const quote = ref('')
 /** 划线区间：正文字符偏移（041）。 */
@@ -286,6 +288,30 @@ function discardLocalDraft() {
   void draftKeeper.clear(draftKey())
 }
 
+async function loadNeighbors() {
+  neighborPrev.value = ''
+  neighborNext.value = ''
+  if (!props.projectId || !props.nodeId) return
+  try {
+    const row = await getNeighbors(props.projectId, props.nodeId)
+    neighborPrev.value = row.prevId || ''
+    neighborNext.value = row.nextId || ''
+  } catch {
+    neighborPrev.value = ''
+  }
+}
+
+async function saveHighlight() {
+  const text = quote.value.trim()
+  if (!text || !props.projectId) return
+  try {
+    await addHighlight(props.projectId, props.documentId, text, anchorFrom.value, Math.max(anchorFrom.value, anchorTo.value))
+    ElMessage.success('已保存为个人划线')
+  } catch (err) {
+    ElMessage.error(friendlyApiMessage(err, '划线保存失败'))
+  }
+}
+
 async function loadExpandState() {
   policyFrozen.value = false
   readingNote.value = ''
@@ -325,6 +351,7 @@ async function load() {
     title.value = doc.value.title
     dirty.value = false
     void loadExpandState()
+    void loadNeighbors()
     void offerLocalDraft()
     void applyEditorTemplate()
     // 最近浏览：飞书知识库首页有「最近浏览」入口。
@@ -1189,6 +1216,9 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         @click="emit('back')"
       />
       <!-- 路径只显示到父级：最后一级就是右侧的大标题，重复展示会显得冗余 -->
+      <button v-if="neighborPrev" type="button" class="doc-view__crumb-item" @click="emit('open-node', neighborPrev)">上一篇</button>
+      <button v-if="neighborNext" type="button" class="doc-view__crumb-item" @click="emit('open-node', neighborNext)">下一篇</button>
+      <button v-if="quote" type="button" class="doc-view__crumb-item" @click="saveHighlight">保存划线</button>
       <nav v-if="crumbTrail.length" class="doc-view__crumb">
         <template v-for="(item, index) in crumbTrail" :key="item.id">
           <span class="doc-view__crumb-item">{{ item.title }}</span>
