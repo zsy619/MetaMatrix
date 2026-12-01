@@ -53,8 +53,10 @@ export type DocBoardItem = {
   updatedAt: string
 }
 
-export function getDocPropsBoard(projectId: string) {
-  return apiRequest<DocBoardItem[]>(`/projects/${projectId}/knowledge/props/board`, {
+/** 属性看板。spaceId 传了只统计该知识库挂载的文档。 */
+export function getDocPropsBoard(projectId: string, spaceId?: string | null) {
+  const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<DocBoardItem[]>(`/projects/${projectId}/knowledge/props/board${query}`, {
     cache: 'no-store',
   })
 }

@@ -103,6 +103,8 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&model.ActivityLog{},
 		// 知识库目录树节点。
 		&model.KnowledgeNode{},
+		// 知识库（项目下的知识空间）：一个项目可以有多个，目录树按它分组。
+		&model.KnowledgeSpace{},
 		// 知识库反向引用：@ 文档 mention / 画布嵌入块的出向索引。
 		&model.PageReference{},
 		// 知识库 2.0：模板、页面属性、评论、变更事件、最近浏览。
@@ -266,7 +268,135 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureBaseTenantID(gdb); err != nil {
 		log.Printf("ensureBaseTenantID warning: %v", err)
 	}
+	if err := ensureKnowledgeSpaceSchema(gdb); err != nil {
+		log.Printf("ensureKnowledgeSpaceSchema warning: %v", err)
+	}
+	if err := ensureProjectItemsOrderingSchema(gdb); err != nil {
+		log.Printf("ensureProjectItemsOrderingSchema warning: %v", err)
+	}
 	log.Println("AutoMigrate OK: core_users, core_projects, kb_documents, kb_revisions, kb_content_blocks, kb_save_operations, core_backup_imports, media_categories, media_assets, media_references, core_password_reset_tokens")
+	return nil
+}
+
+// ensureProjectItemsOrderingSchema 给「项目页的两类条目」补排序位与固定标记：
+// 画布（kb_documents 里的 node-graph 文档）与知识库（kb_spaces）。
+//
+// 为什么显式迁移而不靠 AutoMigrate：
+//   - 存量行默认 sort_order = 0，需要按「最近更新」回填成连续顺序位，
+//     否则全部为 0 时排序退化成按 updated_at 排，拖拽后顺序会跳；
+//   - 项目页列表固定走 (pinned DESC, sort_order ASC)，索引必须一起建。
+func ensureProjectItemsOrderingSchema(gdb *gorm.DB) error {
+	stmts := []string{
+		`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS sort_order integer NOT NULL DEFAULT 0`,
+		`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false`,
+		`CREATE INDEX IF NOT EXISTS idx_docs_project_pinned_sort
+			ON kb_documents (project_id, pinned DESC, sort_order ASC, updated_at DESC)`,
+		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false`,
+		`CREATE INDEX IF NOT EXISTS idx_kb_spaces_project_pinned_sort
+			ON kb_spaces (project_id, pinned DESC, sort_order ASC)`,
+	}
+	for _, stmt := range stmts {
+		if err := gdb.Exec(stmt).Error; err != nil {
+			log.Printf("project items ordering schema skip/warn: %v (%s)", err, stmt)
+		}
+	}
+	// 回填：只处理 sort_order 仍为 0 的行，按最近更新倒序给连续顺序位。
+	// 已经排过序的（sort_order != 0）不动。
+	if err := gdb.Exec(`UPDATE kb_documents d
+  SET sort_order = sub.pos
+  FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY updated_at DESC, id ASC) - 1 AS pos
+    FROM kb_documents
+    WHERE project_id IS NOT NULL AND sort_order = 0
+  ) sub
+  WHERE d.id = sub.id AND d.sort_order = 0`).Error; err != nil {
+		log.Printf("document sort_order backfill warning: %v", err)
+	}
+	if err := gdb.Exec(`UPDATE kb_spaces s
+  SET sort_order = sub.pos
+  FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY created_at ASC, id ASC) - 1 AS pos
+    FROM kb_spaces
+    WHERE sort_order = 0
+  ) sub
+  WHERE s.id = sub.id AND s.sort_order = 0`).Error; err != nil {
+		log.Printf("knowledge space sort_order backfill warning: %v", err)
+	}
+	return nil
+}
+
+// ensureKnowledgeSpaceSchema 让「一个项目多个知识库」这件事在旧库上也能成立。
+//
+// 背景：以前一个项目只有一棵目录树，「知识库」是项目的别名。
+// 现在项目下可以有多个知识库（kb_spaces），目录树节点用 kb_nodes.space_id 归属。
+//
+// 这里做两件事：
+//  1. 给 kb_nodes 补 space_id 列与索引；
+//  2. 给每个还没有知识库的项目建一条「默认知识库」，
+//     并把它名下 space_id 为空的存量节点回填进去。
+//
+// 幂等：重复执行不会重复建库，也不会动已经归类好的节点。
+func ensureKnowledgeSpaceSchema(gdb *gorm.DB) error {
+	stmts := []string{
+		`ALTER TABLE kb_nodes ADD COLUMN IF NOT EXISTS space_id uuid`,
+		`CREATE INDEX IF NOT EXISTS idx_kb_nodes_space ON kb_nodes (space_id, sort_order)`,
+	}
+	for _, stmt := range stmts {
+		if err := gdb.Exec(stmt).Error; err != nil {
+			// 单测用的 SQLite 影子模型可能没有这些表，失败只记日志。
+			log.Printf("knowledge space schema skip/warn: %v (%s)", err, stmt)
+		}
+	}
+
+	// 项目清单：没有知识库的项目要补一条默认知识库。
+	var projects []struct {
+		ID uuid.UUID `gorm:"column:id"`
+	}
+	if err := gdb.Model(&model.Project{}).Select("id").Find(&projects).Error; err != nil {
+		return err
+	}
+	if len(projects) == 0 {
+		return nil
+	}
+
+	var spaces []model.KnowledgeSpace
+	if err := gdb.Model(&model.KnowledgeSpace{}).Find(&spaces).Error; err != nil {
+		return err
+	}
+	// 项目 → 它的知识库（按创建顺序，第一个即默认知识库）。
+	byProject := map[uuid.UUID][]model.KnowledgeSpace{}
+	for _, sp := range spaces {
+		byProject[sp.ProjectID] = append(byProject[sp.ProjectID], sp)
+	}
+
+	now := time.Now()
+	for _, p := range projects {
+		list := byProject[p.ID]
+		if len(list) == 0 {
+			sp := model.KnowledgeSpace{
+				ID:        uuid.New(),
+				ProjectID: p.ID,
+				Name:      "默认知识库",
+				Icon:      "📚",
+				SortOrder: 0,
+				CreatedAt: now,
+				UpdatedAt: now,
+			}
+			if err := gdb.Create(&sp).Error; err != nil {
+				log.Printf("knowledge space create warning: %v", err)
+				continue
+			}
+			list = []model.KnowledgeSpace{sp}
+			byProject[p.ID] = list
+		}
+		// 存量节点归到该项目的第一个知识库。
+		defaultSpace := list[0]
+		if err := gdb.Model(&model.KnowledgeNode{}).
+			Where("project_id = ? AND space_id IS NULL", p.ID).
+			Update("space_id", defaultSpace.ID).Error; err != nil {
+			log.Printf("knowledge node backfill warning: %v", err)
+		}
+	}
 	return nil
 }
 

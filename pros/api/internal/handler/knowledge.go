@@ -56,6 +56,10 @@ func handleKnowledgeErr(c *app.RequestContext, err error) bool {
 	switch {
 	case errors.Is(err, service.ErrNodeNotFound):
 		NotFound(c, "knowledge node not found")
+	case errors.Is(err, service.ErrKnowledgeSpaceNotFound):
+		NotFound(c, "knowledge space not found")
+	case errors.Is(err, service.ErrLastKnowledgeSpace):
+		Fail(c, http.StatusConflict, "project must keep at least one knowledge space", "last_knowledge_space")
 	case errors.Is(err, service.ErrProjectMissing):
 		NotFound(c, "project not found")
 	case errors.Is(err, service.ErrDocumentNotFound):
@@ -86,7 +90,9 @@ func handleKnowledgeErr(c *app.RequestContext, err error) bool {
 }
 
 type createNodeBody struct {
-	ParentID   *string `json:"parentId"`
+	ParentID *string `json:"parentId"`
+	// SpaceID 是节点归属的知识库；不传则落到项目的首个知识库。
+	SpaceID    *string `json:"spaceId"`
 	NodeType   string  `json:"nodeType"`
 	Title      string  `json:"title"`
 	Icon       string  `json:"icon"`
@@ -108,6 +114,28 @@ func parseOptionalUUIDField(raw *string) (*uuid.UUID, error) {
 	return &id, nil
 }
 
+// scopeSpace 解析并校验查询参数 spaceId，返回「当前知识库」作用域。
+//
+// 空串 / 缺省表示「全部知识库」（项目级口径，历史行为）；
+// 传了不属于本项目的 id 时返回 404，不能拿别的项目的知识库 id 探查数据。
+func (h *KnowledgeHandler) scopeSpace(c *app.RequestContext, uid, projectID uuid.UUID) (*uuid.UUID, bool) {
+	raw := strings.TrimSpace(string(c.Query("spaceId")))
+	if raw == "" {
+		return nil, true
+	}
+	spaceID, err := uuid.Parse(raw)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return nil, false
+	}
+	resolved, err := h.svc.ResolveScopeSpace(uid, projectID, &spaceID)
+	if err != nil {
+		handleKnowledgeErr(c, err)
+		return nil, false
+	}
+	return resolved, true
+}
+
 func (h *KnowledgeHandler) Tree(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)
 	if !ok {
@@ -117,7 +145,18 @@ func (h *KnowledgeHandler) Tree(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
-	nodes, err := h.svc.Tree(uid, projectID)
+	// spaceId 可选：带了就只返回该知识库的目录树，不带就是全量视图
+	// （引用、嵌入、跨库检索仍然需要全量）。
+	var spaceID *uuid.UUID
+	if raw := string(c.Query("spaceId")); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			BadRequest(c, "invalid spaceId")
+			return
+		}
+		spaceID = &parsed
+	}
+	nodes, err := h.svc.TreeInSpace(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -144,8 +183,13 @@ func (h *KnowledgeHandler) Create(ctx context.Context, c *app.RequestContext) {
 		BadRequest(c, "invalid parentId")
 		return
 	}
+	spaceID, err := parseOptionalUUIDField(body.SpaceID)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
 	if body.CreateDoc {
-		node, err := h.svc.CreateDocWithNode(uid, projectID, parentID, body.Title, body.Icon)
+		node, err := h.svc.CreateDocWithNodeInSpace(uid, projectID, parentID, spaceID, body.Title, body.Icon)
 		if handleKnowledgeErr(c, err) {
 			return
 		}
@@ -160,6 +204,7 @@ func (h *KnowledgeHandler) Create(ctx context.Context, c *app.RequestContext) {
 	}
 	node, err := h.svc.Create(uid, projectID, service.KnowledgeNodeInput{
 		ParentID:   parentID,
+		SpaceID:    spaceID,
 		NodeType:   body.NodeType,
 		Title:      body.Title,
 		Icon:       body.Icon,
@@ -326,4 +371,151 @@ func (h *KnowledgeHandler) Backrefs(ctx context.Context, c *app.RequestContext) 
 		return
 	}
 	c.JSON(http.StatusOK, refs)
+}
+
+// ---------------------------------------------------------------------------
+// 知识库（kb_spaces）：一个项目可以有多个知识库，项目页与画布并列展示。
+// ---------------------------------------------------------------------------
+
+// spaceBody 是新建 / 修改知识库的入参。
+type spaceBody struct {
+	Name    string `json:"name"`
+	Icon    string `json:"icon"`
+	Summary string `json:"summary"`
+	// Pinned 是固定到项目页顶部；不传表示不改。
+	Pinned *bool `json:"pinned"`
+}
+
+// reorderSpacesBody 是知识库拖拽排序的入参：拖拽后的完整顺序。
+type reorderSpacesBody struct {
+	IDs []string `json:"ids"`
+}
+
+// ListSpaces 列出项目的知识库。
+func (h *KnowledgeHandler) ListSpaces(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaces, err := h.svc.ListSpaces(uid, projectID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, spaces)
+}
+
+// CreateSpace 新建知识库。
+func (h *KnowledgeHandler) CreateSpace(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body spaceBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	space, err := h.svc.CreateSpace(uid, projectID, service.KnowledgeSpaceInput{
+		Name:    body.Name,
+		Icon:    body.Icon,
+		Summary: body.Summary,
+	})
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	middleware.Audit(c, "create", uid.String(), "knowledge-space="+space.ID.String())
+	c.JSON(http.StatusCreated, space)
+}
+
+// UpdateSpace 修改知识库名称 / 图标 / 简介。
+func (h *KnowledgeHandler) UpdateSpace(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := parseID(c, "spaceId")
+	if !ok {
+		return
+	}
+	var body spaceBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	space, err := h.svc.UpdateSpace(uid, projectID, spaceID, service.KnowledgeSpaceInput{
+		Name:    body.Name,
+		Icon:    body.Icon,
+		Summary: body.Summary,
+		Pinned:  body.Pinned,
+	})
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	middleware.Audit(c, "update", uid.String(), "knowledge-space="+space.ID.String())
+	c.JSON(http.StatusOK, space)
+}
+
+// DeleteSpace 删除知识库：空间软删，节点进回收站。
+func (h *KnowledgeHandler) DeleteSpace(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := parseID(c, "spaceId")
+	if !ok {
+		return
+	}
+	if err := h.svc.DeleteSpace(uid, projectID, spaceID); handleKnowledgeErr(c, err) {
+		return
+	}
+	middleware.Audit(c, "delete", uid.String(), "knowledge-space="+spaceID.String())
+	c.JSON(http.StatusOK, map[string]interface{}{"deleted": true})
+}
+
+// ReorderSpaces 按拖拽后的顺序重排项目下的知识库。
+func (h *KnowledgeHandler) ReorderSpaces(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	var body reorderSpacesBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(body.IDs))
+	for _, raw := range body.IDs {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			BadRequest(c, "invalid ids")
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := h.svc.ReorderSpaces(uid, projectID, ids); handleKnowledgeErr(c, err) {
+		return
+	}
+	middleware.Audit(c, "reorder", uid.String(), "knowledge-spaces="+projectID.String())
+	c.JSON(http.StatusOK, map[string]interface{}{"reordered": len(ids)})
 }

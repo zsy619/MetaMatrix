@@ -13,6 +13,8 @@ export type KnowledgeNodeType =
 export type KnowledgeNode = {
   id: string
   projectId: string
+  /** 所属知识库；为空表示还没归类。 */
+  spaceId: string | null
   parentId: string | null
   nodeType: KnowledgeNodeType
   documentId: string | null
@@ -43,9 +45,77 @@ export type KnowledgeNode = {
   updatedAt: string
 }
 
-export function getKnowledgeTree(projectId: string) {
-  return apiRequest<KnowledgeNode[]>(`/projects/${projectId}/knowledge/tree`, {
+/**
+ * 知识库（项目下的知识空间）：一个项目可以有多个，
+ * 项目页与画布并列展示，目录树按它分组。
+ */
+export type KnowledgeSpace = {
+  id: string
+  projectId: string
+  name: string
+  icon: string
+  summary: string
+  sortOrder: number
+  /** 是否固定在项目页顶部。 */
+  pinned?: boolean
+  /** 库里的节点数（不含回收站）。 */
+  nodeCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * 取目录树。
+ * spaceId 为空时返回项目下全部节点（引用、嵌入、跨库检索需要全量视图）。
+ */
+export function getKnowledgeTree(projectId: string, spaceId?: string | null) {
+  const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<KnowledgeNode[]>(`/projects/${projectId}/knowledge/tree${query}`, {
     cache: 'no-store',
+  })
+}
+
+export function listKnowledgeSpaces(projectId: string) {
+  return apiRequest<KnowledgeSpace[]>(`/projects/${projectId}/knowledge/spaces`, {
+    cache: 'no-store',
+  })
+}
+
+export function createKnowledgeSpace(
+  projectId: string,
+  input: { name: string; icon?: string; summary?: string },
+) {
+  return apiRequest<KnowledgeSpace>(`/projects/${projectId}/knowledge/spaces`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function updateKnowledgeSpace(
+  projectId: string,
+  spaceId: string,
+  input: { name?: string; icon?: string; summary?: string; pinned?: boolean },
+) {
+  return apiRequest<KnowledgeSpace>(`/projects/${projectId}/knowledge/spaces/${spaceId}`, {
+    method: 'PATCH',
+    body: input,
+  })
+}
+
+/** 按拖拽后的顺序重排项目下的知识库。 */
+export function reorderKnowledgeSpaces(projectId: string, ids: string[]) {
+  return apiRequest<{ reordered: number }>(
+    `/projects/${projectId}/knowledge/spaces/reorder`,
+    {
+      method: 'POST',
+      body: { ids },
+    },
+  )
+}
+
+export function deleteKnowledgeSpace(projectId: string, spaceId: string) {
+  return apiRequest<{ deleted: boolean }>(`/projects/${projectId}/knowledge/spaces/${spaceId}`, {
+    method: 'DELETE',
   })
 }
 
@@ -53,6 +123,8 @@ export function createKnowledgeNode(
   projectId: string,
   input: {
     parentId?: string | null
+    /** 归属的知识库；不传则落到项目的首个知识库。 */
+    spaceId?: string | null
     nodeType: KnowledgeNodeType
     title: string
     icon?: string
@@ -231,8 +303,15 @@ export type KnowledgeSummary = {
   health: { kind: string; docId: string; title: string; message: string }[]
 }
 
-export function getKnowledgeSummary(projectId: string) {
-  return apiRequest<KnowledgeSummary>(`/projects/${projectId}/knowledge/summary`, {
+/**
+ * 知识库概览汇总。
+ *
+ * spaceId 决定统计口径：传了只统计该知识库；
+ * 不传（全部知识库）则统计项目下所有知识库。
+ */
+export function getKnowledgeSummary(projectId: string, spaceId?: string | null) {
+  const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<KnowledgeSummary>(`/projects/${projectId}/knowledge/summary${query}`, {
     cache: 'no-store',
   })
 }
@@ -248,15 +327,19 @@ export type KnowledgeEvent = {
   createdAt: string
 }
 
-export function listKnowledgeEvents(projectId: string, limit = 30) {
-  return apiRequest<KnowledgeEvent[]>(`/projects/${projectId}/knowledge/events?limit=${limit}`, {
+export function listKnowledgeEvents(projectId: string, limit = 30, spaceId?: string | null) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (spaceId) query.set('spaceId', spaceId)
+  return apiRequest<KnowledgeEvent[]>(`/projects/${projectId}/knowledge/events?${query.toString()}`, {
     cache: 'no-store',
   })
 }
 
-export function exportKnowledgeTree(projectId: string) {
+/** 导出目录树 Markdown。spaceId 传了只导出该知识库。 */
+export function exportKnowledgeTree(projectId: string, spaceId?: string | null) {
+	const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
   return apiRequest<{ filename: string; format: string; content: string }>(
-    `/projects/${projectId}/knowledge/export`,
+    `/projects/${projectId}/knowledge/export${query}`,
     { cache: 'no-store' },
   )
 }
@@ -592,8 +675,14 @@ export type KnowledgeGraph = {
   edges: { source: string; target: string; type: 'tree' | 'reference' }[]
 }
 
-export function getKnowledgeGraph(projectId: string) {
-  return apiRequest<KnowledgeGraph>(`/projects/${projectId}/knowledge/graph`, {
+/**
+ * 知识图谱。
+ *
+ * spaceId 传了只画该知识库的节点与连线；不传则画项目下所有知识库。
+ */
+export function getKnowledgeGraph(projectId: string, spaceId?: string | null) {
+  const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<KnowledgeGraph>(`/projects/${projectId}/knowledge/graph${query}`, {
     cache: 'no-store',
   })
 }
@@ -624,6 +713,8 @@ export function searchKnowledgeSpace(
     limit?: number
     /** 排序：''（最近更新）| word（字数）| title（标题）。 */
     sort?: string
+    /** 把检索范围限制在某个知识库内；不传 = 全部知识库。 */
+    spaceId?: string | null
   } = {},
 ) {
   const query = new URLSearchParams()
@@ -632,6 +723,7 @@ export function searchKnowledgeSpace(
   if (params.nodeType) query.set('nodeType', params.nodeType)
   if (params.sort) query.set('sort', params.sort)
   if (params.limit) query.set('limit', String(params.limit))
+  if (params.spaceId) query.set('spaceId', params.spaceId)
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return apiRequest<KnowledgeSearchHit[]>(
     `/projects/${projectId}/knowledge/search${suffix}`,
@@ -838,9 +930,10 @@ export function askKnowledgeGlobal(question: string) {
   })
 }
 
-/** 整空间打包导出：目录树 + 每篇文档的 Markdown。 */
-export async function exportKnowledgeSpaceZip(projectId: string) {
-  const res = await apiRequest<Blob>(`/projects/${projectId}/knowledge/export/zip`, {
+/** 整空间打包导出：目录树 + 每篇文档的 Markdown。spaceId 传了只打包该知识库。 */
+export async function exportKnowledgeSpaceZip(projectId: string, spaceId?: string | null) {
+	const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  const res = await apiRequest<Blob>(`/projects/${projectId}/knowledge/export/zip${query}`, {
     responseType: 'blob',
   })
   const url = URL.createObjectURL(res)
@@ -854,8 +947,9 @@ export async function exportKnowledgeSpaceZip(projectId: string) {
 }
 
 /** 疑似重复文档分组。 */
-export function listSimilarDocs(projectId: string) {
-  return apiRequest<KnowledgeSearchHit[][]>(`/projects/${projectId}/knowledge/similar`, {
+export function listSimilarDocs(projectId: string, spaceId?: string | null) {
+  const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<KnowledgeSearchHit[][]>(`/projects/${projectId}/knowledge/similar${query}`, {
     cache: 'no-store',
   })
 }
@@ -869,9 +963,11 @@ export type KnowledgeQualityItem = {
 }
 
 /** 文档质量体检。 */
-export function listQualityIssues(projectId: string, limit = 50) {
+export function listQualityIssues(projectId: string, limit = 50, spaceId?: string | null) {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (spaceId) query.set('spaceId', spaceId)
   return apiRequest<KnowledgeQualityItem[]>(
-    `/projects/${projectId}/knowledge/quality?limit=${limit}`,
+    `/projects/${projectId}/knowledge/quality?${query.toString()}`,
     { cache: 'no-store' },
   )
 }

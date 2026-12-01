@@ -23,6 +23,9 @@
 | [icon-picker-numeric-letter.md](./icon-picker-numeric-letter.md) | 图标选择器：数字 00~99 / 字母 A~Z 徽标分组 + 搜索排序打分 + 最近使用 |
 | [icon-badge-render-unified.md](./icon-badge-render-unified.md) | 图标徽标在选择器外的统一渲染（IconGlyph + 全局徽标样式） |
 | [project-list-order-pin.md](./project-list-order-pin.md) | 项目列表拖拽排序 + 固定到顶部：数据模型、/projects/reorder 接口、键盘排序与门禁取证 |
+| [project-multi-knowledge-bases.md](./project-multi-knowledge-bases.md) | 一个项目多个知识库：kb_spaces 模型与迁移、空间 CRUD 接口、项目页并列展示与知识库切换器 |
+| [knowledge-space-scoped-overview.md](./knowledge-space-scoped-overview.md) | 知识库概览 / 知识图谱按当前知识库统计：作用域口径、spaceId 参数链路、活体实测与门禁取证 |
+| [project-items-order-pin.md](./project-items-order-pin.md) | 项目页画布与知识库：拖拽排序 + 固定到顶部（sort_order / pinned 列、reorder 接口、分组与键盘排序） |
 | [base-realtime-patch-and-query-error.md](./base-realtime-patch-and-query-error.md) | 多维表格：实时事件局部刷新 + 查询失败归因到筛选条件行 |
 | [kb-rte-optimization-tasklist.md](./kb-rte-optimization-tasklist.md) | 知识库 / 富文本 深度优化任务单（P0/P1/P2，含验收标准） |
 | [kb-rte-optimization-checklist.md](./kb-rte-optimization-checklist.md) | 知识库 / 富文本 深度优化知识点清单（100 条，含落地状态） |

@@ -78,6 +78,7 @@ var TableRegistry = []TableEntry{
 	{Name: "kb_revisions", Domain: "kb", Purpose: "文档修订历史快照", Model: "CanvasRevision"},
 	{Name: "kb_save_operations", Domain: "kb", Purpose: "保存幂等记录（operationId 去重）", Model: "DocumentSaveOperation"},
 	{Name: "kb_shares", Domain: "kb", Purpose: "文档与节点分享链接", Model: "KnowledgeShare"},
+	{Name: "kb_spaces", Domain: "kb", Purpose: "知识库（项目下的知识空间），目录树按它分组", Model: "KnowledgeSpace"},
 	{Name: "kb_tags", Domain: "kb", Purpose: "业务标签词库", Model: "KnowledgeTagDict"},
 	{Name: "kb_templates", Domain: "kb", Purpose: "文档模板（内置 / 团队 / 个人）", Model: "KnowledgeTemplate"},
 	{Name: "kb_title_redirects", Domain: "kb", Purpose: "文档旧标题到现文档的跳转", Model: "KnowledgeTitleRedirect"},

@@ -149,7 +149,11 @@ func (h *KnowledgeHandler) DocPropsBoard(ctx context.Context, c *app.RequestCont
 	if !ok {
 		return
 	}
-	items, err := h.svc.DocPropsBoard(uid, projectID)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	items, err := h.svc.DocPropsBoard(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}

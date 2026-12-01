@@ -87,7 +87,11 @@ type CanvasDocument struct {
 	HeadRevisionID  *uuid.UUID `gorm:"type:uuid" json:"headRevisionId"`
 	TemplateID      *string    `gorm:"type:varchar(64);index:idx_docs_owner_template,priority:2" json:"templateId"`
 	// ProjectID 指向所属项目。可空：旧画布不属于任何项目，行为与迁移前完全一致。
-	ProjectID *uuid.UUID     `gorm:"type:uuid;index" json:"projectId"`
+	ProjectID *uuid.UUID `gorm:"type:uuid;index" json:"projectId"`
+	// SortOrder 是项目内的手工顺序位（越小越靠前）：项目页的画布拖拽排序写这里。
+	SortOrder int `gorm:"not null;default:0" json:"sortOrder"`
+	// Pinned 表示画布在项目页被固定到顶部。
+	Pinned    bool           `gorm:"not null;default:false" json:"pinned"`
 	CreatedAt time.Time      `gorm:"type:timestamptz;not null" json:"createdAt"`
 	UpdatedAt time.Time      `gorm:"type:timestamptz;not null;index:idx_docs_owner_updated,priority:2,sort:desc" json:"updatedAt"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
@@ -135,13 +139,16 @@ func (CanvasContentBlock) TableName() string { return "kb_content_blocks" }
 
 // DocumentSummary is list response without full JSON payload.
 type DocumentSummary struct {
-	ID             uuid.UUID  `json:"id"`
-	Title          string     `json:"title"`
-	Icon           string     `json:"icon"`
-	Notes          string     `json:"notes"`
-	TemplateID     *string    `json:"templateId"`
-	CanvasType     string     `json:"canvasType"`
-	ProjectID      *uuid.UUID `json:"projectId"`
+	ID         uuid.UUID  `json:"id"`
+	Title      string     `json:"title"`
+	Icon       string     `json:"icon"`
+	Notes      string     `json:"notes"`
+	TemplateID *string    `json:"templateId"`
+	CanvasType string     `json:"canvasType"`
+	ProjectID  *uuid.UUID `json:"projectId"`
+	// SortOrder / Pinned 是项目页的排序位与固定标记。
+	SortOrder      int        `json:"sortOrder"`
+	Pinned         bool       `json:"pinned"`
 	SchemaVersion  int        `json:"schemaVersion"`
 	SaveVersion    int64      `json:"saveVersion"`
 	HeadRevisionID *uuid.UUID `json:"headRevisionId"`

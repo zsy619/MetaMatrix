@@ -534,13 +534,16 @@ type KnowledgeGraphEdge struct {
 }
 
 // BuildGraph 用「目录父子关系 + 文档引用关系」拼出知识图谱。
-func (s *KnowledgeService) BuildGraph(ownerID, projectID uuid.UUID) (*KnowledgeGraph, error) {
+// BuildGraph 构建知识图谱。
+//
+// spaceID 非 nil 时只画该知识库的节点与连线：
+// 图谱要回答「这个知识库的结构长什么样」，混进别的库就失去意义了。
+func (s *KnowledgeService) BuildGraph(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) (*KnowledgeGraph, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
 	var nodes []model.KnowledgeNode
-	if err := s.db.Where("project_id = ? AND trashed_at IS NULL", projectID).
-		Find(&nodes).Error; err != nil {
+	if err := s.scopeNodes(projectID, spaceID).Find(&nodes).Error; err != nil {
 		return nil, err
 	}
 	graph := &KnowledgeGraph{Nodes: []KnowledgeGraphNode{}, Edges: []KnowledgeGraphEdge{}}
@@ -567,7 +570,7 @@ func (s *KnowledgeService) BuildGraph(ownerID, projectID uuid.UUID) (*KnowledgeG
 	}
 	var refs []model.PageReference
 	if err := s.db.Model(&model.PageReference{}).
-		Where("source_doc_id IN ?", s.projectDocIDs(projectID)).
+		Where("source_doc_id IN ?", s.scopeDocIDs(projectID, spaceID)).
 		Find(&refs).Error; err != nil {
 		return nil, err
 	}
@@ -636,6 +639,9 @@ type KnowledgeSearchFilter struct {
 	Limit    int
 	// Sort 是排序方式：""（最近更新）| word（字数）| title（标题）。
 	Sort string
+	// SpaceID 把检索范围限制在某个知识库内。
+	// nil 表示「全部知识库」（项目级口径，历史行为）。
+	SpaceID *uuid.UUID
 }
 
 // SearchSpace 在知识空间内检索节点与文档，支持作者、类型、时间过滤与排序。

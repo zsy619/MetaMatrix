@@ -76,7 +76,9 @@ func (s *KnowledgeService) PresenceStore() PresenceStore {
 }
 
 type KnowledgeNodeInput struct {
-	ParentID   *uuid.UUID
+	ParentID *uuid.UUID
+	// SpaceID 是节点归属的知识库；为空时落到项目的首个知识库。
+	SpaceID    *uuid.UUID
 	NodeType   string // folder | doc
 	Title      string
 	Icon       string
@@ -143,6 +145,14 @@ func cleanNodeIcon(raw, nodeType string) (string, error) {
 // Tree 返回一个项目下的全部目录节点，前端一次性构建整棵树。
 // 同时把文档的基本信息（title/canvasType/updatedAt）拼到节点上，避免前端二次请求。
 func (s *KnowledgeService) Tree(ownerID, projectID uuid.UUID) ([]model.KnowledgeNode, error) {
+	return s.TreeInSpace(ownerID, projectID, nil)
+}
+
+// TreeInSpace 返回目录树，可按知识库过滤。
+//
+// spaceID 为 nil 时返回项目下全部节点（兼容旧调用方：
+// 引用、嵌入、跨库检索都需要全量视图）。
+func (s *KnowledgeService) TreeInSpace(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) ([]model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
@@ -151,7 +161,9 @@ func (s *KnowledgeService) Tree(ownerID, projectID uuid.UUID) ([]model.Knowledge
 	// 目录树只需要节点自身 + 文档标题/类型，用一条 LEFT JOIN 一次取齐：
 	// 之前是「查节点 + 再查一次文档表拼标题」两轮往返，空间越大越慢。
 	var rows []treeNodeRow
-	err := s.db.Raw(s.treeQuery(), ownerID, projectID).Scan(&rows).Error
+	query, spaceArgs := s.treeQuery(spaceID)
+	args := append([]any{ownerID, projectID}, spaceArgs...)
+	err := s.db.Raw(query, args...).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -172,30 +184,43 @@ func (s *KnowledgeService) Tree(ownerID, projectID uuid.UUID) ([]model.Knowledge
 // treeQuery 拼目录树的一次性查询。
 //
 // Postgres 用 NULLS FIRST、::text；SQLite（单测）没有这些语法，用 CASE / CAST 代替。
-func (s *KnowledgeService) treeQuery() string {
+// spaceID 不为空时只返回该知识库的节点。
+func (s *KnowledgeService) treeQuery(spaceID *uuid.UUID) (string, []any) {
 	orderBy := "n.parent_id NULLS FIRST, n.sort_order ASC, n.id ASC"
 	templateID := "COALESCE(d.template_id, '')"
 	if s.db != nil && !strings.EqualFold(s.db.Dialector.Name(), "postgres") {
 		orderBy = "CASE WHEN n.parent_id IS NULL THEN 0 ELSE 1 END, n.sort_order ASC, n.id ASC"
 	}
-	return `
+	spaceClause := ""
+	var args []any
+	if spaceID != nil {
+		spaceClause = "AND n.space_id = ?"
+		args = append(args, *spaceID)
+	}
+	query := `
 SELECT n.id, n.project_id, n.parent_id, n.node_type, n.document_id, n.title,
        n.created_by, n.sort_order, n.icon, n.alias, n.pinyin, n.visibility,
        n.allowed_users, n.summary, n.favorite, n.locked,
        n.trashed_at, n.archived_at, n.created_at, n.updated_at,
+       n.space_id,
        CASE WHEN d.id IS NULL THEN NULL ELSE d.title END AS doc_title,
        CASE WHEN d.id IS NULL THEN '' ELSE d.canvas_type END AS doc_canvas_type,
        CASE WHEN d.id IS NULL THEN '' ELSE ` + templateID + ` END AS doc_template_id
 FROM kb_nodes n
 LEFT JOIN kb_documents d ON d.id = n.document_id AND d.owner_user_id = ?
 WHERE n.project_id = ? AND n.trashed_at IS NULL AND n.archived_at IS NULL
+` + spaceClause + `
 ORDER BY ` + orderBy
+	// 参数顺序：SQL 里先是文档 JOIN 的 owner，再是 project_id，最后才是空间过滤；
+	// 调用方负责把前两个参数补在前面。
+	return query, args
 }
 
 // treeNodeRow 是目录树一次查询的行结构：节点列 + 拼上来的文档信息。
 type treeNodeRow struct {
 	ID            uuid.UUID
 	ProjectID     uuid.UUID
+	SpaceID       *uuid.UUID
 	ParentID      *uuid.UUID
 	NodeType      string
 	DocumentID    *uuid.UUID
@@ -228,6 +253,7 @@ func (r treeNodeRow) toNode() model.KnowledgeNode {
 	return model.KnowledgeNode{
 		ID:                 r.ID,
 		ProjectID:          r.ProjectID,
+		SpaceID:            r.SpaceID,
 		ParentID:           r.ParentID,
 		NodeType:           r.NodeType,
 		DocumentID:         r.DocumentID,
@@ -323,9 +349,18 @@ func (s *KnowledgeService) Create(ownerID, projectID uuid.UUID, in KnowledgeNode
 	}
 
 	now := time.Now().UTC()
+	// 节点必须挂在某个知识库下：没指定就落到项目的首个知识库，
+	// 免得新节点在项目页的知识库列表里「无处可见」。
+	spaceID := in.SpaceID
+	if spaceID == nil {
+		spaceID = s.DefaultSpaceID(projectID)
+	} else if _, err := s.loadSpace(ownerID, projectID, *spaceID); err != nil {
+		return nil, err
+	}
 	node := &model.KnowledgeNode{
 		ID:         uuid.New(),
 		ProjectID:  projectID,
+		SpaceID:    spaceID,
 		CreatedBy:  &ownerID,
 		ParentID:   in.ParentID,
 		NodeType:   nodeType,
@@ -645,6 +680,12 @@ func (s *KnowledgeService) assertParentCycle(ownerID, projectID uuid.UUID, paren
 // CreateDocWithNode 一步建文档 + 挂节点。
 // 文档 canvasType="doc"，current_data 是 TipTap 空 doc。
 func (s *KnowledgeService) CreateDocWithNode(ownerID, projectID uuid.UUID, parentID *uuid.UUID, title string, icon string) (*model.KnowledgeNode, error) {
+	return s.CreateDocWithNodeInSpace(ownerID, projectID, parentID, nil, title, icon)
+}
+
+// CreateDocWithNodeInSpace 在指定知识库里新建「文档 + 节点」。
+// spaceID 为空时落到项目的首个知识库。
+func (s *KnowledgeService) CreateDocWithNodeInSpace(ownerID, projectID uuid.UUID, parentID *uuid.UUID, spaceID *uuid.UUID, title string, icon string) (*model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -704,6 +745,7 @@ func (s *KnowledgeService) CreateDocWithNode(ownerID, projectID uuid.UUID, paren
 
 	return s.Create(ownerID, projectID, KnowledgeNodeInput{
 		ParentID:   parentID,
+		SpaceID:    spaceID,
 		NodeType:   "doc",
 		Title:      cleanTitle,
 		Icon:       nodeIcon,

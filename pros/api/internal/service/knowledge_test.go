@@ -15,6 +15,7 @@ import (
 type knowledgeNodeSQLite struct {
 	ID           uuid.UUID  `gorm:"type:uuid;primaryKey"`
 	ProjectID    uuid.UUID  `gorm:"type:uuid;not null"`
+	SpaceID      *uuid.UUID `gorm:"type:uuid"`
 	ParentID     *uuid.UUID `gorm:"type:uuid"`
 	NodeType     string     `gorm:"type:varchar(16);not null"`
 	DocumentID   *uuid.UUID `gorm:"type:uuid"`

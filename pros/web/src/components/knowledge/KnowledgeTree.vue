@@ -36,7 +36,15 @@ import IconGlyph from '../common/IconGlyph.vue'
 // 图标库按需加载：右键菜单里点「改图标」时才下载。
 const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 
-const props = defineProps<{ projectId: string; activeDocumentId?: string }>()
+const props = defineProps<{
+  projectId: string
+  activeDocumentId?: string
+  /**
+   * 当前知识库（知识空间）id。
+   * 为空表示全量视图：目录树显示项目下所有节点。
+   */
+  spaceId?: string
+}>()
 const router = useRouter()
 const auth = useAuthStore()
 const emit = defineEmits<{
@@ -327,6 +335,9 @@ async function runSearch() {
             authorId: searchAuthor.value || '',
             sort: searchSort.value === 'updated' ? '' : searchSort.value,
             limit: 30,
+            // 「空间检索」= 当前知识库内检索：目录树已经按知识库过滤，
+            // 搜出来的结果也必须来自同一个库，否则会让人以为串库了。
+            spaceId: props.spaceId || undefined,
           })
     if (seq !== searchSeq) return
     let merged = hits
@@ -372,7 +383,10 @@ async function runSearch() {
 /** 作者下拉：拿全量节点去重出贡献人。 */
 async function loadAuthors() {
   try {
-    const hits = await knowledgeApi.searchKnowledgeSpace(props.projectId, { limit: 100 })
+    const hits = await knowledgeApi.searchKnowledgeSpace(props.projectId, {
+      limit: 100,
+      spaceId: props.spaceId || undefined,
+    })
     const seen = new Map<string, string>()
     for (const hit of hits) {
       if (hit.authorId && hit.author) seen.set(hit.authorId, hit.author)
@@ -413,6 +427,7 @@ function highlight(text: string, query: string) {
 function openSearchHit(hit: knowledgeApi.KnowledgeSearchHit) {
   const node: KnowledgeNode = {
     id: hit.nodeId,
+    spaceId: null,
     documentId: hit.documentId || null,
     nodeType: hit.nodeType as KnowledgeNode['nodeType'],
     title: hit.title,
@@ -445,7 +460,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    nodes.value = await knowledgeApi.getKnowledgeTree(props.projectId)
+    nodes.value = await knowledgeApi.getKnowledgeTree(props.projectId, props.spaceId)
     trashNodes.value = await knowledgeApi.listTrash(props.projectId)
     archivedNodes.value = await knowledgeApi.listArchivedNodes(props.projectId)
     // 选中的节点可能已经被删掉 / 移入回收站：新建与导入要回退到根，
@@ -498,7 +513,7 @@ function templateCategoryCount(name: string): number {
 }
 
 watch(
-  () => props.projectId,
+  () => [props.projectId, props.spaceId],
   () => {
     // 先读回折叠记录，再拉数据：首屏展开集合就能算对。
     loadCollapsedState()
@@ -815,6 +830,7 @@ async function addCanvasFromTemplate(templateId: string, parentId?: string | nul
       data,
     })
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      spaceId: props.spaceId,
       parentId: parentId !== undefined ? parentId : createParentId(),
       nodeType: 'canvas',
       title: meta.name,
@@ -832,6 +848,7 @@ async function addCanvasFromTemplate(templateId: string, parentId?: string | nul
 /** 从模板建文档：createDocWithNode 建空文档，非空模板再 updateDocument 注入预设 HTML。 */
 async function addDocWithTemplate(parentId: string | null, title: string, html: string) {
   const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+    spaceId: props.spaceId,
     parentId,
     nodeType: 'doc',
     title,
@@ -858,6 +875,7 @@ async function addDocWithTemplate(parentId: string | null, title: string, html: 
 async function addDocFromEditorTemplate(title: string, editorTemplateId: string) {
   try {
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      spaceId: props.spaceId,
       parentId: createParentId(),
       nodeType: 'doc',
       title,
@@ -875,6 +893,7 @@ async function addDocFromEditorTemplate(title: string, editorTemplateId: string)
 async function addSheetFromPreset(preset: SheetPreset) {
   try {
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      spaceId: props.spaceId,
       parentId: createParentId(),
       nodeType: 'sheet',
       title: preset.name,
@@ -900,6 +919,7 @@ async function addStructuredNode(parentId: string | null, nodeType: 'sheet' | 'm
       inputValidator: (i) => (i && i.trim() ? true : '请输入名称'),
     })
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      spaceId: props.spaceId,
       parentId,
       nodeType,
       title: value.trim(),
@@ -924,6 +944,7 @@ async function convertToMindmap(node: KnowledgeNode) {
     const html = (doc.currentData as { html?: string } | undefined)?.html ?? ''
     const map = mindmapFromHeadings(doc.title || node.title, html)
     const created = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      spaceId: props.spaceId,
       parentId: node.parentId,
       nodeType: 'mindmap',
       title: `${node.title} · 脑图`,
@@ -1151,6 +1172,7 @@ async function quickBlankDoc() {
   try {
     await loadPinyin()
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
+      spaceId: props.spaceId,
       parentId: quickParentId.value,
       nodeType: 'doc',
       title,

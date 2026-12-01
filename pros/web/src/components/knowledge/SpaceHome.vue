@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Box,
@@ -28,7 +28,15 @@ import type {
   KnowledgeSummary,
 } from '../../api/knowledge'
 
-const props = defineProps<{ projectId: string }>()
+const props = defineProps<{
+  projectId: string
+  /**
+   * 当前知识库 id。概览的统计口径必须跟着当前知识库走：
+   * 项目下可能有多个知识库，混在一起统计就答不出「这个库有多少内容」。
+   * 空串 / undefined 表示「全部知识库」，即项目级口径。
+   */
+  spaceId?: string | null
+}>()
 const emit = defineEmits<{ 'open-doc': [documentId: string] }>()
 
 const summary = ref<KnowledgeSummary | null>(null)
@@ -90,16 +98,17 @@ const cards = computed(() => {
 async function load() {
   loading.value = true
   try {
-    summary.value = await knowledgeApi.getKnowledgeSummary(props.projectId)
+    const spaceId = props.spaceId || undefined
+    summary.value = await knowledgeApi.getKnowledgeSummary(props.projectId, spaceId)
     const [eventRows, qualityRows, similarRows] = await Promise.all([
-      knowledgeApi.listKnowledgeEvents(props.projectId, 20).catch(() => []),
-      knowledgeApi.listQualityIssues(props.projectId).catch(() => []),
-      knowledgeApi.listSimilarDocs(props.projectId).catch(() => []),
+      knowledgeApi.listKnowledgeEvents(props.projectId, 20, spaceId).catch(() => []),
+      knowledgeApi.listQualityIssues(props.projectId, 50, spaceId).catch(() => []),
+      knowledgeApi.listSimilarDocs(props.projectId, spaceId).catch(() => []),
     ])
     events.value = eventRows
     quality.value = qualityRows
     similar.value = similarRows
-    board.value = await knowledgeApiV5.getDocPropsBoard(props.projectId).catch(() => [])
+    board.value = await knowledgeApiV5.getDocPropsBoard(props.projectId, spaceId).catch(() => [])
     dict.value = await knowledgeApiV5.listTagDict(props.projectId).catch(() => [])
   } catch {
     summary.value = null
@@ -111,7 +120,7 @@ async function load() {
 /** 整空间打包导出（092/095）。 */
 async function exportSpace() {
   try {
-    await knowledgeApi.exportKnowledgeSpaceZip(props.projectId)
+    await knowledgeApi.exportKnowledgeSpaceZip(props.projectId, props.spaceId || undefined)
     ElMessage.success('已导出知识空间压缩包')
   } catch {
     ElMessage.error('导出失败')
@@ -187,7 +196,7 @@ async function removeDictEntry(entry: knowledgeApiV5.TagDictEntry) {
 }
 
 async function exportTree() {
-  const res = await knowledgeApi.exportKnowledgeTree(props.projectId)
+  const res = await knowledgeApi.exportKnowledgeTree(props.projectId, props.spaceId || undefined)
   const blob = new Blob([res.content], { type: 'text/markdown;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -199,6 +208,8 @@ async function exportTree() {
 }
 
 onMounted(load)
+// 切换知识库要重算：概览统计的是「当前知识库」的汇总。
+watch(() => props.spaceId, load)
 </script>
 
 <template>

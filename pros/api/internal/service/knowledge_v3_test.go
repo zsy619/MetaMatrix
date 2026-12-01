@@ -199,7 +199,7 @@ func TestKnowledgeV3SearchByAuthorAndGraph(t *testing.T) {
 	if len(hits) != 0 {
 		t.Fatalf("unexpected hits: %+v", hits)
 	}
-	graph, err := svc.BuildGraph(owner, project.ID)
+	graph, err := svc.BuildGraph(owner, project.ID, nil)
 	if err != nil {
 		t.Fatalf("graph: %v", err)
 	}

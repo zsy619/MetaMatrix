@@ -77,7 +77,7 @@ func TestSimilarDocsDetectsSameContentDifferentTitle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	groups, err := svc.SimilarDocs(owner, project.ID)
+	groups, err := svc.SimilarDocs(owner, project.ID, nil)
 	if err != nil {
 		t.Fatalf("similar: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestSimilarDocsDetectsSimilarTitles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	groups, err := svc.SimilarDocs(owner, project.ID)
+	groups, err := svc.SimilarDocs(owner, project.ID, nil)
 	if err != nil {
 		t.Fatalf("similar: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestExportSpaceZipUsesReadableFileNames(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	raw, _, err := svc.ExportSpaceZip(owner, project.ID)
+	raw, _, err := svc.ExportSpaceZip(owner, project.ID, nil)
 	if err != nil {
 		t.Fatalf("export: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestQualityAuditFindsEmptyDocuments(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	items, err := svc.QualityAudit(owner, project.ID, 50)
+	items, err := svc.QualityAudit(owner, project.ID, 50, nil)
 	if err != nil {
 		t.Fatalf("audit: %v", err)
 	}

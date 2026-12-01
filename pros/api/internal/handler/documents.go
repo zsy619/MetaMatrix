@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"metamatrix/api/internal/middleware"
@@ -259,6 +260,8 @@ func (h *DocumentsHandler) List(ctx context.Context, c *app.RequestContext) {
 		Archived:   archived,
 		ExcludeDoc: excludeDoc,
 		Category:   category,
+		// projectItemsOrder=1：项目页的画布按「固定优先 + 手工顺序位」返回。
+		ProjectItemsOrder: string(c.Query("projectItemsOrder")) == "1",
 	})
 	if handleDocErr(c, err, nil) {
 		return
@@ -553,6 +556,73 @@ type renameBody struct {
 
 type iconBody struct {
 	Icon string `json:"icon"`
+}
+
+type pinBody struct {
+	Pinned bool `json:"pinned"`
+}
+
+type reorderItemsBody struct {
+	IDs []string `json:"ids"`
+}
+
+// SetPin 设置画布在项目页的固定状态。
+func (h *DocumentsHandler) SetPin(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	var body pinBody
+	if err := c.BindAndValidate(&body); err != nil {
+		Fail(c, http.StatusBadRequest, "invalid body", "validation_error")
+		return
+	}
+	if err := h.svc.SetProjectItemPin(uid, id, body.Pinned); err != nil {
+		handleDocErr(c, err, nil)
+		return
+	}
+	action := "pin"
+	if !body.Pinned {
+		action = "unpin"
+	}
+	middleware.Audit(c, action, uid.String(), "id="+id.String())
+	c.JSON(http.StatusOK, map[string]interface{}{"pinned": body.Pinned})
+}
+
+// ReorderCanvases 按拖拽后的顺序重排项目下的画布。
+func (h *DocumentsHandler) ReorderCanvases(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	var body reorderItemsBody
+	if err := c.BindAndValidate(&body); err != nil {
+		Fail(c, http.StatusBadRequest, "invalid body", "validation_error")
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(body.IDs))
+	for _, raw := range body.IDs {
+		id, err := uuid.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			Fail(c, http.StatusBadRequest, "invalid document id", "validation_error")
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := h.svc.ReorderProjectItems(uid, projectID, ids); err != nil {
+		handleDocErr(c, err, nil)
+		return
+	}
+	middleware.Audit(c, "reorder", uid.String(), "canvases="+strconv.Itoa(len(ids)))
+	c.JSON(http.StatusOK, map[string]interface{}{"reordered": len(ids)})
 }
 
 // SetIcon 更新画布标题图标。

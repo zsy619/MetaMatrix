@@ -253,7 +253,11 @@ func (h *KnowledgeHandler) Summary(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
-	summary, err := h.svc.SpaceSummary(uid, projectID)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	summary, err := h.svc.SpaceSummary(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -270,8 +274,12 @@ func (h *KnowledgeHandler) Events(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
 	limit, _, _, _ := service.NormalizeListPage(string(c.Query("limit")), "")
-	rows, err := h.svc.ListEvents(uid, projectID, limit)
+	rows, err := h.svc.ListEvents(uid, projectID, limit, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -287,7 +295,11 @@ func (h *KnowledgeHandler) ExportTree(ctx context.Context, c *app.RequestContext
 	if !ok {
 		return
 	}
-	md, err := h.svc.ExportTreeMarkdown(uid, projectID)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	md, err := h.svc.ExportTreeMarkdown(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}

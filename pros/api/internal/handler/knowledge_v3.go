@@ -325,7 +325,11 @@ func (h *KnowledgeHandler) Graph(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
-	graph, err := h.svc.BuildGraph(uid, projectID)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	graph, err := h.svc.BuildGraph(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -348,6 +352,11 @@ func (h *KnowledgeHandler) SearchSpace(ctx context.Context, c *app.RequestContex
 		NodeType: string(c.Query("nodeType")),
 		Limit:    limit,
 	}
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	filter.SpaceID = spaceID
 	if raw := string(c.Query("from")); raw != "" {
 		if t, err := time.Parse(time.RFC3339, raw); err == nil {
 			filter.From = &t

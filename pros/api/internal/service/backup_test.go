@@ -55,6 +55,8 @@ type backupDocumentSQLite struct {
 	HeadRevisionID  *uuid.UUID     `gorm:"type:uuid"`
 	TemplateID      *string        `gorm:"type:varchar(64);index:idx_docs_owner_template,priority:2"`
 	ProjectID       *uuid.UUID     `gorm:"type:uuid;index"`
+	SortOrder       int            `gorm:"not null;default:0"`
+	Pinned          bool           `gorm:"not null;default:false"`
 	CreatedAt       time.Time      `gorm:"not null"`
 	UpdatedAt       time.Time      `gorm:"not null;index:idx_docs_owner_updated,priority:2,sort:desc"`
 	DeletedAt       gorm.DeletedAt `gorm:"index"`

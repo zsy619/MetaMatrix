@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Document, Odometer, Share } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, Collection, Document, FolderOpened, Odometer, Plus, Share } from '@element-plus/icons-vue'
 import * as projectsApi from '../api/projects'
 import * as knowledgeApi from '../api/knowledge'
 import * as documentsApi from '../api/documents'
@@ -15,15 +15,26 @@ import BaseEngineView from '../modules/base/BaseEngineView.vue'
 import MindmapEditor from '../components/knowledge/MindmapEditor.vue'
 import FolderPanel from '../components/knowledge/FolderPanel.vue'
 import AttachmentPanel from '../components/knowledge/AttachmentPanel.vue'
-import type { KnowledgeNode } from '../api/knowledge'
+import type { KnowledgeNode, KnowledgeSpace } from '../api/knowledge'
 import { friendlyApiMessage } from '../utils/apiMessage'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 const route = useRoute()
 const router = useRouter()
 
 const projectId = computed(() => String(route.params.projectId ?? ''))
 const project = ref<Project | null>(null)
+// 知识库（知识空间）：一个项目可以有多个，目录树按它分组。
+const spaces = ref<KnowledgeSpace[]>([])
+// 当前聚焦的知识库；空 = 全部知识库（保持历史行为）。
+const currentSpaceId = computed(() => {
+  const raw = route.query.space
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return value ? String(value) : ''
+})
+const currentSpace = computed(
+  () => spaces.value.find((space) => space.id === currentSpaceId.value) ?? null,
+)
 // 当前文档只认路由：树点击、@ 文档跳转、浏览器前进后退走同一条路。
 const activeDocumentId = computed(() =>
   route.name === 'knowledge-doc' ? String(route.params.documentId ?? '') : '',
@@ -51,6 +62,53 @@ async function loadProject() {
     project.value = await projectsApi.getProject(projectId.value)
   } catch (err) {
     ElMessage.error(friendlyApiMessage(err, '加载项目失败'))
+  }
+}
+
+/** 拉项目下的知识库列表：切换器与面包屑都要用。 */
+async function loadSpaces() {
+  try {
+    spaces.value = await knowledgeApi.listKnowledgeSpaces(projectId.value)
+  } catch {
+    spaces.value = []
+  }
+}
+
+/** 切换知识库：带上 space 查询参数，目录树随之过滤。 */
+function switchSpace(spaceId: string) {
+  if (spaceId === '__new') {
+    void createSpace()
+    return
+  }
+  void router.replace({
+    name: route.name === 'knowledge-doc' ? 'knowledge-doc' : 'knowledge',
+    params: {
+      projectId: projectId.value,
+      ...(route.name === 'knowledge-doc' ? { documentId: activeDocumentId.value } : {}),
+    },
+    query: spaceId ? { space: spaceId } : {},
+  })
+}
+
+/** 在当前项目下新建知识库：建完直接切过去。 */
+async function createSpace() {
+  try {
+    const { value } = await ElMessageBox.prompt('知识库名称', '新建知识库', {
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+      inputValue: '新知识库',
+      inputValidator: (input) => (input && input.trim() ? true : '请输入知识库名称'),
+    })
+    const created = await knowledgeApi.createKnowledgeSpace(projectId.value, {
+      name: value.trim(),
+      icon: '📚',
+    })
+    await loadSpaces()
+    switchSpace(created.id)
+    ElMessage.success('知识库已创建')
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error(friendlyApiMessage(err, '创建知识库失败'))
   }
 }
 
@@ -323,6 +381,7 @@ function goBack() {
 }
 
 loadProject()
+loadSpaces()
 </script>
 
 <template>
@@ -331,6 +390,30 @@ loadProject()
       <el-button text :icon="ArrowLeft" @click="goBack">返回项目</el-button>
       <span class="kn-crumb__sep">/</span>
       <span>{{ project?.emoji }} {{ project?.name || '…' }} / 知识库</span>
+      <!-- 知识库切换器：一个项目可以有多个知识库，目录树按它分组。 -->
+      <el-dropdown v-if="spaces.length" trigger="click" @command="switchSpace">
+        <button type="button" class="kn-space-pill">
+          <el-icon><Collection /></el-icon>
+          <span class="kn-space-pill__name">{{ currentSpace?.name || '全部知识库' }}</span>
+          <span class="kn-space-pill__count">{{ currentSpace?.nodeCount ?? spaces.length }}</span>
+          <el-icon class="kn-space-pill__caret"><ArrowDown /></el-icon>
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="">
+              <el-icon><FolderOpened /></el-icon>全部知识库
+            </el-dropdown-item>
+            <el-dropdown-item v-for="space in spaces" :key="space.id" :command="space.id">
+              <span class="kn-space-option__icon">{{ space.icon || '📚' }}</span>
+              {{ space.name }}
+              <span class="kn-space-option__count">{{ space.nodeCount }}</span>
+            </el-dropdown-item>
+            <el-dropdown-item command="__new" divided>
+              <el-icon><Plus /></el-icon>新建知识库…
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </nav>
 
     <el-splitter class="kn-layout">
@@ -338,6 +421,7 @@ loadProject()
         <KnowledgeTree
           ref="treeRef"
           :project-id="projectId"
+          :space-id="currentSpaceId"
           :active-document-id="activeDocumentId"
           @open-doc="openDoc"
           @open-node="openStructuredNode"
@@ -368,6 +452,7 @@ loadProject()
           <KnowledgeGraph
             v-if="mainTab === 'graph'"
             :project-id="projectId"
+            :space-id="currentSpaceId"
             @open-node="openDocById"
           />
           <BaseEngineView
@@ -432,6 +517,7 @@ loadProject()
           <SpaceHome
             v-else
             :project-id="projectId"
+            :space-id="currentSpaceId"
             @open-doc="openDocById"
           />
         </main>
@@ -463,6 +549,56 @@ loadProject()
 }
 .kn-crumb__sep {
   color: var(--ent-text-3, #8a94a3);
+}
+/* 知识库切换器：药丸按钮 + 计数胶囊，与项目页的画布卡片同一套语言。 */
+.kn-space-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--tg-sep, var(--glass-ring, rgba(15, 23, 42, 0.09)));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ent-text-1, #1d2129);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.kn-space-pill:hover {
+  background: #fff;
+  border-color: rgba(51, 144, 236, 0.45);
+}
+.kn-space-pill__name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kn-space-pill__count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--ent-text-3, #8a94a3);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.kn-space-pill__caret {
+  color: var(--ent-text-3, #8a94a3);
+  font-size: 12px;
+}
+.kn-space-option__icon {
+  margin-right: 4px;
+}
+.kn-space-option__count {
+  margin-left: 6px;
+  color: var(--ent-text-3, #8a94a3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .kn-crumb :deep(.el-button) {
   height: 32px;

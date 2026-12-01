@@ -230,7 +230,11 @@ func (h *KnowledgeHandler) ExportZip(ctx context.Context, c *app.RequestContext)
 	if !ok {
 		return
 	}
-	data, name, err := h.svc.ExportSpaceZip(uid, projectID)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	data, name, err := h.svc.ExportSpaceZip(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -247,7 +251,11 @@ func (h *KnowledgeHandler) SimilarDocs(ctx context.Context, c *app.RequestContex
 	if !ok {
 		return
 	}
-	groups, err := h.svc.SimilarDocs(uid, projectID)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	groups, err := h.svc.SimilarDocs(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -264,7 +272,11 @@ func (h *KnowledgeHandler) QualityAudit(ctx context.Context, c *app.RequestConte
 		return
 	}
 	limit, _ := strconv.Atoi(string(c.Query("limit")))
-	items, err := h.svc.QualityAudit(uid, projectID, limit)
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	items, err := h.svc.QualityAudit(uid, projectID, limit, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}

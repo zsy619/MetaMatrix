@@ -529,12 +529,17 @@ func (s *KnowledgeService) RelatedDocsOf(ownerID, projectID, nodeID uuid.UUID, l
 //  3. 正文完全一致（同一份内容被复制成两篇，标题不同）。
 //
 // 之前只看标题全等，改个标题就检测不出来，属于内容级的漏检。
-func (s *KnowledgeService) SimilarDocs(ownerID, projectID uuid.UUID) ([][]KnowledgeSearchHit, error) {
+// SimilarDocs 找出疑似重复的文档组。
+//
+// spaceID 非 nil 时只在该知识库内部比对：跨库比「重复」没有意义，
+// 同一个模板文档在不同库里各存一份是合理的。
+func (s *KnowledgeService) SimilarDocs(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) ([][]KnowledgeSearchHit, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
 	var nodes []model.KnowledgeNode
-	if err := s.db.Where("project_id = ? AND trashed_at IS NULL AND document_id IS NOT NULL", projectID).
+	if err := s.scopeNodes(projectID, spaceID).
+		Where("document_id IS NOT NULL").
 		Find(&nodes).Error; err != nil {
 		return nil, err
 	}
@@ -751,7 +756,10 @@ type QualityItem struct {
 }
 
 // QualityAudit 文档质量体检：空摘要、重复表述、空段落、超长文档。
-func (s *KnowledgeService) QualityAudit(ownerID, projectID uuid.UUID, limit int) ([]QualityItem, error) {
+// QualityAudit 文档质量体检。
+//
+// spaceID 非 nil 时只体检该知识库里的文档。
+func (s *KnowledgeService) QualityAudit(ownerID, projectID uuid.UUID, limit int, spaceID *uuid.UUID) ([]QualityItem, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
@@ -759,7 +767,8 @@ func (s *KnowledgeService) QualityAudit(ownerID, projectID uuid.UUID, limit int)
 		limit = 50
 	}
 	var nodes []model.KnowledgeNode
-	if err := s.db.Where("project_id = ? AND trashed_at IS NULL AND document_id IS NOT NULL", projectID).
+	if err := s.scopeNodes(projectID, spaceID).
+		Where("document_id IS NOT NULL").
 		Limit(limit).Find(&nodes).Error; err != nil {
 		return nil, err
 	}
@@ -819,16 +828,18 @@ func (s *KnowledgeService) QualityAudit(ownerID, projectID uuid.UUID, limit int)
 
 // ---------------------------------------------------------------- 空间导出
 
-// ExportSpaceZip 把整个知识空间打包成 zip：目录树 + 每篇文档的 Markdown。
-func (s *KnowledgeService) ExportSpaceZip(ownerID, projectID uuid.UUID) ([]byte, string, error) {
+// ExportSpaceZip 把知识空间打包成 zip：目录树 + 每篇文档的 Markdown。
+//
+// spaceID 非 nil 时只打包该知识库，口径与概览看板一致。
+func (s *KnowledgeService) ExportSpaceZip(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) ([]byte, string, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, "", err
 	}
-	nodes, err := s.Tree(ownerID, projectID)
+	nodes, err := s.TreeInSpace(ownerID, projectID, spaceID)
 	if err != nil {
 		return nil, "", err
 	}
-	tree, err := s.ExportTreeMarkdown(ownerID, projectID)
+	tree, err := s.ExportTreeMarkdown(ownerID, projectID, spaceID)
 	if err != nil {
 		return nil, "", err
 	}

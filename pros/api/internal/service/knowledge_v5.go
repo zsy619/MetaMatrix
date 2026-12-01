@@ -530,12 +530,15 @@ type DocBoardItem struct {
 }
 
 // DocPropsBoard 列出空间里所有挂载文档的关键属性：驱动看板视图。
-func (s *KnowledgeService) DocPropsBoard(ownerID, projectID uuid.UUID) ([]DocBoardItem, error) {
+//
+// spaceID 非 nil 时只列该知识库挂载的文档。
+func (s *KnowledgeService) DocPropsBoard(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) ([]DocBoardItem, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
 	var nodes []model.KnowledgeNode
-	if err := s.db.Where("project_id = ? AND trashed_at IS NULL AND document_id IS NOT NULL", projectID).
+	if err := s.scopeNodes(projectID, spaceID).
+		Where("document_id IS NOT NULL").
 		Order("sort_order ASC").Find(&nodes).Error; err != nil {
 		return nil, err
 	}

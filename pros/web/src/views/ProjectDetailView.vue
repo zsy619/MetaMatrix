@@ -2,13 +2,26 @@
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, Delete, DocumentAdd, Edit, MoreFilled, Picture } from '@element-plus/icons-vue'
+import {
+  ArrowLeft,
+  Delete,
+  DocumentAdd,
+  Edit,
+  MoreFilled,
+  Picture,
+  Rank,
+  Star,
+  StarFilled,
+} from '@element-plus/icons-vue'
 import { Collection } from '@element-plus/icons-vue'
 import * as projectsApi from '../api/projects'
 import * as documentsApi from '../api/documents'
+import * as knowledgeApi from '../api/knowledge'
 import type { DocumentSummary } from '../api/documents'
+import type { KnowledgeSpace } from '../api/knowledge'
 import type { Project } from '../types/project'
 import { friendlyApiMessage } from '../utils/apiMessage'
+import { useSortableSection } from '../utils/projectItemsOrder'
 import { NODE_GRAPH_TYPE, emptyNodeGraphDoc } from '../types/nodeGraph'
 // 图标库按需加载：点击画布图标 / 编辑项目时才下载。
 const IconPicker = defineAsyncComponent(() => import('../components/common/IconPicker.vue'))
@@ -22,8 +35,21 @@ const router = useRouter()
 const projectId = computed(() => String(route.params.projectId ?? ''))
 const project = ref<Project | null>(null)
 const canvases = ref<DocumentSummary[]>([])
+// 知识库（知识空间）：一个项目可以有多个，与画布并列展示。
+const spaces = ref<KnowledgeSpace[]>([])
 const loading = ref(false)
 const error = ref('')
+
+/** 卡片元信息用的短时间：2026/12/01 16:13，避免长格式撑破卡片换行。 */
+function shortTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return (
+    `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  )
+}
 
 /** 编辑项目信息（名称 / 表情 / 进度）。 */
 const editOpen = ref(false)
@@ -43,9 +69,12 @@ async function load() {
     const rows = await documentsApi.listDocuments({
       projectId: projectId.value,
       category: 'node-graph',
+      // 项目页口径：固定优先，再按手工顺序位。
+      projectItemsOrder: true,
     })
     // 客户端再兜一层：后端未升级（不认 category）时也不会把别的内容放进来。
     canvases.value = rows.filter((d) => d.canvasType === NODE_GRAPH_TYPE)
+    spaces.value = await knowledgeApi.listKnowledgeSpaces(projectId.value)
   } catch (err) {
     error.value = friendlyApiMessage(err, '操作失败')
   } finally {
@@ -59,6 +88,80 @@ function goBack() {
 
 function goKnowledge() {
   void router.push({ name: 'knowledge', params: { projectId: projectId.value } })
+}
+
+/** 打开某个知识库：带上 space 参数，目录树只显示这个库。 */
+function openSpace(space: KnowledgeSpace) {
+  void router.push({
+    name: 'knowledge',
+    params: { projectId: projectId.value },
+    query: { space: space.id },
+  })
+}
+
+/** 新建知识库。 */
+async function createSpace() {
+  try {
+    const { value } = await ElMessageBox.prompt('知识库名称', '新建知识库', {
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+      inputValue: '新知识库',
+      inputValidator: (input) => (input && input.trim() ? true : '请输入知识库名称'),
+    })
+    await knowledgeApi.createKnowledgeSpace(projectId.value, {
+      name: value.trim(),
+      icon: '📚',
+    })
+    ElMessage.success('知识库已创建')
+    await load()
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error(friendlyApiMessage(err, '创建知识库失败'))
+  }
+}
+
+/** 知识库图标：走统一图标选择器，改完立即回写。 */
+async function pickSpaceIcon(space: KnowledgeSpace, icon: string) {
+  try {
+    const updated = await knowledgeApi.updateKnowledgeSpace(projectId.value, space.id, { icon })
+    space.icon = updated.icon
+  } catch (err) {
+    ElMessage.error(friendlyApiMessage(err, '修改图标失败'))
+  }
+}
+
+async function renameSpace(space: KnowledgeSpace) {
+  try {
+    const { value } = await ElMessageBox.prompt('知识库名称', '重命名知识库', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: space.name,
+      inputValidator: (input) => (input && input.trim() ? true : '请输入知识库名称'),
+    })
+    await knowledgeApi.updateKnowledgeSpace(projectId.value, space.id, { name: value.trim() })
+    ElMessage.success('已重命名')
+    await load()
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error(friendlyApiMessage(err, '重命名失败'))
+  }
+}
+
+async function deleteSpace(space: KnowledgeSpace) {
+  try {
+    await ElMessageBox.confirm(
+      '删除知识库「' + space.name + '」会把里面的 ' + space.nodeCount +
+        ' 个节点移入回收站（可恢复），知识库本身无法恢复。',
+      '确认删除知识库？',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+    )
+    await knowledgeApi.deleteKnowledgeSpace(projectId.value, space.id)
+    ElMessage.success('知识库已删除')
+    await load()
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error(friendlyApiMessage(err, '删除知识库失败'))
+  }
 }
 
 function openEdit() {
@@ -185,6 +288,105 @@ function openCanvas(canvas: DocumentSummary) {
   })
 }
 
+// ---------------------------------------------------------------------------
+// 拖拽排序 + 固定
+//
+// 画布与知识库是两个独立分区，各自维护一套顺序（互不影响）。
+// 排序口径与服务端一致：固定优先 → 手工顺序位 → 最近更新倒序。
+// ---------------------------------------------------------------------------
+
+const {
+  pinnedItems: canvasPinned,
+  otherItems: canvasOthers,
+  dragId: canvasDragId,
+  dropTarget: canvasDropTarget,
+  onDragStart: onCanvasDragStart,
+  onDragOver: onCanvasDragOver,
+  onDrop: onCanvasDrop,
+  onDragEnd: onCanvasDragEnd,
+  onHandleKeydown: onCanvasHandleKeydown,
+} = useSortableSection<DocumentSummary>(
+  () => canvases.value,
+  (items) => {
+    canvases.value = items
+  },
+  (ids) => documentsApi.reorderProjectCanvases(projectId.value, ids),
+  load,
+)
+
+const {
+  pinnedItems: spacePinned,
+  otherItems: spaceOthers,
+  dragId: spaceDragId,
+  dropTarget: spaceDropTarget,
+  onDragStart: onSpaceDragStart,
+  onDragOver: onSpaceDragOver,
+  onDrop: onSpaceDrop,
+  onDragEnd: onSpaceDragEnd,
+  onHandleKeydown: onSpaceHandleKeydown,
+} = useSortableSection<KnowledgeSpace>(
+  () => spaces.value,
+  (items) => {
+    spaces.value = items
+  },
+  (ids) => knowledgeApi.reorderKnowledgeSpaces(projectId.value, ids),
+  load,
+)
+
+/** 画布分区：有固定项时分成「已固定 / 其它画布」两段。 */
+const canvasSections = computed(() => {
+  const list: { key: string; title: string; items: DocumentSummary[] }[] = []
+  if (canvasPinned.value.length) {
+    list.push({ key: 'canvas-pinned', title: '已固定', items: canvasPinned.value })
+  }
+  list.push({
+    key: 'canvas-other',
+    title: canvasPinned.value.length ? '其它画布' : '',
+    items: canvasOthers.value,
+  })
+  return list
+})
+
+/** 知识库分区：与画布同构，各自独立排序。 */
+const spaceSections = computed(() => {
+  const list: { key: string; title: string; items: KnowledgeSpace[] }[] = []
+  if (spacePinned.value.length) {
+    list.push({ key: 'space-pinned', title: '已固定', items: spacePinned.value })
+  }
+  list.push({
+    key: 'space-other',
+    title: spacePinned.value.length ? '其它知识库' : '',
+    items: spaceOthers.value,
+  })
+  return list
+})
+
+/** 固定 / 取消固定画布在项目页的位置。 */
+async function toggleCanvasPin(canvas: DocumentSummary) {
+  const pinned = !canvas.pinned
+  try {
+    await documentsApi.setDocumentPinned(canvas.id, pinned)
+    canvas.pinned = pinned
+    ElMessage.success(pinned ? '已固定到顶部' : '已取消固定')
+    await load()
+  } catch (err) {
+    ElMessage.error(friendlyApiMessage(err, '操作失败'))
+  }
+}
+
+/** 固定 / 取消固定知识库在项目页的位置。 */
+async function toggleSpacePin(space: KnowledgeSpace) {
+  const pinned = !space.pinned
+  try {
+    await knowledgeApi.updateKnowledgeSpace(projectId.value, space.id, { pinned })
+    space.pinned = pinned
+    ElMessage.success(pinned ? '已固定到顶部' : '已取消固定')
+    await load()
+  } catch (err) {
+    ElMessage.error(friendlyApiMessage(err, '操作失败'))
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -204,7 +406,7 @@ onMounted(load)
         <div class="pg-head__text">
           <h1 class="pg-title">{{ project?.name || '项目' }}</h1>
           <div class="pg-head__meta">
-            <span class="pg-head__count">{{ canvases.length }} 张画布</span>
+            <span class="pg-head__count">{{ canvases.length }} 张画布 · {{ spaces.length }} 个知识库</span>
             <span class="pg-head__bar" role="img" :aria-label="`进度 ${project?.progress ?? 0}%`">
               <i :style="{ width: Math.max(0, Math.min(100, project?.progress ?? 0)) + '%' }"></i>
             </span>
@@ -223,6 +425,9 @@ onMounted(load)
           <button type="button" class="pg-act" title="新建画布" @click="createCanvas">
             <el-icon><DocumentAdd /></el-icon><span>新建画布</span>
           </button>
+          <button type="button" class="pg-act" title="新建知识库" @click="createSpace">
+            <el-icon><Collection /></el-icon><span>新建知识库</span>
+          </button>
         </div>
         <button type="button" class="pg-act pg-act--danger" title="删除项目" @click="deleteProject">
           <el-icon><Delete /></el-icon><span>删除项目</span>
@@ -232,59 +437,222 @@ onMounted(load)
 
     <p v-if="error" class="pg-error">{{ error }}</p>
     <div v-if="loading" class="pg-empty"><AppLoading /></div>
-    <div v-else-if="!canvases.length" class="pg-empty">
+    <div v-else-if="!canvases.length && !spaces.length" class="pg-empty">
       <span class="pg-empty__icon"><el-icon><Picture /></el-icon></span>
-      <p>这个项目还没有画布。点右上角「新建画布」。</p>
+      <p>这个项目还没有画布和知识库。点右上角「新建画布」或「新建知识库」。</p>
     </div>
 
-    <div v-else class="pg-list">
-      <article
-        v-for="canvas in canvases"
-        :key="canvas.id"
-        class="pg-canvas"
-        tabindex="0"
-        role="button"
-        @click="openCanvas(canvas)"
-        @keydown.enter="openCanvas(canvas)"
-      >
-        <div class="pg-canvas__main">
-          <IconPickerPopover
-            :model-value="canvas.icon || '🎨'"
-            :width="320"
-            placement="right-start"
-            title="更换图标"
-            @update:model-value="(icon: string) => pickCanvasIcon(canvas, icon)"
-          >
-            <template #default>
-              <button
-                type="button"
-                class="pg-canvas__icon"
-                title="更换图标"
-                aria-label="更换图标"
-                @click.stop
+    <template v-else>
+      <!-- 画布区 -->
+      <section class="pg-section">
+        <header class="pg-section__head">
+          <span class="pg-section__title">画布</span>
+          <span class="pg-section__count">{{ canvases.length }}</span>
+          <span class="pg-section__line" aria-hidden="true"></span>
+        </header>
+        <div v-if="!canvases.length" class="pg-section__empty">
+          还没有画布。点右上角「新建画布」。
+        </div>
+        <template v-else>
+          <template v-for="group in canvasSections" :key="group.key">
+            <div v-if="group.title" class="pg-group">
+              <span class="pg-group__label">{{ group.title }}</span>
+            </div>
+            <div class="pg-list">
+              <article
+                v-for="canvas in group.items"
+                :key="canvas.id"
+                class="pg-canvas pg-card"
+                :class="{
+                  'is-dragging': canvasDragId === canvas.id,
+                  'is-drop-before': canvasDropTarget?.id === canvas.id && canvasDropTarget.before,
+                  'is-drop-after': canvasDropTarget?.id === canvas.id && !canvasDropTarget.before,
+                }"
+                tabindex="0"
+                role="button"
+                @click="openCanvas(canvas)"
+                @keydown.enter="openCanvas(canvas)"
+                @dragover="onCanvasDragOver($event, canvas)"
+                @drop="onCanvasDrop($event, canvas)"
               >
-                <IconGlyph :char="canvas.icon || '🎨'" :size="18" />
-              </button>
-            </template>
-          </IconPickerPopover>
-          <h2 class="pg-canvas__name">{{ canvas.title }}</h2>
-          <p class="pg-canvas__meta">更新于 {{ new Date(canvas.updatedAt).toLocaleString() }}</p>
+                <div class="pg-canvas__main">
+                  <IconPickerPopover
+                    :model-value="canvas.icon || '🎨'"
+                    :width="320"
+                    placement="right-start"
+                    title="更换图标"
+                    @update:model-value="(icon: string) => pickCanvasIcon(canvas, icon)"
+                  >
+                    <template #default>
+                      <button
+                        type="button"
+                        class="pg-canvas__icon"
+                        title="更换图标"
+                        aria-label="更换图标"
+                        @click.stop
+                      >
+                        <IconGlyph :char="canvas.icon || '🎨'" :size="18" />
+                      </button>
+                    </template>
+                  </IconPickerPopover>
+                  <div class="pg-canvas__text">
+                    <h2 class="pg-canvas__name">
+                      {{ canvas.title }}
+                      <span v-if="canvas.pinned" class="pg-canvas__pin" title="已固定到顶部">
+                        <el-icon><StarFilled /></el-icon>
+                      </span>
+                    </h2>
+                    <p class="pg-canvas__meta">更新于 {{ shortTime(canvas.updatedAt) }}</p>
+                  </div>
+                </div>
+                <div class="pg-canvas__actions" @click.stop>
+                  <button
+                    class="pg-card__handle"
+                    type="button"
+                    draggable="true"
+                    title="拖动排序（也可聚焦后用上下方向键移动）"
+                    aria-label="拖动排序"
+                    @click.stop
+                    @keydown.stop="onCanvasHandleKeydown($event, canvas)"
+                    @dragstart="onCanvasDragStart($event, canvas)"
+                    @dragend="onCanvasDragEnd"
+                  >
+                    <el-icon><Rank /></el-icon>
+                  </button>
+                  <el-dropdown
+                    trigger="click"
+                    @command="(cmd: string) => {
+                      if (cmd === 'pin') toggleCanvasPin(canvas)
+                      else if (cmd === 'rename') renameCanvas(canvas)
+                      else deleteCanvas(canvas)
+                    }"
+                  >
+                    <button class="pg-more-btn" type="button" title="更多操作" aria-label="更多操作">
+                      <el-icon><MoreFilled /></el-icon>
+                    </button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="pin">
+                          <el-icon><Star /></el-icon>{{ canvas.pinned ? '取消固定' : '固定到顶部' }}
+                        </el-dropdown-item>
+                        <el-dropdown-item command="rename"><el-icon><Edit /></el-icon>重命名</el-dropdown-item>
+                        <el-dropdown-item command="delete" divided><el-icon><Delete /></el-icon>删除</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
+              </article>
+            </div>
+          </template>
+        </template>
+      </section>
+
+      <!-- 知识库区：与画布并列，一个项目可以有多个知识库。 -->
+      <section class="pg-section">
+        <header class="pg-section__head">
+          <span class="pg-section__title">知识库</span>
+          <span class="pg-section__count">{{ spaces.length }}</span>
+          <span class="pg-section__line" aria-hidden="true"></span>
+        </header>
+        <div v-if="!spaces.length" class="pg-section__empty">
+          还没有知识库。点右上角「新建知识库」。
         </div>
-        <div class="pg-canvas__actions" @click.stop>
-          <el-dropdown trigger="click" @command="(cmd: string) => cmd === 'rename' ? renameCanvas(canvas) : deleteCanvas(canvas)">
-            <button class="pg-more-btn" type="button" title="更多操作" aria-label="更多操作">
-              <el-icon><MoreFilled /></el-icon>
-            </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="rename"><el-icon><Edit /></el-icon>重命名</el-dropdown-item>
-                <el-dropdown-item command="delete" divided><el-icon><Delete /></el-icon>删除</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
-      </article>
-    </div>
+        <template v-else>
+          <template v-for="group in spaceSections" :key="group.key">
+            <div v-if="group.title" class="pg-group">
+              <span class="pg-group__label">{{ group.title }}</span>
+            </div>
+            <div class="pg-list">
+              <article
+                v-for="space in group.items"
+                :key="space.id"
+                class="pg-canvas pg-card"
+                :class="{
+                  'is-dragging': spaceDragId === space.id,
+                  'is-drop-before': spaceDropTarget?.id === space.id && spaceDropTarget.before,
+                  'is-drop-after': spaceDropTarget?.id === space.id && !spaceDropTarget.before,
+                }"
+                tabindex="0"
+                role="button"
+                @click="openSpace(space)"
+                @keydown.enter="openSpace(space)"
+                @dragover="onSpaceDragOver($event, space)"
+                @drop="onSpaceDrop($event, space)"
+              >
+                <div class="pg-canvas__main">
+                  <IconPickerPopover
+                    :model-value="space.icon || '📚'"
+                    :width="320"
+                    placement="right-start"
+                    title="更换图标"
+                    @update:model-value="(icon: string) => pickSpaceIcon(space, icon)"
+                  >
+                    <template #default>
+                      <button
+                        type="button"
+                        class="pg-canvas__icon"
+                        title="更换图标"
+                        aria-label="更换图标"
+                        @click.stop
+                      >
+                        <IconGlyph :char="space.icon || '📚'" :size="18" />
+                      </button>
+                    </template>
+                  </IconPickerPopover>
+                  <div class="pg-canvas__text">
+                    <h2 class="pg-canvas__name">
+                      {{ space.name }}
+                      <span v-if="space.pinned" class="pg-canvas__pin" title="已固定到顶部">
+                        <el-icon><StarFilled /></el-icon>
+                      </span>
+                    </h2>
+                    <p class="pg-canvas__meta">
+                      {{ space.nodeCount }} 个节点 · 更新于 {{ shortTime(space.updatedAt) }}
+                    </p>
+                  </div>
+                </div>
+                <div class="pg-canvas__actions" @click.stop>
+                  <button
+                    class="pg-card__handle"
+                    type="button"
+                    draggable="true"
+                    title="拖动排序（也可聚焦后用上下方向键移动）"
+                    aria-label="拖动排序"
+                    @click.stop
+                    @keydown.stop="onSpaceHandleKeydown($event, space)"
+                    @dragstart="onSpaceDragStart($event, space)"
+                    @dragend="onSpaceDragEnd"
+                  >
+                    <el-icon><Rank /></el-icon>
+                  </button>
+                  <el-dropdown
+                    trigger="click"
+                    @command="(cmd: string) => {
+                      if (cmd === 'pin') toggleSpacePin(space)
+                      else if (cmd === 'rename') renameSpace(space)
+                      else deleteSpace(space)
+                    }"
+                  >
+                    <button class="pg-more-btn" type="button" title="更多操作" aria-label="更多操作">
+                      <el-icon><MoreFilled /></el-icon>
+                    </button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="pin">
+                          <el-icon><Star /></el-icon>{{ space.pinned ? '取消固定' : '固定到顶部' }}
+                        </el-dropdown-item>
+                        <el-dropdown-item command="rename"><el-icon><Edit /></el-icon>重命名</el-dropdown-item>
+                        <el-dropdown-item command="delete" divided><el-icon><Delete /></el-icon>删除</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
+              </article>
+            </div>
+          </template>
+        </template>
+      </section>
+    </template>
 
     <el-dialog
       v-model="editOpen"
@@ -502,7 +870,65 @@ onMounted(load)
   gap: 12px;
 }
 
+/* 分区标题：画布 / 知识库两段，标题 + 计数 + 发丝线 */
+.pg-section + .pg-section {
+  margin-top: 26px;
+}
+.pg-section__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.pg-section__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mm-text, #1d2129);
+}
+.pg-section__count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--mm-muted, #5a6472);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pg-section__line {
+  flex: 1;
+  height: 1px;
+  background: rgba(15, 23, 42, 0.08);
+}
+.pg-section__empty {
+  padding: 18px 16px;
+  border: 1px dashed rgba(15, 23, 42, 0.12);
+  border-radius: 14px;
+  color: var(--mm-faint, #8a94a3);
+  font-size: 13px;
+}
+
+/* 分组小标题：「已固定 / 其它画布」。空标题时不渲染。 */
+.pg-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 8px;
+}
+
+.pg-group:first-child {
+  margin-top: 0;
+}
+
+.pg-group__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mm-muted, #5a6472);
+}
+
 .pg-canvas {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -522,13 +948,46 @@ onMounted(load)
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.09);
 }
 
+/* 正在被拖动的卡片：半透明，让用户看清落点。 */
+.pg-canvas.is-dragging {
+  opacity: 0.4;
+  border-color: rgba(22, 93, 255, 0.4);
+  box-shadow: none;
+}
+
+/* 落点指示：网格布局里落点是左右关系，画竖线比横线更准确。 */
+.pg-canvas.is-drop-before::before,
+.pg-canvas.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--mm-blue, #165dff);
+}
+
+.pg-canvas.is-drop-before::before { left: -8px; }
+.pg-canvas.is-drop-after::after { right: -8px; }
+
 .pg-canvas__main {
-  display: grid;
-  grid-template-columns: auto 1fr;
+  display: flex;
   align-items: center;
-  column-gap: 10px;
-  row-gap: 2px;
+  gap: 10px;
   min-width: 0;
+}
+
+/* 图标选择器的触发器包裹层是 inline-flex，作为 flex 子项必须禁止拉伸，
+   否则它会吃掉整行宽度，把标题挤成竖排。 */
+.pg-canvas__main :deep(.icon-picker-pop) {
+  flex: none;
+}
+
+.pg-canvas__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .pg-canvas__icon {
@@ -545,10 +1004,24 @@ onMounted(load)
 }
 
 .pg-canvas__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--mm-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pg-canvas__pin {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: #f0a020;
+  font-size: 13px;
 }
 
 .pg-canvas__meta {
@@ -559,9 +1032,39 @@ onMounted(load)
 
 .pg-canvas__actions {
   display: flex;
+  align-items: center;
   gap: 4px;
   flex: none;
 }
+
+/* 拖拽把手：默认半透明，hover 卡片时高亮。 */
+.pg-card__handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8a94a3;
+  cursor: grab;
+  opacity: 0.55;
+  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.pg-canvas:hover .pg-card__handle,
+.pg-card__handle:focus-visible {
+  opacity: 1;
+}
+
+.pg-card__handle:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #1d2129;
+}
+
+.pg-card__handle:active { cursor: grabbing; }
+
 .pg-more-btn {
   display: inline-flex;
   align-items: center;

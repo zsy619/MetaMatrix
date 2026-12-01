@@ -871,16 +871,28 @@ func (s *KnowledgeService) AppendEvent(db *gorm.DB, projectID uuid.UUID, eventTy
 }
 
 // ListEvents 返回项目最近的知识变更事件。
-func (s *KnowledgeService) ListEvents(ownerID, projectID uuid.UUID, limit int) ([]model.KnowledgeEvent, error) {
+// ListEvents 列出知识库事件流。
+//
+// spaceID 非 nil 时只返回该知识库的事件：事件本身没有 space_id 列，
+// 归属靠它引用的 node_id / document_id 是否落在该知识库内。
+func (s *KnowledgeService) ListEvents(ownerID, projectID uuid.UUID, limit int, spaceID *uuid.UUID) ([]model.KnowledgeEvent, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	q := s.db.Where("project_id = ?", projectID)
+	if spaceID != nil {
+		nodeIDs := s.scopeNodeIDs(projectID, spaceID)
+		docIDs := s.scopeDocIDs(projectID, spaceID)
+		if len(nodeIDs) == 0 && len(docIDs) == 0 {
+			return []model.KnowledgeEvent{}, nil
+		}
+		q = q.Where("node_id IN ? OR document_id IN ?", nodeIDs, docIDs)
+	}
 	var rows []model.KnowledgeEvent
-	if err := s.db.Where("project_id = ?", projectID).
-		Order("created_at DESC").Limit(limit).Find(&rows).Error; err != nil {
+	if err := q.Order("created_at DESC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -889,7 +901,10 @@ func (s *KnowledgeService) ListEvents(ownerID, projectID uuid.UUID, limit int) (
 // ---------------------------------------------------------------- 看板
 
 // SpaceSummary 汇总空间看板数据。
-func (s *KnowledgeService) SpaceSummary(ownerID, projectID uuid.UUID) (*KnowledgeSummary, error) {
+//
+// spaceID 决定统计口径：非 nil 时只统计该知识库（目录节点 / 文档 / 评论 / 标签 /
+// 健康度 / 贡献人 / 最近更新都按知识库过滤）；nil 表示「全部知识库」，等同项目级口径。
+func (s *KnowledgeService) SpaceSummary(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) (*KnowledgeSummary, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
@@ -898,35 +913,33 @@ func (s *KnowledgeService) SpaceSummary(ownerID, projectID uuid.UUID) (*Knowledg
 		Contributors:  []KnowledgeContributor{},
 		Health:        []KnowledgeHealthItem{},
 	}
-	if err := s.db.Model(&model.KnowledgeNode{}).
-		Where("project_id = ? AND trashed_at IS NULL", projectID).
+	if err := s.scopeNodes(projectID, spaceID).
 		Count(&summary.NodeCount).Error; err != nil {
 		return nil, err
 	}
-	if err := s.db.Model(&model.KnowledgeNode{}).
-		Where("project_id = ? AND trashed_at IS NULL AND node_type = 'folder'", projectID).
+	if err := s.scopeNodes(projectID, spaceID).
+		Where("node_type = 'folder'").
 		Count(&summary.FolderCount).Error; err != nil {
 		return nil, err
 	}
-	if err := s.db.Model(&model.CanvasDocument{}).
-		Where("project_id = ? AND canvas_type = ? AND deleted_at IS NULL", projectID, DocCanvasType).
+	if err := s.scopeDocs(projectID, spaceID).
 		Count(&summary.DocCount).Error; err != nil {
 		return nil, err
 	}
 	if err := s.db.Model(&model.DocComment{}).
-		Where("doc_id IN (?)", s.projectDocIDs(projectID)).
+		Where("doc_id IN (?)", s.scopeDocIDs(projectID, spaceID)).
 		Count(&summary.CommentCount).Error; err != nil {
 		return nil, err
 	}
 	if err := s.db.Model(&model.DocComment{}).
-		Where("doc_id IN (?) AND resolved = false", s.projectDocIDs(projectID)).
+		Where("doc_id IN (?) AND resolved = false", s.scopeDocIDs(projectID, spaceID)).
 		Count(&summary.OpenComments).Error; err != nil {
 		return nil, err
 	}
 
 	// 最近更新：按节点 updated_at 倒序取 8 条。
 	var recent []model.KnowledgeNode
-	if err := s.db.Where("project_id = ? AND trashed_at IS NULL", projectID).
+	if err := s.scopeNodes(projectID, spaceID).
 		Order("updated_at DESC").Limit(8).Find(&recent).Error; err != nil {
 		return nil, err
 	}
@@ -942,9 +955,8 @@ func (s *KnowledgeService) SpaceSummary(ownerID, projectID uuid.UUID) (*Knowledg
 		Count       int64
 	}
 	var rows []row
-	if err := s.db.Model(&model.CanvasDocument{}).
+	if err := s.scopeDocs(projectID, spaceID).
 		Select("owner_user_id, COUNT(*) as count").
-		Where("project_id = ? AND canvas_type = ? AND deleted_at IS NULL", projectID, DocCanvasType).
 		Group("owner_user_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -955,8 +967,7 @@ func (s *KnowledgeService) SpaceSummary(ownerID, projectID uuid.UUID) (*Knowledg
 
 	// 健康度：无标题、正文为空、久未更新、缺摘要。
 	var docs []model.CanvasDocument
-	if err := s.db.Where("project_id = ? AND canvas_type = ? AND deleted_at IS NULL", projectID, DocCanvasType).
-		Find(&docs).Error; err != nil {
+	if err := s.scopeDocs(projectID, spaceID).Find(&docs).Error; err != nil {
 		return nil, err
 	}
 	staleBefore := time.Now().UTC().Add(-30 * 24 * time.Hour)
@@ -1011,9 +1022,12 @@ func (s *KnowledgeService) projectDocIDs(projectID uuid.UUID) []uuid.UUID {
 
 // ---------------------------------------------------------------- 导出
 
-// ExportTreeMarkdown 把整个知识库导出成保留层级的 Markdown。
-func (s *KnowledgeService) ExportTreeMarkdown(ownerID, projectID uuid.UUID) (string, error) {
-	nodes, err := s.Tree(ownerID, projectID)
+// ExportTreeMarkdown 把知识库导出成保留层级的 Markdown。
+//
+// spaceID 非 nil 时只导出该知识库的目录树：
+// 导出的是「我在看的这个库」，全库导出会把别的库的内容一起打包走。
+func (s *KnowledgeService) ExportTreeMarkdown(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) (string, error) {
+	nodes, err := s.TreeInSpace(ownerID, projectID, spaceID)
 	if err != nil {
 		return "", err
 	}

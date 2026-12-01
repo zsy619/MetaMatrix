@@ -15,6 +15,10 @@ export type DocumentSummary = {
   canvasType: string
   /** 所属项目。null / 缺省表示不属于任何项目（历史画布）。 */
   projectId?: string | null
+  /** 项目页的手工顺序位（越小越靠前）。 */
+  sortOrder?: number
+  /** 是否固定在项目页顶部。 */
+  pinned?: boolean
   schemaVersion: number
   /** 内容版本号，每次保存/存版/恢复递增；保存时作为乐观锁提交。 */
   saveVersion: number
@@ -132,6 +136,8 @@ function documentQuery(params?: {
   archived?: boolean
   cursor?: string
   keyset?: boolean
+  /** 按项目页口径排序：固定优先 → 手工顺序位 → 最近更新。 */
+  projectItemsOrder?: boolean
 }) {
   const q = new URLSearchParams()
   if (params?.templateId) q.set('templateId', params.templateId)
@@ -144,6 +150,7 @@ function documentQuery(params?: {
   if (params?.archived) q.set('archived', '1')
   if (params?.cursor) q.set('cursor', params.cursor)
   if (params?.keyset) q.set('keyset', '1')
+  if (params?.projectItemsOrder) q.set('projectItemsOrder', '1')
   const qs = q.toString()
   return `/documents${qs ? `?${qs}` : ''}`
 }
@@ -157,6 +164,8 @@ export function listDocuments(params?: {
   limit?: number
   offset?: number
   archived?: boolean
+  /** 项目页画布列表用这个口径排序（固定优先）。 */
+  projectItemsOrder?: boolean
 }) {
   return apiRequest<DocumentSummary[]>(documentQuery(params), { cache: 'no-store' })
 }
@@ -315,6 +324,22 @@ export function setDocumentIcon(id: string, icon: string) {
   return apiRequest<DocumentSummary>(`/documents/${id}/icon`, {
     method: 'PATCH',
     body: { icon },
+  })
+}
+
+/** 固定 / 取消固定画布在项目页的位置。 */
+export function setDocumentPinned(id: string, pinned: boolean) {
+  return apiRequest<{ pinned: boolean }>(`/documents/${id}/pin`, {
+    method: 'PATCH',
+    body: { pinned },
+  })
+}
+
+/** 按拖拽后的顺序重排项目下的画布。 */
+export function reorderProjectCanvases(projectId: string, ids: string[]) {
+  return apiRequest<{ reordered: number }>(`/projects/${projectId}/canvases/reorder`, {
+    method: 'PUT',
+    body: { ids },
   })
 }
 

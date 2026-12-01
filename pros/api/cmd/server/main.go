@@ -294,6 +294,8 @@ func main() {
 		docs.PUT("/:id", docH.Update)
 		docs.PATCH("/:id/title", docH.Rename)
 		docs.PATCH("/:id/icon", docH.SetIcon)
+		// 项目页的条目固定：画布被固定到项目页顶部。
+		docs.PATCH("/:id/pin", docH.SetPin)
 		docs.POST("/:id/clone", docH.Clone)
 		docs.DELETE("/:id", docH.Delete)
 		docs.GET("/:id/ai-context", docH.AIContext)
@@ -341,6 +343,8 @@ func main() {
 		projects.PUT("/reorder", projH.Reorder)
 		projects.GET("/:id", projH.Get)
 		projects.GET("/:id/refs", projH.Refs)
+		// 项目页画布拖拽排序。静态段必须在 /:id 之前注册。
+		projects.PUT("/:id/canvases/reorder", docH.ReorderCanvases)
 		projects.PUT("/:id", projH.Rename)
 		projects.DELETE("/:id", projH.Delete)
 	}
@@ -458,6 +462,13 @@ func main() {
 	knowledge := h.Group("/projects/:projectId/knowledge", middleware.AuthRequired(cfg.JWTSecret))
 	{
 		knowledge.GET("/tree", knH.Tree)
+		// 知识库（知识空间）：一个项目可以有多个，项目页与画布并列展示。
+		knowledge.GET("/spaces", knH.ListSpaces)
+		knowledge.POST("/spaces", knH.CreateSpace)
+		// 静态段必须注册在 /spaces/:spaceId 之前，否则会被当成 spaceId。
+		knowledge.POST("/spaces/reorder", knH.ReorderSpaces)
+		knowledge.PATCH("/spaces/:spaceId", knH.UpdateSpace)
+		knowledge.DELETE("/spaces/:spaceId", knH.DeleteSpace)
 		knowledge.POST("/nodes", knH.Create)
 		knowledge.PATCH("/nodes/:nodeId", knH.Update)
 		knowledge.PATCH("/nodes/:nodeId/meta", knH.UpdateMeta)

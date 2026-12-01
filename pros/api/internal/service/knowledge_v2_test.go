@@ -292,7 +292,7 @@ func TestKnowledgeV2DocPropertiesCommentsAndSummary(t *testing.T) {
 	if len(recent) != 1 || recent[0].DocID != *node.DocumentID {
 		t.Fatalf("recent = %+v", recent)
 	}
-	summary, err := svc.SpaceSummary(owner, project.ID)
+	summary, err := svc.SpaceSummary(owner, project.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestKnowledgeV2DocPropertiesCommentsAndSummary(t *testing.T) {
 		Update("content_text", "第一周进展").Error; err != nil {
 		t.Fatal(err)
 	}
-	md, err := svc.ExportTreeMarkdown(owner, project.ID)
+	md, err := svc.ExportTreeMarkdown(owner, project.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

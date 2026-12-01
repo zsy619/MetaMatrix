@@ -393,6 +393,10 @@ type ListFilter struct {
 	// Category 按内容分类过滤（canvas / node-graph / doc）。
 	// 空值表示不按分类过滤；它与 ExcludeDoc 可以同时使用。
 	Category string
+	// ProjectItemsOrder 让列表按项目页的条目顺序返回：
+	// 固定优先 → 手工顺序位升序 → 最近更新倒序。
+	// 只有项目详情页的画布列表用这个口径；其它列表保持「最近更新倒序」。
+	ProjectItemsOrder bool
 }
 
 // ListCursorFilter 是可选的 keyset 分页参数。旧 ListFilter/offset 路径保持不变，
@@ -665,6 +669,7 @@ func (s *DocumentsService) Create(ownerID uuid.UUID, in CreateDocumentInput) (*m
 		HeadRevisionID: &revID,
 		TemplateID:     templateID,
 		ProjectID:      in.ProjectID,
+		SortOrder:      s.nextProjectItemOrder(ownerID, in.ProjectID),
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -871,9 +876,12 @@ func (s *DocumentsService) List(ownerID uuid.UUID, f ListFilter) ([]model.Docume
 		return nil, 0, err
 	}
 	q := scope().
-		Select("id, title, icon, notes, template_id, canvas_type, project_id, schema_version, save_version, head_revision_id, created_at, updated_at").
-		Order("updated_at DESC").
-		Order("id ASC")
+		Select("id, title, icon, notes, template_id, canvas_type, project_id, schema_version, save_version, head_revision_id, sort_order, pinned, created_at, updated_at")
+	if f.ProjectItemsOrder {
+		// 项目页画布：固定优先，再按手工顺序位。
+		q = q.Order("pinned DESC").Order("sort_order ASC")
+	}
+	q = q.Order("updated_at DESC").Order("id ASC")
 	if f.Paged {
 		q = q.Limit(f.Limit).Offset(f.Offset)
 	}

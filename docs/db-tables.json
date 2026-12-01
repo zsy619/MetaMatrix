@@ -225,6 +225,12 @@
       "model": "KnowledgeShare"
     },
     {
+      "name": "kb_spaces",
+      "domain": "kb",
+      "purpose": "知识库（项目下的知识空间），目录树按它分组",
+      "model": "KnowledgeSpace"
+    },
+    {
       "name": "kb_tags",
       "domain": "kb",
       "purpose": "业务标签词库",

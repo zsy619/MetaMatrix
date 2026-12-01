@@ -5,7 +5,14 @@ import { getKnowledgeGraph } from '../../api/knowledge'
 import type { KnowledgeGraph } from '../../api/knowledge'
 import AppLoading from '../common/AppLoading.vue'
 
-const props = defineProps<{ projectId: string }>()
+const props = defineProps<{
+  projectId: string
+  /**
+   * 当前知识库 id。传了只画这个知识库的节点与连线；
+   * 空串 / undefined 表示「全部知识库」，画项目下所有知识库。
+   */
+  spaceId?: string | null
+}>()
 const emit = defineEmits<{ 'open-node': [documentId: string] }>()
 
 const graph = ref<KnowledgeGraph>({ nodes: [], edges: [] })
@@ -310,7 +317,7 @@ function edgeDim(edge: { source: string; target: string }): boolean {
 async function load() {
   loading.value = true
   try {
-    graph.value = await getKnowledgeGraph(props.projectId)
+    graph.value = await getKnowledgeGraph(props.projectId, props.spaceId || undefined)
     layout()
   } catch {
     ElMessage.error('加载知识图谱失败')
@@ -458,6 +465,8 @@ function onResize() {
 }
 
 watch(() => props.projectId, load)
+// 切换知识库要重画：图谱的口径跟着当前知识库走。
+watch(() => props.spaceId, load)
 watch(clustered, () => layout())
 watch(typeFilter, () => {
   selectedId.value = ''

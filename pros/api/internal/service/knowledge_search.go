@@ -93,6 +93,11 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	} else {
 		q = q.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
 	}
+	if f.SpaceID != nil {
+		// 知识库内检索：只在该知识库的节点里找，
+		// 否则「在当前知识库里搜」却搜出别的库的内容，会让人以为串库了。
+		q = q.Where("space_id = ?", *f.SpaceID)
+	}
 	if f.NodeType != "" {
 		q = q.Where("node_type = ?", f.NodeType)
 	}
