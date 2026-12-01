@@ -343,6 +343,7 @@ async function onDeleteStored(d: DocumentSummary) {
         cancelButtonText: '取消',
         type: 'warning',
         confirmButtonClass: 'el-button--danger',
+        customClass: 'rte-confirm-danger',
       },
     )
   } catch {
@@ -611,6 +612,7 @@ async function onReset() {
         cancelButtonText: '取消',
         type: 'warning',
         confirmButtonClass: 'el-button--danger',
+        customClass: 'rte-confirm-danger',
       },
     )
   } catch {

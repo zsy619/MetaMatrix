@@ -293,6 +293,31 @@
   background: var(--rte-tg-hover, #f2f3f5) !important;
   color: var(--rte-tg-text, #1d2129) !important;
 }
+/* 危险动作（删除片段等）：必须和「取消 / 关闭」在视觉上区分开，
+   否则同一条动作区里三个白底按钮长得一模一样，误点风险很高。
+   语义 = 红色文字 + 红色描边（不是实心红块，避免和主按钮抢焦点）。 */
+.rte-modal-danger {
+  border: 1px solid var(--rte-tg-danger, #f53f3f) !important;
+  background: #fff !important;
+  color: var(--rte-tg-danger, #f53f3f) !important;
+}
+.rte-modal-danger:hover:not(:disabled) {
+  background: rgba(245, 63, 63, 0.08) !important;
+  color: #d93025 !important;
+  border-color: #d93025 !important;
+}
+/* 按钮内的图标：与文字 6px 间距，1em 尺寸随按钮字号缩放 */
+.rte-btn-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.rte-btn-ico > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
 /* 链接编辑浮层里的紧凑按钮不走 88px 最小宽 */
 .rte-link-actions .rte-link-primary,
 .rte-link-actions .rte-link-text-btn {

@@ -175,6 +175,7 @@ async function onDelete() {
       // （见 editor.global.css 的 .rte-chart-delete-confirm）。
       appendTo: 'body',
       modalClass: 'rte-chart-delete-confirm',
+      customClass: 'rte-confirm-danger',
     })
   } catch {
     return

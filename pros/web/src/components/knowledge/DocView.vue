@@ -1029,6 +1029,7 @@ async function onDatabaseBlockSync(ev: Event) {
           type: 'warning',
           confirmButtonText: '继续覆盖',
           cancelButtonText: '取消',
+          customClass: 'rte-confirm-danger',
         })
       } catch {
         ElMessage.info('已取消同步')

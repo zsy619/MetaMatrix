@@ -278,6 +278,7 @@ function onRemove(id: string) {
     type: 'warning',
     confirmButtonText: '删除',
     cancelButtonText: '取消',
+    customClass: 'rte-confirm-danger',
   })
     .then(() => {
       removeNode(doc.value, id)

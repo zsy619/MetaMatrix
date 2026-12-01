@@ -5,6 +5,13 @@ const skinCss = readFileSync(new URL('./styles/telegram.dialogs.css', import.met
 const editorVue = readFileSync(new URL('../RichTextEditor.vue', import.meta.url), 'utf8')
 const portalsVue = readFileSync(new URL('./RtePortals.vue', import.meta.url), 'utf8')
 const avPickVue = readFileSync(new URL('./RteAvPickDialog.vue', import.meta.url), 'utf8')
+const globalCss = readFileSync(new URL('../../styles/telegram.css', import.meta.url), 'utf8')
+const dialogIcons = readFileSync(new URL('../common/dialogIcons.ts', import.meta.url), 'utf8')
+const libraryDeleteTs = readFileSync(new URL('../../utils/libraryDelete.ts', import.meta.url), 'utf8')
+const knowledgeTreeVue = readFileSync(
+  new URL('../knowledge/KnowledgeTree.vue', import.meta.url),
+  'utf8',
+)
 
 /** 全部 RTE 自绘弹窗外壳类名（与 telegram.dialogs.css 的外壳选择器一一对应）。 */
 const DIALOG_SHELLS = [
@@ -93,5 +100,37 @@ describe('RTE 弹窗统一皮肤', () => {
     const closes = portalsVue.match(/class="rte-dlg-close"/g)?.length ?? 0
     expect(heads).toBeGreaterThan(0)
     expect(closes).toBeGreaterThanOrEqual(heads)
+  })
+
+  it('危险动作按钮用红色语义，并带删除图标', () => {
+    expect(skinCss).toMatch(/\.rte-modal-danger\s*\{[^}]*color:\s*var\(--rte-tg-danger/)
+    expect(skinCss).toMatch(/\.rte-modal-danger:hover:not\(:disabled\)\s*\{[^}]*background:\s*rgba\(245, 63, 63, 0\.08\)/)
+    // 片段弹窗的「删除」不再是普通取消按钮
+    expect(portalsVue).toMatch(/class="rte-modal-danger"[\s\S]{0,320}?IconDialogDelete/)
+    // 素材库 / 图片库工具条上的「删除」也带图标
+    expect(portalsVue).toMatch(/rte-library-delete[\s\S]{0,320}?IconDialogDelete/)
+  })
+
+  it('按钮图标统一 24×24 viewBox、1em 尺寸、currentColor', () => {
+    expect(dialogIcons).toMatch(/viewBox: '0 0 24 24'/)
+    expect(dialogIcons).toMatch(/width: '1em'/)
+    expect(dialogIcons).toMatch(/stroke: 'currentColor'/)
+    for (const name of ['IconDialogDelete', 'IconDialogPrint', 'IconDialogDownload', 'IconDialogCopy', 'IconDialogPlus', 'IconDialogLink']) {
+      expect(dialogIcons, name + ' 未导出').toContain(`export const ${name}`)
+    }
+    // 不能引入 @element-plus/icons-vue（不是本项目依赖）
+    expect(dialogIcons).not.toMatch(/from\s+'@element-plus\/icons-vue'/)
+  })
+
+  it('危险确认框：提示图标与确定按钮都是红色', () => {
+    // Element Plus 2.x 的状态图标是 .el-message-box__status，旧版本是 .el-message-box__icon
+    expect(globalCss).toMatch(/\.el-message-box\.rte-confirm-danger \.el-message-box__status,\s*\n?\.el-message-box\.rte-confirm-danger \.el-message-box__icon\s*\{[^}]*color:\s*var\(--tg-red\)/)
+    expect(globalCss).toMatch(/\.el-message-box\.rte-confirm-danger \.el-message-box__btns \.el-button--primary\s*\{[^}]*background:\s*var\(--tg-red\)/)
+  })
+
+  it('删除类确认都挂了 danger 皮肤类', () => {
+    expect(libraryDeleteTs).toContain("customClass: 'rte-confirm-danger'")
+    // 清空回收站 / 移入回收站 / 彻底删除
+    expect(knowledgeTreeVue.match(/customClass: 'rte-confirm-danger'/g)?.length ?? 0).toBe(3)
   })
 })

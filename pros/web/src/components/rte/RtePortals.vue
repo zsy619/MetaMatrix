@@ -6,6 +6,7 @@ import { TABLE_MENU_ICONS } from './tableMenuIcons'
 import { TABLE_MENU_GROUPS, placeMenuFlyout } from './tableMenuGroups'
 import { useParentScopeStamp } from './inheritScope'
 import RteAvPickDialog from './RteAvPickDialog.vue'
+import { IconDialogDelete, IconDialogPrint } from '../common/dialogIcons'
 
 const rte = inject(RTE_BINDINGS)
 if (!rte) throw new Error('RtePortals 必须放在 RichTextEditor 里')
@@ -1160,7 +1161,9 @@ const echartsDialogTemplates = computed(() => {
                 印出链接
               </label>
               <button data-rte-own type="button" class="rte-modal-cancel" title="关掉预览，不打印" @click="rte.closePrintPreview">取消</button>
-              <button data-rte-own type="button" class="rte-modal-confirm" title="按当前预览送去打印" @click="rte.confirmPrintFromPreview">打印</button>
+              <button data-rte-own type="button" class="rte-modal-confirm" title="按当前预览送去打印" @click="rte.confirmPrintFromPreview">
+                <span data-rte-own class="rte-btn-ico"><IconDialogPrint />打印</span>
+              </button>
             </div>
             <button
               data-rte-own
@@ -1886,11 +1889,11 @@ const echartsDialogTemplates = computed(() => {
             <button data-rte-own
               v-if="rte.snippetEditing"
               type="button"
-              class="rte-modal-cancel"
+              class="rte-modal-danger"
               title="删掉正在编辑的片段。删光后会回到内置片段"
               @click="rte.deleteSnippet(rte.snippetEditing)"
             >
-              删除
+              <span data-rte-own class="rte-btn-ico"><IconDialogDelete />删除</span>
             </button>
             <button data-rte-own type="button" class="rte-modal-cancel" title="清空表单，准备新建一段" @click="rte.startEditSnippet(null)">新建</button>
             <button data-rte-own type="button" class="rte-modal-confirm" title="保存标题和正文，供以后插入" @click="rte.saveSnippetForm">保存</button>
@@ -2234,7 +2237,7 @@ const echartsDialogTemplates = computed(() => {
                     :disabled="rte.attachSelectedIds.size === 0"
                     @click="rte.deleteSelectedAttaches()"
                   >
-                    删除
+                    <span data-rte-own class="rte-btn-ico"><IconDialogDelete />删除</span>
                   </button>
                   <span data-rte-own v-if="rte.attachSelectedIds.size" class="rte-library-count">
                     已选 {{ rte.attachSelectedIds.size }}
@@ -2466,7 +2469,7 @@ const echartsDialogTemplates = computed(() => {
                     :disabled="rte.imageSelectedIds.size === 0"
                     @click="rte.deleteSelectedImages()"
                   >
-                    删除
+                    <span data-rte-own class="rte-btn-ico"><IconDialogDelete />删除</span>
                   </button>
                   <span data-rte-own v-if="rte.imageSelectedIds.size" class="rte-library-count">
                     已选 {{ rte.imageSelectedIds.size }}

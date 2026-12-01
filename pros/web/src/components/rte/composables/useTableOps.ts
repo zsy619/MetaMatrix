@@ -558,6 +558,7 @@ async function tableDeleteTable() {
       confirmButtonText: '删除',
       cancelButtonText: '取消',
       type: 'warning',
+      customClass: 'rte-confirm-danger',
     })
   } catch {
     return

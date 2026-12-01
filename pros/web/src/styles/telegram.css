@@ -231,6 +231,22 @@ body .ng-ce-overlay {
   background: var(--tg-blue-hover);
   color: #fff;
 }
+/* 危险确认（删除 / 清空 / 覆盖）：提示图标与确定按钮都走红色语义。
+   规范 §4「消息框（确认类）」允许危险操作保留红色语义色；
+   之前全项目只有 warning 橙图标 + 蓝色确定按钮，删除语义不突出。 */
+.el-message-box.rte-confirm-danger .el-message-box__status,
+.el-message-box.rte-confirm-danger .el-message-box__icon {
+  color: var(--tg-red) !important;
+}
+.el-message-box.rte-confirm-danger .el-message-box__btns .el-button--primary {
+  background: var(--tg-red) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+}
+.el-message-box.rte-confirm-danger .el-message-box__btns .el-button--primary:hover {
+  background: #d32f2f !important;
+  color: #fff !important;
+}
 
 /* ============================================================================
  * 4. 抽屉（Drawer）

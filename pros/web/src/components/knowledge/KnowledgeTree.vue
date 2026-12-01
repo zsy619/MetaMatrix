@@ -724,7 +724,12 @@ async function emptyTrash() {
     await ElMessageBox.confirm(
       '回收站里的节点会被彻底删除，没有其它节点引用的正文会一并清理；附件库里的文件仍然保留。',
       '清空回收站？',
-      { confirmButtonText: '清空', cancelButtonText: '取消', type: 'warning' },
+      {
+        confirmButtonText: '清空',
+        cancelButtonText: '取消',
+        type: 'warning',
+        customClass: 'rte-confirm-danger',
+      },
     )
   } catch (err) {
     if (err === 'cancel' || err === 'close') return
@@ -973,7 +978,12 @@ async function trashNode(node: KnowledgeNode) {
         ? '节点会移入回收站，可随时恢复；对应文件仍保留在个人附件库中，不会被删除。'
         : '节点会移入回收站，可随时恢复；文档内容仍保留在项目中。',
       '移入回收站？',
-      { confirmButtonText: '移入回收站', cancelButtonText: '取消', type: 'warning' },
+      {
+        confirmButtonText: '移入回收站',
+        cancelButtonText: '取消',
+        type: 'warning',
+        customClass: 'rte-confirm-danger',
+      },
     )
     await knowledgeApi.updateNodeMeta(props.projectId, node.id, { trashed: true })
     ElMessage.success(
@@ -1026,6 +1036,7 @@ async function purgeNode(node: KnowledgeNode) {
       confirmButtonText: '彻底删除',
       cancelButtonText: '取消',
       type: 'warning',
+      customClass: 'rte-confirm-danger',
     },
   )
   await knowledgeApi.purgeNode(props.projectId, node.id)

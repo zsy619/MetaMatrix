@@ -47,7 +47,12 @@ async function removeNode() {
         ? '删除这个富文本节点？节点与正文会一起删除，无法恢复。'
         : '删除这个画布节点？只移除节点，被引用的画布内容会保留。',
       '确认删除节点？',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        customClass: 'rte-confirm-danger',
+      },
     )
   } catch (err) {
     if (err === 'cancel' || err === 'close') return

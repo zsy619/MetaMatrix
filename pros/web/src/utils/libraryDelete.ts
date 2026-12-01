@@ -12,6 +12,7 @@ export async function confirmLibraryDelete(message: string, title: string): Prom
       type: 'warning',
       appendTo: 'body',
       modalClass: 'rte-library-delete-confirm',
+      customClass: 'rte-confirm-danger',
     })
     return true
   } catch {

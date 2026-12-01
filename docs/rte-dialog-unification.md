@@ -164,3 +164,56 @@ cd pros/web && npx vue-tsc -b --pretty false                     # 52 errors（=
 4. **表格 / 图表两类弹窗**本轮没能在自动化脚本里点开（入口是 hover 展开的
    下拉菜单），但它们的外壳类名都在统一选择器里，与已实测的弹窗走同一条规则。
 5. 未做 Safari / Firefox 兼容验证；未验证深色模式下的弹窗。
+
+## 六、按钮图标与危险语义
+
+### 6.1 为什么底部动作区不全面图标化
+
+规范 `docs/design/telegram-design-system.md:59` 只对**消息框提示区**要求
+「图标 + 标题 + 说明」；底部动作区规定的是几何（右对齐 / 主蓝次白 / 12px / 最小 88px）。
+给「取消 / 保存 / 关闭」这类高频按钮都加图标，会在大弹窗底部形成一片噪点，
+反而稀释「删除」这类真正需要被看见的动作。因此只在两类位置加图标：
+
+- **危险动作**：必须一眼可辨（红字 + 红描边 + 垃圾桶图标）；
+- **面板内的功能性按钮**（打印预览的「打印」、素材库 / 图片库工具条的「删除」）。
+
+### 6.2 改动清单
+
+- 新增 `pros/web/src/components/common/dialogIcons.ts`：6 个线稿图标
+  （Delete / Print / Download / Copy / Plus / Link），24×24 viewBox、
+  `width/height: 1em`、`stroke: currentColor`，不引入 `@element-plus/icons-vue`
+  （它不是本项目依赖，避免幽灵依赖）。
+- `telegram.dialogs.css`：`.rte-modal-danger`（红字 + 红描边 + hover 浅红底）、
+  `.rte-btn-ico`（inline-flex / gap 6px / svg 15px）。
+- `telegram.css`：`.el-message-box.rte-confirm-danger` 把 Element Plus 的
+  warning 状态图标与确定按钮都染成 `--tg-red`。
+  **注意**：Element Plus 2.x 的状态图标类名是 `.el-message-box__status`
+  （旧版本才是 `.el-message-box__icon`），两个选择器都要写，否则图标仍是橙色。
+- 片段弹窗「删除」：`.rte-modal-cancel` → `.rte-modal-danger` + Delete 图标。
+- 素材库 / 图片库工具条「删除」、打印预览「打印」：补图标。
+- 15 处删除类 `ElMessageBox.confirm` 补 `customClass: 'rte-confirm-danger'`
+  （素材库 / 标签页 / 流程图 / 表格 / 图表 / 页面设置 ×2 / 节点画布 /
+  思维导图 / 空间成员 / 知识库 ×4 / 文档覆盖）。
+  刻意不加：`useFindReplace.ts` 的「全部替换」——可撤销，保留 warning 橙。
+
+### 6.3 实测数值
+
+- 片段弹窗「删除」：`color rgb(245,63,63)`、`border-color rgb(245,63,63)`、
+  `background #fff`、按钮 `142×36`、图标 `15×15`。
+- 打印预览「打印」：按钮 `88×36`、图标 `15×15`、图标容器 `inline-flex`、`gap 6px`。
+- 危险确认框「移入回收站」：状态图标 `rgb(229,57,53)`、
+  确定按钮 `background rgb(229,57,53)` / 白字、取消按钮白底。
+
+截图：
+
+- `/tmp/rte_dlg2/17-danger-btn.png`
+- `/tmp/rte_dlg2/19-print-icon.png`
+- `/tmp/rte_dlg2/18-confirm-danger.png`
+
+### 6.4 门禁
+
+```bash
+cd pros/api && go build ./... && go test ./internal/service/...   # 通过
+cd pros/web && npx vitest run                                   # 322 files / 2309 passed / 1 skipped
+cd pros/web && npx vue-tsc -b --pretty false                     # 9 errors（全部在 RtePortals 历史代码，本轮 0 新增）
+```

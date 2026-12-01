@@ -79,6 +79,7 @@ async function removeMember(member: SpaceMember) {
   try {
     await ElMessageBox.confirm(`确定把「${member.name}」移出空间吗？`, '移除成员', {
       type: 'warning',
+      customClass: 'rte-confirm-danger',
     })
   } catch {
     return

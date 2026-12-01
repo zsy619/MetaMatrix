@@ -390,6 +390,7 @@ export const MermaidBlock = Node.create({
             type: 'warning',
             appendTo: 'body',
             modalClass: 'rte-tabs-delete-confirm',
+            customClass: 'rte-confirm-danger',
           })
         } catch {
           return
