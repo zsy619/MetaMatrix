@@ -572,8 +572,9 @@ func main() {
 		knowledgeDocs.GET("/:id/docx", knH.ExportDocx)
 	}
 
-	// 正文协同 WebSocket：鉴权在 handler 内接受 Bearer 或 query token（浏览器握手不能自定义头）。
+	// 正文协同 WebSocket：先用 Bearer 换一次性票据（?ticket=），旧的 ?token= 仍兼容。
 	h.GET("/documents/:id/collab", collabH.ServeWS)
+	h.POST("/documents/:id/collab-ticket", middleware.AuthRequired(cfg.JWTSecret), collabH.CollabTicket)
 
 	// 跨项目检索与问答：本人全部项目的语料。
 	h.GET("/knowledge/search/global", middleware.AuthRequired(cfg.JWTSecret), knH.GlobalSearch)

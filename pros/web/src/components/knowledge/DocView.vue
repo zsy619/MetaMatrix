@@ -37,7 +37,14 @@ import ShareDialog from './ShareDialog.vue'
 // 图标库按需加载。
 const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 import IconGlyph from '../common/IconGlyph.vue'
-import { getDocument, getDocumentBlock, listDocumentBlocks, updateBlockPermission, updateDocument } from '../../api/documents'
+import {
+  getDocument,
+  getDocumentBlock,
+  listDocumentBlocks,
+  requestCollabTicket,
+  updateBlockPermission,
+  updateDocument,
+} from '../../api/documents'
 import { apiRequestBlob, getToken } from '../../api/http'
 import { LiveCollabSession, createCollabYDoc } from './collab/yDocCollab'
 import { attachRestoredYjsState, planVersionRestore, type RestoredVersion } from './collab/yDocVersion'
@@ -341,6 +348,8 @@ async function startLiveCollab(token: string, ydoc: YDoc): Promise<boolean> {
   const session = new LiveCollabSession({
     documentId: props.documentId,
     token,
+    // 用一次性票据握手，避免把 JWT 写进 WebSocket 的 query（日志会留痕）。
+    ticketProvider: async () => (await requestCollabTicket(props.documentId)).ticket,
     ydoc,
     htmlProvider: () => html.value,
     onError: (err) => {

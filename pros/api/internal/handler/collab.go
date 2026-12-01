@@ -7,7 +7,9 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,14 +39,42 @@ type collabBus interface {
 }
 
 type CollabHandler struct {
-	svc    collabBackend
-	secret string
-	hub    *collabHub
-	bus    collabBus
+	svc     collabBackend
+	secret  string
+	hub     *collabHub
+	bus     collabBus
+	tickets *middleware.CollabTicketIssuer
+	// allowedOrigins 是 WS 握手允许的来源；为空时按同源 + 默认本地开发端口判断。
+	allowedOrigins []string
+	upgrader       websocket.HertzUpgrader
 }
 
 func NewCollabHandler(svc collabBackend, secret string) *CollabHandler {
-	return &CollabHandler{svc: svc, secret: secret, hub: newCollabHub()}
+	h := &CollabHandler{
+		svc:            svc,
+		secret:         secret,
+		hub:            newCollabHub(),
+		tickets:        middleware.NewCollabTicketIssuer(secret),
+		allowedOrigins: middleware.ParseCORSOrigins(os.Getenv("CORS_ORIGINS")),
+	}
+	h.upgrader = websocket.HertzUpgrader{
+		// 握手来源收紧：只放行同源与白名单来源（无 Origin 的非浏览器客户端放行）。
+		CheckOrigin: func(ctx *app.RequestContext) bool {
+			return middleware.CheckCollabOrigin(
+				string(ctx.GetHeader("Origin")),
+				string(ctx.Host()),
+				h.allowedOrigins,
+			)
+		},
+	}
+	return h
+}
+
+// SetAllowedOrigins 覆盖握手来源白名单（测试或多域名部署用）。
+func (h *CollabHandler) SetAllowedOrigins(origins []string) {
+	if len(origins) > 0 {
+		h.allowedOrigins = origins
+	}
 }
 
 // SetBus 接入可选的跨实例总线。未设置时 presence / awareness 只在本实例广播。
@@ -186,21 +216,16 @@ func handleCollabErr(c *app.RequestContext, err error) bool {
 	return true
 }
 
-var collabUpgrader = websocket.HertzUpgrader{
-	// 协同通道靠 JWT 鉴权，开发与同源部署下放行 Origin；生产可再收紧。
-	CheckOrigin: func(ctx *app.RequestContext) bool { return true },
-}
-
 // ServeWS GET /documents/:id/collab 升级为协同 WebSocket。
-// 鉴权接受 Bearer 或 query token，校验通过后再 Upgrade。
+// 鉴权优先使用一次性票据（?ticket=），兼容旧的 ?token= 写法。
 func (h *CollabHandler) ServeWS(ctx context.Context, c *app.RequestContext) {
-	uid, ok := middleware.AuthenticateToken(h.secret, middleware.TokenFromRequest(c))
-	if !ok {
-		Unauthorized(c, "unauthorized")
-		return
-	}
 	docID, ok := parseID(c, "id")
 	if !ok {
+		return
+	}
+	uid, ok := h.authenticateWS(c, docID)
+	if !ok {
+		Unauthorized(c, "unauthorized")
 		return
 	}
 	access, err := h.svc.Authorize(uid, docID)
@@ -209,7 +234,7 @@ func (h *CollabHandler) ServeWS(ctx context.Context, c *app.RequestContext) {
 	}
 	_ = h.svc.Heartbeat(uid, docID, true, "")
 
-	err = collabUpgrader.Upgrade(c, func(conn *websocket.Conn) {
+	err = h.upgrader.Upgrade(c, func(conn *websocket.Conn) {
 		defer conn.Close()
 		client := &collabClient{conn: conn, docID: docID, userID: uid, canWrite: access.CanWrite, role: access.Role}
 		h.hub.add(client)
@@ -253,6 +278,40 @@ func (h *CollabHandler) ServeWS(ctx context.Context, c *app.RequestContext) {
 	}
 }
 
+// CollabTicket POST /documents/:id/collab-ticket
+// 用 Bearer 换一张短时效的一次性票据，供 WebSocket 握手使用。
+func (h *CollabHandler) CollabTicket(ctx context.Context, c *app.RequestContext) {
+	uid, ok := middleware.UserIDFromCtx(c)
+	if !ok {
+		Unauthorized(c, "unauthorized")
+		return
+	}
+	docID, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	if _, err := h.svc.Authorize(uid, docID); handleCollabErr(c, err) {
+		return
+	}
+	ticket, ttl := h.tickets.Issue(uid, docID)
+	if ticket == "" {
+		Internal(c, "failed to issue collab ticket")
+		return
+	}
+	c.JSON(http.StatusOK, map[string]interface{}{
+		"ticket":    ticket,
+		"expiresIn": ttl,
+	})
+}
+
+// authenticateWS 解析 WebSocket 握手的身份：先票据，后兼容 query token。
+func (h *CollabHandler) authenticateWS(c *app.RequestContext, docID uuid.UUID) (uuid.UUID, bool) {
+	if ticket := strings.TrimSpace(c.Query("ticket")); ticket != "" {
+		return h.tickets.Verify(ticket, docID)
+	}
+	return middleware.AuthenticateToken(h.secret, middleware.TokenFromRequest(c))
+}
+
 const maxCollabPayloadJSON = (4 << 20) + 4096
 const maxAwarenessPayload = 64 << 10
 
@@ -267,17 +326,17 @@ type wsIn struct {
 }
 
 type wsOut struct {
-	Type     string                 `json:"type"`
-	Ops      []operationJSON        `json:"ops,omitempty"`
-	Op       *operationJSON         `json:"op,omitempty"`
-	Users    []service.PresenceUser `json:"users,omitempty"`
-	Message  string                 `json:"message,omitempty"`
-	Seq      int64                  `json:"seq,omitempty"`
+	Type    string                 `json:"type"`
+	Ops     []operationJSON        `json:"ops,omitempty"`
+	Op      *operationJSON         `json:"op,omitempty"`
+	Users   []service.PresenceUser `json:"users,omitempty"`
+	Message string                 `json:"message,omitempty"`
+	Seq     int64                  `json:"seq,omitempty"`
 	// canWrite 必须能发出 false：omitempty 会把「已收回写权限」丢掉，前端会误当成仍可写。
-	CanWrite *bool                  `json:"canWrite,omitempty"`
-	Role     string                 `json:"role,omitempty"`
-	Payload  string                 `json:"payload,omitempty"`
-	UserID   string                 `json:"userId,omitempty"`
+	CanWrite *bool  `json:"canWrite,omitempty"`
+	Role     string `json:"role,omitempty"`
+	Payload  string `json:"payload,omitempty"`
+	UserID   string `json:"userId,omitempty"`
 }
 
 func (h *CollabHandler) handleWSMessage(client *collabClient, message []byte) {

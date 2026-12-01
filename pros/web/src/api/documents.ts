@@ -558,3 +558,17 @@ export function getAICorpus(params?: {
   const qs = q.toString()
   return apiRequest<AIContext[]>(`/documents/ai-corpus${qs ? `?${qs}` : ''}`)
 }
+
+/** 协同通道票据：短时效、一次性，避免把 JWT 放进 WebSocket 的 query。 */
+export type CollabTicket = {
+  ticket: string
+  /** 有效秒数。 */
+  expiresIn: number
+}
+
+/** 换一张协同握手票据（Bearer 鉴权，服务端校验文档访问权）。 */
+export async function requestCollabTicket(documentId: string): Promise<CollabTicket> {
+  return apiRequest<CollabTicket>(`/documents/${encodeURIComponent(documentId)}/collab-ticket`, {
+    method: 'POST',
+  })
+}

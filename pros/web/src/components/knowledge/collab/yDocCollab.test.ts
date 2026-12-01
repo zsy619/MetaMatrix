@@ -99,6 +99,45 @@ describe('yDocCollab', () => {
     expect(url).toBe('wss://app.example.test/api/documents/doc-1/collab?token=tok%2Ben')
   })
 
+  it('collabSocketURL 优先用一次性票据，不再把 token 放进 query', () => {
+    const url = collabSocketURL('doc-1', 'tok+en', {
+      apiBase: '/api',
+      location: { protocol: 'https:', host: 'app.example.test' },
+      ticket: 'tk 1',
+    })
+    expect(url).toBe('wss://app.example.test/api/documents/doc-1/collab?ticket=tk%201')
+    expect(url).not.toContain('token=')
+  })
+
+  it('LiveCollabSession 用票据握手，取不到票据时回落到 token', async () => {
+    const doc = new Y.Doc()
+    const urls: string[] = []
+    const fake = {
+      readyState: 1,
+      send() {},
+      close() {},
+      addEventListener(type: string, listener: (ev: Event) => void) {
+        if (type === 'open') setTimeout(() => listener(new Event('open')), 0)
+      },
+      removeEventListener() {},
+    }
+    const session = new LiveCollabSession({
+      documentId: 'doc-1',
+      token: 'tok',
+      ydoc: doc,
+      ticketProvider: async () => 'ticket-1',
+      socketFactory: (url: string) => {
+        urls.push(url)
+        return fake
+      },
+    })
+    await session.start().catch(() => undefined)
+    session.stop()
+    expect(urls.length).toBeGreaterThan(0)
+    expect(urls[0]).toContain('ticket=ticket-1')
+    expect(urls[0]).not.toContain('token=')
+  })
+
   it('LiveCollabSession 在收到 ops 后把增量应用到 Y.Doc', async () => {
     const source = new Y.Doc()
     source.getMap('m').set('hello', 'world')

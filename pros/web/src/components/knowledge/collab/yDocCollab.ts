@@ -63,10 +63,14 @@ export function bindLocalUpdates(doc: Y.Doc, send: (update: Uint8Array) => void)
 export function collabSocketURL(
   documentId: string,
   token: string,
-  opts?: { apiBase?: string; location?: { protocol: string; host: string } },
+  opts?: { apiBase?: string; location?: { protocol: string; host: string }; ticket?: string },
 ): string {
   const base = (opts?.apiBase ?? (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api').replace(/\/$/, '')
-  const path = `${base}/documents/${encodeURIComponent(documentId)}/collab?token=${encodeURIComponent(token)}`
+  // 优先用一次性票据；没有票据时退回旧的 token 直传（兼容旧服务端）。
+  const credential = opts?.ticket
+    ? `ticket=${encodeURIComponent(opts.ticket)}`
+    : `token=${encodeURIComponent(token)}`
+  const path = `${base}/documents/${encodeURIComponent(documentId)}/collab?${credential}`
   if (/^https?:\/\//i.test(path)) {
     return path.replace(/^http/i, 'ws')
   }
@@ -86,6 +90,11 @@ export type CollabSocket = {
 export type LiveCollabOptions = {
   documentId: string
   token: string
+  /**
+   * 换取一次性握手票据。票据短时效且只能用一次，所以每次连接（含重连）
+   都要重新取；取不到时回落到 token 直传。
+   */
+  ticketProvider?: () => Promise<string>
   ydoc: Y.Doc
   htmlProvider?: () => string
   onError?: (err: Error) => void
@@ -210,7 +219,19 @@ export class LiveCollabSession {
 
   private async connect(): Promise<void> {
     if (this.stopped) return
-    const url = this.opts.socketURL ?? collabSocketURL(this.opts.documentId, this.opts.token)
+    let url = this.opts.socketURL
+    if (!url) {
+      let ticket: string | undefined
+      if (this.opts.ticketProvider) {
+        try {
+          ticket = await this.opts.ticketProvider()
+        } catch {
+          // 票据拿不到（弱网 / 旧服务端）时退回 token 直传。
+          ticket = undefined
+        }
+      }
+      url = collabSocketURL(this.opts.documentId, this.opts.token, { ticket })
+    }
     const factory = this.opts.socketFactory ?? ((u: string) => new WebSocket(u) as CollabSocket)
     const socket = factory(url)
     this.socket = socket
