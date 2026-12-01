@@ -521,7 +521,14 @@ func (s *KnowledgeService) RelatedDocsOf(ownerID, projectID, nodeID uuid.UUID, l
 	return out, nil
 }
 
-// SimilarDocs 找目录树里的疑似重复文档（标题相同或高度相似）。
+// SimilarDocs 找目录树里的疑似重复文档。
+//
+// 三种判据（任意一种命中即视为疑似重复）：
+//  1. 标题归一化后完全相同；
+//  2. 标题字符二元组相似度 ≥ 0.6（"季度复盘" vs "季度复盘（终版）"）；
+//  3. 正文完全一致（同一份内容被复制成两篇，标题不同）。
+//
+// 之前只看标题全等，改个标题就检测不出来，属于内容级的漏检。
 func (s *KnowledgeService) SimilarDocs(ownerID, projectID uuid.UUID) ([][]KnowledgeSearchHit, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
@@ -531,13 +538,20 @@ func (s *KnowledgeService) SimilarDocs(ownerID, projectID uuid.UUID) ([][]Knowle
 		Find(&nodes).Error; err != nil {
 		return nil, err
 	}
-	groups := map[string][]KnowledgeSearchHit{}
+	docIDs := make([]uuid.UUID, 0, len(nodes))
 	for _, n := range nodes {
-		key := strings.ToLower(strings.TrimSpace(n.Title))
-		if key == "" {
-			continue
+		if n.DocumentID != nil {
+			docIDs = append(docIDs, *n.DocumentID)
 		}
-		groups[key] = append(groups[key], KnowledgeSearchHit{
+	}
+	bodies, err := s.batchDocBodies(ownerID, docIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	hits := make([]KnowledgeSearchHit, 0, len(nodes))
+	for _, n := range nodes {
+		hits = append(hits, KnowledgeSearchHit{
 			NodeID:     n.ID.String(),
 			DocumentID: authorID(n.DocumentID),
 			Title:      n.Title,
@@ -545,6 +559,83 @@ func (s *KnowledgeService) SimilarDocs(ownerID, projectID uuid.UUID) ([][]Knowle
 			NodeType:   n.NodeType,
 			UpdatedAt:  n.UpdatedAt,
 		})
+	}
+
+	// 并查集：把互为重复的节点合并成组。
+	parent := make([]int, len(hits))
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(x int) int {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			parent[rb] = ra
+		}
+	}
+
+	// 判据 1：标题归一化后相同。
+	titleGroups := map[string][]int{}
+	for i, hit := range hits {
+		key := strings.ToLower(strings.TrimSpace(hit.Title))
+		if key == "" {
+			continue
+		}
+		titleGroups[key] = append(titleGroups[key], i)
+	}
+	for _, idxs := range titleGroups {
+		for k := 1; k < len(idxs); k++ {
+			union(idxs[0], idxs[k])
+		}
+	}
+
+	// 判据 2：标题字符二元组相似度。
+	for i := 0; i < len(hits); i++ {
+		for j := i + 1; j < len(hits); j++ {
+			if titleSimilarity(hits[i].Title, hits[j].Title) >= similarTitleThreshold {
+				union(i, j)
+			}
+		}
+	}
+
+	// 判据 3：正文完全一致。
+	contentGroups := map[string][]int{}
+	for i, hit := range hits {
+		if hit.DocumentID == "" {
+			continue
+		}
+		docUUID, err := uuid.Parse(hit.DocumentID)
+		if err != nil {
+			continue
+		}
+		doc, ok := bodies[docUUID]
+		if !ok {
+			continue
+		}
+		text := strings.TrimSpace(stripHTML(doc.ContentText))
+		if len([]rune(text)) < 20 {
+			continue
+		}
+		key := contentFingerprint(text)
+		contentGroups[key] = append(contentGroups[key], i)
+	}
+	for _, idxs := range contentGroups {
+		for k := 1; k < len(idxs); k++ {
+			union(idxs[0], idxs[k])
+		}
+	}
+
+	groups := map[int][]KnowledgeSearchHit{}
+	for i, hit := range hits {
+		root := find(i)
+		groups[root] = append(groups[root], hit)
 	}
 	out := [][]KnowledgeSearchHit{}
 	for _, items := range groups {
@@ -554,6 +645,66 @@ func (s *KnowledgeService) SimilarDocs(ownerID, projectID uuid.UUID) ([][]Knowle
 	}
 	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
 	return out, nil
+}
+
+// similarTitleThreshold 是标题相似度阈值（字符二元组 Jaccard）。
+const similarTitleThreshold = 0.6
+
+// titleSimilarity 用字符二元组的 Jaccard 相似度比较两个标题。
+//
+// 中文没有空格分词，二元组（bigram）比按词切分更稳，也不需要额外依赖。
+func titleSimilarity(a, b string) float64 {
+	leftTitle := strings.ToLower(strings.TrimSpace(a))
+	rightTitle := strings.ToLower(strings.TrimSpace(b))
+	// 一方是另一方的前缀/包含（"季度复盘" vs "季度复盘（终版）"）直接算高度相似。
+	if leftTitle != "" && rightTitle != "" &&
+		(strings.Contains(leftTitle, rightTitle) || strings.Contains(rightTitle, leftTitle)) {
+		return 1
+	}
+	left := titleBigrams(a)
+	right := titleBigrams(b)
+	if len(left) == 0 || len(right) == 0 {
+		return 0
+	}
+	shared := 0
+	for gram := range left {
+		if right[gram] {
+			shared++
+		}
+	}
+	union := len(left) + len(right) - shared
+	if union == 0 {
+		return 0
+	}
+	return float64(shared) / float64(union)
+}
+
+// titleBigrams 取标题的字符二元组集合（忽略空白与大小写）。
+func titleBigrams(title string) map[string]bool {
+	runes := []rune(strings.ToLower(strings.TrimSpace(title)))
+	out := map[string]bool{}
+	for i := 0; i+1 < len(runes); i++ {
+		if runes[i] == ' ' || runes[i+1] == ' ' {
+			continue
+		}
+		out[string(runes[i:i+2])] = true
+	}
+	return out
+}
+
+// contentFingerprint 是正文的指纹：用于识别"内容一样、标题不同"的复制稿。
+func contentFingerprint(text string) string {
+	runes := []rune(strings.ToLower(strings.TrimSpace(text)))
+	if len(runes) > 4096 {
+		runes = runes[:4096]
+	}
+	// FNV-1a 64bit。
+	var hash uint64 = 1469598103934665603
+	for _, r := range runes {
+		hash ^= uint64(r)
+		hash *= 1099511628211
+	}
+	return fmt.Sprintf("%016x", hash)
 }
 
 // AskSpaceWithContext 支持多轮追问：把历史问题一起纳入检索词。
@@ -566,6 +717,29 @@ func (s *KnowledgeService) AskSpaceWithContext(ownerID uuid.UUID, projectID *uui
 }
 
 // ---------------------------------------------------------------- 质量体检
+
+// batchDocBodies 一次取回多篇文档的正文与元信息。
+//
+// 体检、导出、相似度这些"要遍历整篇文档"的场景，原先都是每篇一次
+// GetOwned（一次 SELECT），文档一多就变成 N 次往返。这里改成一条
+// IN 查询拿齐。
+func (s *KnowledgeService) batchDocBodies(ownerID uuid.UUID, docIDs []uuid.UUID) (map[uuid.UUID]*model.CanvasDocument, error) {
+	out := make(map[uuid.UUID]*model.CanvasDocument, len(docIDs))
+	if len(docIDs) == 0 {
+		return out, nil
+	}
+	var docs []model.CanvasDocument
+	if err := s.db.
+		Select("id", "title", "canvas_type", "template_id", "notes", "current_data", "content_text").
+		Where("id IN ? AND owner_user_id = ?", docIDs, ownerID).
+		Find(&docs).Error; err != nil {
+		return nil, err
+	}
+	for i := range docs {
+		out[docs[i].ID] = &docs[i]
+	}
+	return out, nil
+}
 
 // QualityItem 是一条体检结论。
 type QualityItem struct {
@@ -590,9 +764,20 @@ func (s *KnowledgeService) QualityAudit(ownerID, projectID uuid.UUID, limit int)
 		return nil, err
 	}
 	items := []QualityItem{}
+	docIDs := make([]uuid.UUID, 0, len(nodes))
 	for _, node := range nodes {
-		doc, err := s.docs().GetOwned(ownerID, *node.DocumentID)
-		if err != nil {
+		if node.DocumentID != nil {
+			docIDs = append(docIDs, *node.DocumentID)
+		}
+	}
+	// 正文批量取：原来每篇文档一次 GetOwned，50 篇就是 50 次往返。
+	bodies, err := s.batchDocBodies(ownerID, docIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, node := range nodes {
+		doc, ok := bodies[*node.DocumentID]
+		if !ok {
 			continue
 		}
 		text := strings.TrimSpace(stripHTML(doc.ContentText))
@@ -652,12 +837,27 @@ func (s *KnowledgeService) ExportSpaceZip(ownerID, projectID uuid.UUID) ([]byte,
 		content string
 	}
 	entries := []entry{{name: "knowledge-tree.md", content: tree}}
+	// 正文批量取：原来每篇文档一次 GetOwned，导出会慢成 N 次往返。
+	docIDs := make([]uuid.UUID, 0, len(nodes))
+	for _, node := range nodes {
+		if node.DocumentID != nil {
+			docIDs = append(docIDs, *node.DocumentID)
+		}
+	}
+	bodies, err := s.batchDocBodies(ownerID, docIDs)
+	if err != nil {
+		return nil, "", err
+	}
+	used := map[string]int{}
+	// 画布 / 思维导图 / 表格等非 doc 类型：把结构化数据也带出去，
+	// 否则导出后只剩一堆没有内容的 .md。
+	canvases := map[string]interface{}{}
 	for _, node := range nodes {
 		if node.DocumentID == nil {
 			continue
 		}
-		doc, err := s.docs().GetOwned(ownerID, *node.DocumentID)
-		if err != nil {
+		doc, ok := bodies[*node.DocumentID]
+		if !ok {
 			continue
 		}
 		html := ""
@@ -669,10 +869,24 @@ func (s *KnowledgeService) ExportSpaceZip(ownerID, projectID uuid.UUID) ([]byte,
 				html = payload.HTML
 			}
 		}
+		name := exportFileName(node.Title, node.ID.String(), used)
 		entries = append(entries, entry{
-			name:    "docs/" + node.ID.String() + ".md",
+			name:    "docs/" + name + ".md",
 			content: "# " + node.Title + "\n\n" + htmlToMarkdown(html),
 		})
+		if doc.CanvasType != "" && doc.CanvasType != "doc" && len(doc.CurrentData) > 0 {
+			var payload map[string]interface{}
+			if err := json.Unmarshal(doc.CurrentData, &payload); err == nil {
+				canvases[name+".json"] = payload
+			}
+		}
+	}
+	if len(canvases) > 0 {
+		raw, err := json.MarshalIndent(canvases, "", "  ")
+		if err != nil {
+			return nil, "", err
+		}
+		entries = append(entries, entry{name: "canvases/index.json", content: string(raw)})
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -689,6 +903,36 @@ func (s *KnowledgeService) ExportSpaceZip(ownerID, projectID uuid.UUID) ([]byte,
 		return nil, "", err
 	}
 	return buf.Bytes(), "knowledge-space.zip", nil
+}
+
+// exportFileName 把标题变成安全的文件名：去非法字符、限长、同名加序号。
+func exportFileName(title, fallback string, used map[string]int) string {
+	name := strings.TrimSpace(title)
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '/' || r == '\\' || r == ':' || r == '*' || r == '?' ||
+			r == '"' || r == '<' || r == '>' || r == '|':
+			b.WriteRune('-')
+		case r < 0x20:
+			// 控制字符直接丢掉。
+		default:
+			b.WriteRune(r)
+		}
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if cleaned == "" {
+		cleaned = fallback
+	}
+	runes := []rune(cleaned)
+	if len(runes) > 60 {
+		cleaned = string(runes[:60])
+	}
+	used[cleaned]++
+	if count := used[cleaned]; count > 1 {
+		cleaned = fmt.Sprintf("%s-%d", cleaned, count)
+	}
+	return cleaned
 }
 
 // ---------------------------------------------------------------- 敏感内容扫描
