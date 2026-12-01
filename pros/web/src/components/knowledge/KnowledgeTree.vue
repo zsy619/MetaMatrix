@@ -207,6 +207,8 @@ const canvasGroups = computed(() => {
 /** 空间检索：支持关键词、节点类型与作者筛选。 */
 const searchQuery = ref('')
 const searchHits = ref<knowledgeApi.KnowledgeSearchHit[]>([])
+/** 检索超时降级（069）：服务端只按标题命中时提示用户。 */
+const searchDegraded = ref(false)
 const searching = ref(false)
 const searchType = ref<'all' | 'doc' | 'sheet' | 'mindmap' | 'folder'>('all')
 /** 检索范围：本空间 / 全部项目（060）。 */
@@ -275,8 +277,12 @@ async function runSearch() {
     }
     if (seq !== searchSeq) return
     searchHits.value = merged
+    searchDegraded.value = hits.some((hit) => hit.degraded === true)
   } catch {
-    if (seq === searchSeq) searchHits.value = []
+    if (seq === searchSeq) {
+      searchHits.value = []
+      searchDegraded.value = false
+    }
   } finally {
     if (seq === searchSeq) searching.value = false
   }
@@ -351,6 +357,7 @@ function openSearchHit(hit: knowledgeApi.KnowledgeSearchHit) {
   else emit('open-node', node)
   searchQuery.value = ''
   searchHits.value = []
+  searchDegraded.value = false
 }
 
 async function load() {
@@ -379,6 +386,30 @@ async function loadTemplates() {
   } catch {
     templates.value = []
   }
+  // 换空间后旧分类可能不存在了，回到「全部」。
+  if (templateCategory.value !== 'all' && !templateCategories.value.includes(templateCategory.value)) {
+    templateCategory.value = 'all'
+  }
+}
+
+/** 模板按分类筛选（066）：模板多了以后一屏放不下，必须能按分类缩小范围。 */
+const templateCategory = ref('all')
+const templateCategories = computed(() => {
+  const seen = new Set<string>()
+  for (const tpl of templates.value) {
+    const name = tpl.category?.trim()
+    if (name) seen.add(name)
+  }
+  return [...seen].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+})
+const filteredTemplates = computed(() => {
+  if (templateCategory.value === 'all') return templates.value
+  return templates.value.filter((tpl) => (tpl.category?.trim() || '') === templateCategory.value)
+})
+
+function templateCategoryCount(name: string): number {
+  if (name === 'all') return templates.value.length
+  return templates.value.filter((tpl) => (tpl.category?.trim() || '') === name).length
 }
 
 watch(
@@ -1527,6 +1558,9 @@ onBeforeUnmount(() => {
         <span>识别到飞书文档链接</span>
         <el-button size="small" type="primary" @click="importFeishuDoc">导入到知识库</el-button>
       </div>
+      <div v-if="searchDegraded" class="kn-tree__degraded">
+        本次检索超时，已降级为标题匹配；正文命中可能不完整。
+      </div>
 
       <div v-if="showSearchFilters" class="kn-tree__views-saved">
         <el-input v-model="viewName" size="small" placeholder="保存当前筛选为视图" style="width: 150px" />
@@ -1827,10 +1861,33 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <div class="kn-quick__templates">
-          <div class="kn-quick__label">从模板创建（可拖到目录树）</div>
+          <div class="kn-quick__label">
+            从模板创建（可拖到目录树）
+            <span class="kn-quick__label-count">{{ filteredTemplates.length }}/{{ templates.length }}</span>
+          </div>
+          <div v-if="templateCategories.length > 1" class="kn-quick__template-cats">
+            <button
+              type="button"
+              class="kn-quick__template-cat"
+              :class="{ 'is-active': templateCategory === 'all' }"
+              @click="templateCategory = 'all'"
+            >
+              全部<span class="kn-quick__template-cat-count">{{ templateCategoryCount('all') }}</span>
+            </button>
+            <button
+              v-for="name in templateCategories"
+              :key="name"
+              type="button"
+              class="kn-quick__template-cat"
+              :class="{ 'is-active': templateCategory === name }"
+              @click="templateCategory = name"
+            >
+              {{ name }}<span class="kn-quick__template-cat-count">{{ templateCategoryCount(name) }}</span>
+            </button>
+          </div>
           <div class="kn-quick__template-list">
             <div
-              v-for="tpl in templates"
+              v-for="tpl in filteredTemplates"
               :key="tpl.id"
               class="kn-quick__template"
               draggable="true"
@@ -1842,6 +1899,7 @@ onBeforeUnmount(() => {
               <span class="kn-quick__template-label">{{ tpl.label }}</span>
               <el-button size="small" text @click.stop="previewTemplate = tpl">预览</el-button>
             </div>
+            <p v-if="!filteredTemplates.length" class="kn-quick__template-empty">该分类下还没有模板。</p>
           </div>
         </div>
       </div>
@@ -2185,6 +2243,12 @@ onBeforeUnmount(() => {
   border: 1px dashed var(--ent-primary, #1a73e8); border-radius: var(--ent-radius-sm, 8px);
   background: var(--ent-primary-soft, #eaf1fe);
 }
+.kn-tree__degraded {
+  margin-top: 8px; padding: 6px 10px;
+  font-size: 12px; color: var(--tg-text-2, #707579);
+  border: 1px solid var(--tg-yellow, #f7bc2f); border-radius: var(--tg-radius-sm, 8px);
+  background: var(--tg-surface-2, #f4f4f5);
+}
 .kn-tree__file { display: none; }
 .kn-tree__hit :deep(mark) { background: #fff3a3; color: inherit; padding: 0 1px; }
 .kn-tree__hit-snippet {
@@ -2342,6 +2406,48 @@ onBeforeUnmount(() => {
   box-shadow: inset 0 0 0 1px rgba(51, 144, 236, 0.4);
 }
 .kn-quick__label { font-size: 12px; color: var(--ent-text-2, #5a6472); }
+.kn-quick__label-count {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--ent-text-3, #86909c);
+  font-variant-numeric: tabular-nums;
+}
+.kn-quick__template-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 8px;
+}
+.kn-quick__template-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--ent-text-2, #5a6472);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+.kn-quick__template-cat:hover { background: rgba(15, 23, 42, 0.09); }
+.kn-quick__template-cat.is-active {
+  background: var(--tg-blue, #3390ec);
+  color: #fff;
+}
+.kn-quick__template-cat-count {
+  font-size: 11px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+.kn-quick__template-empty {
+  margin: 0;
+  padding: 10px;
+  font-size: 12px;
+  color: var(--ent-text-3, #86909c);
+}
 .kn-quick__template-list {
   display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto;
 }

@@ -67,6 +67,7 @@ import {
   type WritingPaperId,
 } from '../utils/rteWritingPaper'
 import { PAGE_MARGIN_PRESETS } from '../utils/rtePageMargin'
+import { buildExportStats } from '../utils/rteExportStats'
 import { focusDialogRoot, rememberDialogReturnFocus, restoreDialogReturnFocus } from '../utils/rteRound8'
 import { normalizeLinkHref } from '../utils/rteLinkHref'
 import {
@@ -1603,6 +1604,28 @@ const docExtraStats = computed(() => {
     .split(/\s+/)
     .filter(Boolean).length
   return { paragraphs, lines, cjk, asciiWords, headings }
+})
+
+/**
+ * 导出前的篇幅预估（导出菜单顶部那一行）。
+ * 表格与图片都从文档树里数，和正文导出的是同一份内容，不会对不上。
+ */
+const exportStats = computed(() => {
+  void editor.value?.state
+  const ed = editor.value
+  if (!ed) return buildExportStats({})
+  let images = 0
+  let tables = 0
+  ed.state.doc.descendants((node) => {
+    if (node.type.name === 'image') images += 1
+    if (node.type.name === 'table') tables += 1
+  })
+  return buildExportStats({
+    chars: charCount.value,
+    images,
+    tables,
+    paragraphs: docExtraStats.value.paragraphs,
+  })
 })
 
 function chain() {
@@ -4973,10 +4996,24 @@ const {
   isImageNodeSelected,
   syncCodeChrome,
   formInspectorPinned,
+  readOnly: () => props.editable === false,
   setLastEmitted: (norm: string) => {
     lastEmittedHtmlNorm = norm
   },
 })
+
+/**
+ * 只读态切到「预览」模式。
+ * 预览模式本身不可编辑，和 props.editable=false 的语义一致；
+ * 否则工具栏会停在「编辑」模式，而编辑器其实写不进去，容易误解。
+ */
+watch(
+  () => props.editable,
+  (value) => {
+    if (value !== false) return
+    if (viewMode.value !== 'preview') setViewMode('preview')
+  },
+)
 
 /** 选区浮动工具条：空选区 / 代码块 / 图表块内不出现。 */
 const { selectionBubbleShouldShow } = useSelectionBubble({
@@ -7802,6 +7839,8 @@ const {
   tools: () => allTools.value,
   primaryKeys: PRIMARY_KEYS,
   viewMode: () => viewMode.value,
+  // 只读态：工具栏只保留查看 / 导出 / 页面类按钮。
+  editable: () => props.editable !== false,
   announce: (message) => announceRte(message),
   rootEl: rteRootEl,
   marginUndoArmed,
@@ -7928,6 +7967,8 @@ provideRteBindings({
   IMAGE_BORDER_PRESETS,
   IMAGE_LAYOUT_OPTIONS,
   isImageNodeSelected,
+  /** 只读态（宿主没有写权限）：源码模式被禁用，编辑模式也不会把编辑器设成可写。 */
+  readOnly: () => props.editable === false,
   IMAGE_RADIUS_PRESETS,
   IMAGE_SHADOW_PRESETS,
   IMAGE_WIDTH_PRESETS,
@@ -8050,6 +8091,7 @@ provideRteBindings({
   canReplaceFind,
   caseMenuOpen,
   charCount,
+  exportStats,
   closeAskDialog,
   onAskMask,
   closeAttachDialog,

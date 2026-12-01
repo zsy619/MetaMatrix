@@ -17,6 +17,12 @@ export function useViewMode(deps: {
   syncCodeChrome: () => void
   formInspectorPinned: { value: boolean }
   setLastEmitted: (norm: string) => void
+  /**
+   * 是否只读（宿主没有写权限）。只读态下：
+   * - 不允许进源码模式（源码能改写正文）；
+   * - 编辑模式也不再把编辑器设成可写，避免绕过只读。
+   */
+  readOnly?: () => boolean
 }) {
 /** 最大化浮层三种视图：编辑 / 预览 / 源码 */
 type RteViewMode = 'edit' | 'preview' | 'source'
@@ -71,7 +77,7 @@ function syncEditorEditableForMode(mode: RteViewMode) {
   const ed = deps.editor.value
   if (!ed || ed.isDestroyed) return
   try {
-    ed.setEditable(mode === 'edit')
+    ed.setEditable(mode === 'edit' && !deps.readOnly?.())
   } catch {
     /* editor view 可能尚未就绪 */
   }
@@ -101,6 +107,8 @@ function bubbleShouldShow(payload: {
 
 function setViewMode(next: RteViewMode) {
   if (next === viewMode.value) return
+  // 只读态不进源码模式：源码能直接改写正文。
+  if (deps.readOnly?.() && next === 'source') return
   const prev = viewMode.value
 
   // 离开源码：只有用户改过源码才写回编辑器，避免仅查看就改动正文

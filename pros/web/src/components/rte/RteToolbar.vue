@@ -15,6 +15,7 @@ import RteWordStatsPanel from './RteWordStatsPanel.vue'
 import RteEmojiPicker from './RteEmojiPicker.vue'
 import RteSpecialCharsPicker from './RteSpecialCharsPicker.vue'
 import { buildWordStatsPanelData } from '../../utils/rteWordStats'
+import { formatExportStats } from '../../utils/rteExportStats'
 
 const rte = inject(RTE_BINDINGS)
 if (!rte) throw new Error('RteToolbar 必须放在 RichTextEditor 里')
@@ -100,6 +101,18 @@ useParentScopeStamp()
 
 /** 字数面板的入参（面板组件自己管排版，这里只做数据汇总）。 */
 const wordStatsPanelProps = computed(() => buildWordStatsPanelData(rte))
+
+/** 导出菜单顶部的篇幅预估（字数 / 图 / 表 / 约几页）。 */
+const exportStatsText = computed(() => formatExportStats(rte.exportStats ?? { chars: 0, images: 0, tables: 0, paragraphs: 0, pages: 1 }))
+
+/**
+ * 编辑 / 预览 / 源码 三个模式按钮。
+ * 只读态只留「预览」：源码面板能直接改写正文，「编辑」在只读态也是空承诺。
+ */
+const viewModeOptions = computed(() =>
+  (rte.VIEW_MODE_OPTIONS as ReadonlyArray<{ id: string; label: string; icon: string; title: string }>)
+    .filter((opt) => (rte.readOnly?.() === true ? opt.id === 'preview' : true)),
+)
 
 /**
  * 图表一级分类（基础 / 统计 / 关系 / 层级 / 地理 / 金融 / 坐标系 / 组件 / 3D·GL）。
@@ -563,7 +576,7 @@ function toggleChartGroupMenu(key: string) {
         </span>
         <div data-rte-own class="rte-mode-bar">
           <button data-rte-own
-            v-for="opt in rte.VIEW_MODE_OPTIONS"
+            v-for="opt in viewModeOptions"
             :key="'vm-' + opt.id"
             type="button"
             role="tab"
@@ -1530,6 +1543,10 @@ function toggleChartGroupMenu(key: string) {
               @mouseenter="rte.onToolMenuEnter('export')"
               @mouseleave="rte.onToolMenuLeave($event, 'export', rte.closeExportMenu)"
             >
+              <div data-rte-own class="rte-import-stats">
+                <span data-rte-own class="rte-import-stats__text">{{ exportStatsText }}</span>
+                <span data-rte-own class="rte-import-stats__hint">导出前预估</span>
+              </div>
               <button data-rte-own type="button" class="rte-import-item" :title="toolbarActionTitle('export-feishu')" @click.stop="rte.copyAsFeishuHtml">
                 <span data-rte-own class="rte-import-left">
                   <component data-rte-own :is="rte.toolIcon('exportHtml')" class="rte-ep-icon" />

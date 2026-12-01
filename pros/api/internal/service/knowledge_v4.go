@@ -3,6 +3,7 @@ package service
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,7 +23,7 @@ import (
 
 // SearchGlobal 跨项目检索：projectID 为 nil 时检索本人全部项目。
 func (s *KnowledgeService) SearchGlobal(ownerID uuid.UUID, projectID *uuid.UUID, f KnowledgeSearchFilter) ([]KnowledgeSearchHit, error) {
-	return s.searchSpaceExtended(ownerID, projectID, f)
+	return s.searchSpaceExtendedTimeout(context.Background(), ownerID, projectID, f)
 }
 
 // AskGlobal 跨项目问答：语料不再局限于当前项目。
@@ -452,121 +453,9 @@ func (s *KnowledgeService) VersionAuthorNames(docID uuid.UUID) (map[string]strin
 
 // ---------------------------------------------------------------- 检索增强
 
-// SearchSpace 扩展：支持跨类型（未挂节点的文档）、评论命中与排序。
+// searchSpaceExtended 兼容入口：统一走带超时降级的新实现（见 knowledge_search.go）。
 func (s *KnowledgeService) searchSpaceExtended(ownerID uuid.UUID, projectID *uuid.UUID, f KnowledgeSearchFilter) ([]KnowledgeSearchHit, error) {
-	if projectID != nil {
-		if err := s.assertSpaceAccess(ownerID, *projectID, SpaceRoleViewer); err != nil {
-			return nil, err
-		}
-	}
-	if f.Limit <= 0 || f.Limit > 200 {
-		f.Limit = 30
-	}
-	query := strings.TrimSpace(f.Query)
-	like := "%" + strings.ToLower(query) + "%"
-
-	q := s.db.Where("trashed_at IS NULL")
-	if projectID != nil {
-		q = q.Where("project_id = ?", *projectID)
-	} else {
-		q = q.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
-	}
-	if f.NodeType != "" {
-		q = q.Where("node_type = ?", f.NodeType)
-	}
-	if f.AuthorID != "" {
-		author, err := uuid.Parse(f.AuthorID)
-		if err != nil {
-			return nil, ErrValidation
-		}
-		q = q.Where("created_by = ?", author)
-	}
-	if f.From != nil {
-		q = q.Where("updated_at >= ?", *f.From)
-	}
-	if f.To != nil {
-		q = q.Where("updated_at <= ?", *f.To)
-	}
-	if query != "" {
-		// 拼音列由前端用 pinyin-pro 生成，中文场景可直接按拼音或首字母命中。
-		q = q.Where("LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(alias) LIKE ? OR LOWER(pinyin) LIKE ?"+
-			" OR document_id IN (SELECT id FROM kb_documents WHERE LOWER(content_text) LIKE ?)"+
-			" OR document_id IN (SELECT doc_id FROM kb_comments WHERE LOWER(content) LIKE ?)",
-			like, like, like, like, like, like)
-	}
-	var nodes []model.KnowledgeNode
-	if err := q.Order("updated_at DESC").Limit(f.Limit * 2).Find(&nodes).Error; err != nil {
-		return nil, err
-	}
-	hits := make([]KnowledgeSearchHit, 0, len(nodes))
-	for _, n := range nodes {
-		if len(hits) >= f.Limit {
-			break
-		}
-		// 私有节点（visibility=private 且不在名单内）对无权用户不可见，
-		// 搜索结果同样不能泄漏它的标题。
-		if !s.nodeVisible(ownerID, n) {
-			continue
-		}
-		hit := KnowledgeSearchHit{
-			NodeID:    n.ID.String(),
-			Title:     n.Title,
-			Summary:   n.Summary,
-			NodeType:  n.NodeType,
-			Author:    s.userName(n.CreatedBy),
-			AuthorID:  authorID(n.CreatedBy),
-			Tags:      n.Alias,
-			UpdatedAt: n.UpdatedAt,
-		}
-		if n.DocumentID != nil {
-			hit.DocumentID = n.DocumentID.String()
-			hit.Snippet = s.snippet(ownerID, *n.DocumentID, query)
-			hit.Words = s.docWordCount(ownerID, *n.DocumentID)
-		}
-		hits = append(hits, hit)
-	}
-	// 未挂进目录的文档也要能被搜到（跨类型检索）。
-	if query != "" {
-		docQ := s.db.Where("owner_user_id = ? AND LOWER(content_text) LIKE ?", ownerID, like)
-		if projectID != nil {
-			docQ = docQ.Where("project_id = ?", *projectID)
-		} else {
-			docQ = docQ.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
-		}
-		var docs []model.CanvasDocument
-		if err := docQ.Order("updated_at DESC").Limit(f.Limit).Find(&docs).Error; err != nil {
-			return nil, err
-		}
-		known := map[string]bool{}
-		for _, hit := range hits {
-			known[hit.DocumentID] = true
-		}
-		for _, doc := range docs {
-			if len(hits) >= f.Limit {
-				break
-			}
-			if known[doc.ID.String()] {
-				continue
-			}
-			hits = append(hits, KnowledgeSearchHit{
-				DocumentID: doc.ID.String(),
-				Title:      doc.Title,
-				NodeType:   "loose-" + doc.CanvasType,
-				Author:     s.userName(&doc.OwnerUserID),
-				AuthorID:   doc.OwnerUserID.String(),
-				UpdatedAt:  doc.UpdatedAt,
-				Snippet:    s.snippet(ownerID, doc.ID, query),
-				Words:      len([]rune(strings.TrimSpace(stripHTML(doc.ContentText)))),
-			})
-		}
-	}
-	switch f.Sort {
-	case "word":
-		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Words > hits[j].Words })
-	case "title":
-		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Title < hits[j].Title })
-	}
-	return hits, nil
+	return s.searchSpaceExtendedTimeout(context.Background(), ownerID, projectID, f)
 }
 
 // docWordCount 统计文档正文字数。

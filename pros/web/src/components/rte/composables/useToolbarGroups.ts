@@ -3,8 +3,10 @@ import {
   buildToolbarGroups,
   bumpToolbarUndoEpoch,
   currentToolbarUndoEpoch,
+  isReadonlyToolVisible,
   migrateToolbarGroupButtons,
   moveToolbarGroup,
+  READONLY_TOOLBAR_GROUP_IDS,
   readToolbarGroupOrder,
   RIBBON_TABS,
   ribbonGroupsFor,
@@ -124,6 +126,12 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
   openToolbarRows?: () => void
   toolbarQuery?: () => string
   focusMode?: () => boolean
+  /**
+   * 是否可编辑。false 时工具栏只保留查看 / 导出 / 页面类按钮
+ * （见 rteToolbarGroups 的 READONLY_TOOLBAR_GROUP_IDS）。
+ * 不传则按可编辑处理。
+   */
+  editable?: () => boolean
 }) {
   const localToolbarOrder = ref<string[] | null>(null)
   const toolbarOrderUndo = ref<string[][]>([])
@@ -148,7 +156,16 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
       querying: !!deps.toolbarQuery?.().trim(),
       primary: deps.primaryKeys,
     })
-    return buildToolbarGroups(tools, toolbarOrder.value, toolbarGroupButtonConfigs.value)
+    const groups = buildToolbarGroups(tools, toolbarOrder.value, toolbarGroupButtonConfigs.value)
+    if (deps.editable?.() !== false) return groups
+    // 只读态：整组过滤掉会改内容的分组，组内再按白名单收一遍。
+    return groups
+      .filter((group) => READONLY_TOOLBAR_GROUP_IDS.includes(group.id))
+      .map((group) => ({
+        ...group,
+        tools: group.tools.filter((tool) => isReadonlyToolVisible(group.id, tool.key)),
+      }))
+      .filter((group) => group.tools.length > 0)
   })
 
   const ribbonTab = ref(readStoredRibbonTab(
@@ -157,13 +174,17 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
   ))
   /** 没有按钮的分组不占栏目。例如空的「其他」。 */
   const ribbonTabs = computed(() =>
-    RIBBON_TABS.filter((tab) =>
-      tab.groups.some((id) => {
+    RIBBON_TABS.filter((tab) => {
+      // 只读态只保留查看 / 导出 / 页面这几个栏目。
+      if (deps.editable?.() === false) {
+        return tab.groups.some((id) => READONLY_TOOLBAR_GROUP_IDS.includes(id))
+      }
+      return tab.groups.some((id) => {
         if (toolbarGroups.value.some((group) => group.id === id)) return true
         const def = TOOLBAR_GROUPS.find((group) => group.id === id)
         return !!def && def.keys.length > 0
-      }),
-    ),
+      })
+    }),
   )
   function setRibbonTab(id: string) {
     const available = ribbonTabs.value.map((tab) => tab.id)
@@ -179,6 +200,7 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
     deps.announce(`功能区：${label}`)
     deps.openToolbarRows?.()
   }
+
   /** 最大化时只渲染当前分组。有搜索词时跨栏目列出匹配按钮。专注模式只留撤销、重做和查找。 */
   const visibleToolbarGroups = computed(() => {
     if (deps.focusMode?.()) {
@@ -254,6 +276,21 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
     }
     return out
   })
+
+  // 只读态切进来时，当前栏目可能落在被过滤掉的分组上（比如「编辑」）。
+  // 这时把栏目拨到第一个可用的只读栏目，避免出现「无选中项」的功能区。
+  // 放在 toolbarGroupButtonConfigs 之后：ribbonTabs 会算到 toolbarGroups，
+  // 而 toolbarGroups 依赖 toolbarGroupButtonConfigs，提前求值会踩 TDZ。
+  watch(
+    () => [deps.editable?.() === false, ribbonTabs.value.join(',')] as const,
+    ([readonly, tabs]) => {
+      if (!readonly) return
+      const available = tabs ? tabs.split(',') : []
+      if (!available.length) return
+      if (!available.includes(ribbonTab.value)) ribbonTab.value = available[0]!
+    },
+    { immediate: true },
+  )
 
   /**
    * 某个分组里可配置的全部按钮（含被隐藏的），用于配置面板。

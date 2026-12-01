@@ -168,6 +168,32 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDef[] = [
 
 export const DEFAULT_TOOLBAR_GROUP_ORDER: readonly string[] = TOOLBAR_GROUPS.map((group) => group.id)
 
+/**
+ * 只读态保留的分组：查看 / 文件与导出 / 页面。
+ *
+ * 只读态（分享预览、无写权限、协同不可写）不应该出现任何会改内容的按钮，
+ * 否则用户点下去才发现「没反应」。这里集中声明只读态白名单，
+ * 由 useToolbarGroups 按 editable 过滤，避免逐处禁用。
+ */
+export const READONLY_TOOLBAR_GROUP_IDS: readonly string[] = ['view', 'file', 'page']
+
+/**
+ * 只读态保留的按钮 key（白名单在分组之上再收一层）。
+ * 「文件与导出」里 import 会写入文档，只读态不给；
+ * 「页面」里 pageBreak 会插入分页符，只读态不给。
+ */
+export const READONLY_TOOL_KEYS: readonly string[] = [
+  'viewExtras', 'zoom', 'immersive', 'outline', 'wordStats', 'readTime', 'shortcuts',
+  'print', 'export', 'copyMd',
+  'pageSetup', 'printPreview', 'paperGuide', 'printUrls',
+]
+
+/** 只读态下某个按钮是否可见。 */
+export function isReadonlyToolVisible(groupId: string, key: string): boolean {
+  if (!READONLY_TOOLBAR_GROUP_IDS.includes(groupId)) return false
+  return READONLY_TOOL_KEYS.includes(key)
+}
+
 /** 功能区栏目与原来的工具栏分组一一对应。点开栏目只显示这一组。 */
 export const RIBBON_TABS: readonly { id: string; label: string; groups: readonly string[] }[] =
   TOOLBAR_GROUPS.map((group) => ({

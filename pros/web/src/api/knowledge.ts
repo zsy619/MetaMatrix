@@ -611,6 +611,8 @@ export type KnowledgeSearchHit = {
   snippet: string
   /** 正文字数：搜索结果按字数排序时用。 */
   words: number
+  /** 检索超时后降级（只按标题命中）时为 true（069）。 */
+  degraded?: boolean
 }
 
 export function searchKnowledgeSpace(

@@ -1,0 +1,300 @@
+package service
+
+// 知识库检索：超时降级 + 消除 N+1 查询。
+//
+// 之前 searchSpaceExtended 有三个问题：
+//  1. 全文命中靠 `LOWER(content_text) LIKE '%kw%'` 全表扫描 kb_documents，
+//     文档一多就会把请求拖到十几秒，前端只能干等；
+//  2. 每条结果都单独查一次作者名、一次正文（snippet）、一次字数，
+//     limit=30 就是 90 次往返；
+//  3. 没有任何降级策略，超时后直接失败。
+//
+// 现在：
+//  - 主查询带超时（knowledgeSearchTimeout），超时后自动降级为「只按标题命中」，
+//    并在结果里标记 degraded，前端可提示用户；
+//  - 作者、正文片段、字数都改成批量查（3 次查询拿齐），snippet 在内存里算。
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	"metamatrix/api/internal/model"
+
+	"github.com/google/uuid"
+)
+
+// knowledgeSearchTimeout 是单次检索的墙钟上限。
+// 超过就降级为只按标题命中，宁可少召回也不让用户一直转圈。
+// 做成变量是为了测试里能压到极小值来验证降级路径。
+var knowledgeSearchTimeout = 2 * time.Second
+
+// knowledgeSearchFallbackTimeout 是降级检索（只扫标题）的墙钟上限。
+// 降级路径不扫正文，速度快得多，给的预算比全量路径宽一些。
+var knowledgeSearchFallbackTimeout = 3 * time.Second
+
+// searchSpaceExtendedCtx 检索节点与文档。fullText=false 时只按标题类字段命中（降级模式）。
+func (s *KnowledgeService) searchSpaceExtendedCtx(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	projectID *uuid.UUID,
+	f KnowledgeSearchFilter,
+	fullText bool,
+) ([]KnowledgeSearchHit, error) {
+	if projectID != nil {
+		if err := s.assertSpaceAccess(ownerID, *projectID, SpaceRoleViewer); err != nil {
+			return nil, err
+		}
+	}
+	if f.Limit <= 0 || f.Limit > 200 {
+		f.Limit = 30
+	}
+	query := strings.TrimSpace(f.Query)
+	like := "%" + strings.ToLower(query) + "%"
+	db := s.db.WithContext(ctx)
+
+	q := db.Where("trashed_at IS NULL")
+	if projectID != nil {
+		q = q.Where("project_id = ?", *projectID)
+	} else {
+		q = q.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
+	}
+	if f.NodeType != "" {
+		q = q.Where("node_type = ?", f.NodeType)
+	}
+	if f.AuthorID != "" {
+		author, err := uuid.Parse(f.AuthorID)
+		if err != nil {
+			return nil, ErrValidation
+		}
+		q = q.Where("created_by = ?", author)
+	}
+	if f.From != nil {
+		q = q.Where("updated_at >= ?", *f.From)
+	}
+	if f.To != nil {
+		q = q.Where("updated_at <= ?", *f.To)
+	}
+	if query != "" {
+		// 拼音列由前端用 pinyin-pro 生成，中文场景可直接按拼音或首字母命中。
+		cond := "LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(alias) LIKE ? OR LOWER(pinyin) LIKE ?"
+		args := []any{like, like, like, like}
+		if fullText {
+			// 正文与评论命中要扫 kb_documents.content_text，是最贵的一段，
+			// 只有在全量模式下才拼进去。
+			cond += " OR document_id IN (SELECT id FROM kb_documents WHERE LOWER(content_text) LIKE ?)" +
+				" OR document_id IN (SELECT doc_id FROM kb_comments WHERE LOWER(content) LIKE ?)"
+			args = append(args, like, like)
+		}
+		q = q.Where(cond, args...)
+	}
+	var nodes []model.KnowledgeNode
+	if err := q.Order("updated_at DESC").Limit(f.Limit * 2).Find(&nodes).Error; err != nil {
+		return nil, err
+	}
+
+	hits := make([]KnowledgeSearchHit, 0, len(nodes))
+	docIDs := make([]uuid.UUID, 0, len(nodes))
+	for _, n := range nodes {
+		// 私有节点（visibility=private 且不在名单内）对无权用户不可见，
+		// 搜索结果同样不能泄漏它的标题。
+		if !s.nodeVisible(ownerID, n) {
+			continue
+		}
+		if len(hits) >= f.Limit {
+			break
+		}
+		hit := KnowledgeSearchHit{
+			NodeID:    n.ID.String(),
+			Title:     n.Title,
+			Summary:   n.Summary,
+			NodeType:  n.NodeType,
+			AuthorID:  authorID(n.CreatedBy),
+			Tags:      n.Alias,
+			UpdatedAt: n.UpdatedAt,
+		}
+		if n.DocumentID != nil {
+			hit.DocumentID = n.DocumentID.String()
+			docIDs = append(docIDs, *n.DocumentID)
+		}
+		hits = append(hits, hit)
+	}
+
+	// 未挂进目录的文档也要能被搜到（跨类型检索）。
+	if query != "" {
+		docQ := db.Where("owner_user_id = ?", ownerID)
+		if fullText {
+			docQ = docQ.Where("LOWER(content_text) LIKE ?", like)
+		} else {
+			docQ = docQ.Where("LOWER(title) LIKE ?", like)
+		}
+		if projectID != nil {
+			docQ = docQ.Where("project_id = ?", *projectID)
+		} else {
+			docQ = docQ.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
+		}
+		var loose []model.CanvasDocument
+		if err := docQ.Order("updated_at DESC").Limit(f.Limit).Find(&loose).Error; err != nil {
+			return nil, err
+		}
+		known := map[string]bool{}
+		for _, hit := range hits {
+			known[hit.DocumentID] = true
+		}
+		for _, doc := range loose {
+			if len(hits) >= f.Limit {
+				break
+			}
+			if known[doc.ID.String()] {
+				continue
+			}
+			hits = append(hits, KnowledgeSearchHit{
+				DocumentID: doc.ID.String(),
+				Title:      doc.Title,
+				NodeType:   "loose-" + doc.CanvasType,
+				AuthorID:   doc.OwnerUserID.String(),
+				UpdatedAt:  doc.UpdatedAt,
+				Snippet:    snippetFromText(doc.ContentText, query),
+				Words:      len([]rune(strings.TrimSpace(stripHTML(doc.ContentText)))),
+			})
+		}
+	}
+
+	// 作者名批量查（原来每条结果一次查询）。
+	authors := s.userNames(hitAuthorIDs(hits))
+	for i := range hits {
+		if hits[i].AuthorID != "" {
+			hits[i].Author = authors[hits[i].AuthorID]
+		}
+	}
+
+	// 正文批量查：一次拿齐 content_text，snippet 与字数都在内存里算。
+	docs := s.docBodies(ownerID, docIDs)
+	for i := range hits {
+		docID := hits[i].DocumentID
+		if docID == "" {
+			continue
+		}
+		body, ok := docs[docID]
+		if !ok {
+			continue
+		}
+		hits[i].Snippet = snippetFromText(body, query)
+		hits[i].Words = len([]rune(strings.TrimSpace(stripHTML(body))))
+	}
+
+	switch f.Sort {
+	case "word":
+		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Words > hits[j].Words })
+	case "title":
+		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Title < hits[j].Title })
+	}
+	return hits, nil
+}
+
+// hitAuthorIDs 收集结果里出现过的作者 ID（去重）。
+func hitAuthorIDs(hits []KnowledgeSearchHit) []uuid.UUID {
+	seen := map[uuid.UUID]bool{}
+	out := make([]uuid.UUID, 0, len(hits))
+	for _, hit := range hits {
+		if hit.AuthorID == "" {
+			continue
+		}
+		id, err := uuid.Parse(hit.AuthorID)
+		if err != nil || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// userNames 批量取作者显示名，返回 userID → 显示名。
+func (s *KnowledgeService) userNames(ids []uuid.UUID) map[string]string {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out
+	}
+	var rows []model.User
+	if err := s.db.Select("id", "display_name", "email").
+		Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return out
+	}
+	for _, u := range rows {
+		name := u.DisplayName
+		if name == "" {
+			name = u.Email
+		}
+		out[u.ID.String()] = name
+	}
+	return out
+}
+
+// docBodies 批量取本人文档的正文，返回 documentID → content_text。
+func (s *KnowledgeService) docBodies(ownerID uuid.UUID, ids []uuid.UUID) map[string]string {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out
+	}
+	var rows []model.CanvasDocument
+	if err := s.db.Select("id", "content_text").
+		Where("owner_user_id = ? AND id IN ?", ownerID, ids).
+		Find(&rows).Error; err != nil {
+		return out
+	}
+	for _, doc := range rows {
+		out[doc.ID.String()] = doc.ContentText
+	}
+	return out
+}
+
+// snippetFromText 从正文里截取命中关键词的一段文字。
+func snippetFromText(contentText, query string) string {
+	text := strings.TrimSpace(stripHTML(contentText))
+	if text == "" {
+		return ""
+	}
+	if query == "" {
+		return truncateRunes(text, 120)
+	}
+	if idx := strings.Index(strings.ToLower(text), strings.ToLower(query)); idx >= 0 {
+		start := idx - 40
+		if start < 0 {
+			start = 0
+		}
+		return truncateRunes(text[start:], 160)
+	}
+	return truncateRunes(text, 120)
+}
+
+// searchSpaceExtendedTimeout 检索入口：超时后降级为只按标题命中。
+func (s *KnowledgeService) searchSpaceExtendedTimeout(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	projectID *uuid.UUID,
+	f KnowledgeSearchFilter,
+) ([]KnowledgeSearchHit, error) {
+	runCtx, cancel := context.WithTimeout(ctx, knowledgeSearchTimeout)
+	defer cancel()
+	hits, err := s.searchSpaceExtendedCtx(runCtx, ownerID, projectID, f, true)
+	if err == nil {
+		return hits, nil
+	}
+	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return nil, err
+	}
+	// 全文扫正文太慢：降级为只按标题命中，宁可少召回也不让请求挂死。
+	fallbackCtx, fallbackCancel := context.WithTimeout(context.Background(), knowledgeSearchFallbackTimeout)
+	defer fallbackCancel()
+	fallbackHits, fallbackErr := s.searchSpaceExtendedCtx(fallbackCtx, ownerID, projectID, f, false)
+	if fallbackErr != nil {
+		return nil, fallbackErr
+	}
+	for i := range fallbackHits {
+		fallbackHits[i].Degraded = true
+	}
+	return fallbackHits, nil
+}

@@ -586,6 +586,8 @@ type KnowledgeSearchHit struct {
 	Snippet    string    `json:"snippet"`
 	// Words 是正文字数：搜索结果按字数排序时用它。
 	Words int `json:"words"`
+	// Degraded 为真表示这次检索超时降级过：只按标题类字段命中，正文没参与匹配。
+	Degraded bool `json:"degraded"`
 }
 
 // KnowledgeSearchFilter 是检索条件。
@@ -602,7 +604,7 @@ type KnowledgeSearchFilter struct {
 
 // SearchSpace 在知识空间内检索节点与文档，支持作者、类型、时间过滤与排序。
 func (s *KnowledgeService) SearchSpace(ownerID, projectID uuid.UUID, f KnowledgeSearchFilter) ([]KnowledgeSearchHit, error) {
-	return s.searchSpaceExtended(ownerID, &projectID, f)
+	return s.searchSpaceExtendedTimeout(context.Background(), ownerID, &projectID, f)
 }
 
 // authorID 取作者 ID 的字符串形式，空作者返回空串。
