@@ -83,14 +83,14 @@ func (s *KnowledgeService) SpaceRole(userID, projectID uuid.UUID) string {
 // 项目所有者永远是 admin；空间成员按角色放行。没有成员关系时按「项目不存在」
 // 处理，避免泄露空间是否存在。
 func (s *KnowledgeService) assertSpaceAccess(userID, projectID uuid.UUID, need string) error {
-	role := s.SpaceRole(userID, projectID)
-	if role == "" {
-		return ErrProjectMissing
-	}
-	if spaceRoleRank(role) < spaceRoleRank(need) {
-		return ErrSpaceForbidden
-	}
-	return nil
+	// 统一走权限解析层：角色映射与档位比较只有一份实现。
+	_, err := s.ResolveSpaceAccess(userID, projectID, levelForRole(need))
+	return err
+}
+
+// levelForRole 把空间角色名转换成统一档位。
+func levelForRole(role string) AccessLevel {
+	return spaceRoleLevel(role)
 }
 
 // accessDocument 按文档鉴权：所有者始终可；文档属于项目时按空间角色放行；否则视为文档不存在，避免泄露。

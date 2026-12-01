@@ -62,27 +62,12 @@ func CanEditBlockContent(permission, role string, canWrite bool) bool {
 }
 
 func actorDocAccess(db *gorm.DB, userID, docID uuid.UUID) (role string, canWrite bool, err error) {
-	var doc model.CanvasDocument
-	if err := db.Where("id = ?", docID).First(&doc).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", false, ErrDocumentNotFound
-		}
+	// 统一走文档权限解析：所有者最高；否则按所属空间角色。
+	_, decision, err := NewKnowledgeService(db).ResolveDocAccess(userID, docID, AccessRead)
+	if err != nil {
 		return "", false, err
 	}
-	if doc.OwnerUserID == userID {
-		return "owner", true, nil
-	}
-	if doc.ProjectID == nil {
-		return "", false, ErrDocumentNotFound
-	}
-	role = lookupSpaceRole(db, userID, *doc.ProjectID)
-	if role == "" {
-		return "", false, ErrDocumentNotFound
-	}
-	if spaceRoleRank(role) >= spaceRoleRank(SpaceRoleEditor) {
-		return role, true, nil
-	}
-	return role, false, nil
+	return decision.Role, decision.Level >= AccessWrite, nil
 }
 
 // GuardLockedBlockMutations 阻止无权限者改或删已设权限的块。权限以数据库已存值为准。

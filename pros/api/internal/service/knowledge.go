@@ -174,10 +174,9 @@ func (s *KnowledgeService) Tree(ownerID, projectID uuid.UUID) ([]model.Knowledge
 // Postgres 用 NULLS FIRST、::text；SQLite（单测）没有这些语法，用 CASE / CAST 代替。
 func (s *KnowledgeService) treeQuery() string {
 	orderBy := "n.parent_id NULLS FIRST, n.sort_order ASC, n.id ASC"
-	templateID := "COALESCE(d.template_id::text, '')"
+	templateID := "COALESCE(d.template_id, '')"
 	if s.db != nil && !strings.EqualFold(s.db.Dialector.Name(), "postgres") {
 		orderBy = "CASE WHEN n.parent_id IS NULL THEN 0 ELSE 1 END, n.sort_order ASC, n.id ASC"
-		templateID = "CAST(COALESCE(d.template_id, '') AS TEXT)"
 	}
 	return `
 SELECT n.id, n.project_id, n.parent_id, n.node_type, n.document_id, n.title,
@@ -558,8 +557,11 @@ func (s *KnowledgeService) getOwnedNode(ownerID, projectID, nodeID uuid.UUID) (*
 		}
 		return nil, err
 	}
-	// 校验项目归属：项目不属于该用户时整个树都不可见。
-	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
+	// 读路径也走统一解析：空间角色 + 节点可见范围（私有节点对无权用户等同不存在）。
+	if _, err := s.ResolveNodeAccess(ownerID, &node, AccessRead); err != nil {
+		if errors.Is(err, ErrSpaceForbidden) {
+			return nil, ErrSpaceForbidden
+		}
 		return nil, err
 	}
 	return &node, nil
@@ -570,14 +572,18 @@ func (s *KnowledgeService) getOwnedNode(ownerID, projectID, nodeID uuid.UUID) (*
 // 读路径用 getOwnedNode（空间成员可读），写路径必须走这里，
 // 否则 viewer 角色就能改节点。
 func (s *KnowledgeService) getWritableNode(ownerID, projectID, nodeID uuid.UUID) (*model.KnowledgeNode, error) {
-	node, err := s.getOwnedNode(ownerID, projectID, nodeID)
-	if err != nil {
+	var node model.KnowledgeNode
+	if err := s.db.Where("id = ? AND project_id = ?", nodeID, projectID).First(&node).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNodeNotFound
+		}
 		return nil, err
 	}
-	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+	// 写路径：空间编辑权限 + 节点可见 + 编辑锁一并校验。
+	if _, err := s.ResolveNodeAccess(ownerID, &node, AccessWrite); err != nil {
 		return nil, err
 	}
-	return node, nil
+	return &node, nil
 }
 
 func (s *KnowledgeService) assertProjectOwned(ownerID, projectID uuid.UUID) error {
