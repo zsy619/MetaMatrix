@@ -1,0 +1,291 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import type { DocumentSummary } from '../../api/documents'
+import { createKnowledgeNode, searchKnowledgeSpace, type KnowledgeSearchHit } from '../../api/knowledge'
+import { importKnowledgeFiles } from '../../api/knowledge_v5'
+import { listOpenComments, type OpenComment } from '../../api/knowledgeWorkspace'
+import {
+  advanceImport,
+  buildHomeDigest,
+  highlightParts,
+  importProgress,
+  parseSearchQuery,
+  planMarkdownImport,
+  pushSearchHistory,
+  suggestFromHistory,
+  type ImportProgress,
+} from '../../utils/kbDeep'
+import { loadKbState } from '../../utils/kbHundred'
+
+const props = defineProps<{ projectId: string; docs: DocumentSummary[] }>()
+const router = useRouter()
+
+const HISTORY_KEY = 'mm.kb.search-history.v1'
+const query = ref('')
+const hits = ref<KnowledgeSearchHit[]>([])
+const searching = ref(false)
+const searchError = ref('')
+const history = ref<string[]>(readHistory())
+const comments = ref<OpenComment[]>([])
+const progress = ref<ImportProgress | null>(null)
+const importNote = ref('')
+
+function readHistory(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+const digest = computed(() =>
+  buildHomeDigest(
+    props.docs.map((d) => ({ id: d.id, title: d.title, updatedAt: d.updatedAt })),
+    loadKbState(),
+    new Date().toISOString().slice(0, 10),
+  ),
+)
+const terms = computed(() => {
+  const p = parseSearchQuery(query.value)
+  return [p.text, ...p.title, ...p.tag].flatMap((x) => x.split(/\s+/)).filter(Boolean)
+})
+const suggestions = computed(() => suggestFromHistory(history.value, query.value))
+
+async function runSearch() {
+  const q = query.value.trim()
+  if (!q || !props.projectId) return
+  searching.value = true
+  searchError.value = ''
+  try {
+    hits.value = await searchKnowledgeSpace(props.projectId, { q, limit: 30 })
+    history.value = pushSearchHistory(history.value, q)
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value))
+  } catch (err) {
+    searchError.value = err instanceof Error ? err.message : '检索失败'
+  } finally {
+    searching.value = false
+  }
+}
+
+async function loadComments() {
+  if (!props.projectId) return
+  try {
+    comments.value = await listOpenComments(props.projectId, 20)
+  } catch {
+    comments.value = []
+  }
+}
+
+function openDoc(documentId: string) {
+  void router.push({ name: 'knowledge-doc', params: { projectId: props.projectId, documentId } }).catch(() => undefined)
+}
+
+async function importFolder(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const files = [...(input.files || [])]
+  input.value = ''
+  if (!files.length || !props.projectId) return
+  const read = await Promise.all(
+    files.map(async (f) => ({
+      path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
+      text: /\.(md|markdown|txt)$/i.test(f.name) ? await f.text() : '',
+    })),
+  )
+  const plan = planMarkdownImport(read)
+  let p = importProgress(plan.nodes.length)
+  progress.value = p
+  importNote.value = plan.skipped.length ? `已跳过 ${plan.skipped.length} 个非 Markdown 或过大的文件` : ''
+  const folderIds = new Map<string, string>()
+  async function ensureFolder(names: string[]): Promise<string | null> {
+    let parent: string | null = null
+    for (let i = 1; i <= names.length; i += 1) {
+      const key = names.slice(0, i).join('/')
+      let id = folderIds.get(key)
+      if (!id) {
+        const node = await createKnowledgeNode(props.projectId, { parentId: parent, nodeType: 'folder', title: names[i - 1]! })
+        id = node.id
+        folderIds.set(key, id)
+      }
+      parent = id
+    }
+    return parent
+  }
+  for (const node of plan.nodes) {
+    try {
+      const parentId = await ensureFolder(node.folders)
+      const file = new File([node.body], `${node.title}.md`, { type: 'text/markdown' })
+      const [result] = await importKnowledgeFiles(props.projectId, [file], parentId)
+      p = advanceImport(p, node.path, result?.error || undefined)
+    } catch (err) {
+      p = advanceImport(p, node.path, err instanceof Error ? err.message : '导入失败')
+    }
+    progress.value = p
+  }
+}
+
+onMounted(loadComments)
+watch(() => props.projectId, loadComments)
+</script>
+
+<template>
+  <section class="kbw" aria-label="知识库工作台">
+    <form class="kbw-search" @submit.prevent="runSearch">
+      <input
+        v-model="query"
+        type="search"
+        list="kbw-history"
+        placeholder="搜索，支持 title:标题 tag:标签 from:作者"
+        aria-label="知识库搜索"
+      />
+      <datalist id="kbw-history">
+        <option v-for="s in suggestions" :key="s" :value="s" />
+      </datalist>
+      <button type="submit" :disabled="searching">搜索</button>
+    </form>
+    <p v-if="searchError" class="kbw-err">{{ searchError }}</p>
+    <ul v-if="hits.length" class="kbw-list">
+      <li v-for="hit in hits" :key="hit.nodeId">
+        <button type="button" @click="openDoc(hit.documentId)">
+          <strong>
+            <template v-for="(part, i) in highlightParts(hit.title, terms, 60)" :key="i">
+              <mark v-if="part.hit">{{ part.text }}</mark>
+              <template v-else>{{ part.text }}</template>
+            </template>
+          </strong>
+          <span class="kbw-snippet">
+            <template v-for="(part, i) in highlightParts(hit.snippet || hit.summary || '', terms)" :key="i">
+              <mark v-if="part.hit">{{ part.text }}</mark>
+              <template v-else>{{ part.text }}</template>
+            </template>
+          </span>
+        </button>
+      </li>
+    </ul>
+
+    <div class="kbw-grid">
+      <div>
+        <h4>最近更新</h4>
+        <ul class="kbw-list">
+          <li v-for="d in digest.recent" :key="d.id">
+            <button type="button" @click="openDoc(d.id)">{{ d.title || '未命名' }}</button>
+          </li>
+        </ul>
+      </div>
+      <div>
+        <h4>待我处理</h4>
+        <p class="kbw-stat">未完成任务 {{ digest.openTasks.length }}（到期 {{ digest.dueTasks.length }}）</p>
+        <p class="kbw-stat">待审核 {{ digest.inReview.length }}</p>
+        <ul class="kbw-list">
+          <li v-for="c in comments" :key="c.id">
+            <button type="button" @click="openDoc(c.docId)">
+              <strong>{{ c.docTitle || '未命名' }}</strong>
+              <span class="kbw-snippet">{{ c.author }}：{{ c.content }}</span>
+            </button>
+          </li>
+        </ul>
+        <p v-if="!comments.length" class="kbw-stat">没有未解决的评论</p>
+      </div>
+    </div>
+
+    <label class="kbw-import">
+      导入 Markdown 文件夹
+      <input type="file" multiple webkitdirectory @change="importFolder" />
+    </label>
+    <p v-if="progress" class="kbw-stat" role="status">
+      已导入 {{ progress.done }} / {{ progress.total }}<template v-if="progress.failed.length">，失败 {{ progress.failed.length }}</template>
+      <template v-if="importNote">；{{ importNote }}</template>
+    </p>
+    <ul v-if="progress?.failed.length" class="kbw-list">
+      <li v-for="f in progress.failed" :key="f.path" class="kbw-err">{{ f.path }}：{{ f.reason }}</li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+.kbw {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.kbw-search {
+  display: flex;
+  gap: 8px;
+}
+.kbw-search input {
+  flex: 1;
+  height: 36px;
+  border: 1px solid #dee0e3;
+  border-radius: 12px;
+  padding: 0 12px;
+}
+.kbw-search button {
+  height: 36px;
+  min-width: 64px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--tg-blue, #3390ec);
+  color: #fff;
+  cursor: pointer;
+}
+.kbw-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #646a73;
+}
+.kbw-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.kbw-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 6px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.kbw-list button:hover {
+  background: #f2f3f5;
+}
+.kbw-snippet {
+  font-size: 12px;
+  color: #646a73;
+}
+.kbw-stat {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: #646a73;
+}
+.kbw-err {
+  color: #d83931;
+  font-size: 12px;
+}
+mark {
+  background: #fff3bf;
+  color: inherit;
+  border-radius: 2px;
+}
+.kbw-import {
+  font-size: 13px;
+  color: var(--tg-blue, #3390ec);
+  cursor: pointer;
+}
+.kbw-import input {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+}
+</style>
