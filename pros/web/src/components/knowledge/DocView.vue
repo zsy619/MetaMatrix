@@ -1445,6 +1445,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
             
             <DocComments
               :document-id="documentId"
+              :project-id="projectId"
               :quote="quote"
               :anchor-from="anchorFrom"
               :anchor-to="anchorTo"

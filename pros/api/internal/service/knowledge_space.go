@@ -63,7 +63,7 @@ func (s *KnowledgeService) ListSpaces(ownerID, projectID uuid.UUID) ([]Knowledge
 	}
 	var rows []model.KnowledgeSpace
 	if err := s.db.Model(&model.KnowledgeSpace{}).
-		Where("project_id = ?", projectID).
+		Where("project_id = ? AND archived_at IS NULL", projectID).
 		Order("pinned DESC").
 		Order("sort_order ASC").
 		Order("created_at ASC").
@@ -257,7 +257,7 @@ func (s *KnowledgeService) loadSpace(ownerID, projectID, spaceID uuid.UUID) (*mo
 func (s *KnowledgeService) DefaultSpaceID(projectID uuid.UUID) *uuid.UUID {
 	var sp model.KnowledgeSpace
 	if err := s.db.Model(&model.KnowledgeSpace{}).
-		Where("project_id = ?", projectID).
+		Where("project_id = ? AND archived_at IS NULL", projectID).
 		Order("sort_order ASC").
 		Order("created_at ASC").
 		First(&sp).Error; err != nil {
@@ -284,4 +284,100 @@ func cleanSpaceIcon(icon string) string {
 		return defaultSpaceIcon
 	}
 	return trimmed
+}
+
+// SetSpaceArchived 归档或恢复知识库。归档后默认列表不再出现，节点仍保留。
+func (s *KnowledgeService) SetSpaceArchived(ownerID, projectID, spaceID uuid.UUID, archived bool) error {
+	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+		return err
+	}
+	if _, err := s.loadSpace(ownerID, projectID, spaceID); err != nil {
+		return err
+	}
+	var at *time.Time
+	if archived {
+		now := time.Now().UTC()
+		at = &now
+	}
+	return s.db.Model(&model.KnowledgeSpace{}).Where("id = ? AND project_id = ?", spaceID, projectID).
+		Update("archived_at", at).Error
+}
+
+// CopySpace 复制知识库的目录。文件夹原样复制；带文档的节点复制正文快照。
+func (s *KnowledgeService) CopySpace(ownerID, projectID, spaceID uuid.UUID) (*model.KnowledgeSpace, error) {
+	src, err := s.loadSpace(ownerID, projectID, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+		return nil, err
+	}
+	var nodes []model.KnowledgeNode
+	if err := s.db.Where("project_id = ? AND space_id = ? AND trashed_at IS NULL", projectID, spaceID).
+		Find(&nodes).Error; err != nil {
+		return nil, err
+	}
+	dst, err := s.CreateSpace(ownerID, projectID, KnowledgeSpaceInput{
+		Name: src.Name + " 副本", Icon: src.Icon, Summary: src.Summary,
+	})
+	if err != nil {
+		return nil, err
+	}
+	order := topoNodes(nodes)
+	mapped := map[uuid.UUID]uuid.UUID{}
+	for _, node := range order {
+		var parent *uuid.UUID
+		if node.ParentID != nil {
+			id := mapped[*node.ParentID]
+			parent = &id
+		}
+		var docID *uuid.UUID
+		if node.DocumentID != nil {
+			copied, err := s.copyDocument(ownerID, *node.DocumentID, node.Title)
+			if err != nil {
+				return nil, err
+			}
+			docID = &copied
+		}
+		created, err := s.Create(ownerID, projectID, KnowledgeNodeInput{
+			ParentID: parent, SpaceID: &dst.ID, NodeType: node.NodeType,
+			Title: node.Title, Icon: node.Icon, DocumentID: docID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		mapped[node.ID] = created.ID
+	}
+	return dst, nil
+}
+
+func topoNodes(nodes []model.KnowledgeNode) []model.KnowledgeNode {
+	byParent := map[string][]model.KnowledgeNode{}
+	for _, n := range nodes {
+		key := ""
+		if n.ParentID != nil {
+			key = n.ParentID.String()
+		}
+		byParent[key] = append(byParent[key], n)
+	}
+	var out []model.KnowledgeNode
+	var walk func(string)
+	seen := map[uuid.UUID]bool{}
+	walk = func(parent string) {
+		for _, n := range byParent[parent] {
+			if seen[n.ID] {
+				continue
+			}
+			seen[n.ID] = true
+			out = append(out, n)
+			walk(n.ID.String())
+		}
+	}
+	walk("")
+	for _, n := range nodes {
+		if !seen[n.ID] {
+			out = append(out, n)
+		}
+	}
+	return out
 }

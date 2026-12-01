@@ -1060,6 +1060,71 @@ func (s *KnowledgeService) MoveSubtree(userID, fromProject, toProject, root uuid
 	return ids, nil
 }
 
+func (s *KnowledgeService) docMarkedMinor(docID uuid.UUID) bool {
+	var flags []bool
+	err := s.db.Table("kb_doc_policies").Where("doc_id = ?", docID).Limit(1).Pluck("minor_edit", &flags).Error
+	return err == nil && len(flags) == 1 && flags[0]
+}
+
+// SuggestTitle 在标题列表里找和输入只差一个字、或互相包含的标题，给搜索「是不是要找」。
+func SuggestTitle(query string, titles []string) string {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return ""
+	}
+	for _, title := range titles {
+		if title == query {
+			return ""
+		}
+	}
+	best := ""
+	for _, title := range titles {
+		if strings.Contains(title, query) || strings.Contains(query, title) {
+			return title
+		}
+		if editDistance(query, title) == 1 && (best == "" || len([]rune(title)) < len([]rune(best))) {
+			best = title
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	ar, br := []rune(a), []rune(b)
+	if abs(len(ar)-len(br)) > 1 {
+		return 2
+	}
+	if len(ar) < len(br) {
+		ar, br = br, ar
+	}
+	diff := 0
+	j := 0
+	for i := 0; i < len(br); i++ {
+		if j < len(ar) && ar[j] == br[i] {
+			j++
+			continue
+		}
+		diff++
+		if diff > 1 {
+			return diff
+		}
+		if len(ar) == len(br) {
+			j++
+		}
+	}
+	if j < len(ar) {
+		diff += len(ar) - j
+	}
+	return diff
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
 func missingRelation(err error) bool {
 	if err == nil {
 		return false
@@ -1099,6 +1164,9 @@ func (s *KnowledgeService) rejectClassifiedShare(docID uuid.UUID) error {
 
 // allowInApp 按个人通知偏好决定要不要写站内通知。没有偏好或表不存在时照常发送。
 func (s *KnowledgeService) allowInApp(userID, docID uuid.UUID, kind string, now time.Time) bool {
+	if s.docMarkedMinor(docID) && kind != "mention" {
+		return false
+	}
 	var projectID uuid.UUID
 	if err := s.db.Table("kb_documents").Select("project_id").Where("id = ?", docID).Scan(&projectID).Error; err != nil || projectID == uuid.Nil {
 		return true
@@ -1192,4 +1260,83 @@ func (s *KnowledgeService) MoveNodeToSpace(ownerID, projectID, nodeID, spaceID u
 		return nil, err
 	}
 	return s.getWritableNode(ownerID, projectID, nodeID)
+}
+
+// DueRetention 是已超过保留天数的文档。
+type DueRetention struct {
+	DocID uuid.UUID `json:"docId"`
+	Title string    `json:"title"`
+	Days  int       `json:"days"`
+}
+
+// ListDueRetention 列出保留期已到的文档。天数为 0 的策略不算。
+func (s *KnowledgeService) ListDueRetention(userID, projectID uuid.UUID, now time.Time) ([]DueRetention, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	type row struct {
+		DocID     uuid.UUID
+		Days      int
+		UpdatedAt time.Time
+		Title     string
+	}
+	var rows []row
+	err := s.db.Table("kb_doc_policies AS p").
+		Select("p.doc_id AS doc_id, p.retention_days AS days, d.updated_at AS updated_at, d.title AS title").
+		Joins("JOIN kb_documents d ON d.id = p.doc_id").
+		Where("p.project_id = ? AND p.retention_days > 0", projectID).
+		Scan(&rows).Error
+	if missingRelation(err) {
+		return []DueRetention{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DueRetention, 0)
+	for _, row := range rows {
+		if RetentionDue(row.UpdatedAt, row.Days, now) {
+			out = append(out, DueRetention{DocID: row.DocID, Title: row.Title, Days: row.Days})
+		}
+	}
+	return out, nil
+}
+
+// NeighborDocs 是同一父级里按排序相邻的两篇。
+type NeighborDocs struct {
+	PrevID string `json:"prevId"`
+	NextID string `json:"nextId"`
+}
+
+// Neighbors 返回同一父级、同一知识库里的上一篇和下一篇。
+func (s *KnowledgeService) Neighbors(userID, projectID, nodeID uuid.UUID) (*NeighborDocs, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var node model.KnowledgeNode
+	if err := s.db.Where("id = ? AND project_id = ?", nodeID, projectID).First(&node).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNodeNotFound
+		}
+		return nil, err
+	}
+	q := s.db.Model(&model.KnowledgeNode{}).
+		Where("project_id = ? AND trashed_at IS NULL", projectID)
+	if node.ParentID == nil {
+		q = q.Where("parent_id IS NULL")
+	} else {
+		q = q.Where("parent_id = ?", *node.ParentID)
+	}
+	if node.SpaceID != nil {
+		q = q.Where("space_id = ?", *node.SpaceID)
+	}
+	var rows []model.KnowledgeNode
+	if err := q.Order("sort_order ASC").Order("title ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID.String())
+	}
+	prev, next := SiblingNav(ids, nodeID.String())
+	return &NeighborDocs{PrevID: prev, NextID: next}, nil
 }

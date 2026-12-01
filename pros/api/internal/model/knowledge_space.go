@@ -28,10 +28,12 @@ type KnowledgeSpace struct {
 	// SortOrder 是项目内的手工顺序位，越小越靠前。
 	SortOrder int `gorm:"not null;default:0;index:idx_kb_spaces_project_sort,priority:2" json:"sortOrder"`
 	// Pinned 表示知识库在项目页被固定到顶部。
-	Pinned    bool           `gorm:"not null;default:false" json:"pinned"`
-	CreatedAt time.Time      `gorm:"type:timestamptz;not null" json:"createdAt"`
-	UpdatedAt time.Time      `gorm:"type:timestamptz;not null" json:"updatedAt"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+	Pinned bool `gorm:"not null;default:false" json:"pinned"`
+	// ArchivedAt 非空表示知识库已归档：默认列表不显示，节点仍留在库里。
+	ArchivedAt *time.Time     `gorm:"index" json:"archivedAt,omitempty"`
+	CreatedAt  time.Time      `gorm:"type:timestamptz;not null" json:"createdAt"`
+	UpdatedAt  time.Time      `gorm:"type:timestamptz;not null" json:"updatedAt"`
+	DeletedAt  gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (KnowledgeSpace) TableName() string { return "kb_spaces" }

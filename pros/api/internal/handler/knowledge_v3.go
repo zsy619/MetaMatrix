@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"metamatrix/api/internal/service"
 
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/google/uuid"
 )
 
 // 知识库 3.0 的接口：多维表格/思维导图节点数据、分享链接、历史版本对比、
@@ -357,6 +359,14 @@ func (h *KnowledgeHandler) SearchSpace(ctx context.Context, c *app.RequestContex
 		return
 	}
 	filter.SpaceID = spaceID
+	if raw := strings.TrimSpace(string(c.Query("folderId"))); raw != "" {
+		folderID, err := uuid.Parse(raw)
+		if err != nil {
+			BadRequest(c, "invalid folderId")
+			return
+		}
+		filter.FolderID = &folderID
+	}
 	if raw := string(c.Query("from")); raw != "" {
 		if t, err := time.Parse(time.RFC3339, raw); err == nil {
 			filter.From = &t

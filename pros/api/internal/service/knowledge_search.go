@@ -99,6 +99,13 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		// 否则「在当前知识库里搜」却搜出别的库的内容，会让人以为串库了。
 		q = q.Where("space_id = ?", *f.SpaceID)
 	}
+	if f.FolderID != nil && projectID != nil {
+		ids := s.folderSubtreeIDs(*projectID, *f.FolderID)
+		if len(ids) == 0 {
+			return []KnowledgeSearchHit{}, nil
+		}
+		q = q.Where("id IN ?", ids)
+	}
 	if f.NodeType != "" {
 		q = q.Where("node_type = ?", f.NodeType)
 	}
@@ -377,4 +384,40 @@ func (s *KnowledgeService) searchSpaceExtendedTimeout(
 		fallbackHits[i].Degraded = true
 	}
 	return fallbackHits, nil
+}
+
+// folderSubtreeIDs 返回文件夹自身和未删除的子孙。文件夹不在目录里时为空。
+func (s *KnowledgeService) folderSubtreeIDs(projectID, folderID uuid.UUID) []uuid.UUID {
+	type row struct {
+		ID       uuid.UUID
+		ParentID *uuid.UUID
+	}
+	var nodes []row
+	if err := s.db.Table("kb_nodes").Select("id, parent_id").
+		Where("project_id = ? AND trashed_at IS NULL", projectID).Find(&nodes).Error; err != nil {
+		return nil
+	}
+	byParent := map[uuid.UUID][]uuid.UUID{}
+	found := false
+	for _, n := range nodes {
+		if n.ID == folderID {
+			found = true
+		}
+		if n.ParentID != nil {
+			byParent[*n.ParentID] = append(byParent[*n.ParentID], n.ID)
+		}
+	}
+	if !found {
+		return nil
+	}
+	out := []uuid.UUID{folderID}
+	var walk func(uuid.UUID)
+	walk = func(id uuid.UUID) {
+		for _, child := range byParent[id] {
+			out = append(out, child)
+			walk(child)
+		}
+	}
+	walk(folderID)
+	return out
 }

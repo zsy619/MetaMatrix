@@ -5,6 +5,7 @@ import type { DocumentSummary } from '../../api/documents'
 import { createKnowledgeNode, searchKnowledgeSpace, type KnowledgeSearchHit } from '../../api/knowledge'
 import { importKnowledgeFiles } from '../../api/knowledge_v5'
 import { listOpenComments, type OpenComment } from '../../api/knowledgeWorkspace'
+import { listReadLater, type ReadingState } from '../../api/knowledgeExpand'
 import {
   advanceImport,
   buildHomeDigest,
@@ -28,6 +29,7 @@ const searching = ref(false)
 const searchError = ref('')
 const history = ref<string[]>(readHistory())
 const comments = ref<OpenComment[]>([])
+const later = ref<ReadingState[]>([])
 const progress = ref<ImportProgress | null>(null)
 const importNote = ref('')
 
@@ -75,6 +77,11 @@ async function loadComments() {
     comments.value = await listOpenComments(props.projectId, 20)
   } catch {
     comments.value = []
+  }
+  try {
+    later.value = await listReadLater(props.projectId)
+  } catch {
+    later.value = []
   }
 }
 
@@ -186,6 +193,7 @@ watch(() => props.projectId, loadComments)
           </li>
         </ul>
         <p v-if="!comments.length" class="kbw-stat">没有未解决的评论</p>
+        <p v-if="later.length" class="kbw-stat">稍后读 {{ later.length }} 篇</p>
       </div>
     </div>
 

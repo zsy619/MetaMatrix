@@ -20,6 +20,9 @@ const listOpenComments = vi.fn()
 vi.mock('../../api/knowledgeWorkspace', () => ({
   listOpenComments: (...a: unknown[]) => listOpenComments(...a),
 }))
+vi.mock('../../api/knowledgeExpand', () => ({
+  listReadLater: vi.fn(async () => []),
+}))
 
 const docs = [
   { id: 'd1', title: '较旧', updatedAt: '2026-01-01' },

@@ -524,3 +524,41 @@ func (h *KnowledgeHandler) MoveSubtree(ctx context.Context, c *app.RequestContex
 	}
 	c.JSON(http.StatusOK, map[string]any{"ids": ids})
 }
+
+// ListDueRetention 列出保留期已到的文档。
+func (h *KnowledgeHandler) ListDueRetention(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListDueRetention(uid, projectID, time.Now().UTC())
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// Neighbors 返回同一文件夹里的上一篇和下一篇。
+func (h *KnowledgeHandler) Neighbors(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	nodeID, ok := parseID(c, "nodeId")
+	if !ok {
+		return
+	}
+	row, err := h.svc.Neighbors(uid, projectID, nodeID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}

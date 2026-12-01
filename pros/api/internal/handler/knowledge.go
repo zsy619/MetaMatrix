@@ -450,6 +450,56 @@ func (h *KnowledgeHandler) ListSpaces(ctx context.Context, c *app.RequestContext
 	c.JSON(http.StatusOK, spaces)
 }
 
+type archiveSpaceBody struct {
+	Archived bool `json:"archived"`
+}
+
+// ArchiveSpace 归档或恢复一个知识库。
+func (h *KnowledgeHandler) ArchiveSpace(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := parseID(c, "spaceId")
+	if !ok {
+		return
+	}
+	var body archiveSpaceBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	if err := h.svc.SetSpaceArchived(uid, projectID, spaceID, body.Archived); handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+// CopySpace 复制一个知识库。
+func (h *KnowledgeHandler) CopySpace(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := parseID(c, "spaceId")
+	if !ok {
+		return
+	}
+	space, err := h.svc.CopySpace(uid, projectID, spaceID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, space)
+}
+
 // CreateSpace 新建知识库。
 func (h *KnowledgeHandler) CreateSpace(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)

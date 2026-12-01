@@ -716,6 +716,8 @@ export function searchKnowledgeSpace(
     sort?: string
     /** 把检索范围限制在某个知识库内；不传 = 全部知识库。 */
     spaceId?: string | null
+    /** 只搜这个文件夹及其子孙。 */
+    folderId?: string | null
   } = {},
 ) {
   const query = new URLSearchParams()
@@ -725,6 +727,7 @@ export function searchKnowledgeSpace(
   if (params.sort) query.set('sort', params.sort)
   if (params.limit) query.set('limit', String(params.limit))
   if (params.spaceId) query.set('spaceId', params.spaceId)
+  if (params.folderId) query.set('folderId', params.folderId)
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return apiRequest<KnowledgeSearchHit[]>(
     `/projects/${projectId}/knowledge/search${suffix}`,

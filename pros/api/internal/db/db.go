@@ -338,6 +338,9 @@ func ensureProjectItemsOrderingSchema(gdb *gorm.DB) error {
 // 幂等：重复执行不会重复建库，也不会动已经归类好的节点。
 func ensureKnowledgeSpaceSchema(gdb *gorm.DB) error {
 	stmts := []string{
+		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS archived_at timestamptz`,
+		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS one_time boolean NOT NULL DEFAULT false`,
+		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS consumed boolean NOT NULL DEFAULT false`,
 		`ALTER TABLE kb_nodes ADD COLUMN IF NOT EXISTS space_id uuid`,
 		`CREATE INDEX IF NOT EXISTS idx_kb_nodes_space ON kb_nodes (space_id, sort_order)`,
 	}

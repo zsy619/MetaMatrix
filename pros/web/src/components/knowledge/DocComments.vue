@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import * as knowledgeApi from '../../api/knowledge'
 import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import type { DocComment } from '../../api/knowledge'
 import { listDirectoryUsers } from '../../api/directory'
+import { putCommentTask } from '../../api/knowledgeExpand'
 import type { DirectoryUser } from '../../api/directory'
 
 const props = defineProps<{
   documentId: string
+  projectId?: string
   quote?: string
   /** 划线区间（正文字符偏移）：-1 表示整篇评论。 */
   anchorFrom?: number
@@ -98,6 +100,23 @@ async function submit() {
 }
 
 async function toggleResolved(comment: DocComment) {
+  if (!comment.resolved && props.projectId) {
+    try {
+      const { value } = await ElMessageBox.prompt('写一句解决原因', '标记已解决', {
+        inputValue: '',
+        confirmButtonText: '解决',
+        cancelButtonText: '取消',
+      })
+      const reason = String(value || '').trim()
+      if (!reason) {
+        ElMessage.warning('请填写解决原因')
+        return
+      }
+      await putCommentTask(props.projectId, comment.id, { reason, resolving: true })
+    } catch {
+      return
+    }
+  }
   await knowledgeApi.updateComment(props.documentId, comment.id, { resolved: !comment.resolved })
   await load()
 }

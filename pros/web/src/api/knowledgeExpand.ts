@@ -17,6 +17,10 @@ export type DocPolicy = {
   publishAt?: string | null
 }
 
+export function listReadLater(projectId: string) {
+  return apiRequest<ReadingState[]>(`/projects/${projectId}/knowledge/reading/later`, { cache: 'no-store' })
+}
+
 export function getReadingState(projectId: string, docId: string) {
   return apiRequest<ReadingState>(`/projects/${projectId}/knowledge/reading/${docId}`, { cache: 'no-store' })
 }
@@ -34,6 +38,17 @@ export function putReadingState(
 
 export function getDocPolicy(projectId: string, docId: string) {
   return apiRequest<DocPolicy>(`/projects/${projectId}/knowledge/docs/${docId}/policy`, { cache: 'no-store' })
+}
+
+export function putCommentTask(
+  projectId: string,
+  commentId: string,
+  body: { assigneeId?: string; dueAt?: string; reason: string; resolving: boolean },
+) {
+  return apiRequest(`/projects/${projectId}/knowledge/comments/${commentId}/task`, {
+    method: 'PUT',
+    body,
+  })
 }
 
 export function putDocPolicy(projectId: string, docId: string, body: Partial<DocPolicy>) {

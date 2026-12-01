@@ -37,6 +37,8 @@ type knowledgeShareSQLite struct {
 	PasswordHash string     `gorm:"type:varchar(64);not null;default:''"`
 	AllowCopy    bool       `gorm:"not null"`
 	AllowUsers   string     `gorm:"type:varchar(512);not null;default:''"`
+	OneTime      bool       `gorm:"not null;default:false"`
+	Consumed     bool       `gorm:"not null;default:false"`
 	CreatedAt    time.Time  `gorm:"not null"`
 }
 

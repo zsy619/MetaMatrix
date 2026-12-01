@@ -222,7 +222,21 @@ func (s *KnowledgeService) ResolveShare(token string) (*SharedDoc, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.resolveShareContent(share, false)
+	doc, err := s.resolveShareContent(share, false)
+	if err != nil || doc.RequiresPassword {
+		return doc, err
+	}
+	if err := s.consumeOneTime(share); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+func (s *KnowledgeService) consumeOneTime(share *model.KnowledgeShare) error {
+	if share == nil || !share.OneTime || share.Consumed {
+		return nil
+	}
+	return s.db.Model(&model.KnowledgeShare{}).Where("id = ?", share.ID).Update("consumed", true).Error
 }
 
 // findShareByToken 按 token 取分享记录，顺带校验有效期。
@@ -236,6 +250,9 @@ func (s *KnowledgeService) findShareByToken(token string) (*model.KnowledgeShare
 		return nil, ErrDocumentNotFound
 	}
 	if share.ExpiresAt != nil && share.ExpiresAt.Before(time.Now().UTC()) {
+		return nil, ErrDocumentNotFound
+	}
+	if share.Consumed {
 		return nil, ErrDocumentNotFound
 	}
 	return &share, nil
@@ -640,6 +657,8 @@ type KnowledgeSearchFilter struct {
 	From     *time.Time
 	To       *time.Time
 	Limit    int
+	// FolderID 把结果限制在这个文件夹及其子孙里。
+	FolderID *uuid.UUID
 	// Sort 是排序方式：""（最近更新）| word（字数）| title（标题）。
 	Sort string
 	// SpaceID 把检索范围限制在某个知识库内。

@@ -251,6 +251,7 @@ type CreateShareInput struct {
 	ExpiresAt *time.Time
 	Password  string
 	AllowCopy bool
+	OneTime   bool
 }
 
 // CreateShareWith 按新参数创建分享链接。
@@ -279,6 +280,7 @@ func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateSh
 		CreatedBy:  ownerID,
 		ExpiresAt:  in.ExpiresAt,
 		AllowCopy:  in.AllowCopy,
+		OneTime:    in.OneTime,
 		CreatedAt:  time.Now().UTC(),
 	}
 	if doc.ProjectID != nil {
@@ -324,7 +326,14 @@ func (s *KnowledgeService) ResolveShareWithPassword(token, password string, view
 			return nil, ErrValidation
 		}
 		// 口令正确：按分享类型取正文（文档 HTML / 画布模板 / 导图表格数据）。
-		return s.resolveShareContent(&share, true)
+		opened, err := s.resolveShareContent(&share, true)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.consumeOneTime(&share); err != nil {
+			return nil, err
+		}
+		return opened, nil
 	}
 	return doc, nil
 }
