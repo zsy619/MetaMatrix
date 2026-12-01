@@ -4739,7 +4739,9 @@ input.rte-timeline-title:focus {
   hanging-punctuation: allow-end;
 }
 .rte-root.is-cjk-typography .ProseMirror p {
-  text-spacing-trim: space-all;
+  /* 连续全角标点按排版规则挤压，中英文之间自动留出间距；不支持的浏览器忽略这两条。 */
+  text-spacing-trim: normal;
+  text-autospace: normal;
 }
 
 /* 打印和 PDF 截图时拿掉 600px，避免整页被内容区裁切。 */

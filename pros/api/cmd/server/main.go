@@ -590,6 +590,7 @@ func main() {
 
 	// 活动日志查询（当前账号自己的记录）。
 	h.GET("/logs", middleware.AuthRequired(cfg.JWTSecret), logsH.List)
+	h.POST("/client-errors", middleware.AuthRequired(cfg.JWTSecret), handler.NewClientErrorHandler().Report)
 	h.GET("/notifications", middleware.AuthRequired(cfg.JWTSecret), knH.ListNotifications)
 	h.POST("/notifications/:id/read", middleware.AuthRequired(cfg.JWTSecret), knH.MarkNotificationRead)
 
