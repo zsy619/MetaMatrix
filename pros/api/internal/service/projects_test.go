@@ -22,6 +22,8 @@ type projectSQLite struct {
 	Name        string    `gorm:"type:varchar(255);not null"`
 	Emoji       string    `gorm:"type:varchar(16);not null;default:'📁'"`
 	Progress    int       `gorm:"not null;default:0"`
+	SortOrder   int       `gorm:"not null;default:0"`
+	Pinned      bool      `gorm:"not null;default:false"`
 	CreatedAt   time.Time `gorm:"not null"`
 	UpdatedAt   time.Time `gorm:"not null;index:idx_projects_owner_updated,priority:2,sort:desc"`
 }
@@ -291,7 +293,91 @@ func TestProjectsServiceCreateListRename(t *testing.T) {
 }
 
 func strptr(s string) *string { return &s }
-func intptr(i int) *int       { return &i }
+
+func boolptr(b bool) *bool { return &b }
+
+// TestProjectsServicePinAndReorder 覆盖「固定 + 拖拽排序」：
+// 列表顺序 = 置顶优先 + sort_order 升序；重排只改顺序位，不改固定状态。
+func TestProjectsServicePinAndReorder(t *testing.T) {
+	db := openProjectsSQLite(t)
+	svc := NewProjectsService(db)
+	owner := uuid.New()
+
+	a, err := svc.Create(owner, "A", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.Create(owner, "B", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.Create(owner, "C", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 新建项目按创建顺序落到递增的顺序位上。
+	rows, err := svc.List(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("list len = %d, want 3", len(rows))
+	}
+	if rows[0].ID != a.ID || rows[1].ID != b.ID || rows[2].ID != c.ID {
+		t.Fatalf("list order = %v %v %v", rows[0].ID, rows[1].ID, rows[2].ID)
+	}
+	if rows[0].SortOrder != 0 || rows[1].SortOrder != 1 || rows[2].SortOrder != 2 {
+		t.Fatalf("sort orders = %d %d %d", rows[0].SortOrder, rows[1].SortOrder, rows[2].SortOrder)
+	}
+
+	// 固定 C：列表里 C 排到最前，其余保持原顺序。
+	if _, err := svc.Update(owner, c.ID, ProjectUpdate{Pinned: boolptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = svc.List(owner)
+	if rows[0].ID != c.ID || !rows[0].Pinned {
+		t.Fatalf("pinned head = %v pinned=%v", rows[0].ID, rows[0].Pinned)
+	}
+
+	// 拖拽重排：A 提到 B 前面（置顶段与普通段各自按顺序位排）。
+	if err := svc.Reorder(owner, []uuid.UUID{c.ID, a.ID, b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = svc.List(owner)
+	if rows[0].ID != c.ID || rows[1].ID != a.ID || rows[2].ID != b.ID {
+		t.Fatalf("after reorder = %v %v %v", rows[0].ID, rows[1].ID, rows[2].ID)
+	}
+
+	// 别人的项目 id 会被忽略，不报错也不改到别人的数据。
+	other := uuid.New()
+	if _, err := svc.Create(other, "别人的", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Reorder(owner, []uuid.UUID{c.ID, a.ID, b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	otherRows, err := svc.List(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(otherRows) != 1 || otherRows[0].SortOrder != 0 {
+		t.Fatalf("other owner rows = %+v", otherRows)
+	}
+
+	// 取消固定后回到普通段，顺序位仍然生效。
+	if _, err := svc.Update(owner, c.ID, ProjectUpdate{Pinned: boolptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ = svc.List(owner)
+	if rows[0].ID != c.ID {
+		t.Fatalf("unpinned head = %v", rows[0].ID)
+	}
+	if rows[0].Pinned {
+		t.Fatalf("still pinned = %v", rows[0].Pinned)
+	}
+}
+func intptr(i int) *int { return &i }
 
 func TestProjectsServiceDeleteRemovesCanvases(t *testing.T) {
 	db := openProjectsSQLite(t)

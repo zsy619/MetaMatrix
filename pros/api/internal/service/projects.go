@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -114,17 +115,23 @@ func validateProjectName(name string) (string, error) {
 	return trimmed, nil
 }
 
-// List 返回当前用户的项目列表，按最近更新排序。
+// List 返回当前用户的项目列表。
+//
+// 排序规则：固定的排最前 → 手工顺序位升序 → 最近更新倒序。
+// sort_order 由拖拽排序写入，没排过的项目（0）会落在已排项目之后。
 func (s *ProjectsService) List(ownerID uuid.UUID) ([]model.ProjectSummary, error) {
 	rows := []model.ProjectSummary{}
 	err := s.db.Model(&model.Project{}).
 		Select(`core_projects.id, core_projects.name, core_projects.emoji, core_projects.progress,
+			core_projects.sort_order, core_projects.pinned,
 			core_projects.created_at, core_projects.updated_at,
 			(SELECT COUNT(*) FROM kb_documents d
 			  WHERE d.project_id = core_projects.id AND d.deleted_at IS NULL
 			    AND d.canvas_type = ?) AS canvas_count`,
 			NodeGraphCanvasType).
 		Where("core_projects.owner_user_id = ?", ownerID).
+		Order("core_projects.pinned DESC").
+		Order("core_projects.sort_order ASC").
 		Order("core_projects.updated_at DESC").
 		Order("core_projects.id ASC").
 		Scan(&rows).Error
@@ -159,6 +166,8 @@ func (s *ProjectsService) Create(ownerID uuid.UUID, name, emoji string) (*model.
 		Name:        clean,
 		Emoji:       validateProjectEmoji(emoji),
 		Progress:    0,
+		SortOrder:   nextProjectSortOrder(s.db, ownerID),
+		Pinned:      false,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
@@ -175,6 +184,24 @@ type ProjectUpdate struct {
 	Name     *string
 	Emoji    *string
 	Progress *int
+	// Pinned 固定到列表顶部；nil 表示不改。
+	Pinned *bool
+}
+
+// nextProjectSortOrder 返回新项目应该落到的顺序位：当前最大顺序位 + 1，
+// 这样新建的项目排在已有项目之后，不会插到别人中间。
+func nextProjectSortOrder(db *gorm.DB, ownerID uuid.UUID) int {
+	var maxOrder sql.NullInt64
+	if err := db.Model(&model.Project{}).
+		Where("owner_user_id = ?", ownerID).
+		Select("MAX(sort_order)").
+		Scan(&maxOrder).Error; err != nil {
+		return 0
+	}
+	if !maxOrder.Valid {
+		return 0
+	}
+	return int(maxOrder.Int64) + 1
 }
 
 // Update 更新项目基本信息（名称 / 表情 / 进度）。
@@ -193,6 +220,9 @@ func (s *ProjectsService) Update(ownerID, id uuid.UUID, in ProjectUpdate) (*mode
 	if in.Progress != nil {
 		fields["progress"] = clampProjectProgress(*in.Progress)
 	}
+	if in.Pinned != nil {
+		fields["pinned"] = *in.Pinned
+	}
 	if len(fields) == 0 {
 		return s.Get(ownerID, id)
 	}
@@ -207,6 +237,26 @@ func (s *ProjectsService) Update(ownerID, id uuid.UUID, in ProjectUpdate) (*mode
 		return nil, ErrProjectNotFound
 	}
 	return s.Get(ownerID, id)
+}
+
+// Reorder 按给定顺序重排项目。
+//
+// ids 是前端拖拽后的完整顺序（置顶的在前）。服务端按位置写 sort_order，
+// 只接受当前用户自己的项目：别人项目的 id 直接忽略，不报错。
+func (s *ProjectsService) Reorder(ownerID uuid.UUID, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		for i, id := range ids {
+			if err := tx.Model(&model.Project{}).
+				Where("id = ? AND owner_user_id = ?", id, ownerID).
+				Update("sort_order", i).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Delete 删除项目，同时删除项目下的画布。

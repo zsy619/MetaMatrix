@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"metamatrix/api/internal/middleware"
 	"metamatrix/api/internal/service"
@@ -28,6 +30,13 @@ type projectBody struct {
 	Name     *string `json:"name"`
 	Emoji    *string `json:"emoji"`
 	Progress *int    `json:"progress"`
+	// Pinned 固定到列表顶部。
+	Pinned *bool `json:"pinned"`
+}
+
+// reorderProjectsBody 是拖拽排序的入参：拖拽后的完整项目顺序（置顶在前）。
+type reorderProjectsBody struct {
+	IDs []string `json:"ids"`
 }
 
 func (h *ProjectsHandler) owner(c *app.RequestContext) (uuid.UUID, bool) {
@@ -137,12 +146,47 @@ func (h *ProjectsHandler) Rename(ctx context.Context, c *app.RequestContext) {
 		Name:     body.Name,
 		Emoji:    body.Emoji,
 		Progress: body.Progress,
+		Pinned:   body.Pinned,
 	})
 	if handleProjectErr(c, err) {
 		return
 	}
-	middleware.Audit(c, "rename", uid.String(), "project="+id.String())
+	action := "rename"
+	if body.Pinned != nil && body.Name == nil && body.Emoji == nil && body.Progress == nil {
+		action = "unpin"
+		if *body.Pinned {
+			action = "pin"
+		}
+	}
+	middleware.Audit(c, action, uid.String(), "project="+id.String())
 	c.JSON(http.StatusOK, p)
+}
+
+// Reorder 按前端拖拽后的顺序重排项目。
+func (h *ProjectsHandler) Reorder(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	var body reorderProjectsBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(body.IDs))
+	for _, raw := range body.IDs {
+		id, err := uuid.Parse(strings.TrimSpace(raw))
+		if err != nil {
+			BadRequest(c, "invalid project id")
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := h.svc.Reorder(uid, ids); handleProjectErr(c, err) {
+		return
+	}
+	middleware.Audit(c, "reorder", uid.String(), "projects="+strconv.Itoa(len(ids)))
+	c.JSON(http.StatusOK, map[string]interface{}{"reordered": len(ids)})
 }
 
 // Delete 删除项目及其下的画布。

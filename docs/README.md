@@ -22,6 +22,7 @@
 | [rte-delete-rollback-fix.md](./rte-delete-rollback-fix.md) | 富文本「全选删除后内容立刻回来」的根因与修复：blockIdentity 越界取节点抛错导致用户事务被整笔回滚 |
 | [icon-picker-numeric-letter.md](./icon-picker-numeric-letter.md) | 图标选择器：数字 00~99 / 字母 A~Z 徽标分组 + 搜索排序打分 + 最近使用 |
 | [icon-badge-render-unified.md](./icon-badge-render-unified.md) | 图标徽标在选择器外的统一渲染（IconGlyph + 全局徽标样式） |
+| [project-list-order-pin.md](./project-list-order-pin.md) | 项目列表拖拽排序 + 固定到顶部：数据模型、/projects/reorder 接口、键盘排序与门禁取证 |
 | [base-realtime-patch-and-query-error.md](./base-realtime-patch-and-query-error.md) | 多维表格：实时事件局部刷新 + 查询失败归因到筛选条件行 |
 | [kb-rte-optimization-tasklist.md](./kb-rte-optimization-tasklist.md) | 知识库 / 富文本 深度优化任务单（P0/P1/P2，含验收标准） |
 | [kb-rte-optimization-checklist.md](./kb-rte-optimization-checklist.md) | 知识库 / 富文本 深度优化知识点清单（100 条，含落地状态） |

@@ -7,6 +7,10 @@ export type Project = {
   emoji: string
   /** 项目进度 0-100，由使用者维护。 */
   progress: number
+  /** 列表里的手工顺序位，越小越靠前。 */
+  sortOrder: number
+  /** 是否固定在列表顶部。 */
+  pinned: boolean
   createdAt: string
   updatedAt: string
 }
@@ -17,6 +21,8 @@ export type ProjectSummary = {
   name: string
   emoji: string
   progress: number
+  sortOrder: number
+  pinned: boolean
   canvasCount: number
   createdAt: string
   updatedAt: string
@@ -27,4 +33,6 @@ export type ProjectPatch = {
   name?: string
   emoji?: string
   progress?: number
+  /** 固定 / 取消固定。 */
+  pinned?: boolean
 }

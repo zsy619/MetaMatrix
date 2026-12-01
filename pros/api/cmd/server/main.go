@@ -337,6 +337,8 @@ func main() {
 	{
 		projects.GET("", projH.List)
 		projects.POST("", projH.Create)
+		// 静态段必须注册在 /:id 之前，否则会被当成 id 解析。
+		projects.PUT("/reorder", projH.Reorder)
 		projects.GET("/:id", projH.Get)
 		projects.GET("/:id/refs", projH.Refs)
 		projects.PUT("/:id", projH.Rename)

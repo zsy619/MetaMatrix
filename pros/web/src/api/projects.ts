@@ -18,6 +18,14 @@ export function updateProject(id: string, patch: ProjectPatch) {
   return apiRequest<Project>(`/projects/${id}`, { method: 'PUT', body: patch })
 }
 
+/**
+ * 按拖拽后的顺序重排项目。
+ * ids 必须是完整顺序（固定的项目在前），服务端按位置写顺序位。
+ */
+export function reorderProjects(ids: string[]) {
+  return apiRequest<{ reordered: number }>('/projects/reorder', { method: 'PUT', body: { ids } })
+}
+
 export function deleteProject(id: string) {
   return apiRequest<{ deleted: boolean }>(`/projects/${id}`, { method: 'DELETE' })
 }

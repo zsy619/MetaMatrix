@@ -183,6 +183,11 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureResetIndexes(gdb); err != nil {
 		log.Printf("ensureResetIndexes warning: %v", err)
 	}
+	// 项目列表的「固定 + 手工排序」列与索引（必须在 AutoMigrate 之后，
+	// 这样新库也能建出列；旧库靠 ALTER 补列 + 回填顺序位）。
+	if err := ensureProjectOrderingSchema(gdb); err != nil {
+		log.Printf("ensureProjectOrderingSchema warning: %v", err)
+	}
 	if err := backfillKnowledgeAuthors(gdb); err != nil {
 		log.Printf("backfillKnowledgeAuthors warning: %v", err)
 	}
@@ -322,6 +327,37 @@ func ensureResetIndexes(gdb *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// ensureProjectOrderingSchema 给项目表补「固定 + 手工排序」两列。
+//
+// 为什么要显式迁移而不靠 AutoMigrate：
+//   - 存量项目的 sort_order 默认 0，需要按「最近更新」回填成连续顺序，
+//     否则所有项目 sort_order=0 时列表退化成按 updated_at 排；
+//   - 列表查询固定走 (owner_user_id, pinned DESC, sort_order ASC)，
+//     索引必须一起建，否则项目一多就退化成全表排序。
+func ensureProjectOrderingSchema(gdb *gorm.DB) error {
+	stmts := []string{
+		`ALTER TABLE core_projects ADD COLUMN IF NOT EXISTS sort_order integer NOT NULL DEFAULT 0`,
+		`ALTER TABLE core_projects ADD COLUMN IF NOT EXISTS pinned boolean NOT NULL DEFAULT false`,
+		`CREATE INDEX IF NOT EXISTS idx_projects_owner_pinned_sort
+			ON core_projects (owner_user_id, pinned DESC, sort_order ASC, updated_at DESC)`,
+	}
+	for _, stmt := range stmts {
+		if err := gdb.Exec(stmt).Error; err != nil {
+			log.Printf("project ordering schema skip/warn: %v (%s)", err, stmt)
+		}
+	}
+	// 回填：只处理 sort_order 仍为 0 的项目，按最近更新倒序给连续顺序位。
+	// 已经排过序的项目（sort_order != 0）不动。
+	return gdb.Exec(`UPDATE core_projects p
+  SET sort_order = sub.pos
+  FROM (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY owner_user_id ORDER BY updated_at DESC, id ASC) - 1 AS pos
+    FROM core_projects
+    WHERE sort_order = 0
+  ) sub
+  WHERE p.id = sub.id AND p.sort_order = 0`).Error
 }
 
 // ensureAuditLogSchema 放宽审计表的文本列。

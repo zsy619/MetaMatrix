@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, Delete, Edit, FolderOpened, MoreFilled, Plus } from '@element-plus/icons-vue'
+import {
+  ArrowLeft,
+  Delete,
+  Edit,
+  FolderOpened,
+  MoreFilled,
+  Plus,
+  Rank,
+  Star,
+  StarFilled,
+} from '@element-plus/icons-vue'
 import * as projectsApi from '../api/projects'
 import type { ProjectSummary } from '../types/project'
 import { friendlyApiMessage } from '../utils/apiMessage'
+import { buildOrderedList, dropBefore, reorderIds, splitByPinned } from '../utils/projectOrder'
 import ProjectCreateDialog from '../components/project/ProjectCreateDialog.vue'
 import AppLoading from '../components/common/AppLoading.vue'
 
@@ -14,6 +25,119 @@ const projects = ref<ProjectSummary[]>([])
 const loading = ref(false)
 const error = ref('')
 const createOpen = ref(false)
+
+/** 固定的项目排前面，其余按顺序位排。服务端也是这个顺序，这里只是先给用户即时反馈。 */
+const groups = computed(() => splitByPinned(projects.value))
+const pinnedProjects = computed(() => groups.value.pinned)
+const otherProjects = computed(() => groups.value.other)
+
+/** 渲染用的分组：有固定项时先显示「已固定」，其余归到「其它项目」。 */
+const sections = computed(() => {
+  const list: { key: string; title: string; items: ProjectSummary[] }[] = []
+  if (pinnedProjects.value.length) {
+    list.push({ key: 'pinned', title: '已固定', items: pinnedProjects.value })
+  }
+  list.push({
+    key: 'other',
+    title: pinnedProjects.value.length ? '其它项目' : '',
+    items: otherProjects.value,
+  })
+  return list
+})
+
+// ---- 拖拽排序状态 ----
+const dragId = ref('')
+const dropTarget = ref<{ id: string; before: boolean } | null>(null)
+
+function sectionIds(items: ProjectSummary[]): string[] {
+  return items.map((item) => item.id)
+}
+
+/** 按新的分组顺序重建整张列表，并落库。 */
+async function commitOrder(pinned: string[], rest: string[]) {
+  const byId = new Map(projects.value.map((item) => [item.id, item]))
+  const next = buildOrderedList(byId, pinned, rest)
+  projects.value = next
+  try {
+    await projectsApi.reorderProjects(next.map((item) => item.id))
+  } catch (err) {
+    ElMessage.error(friendlyApiMessage(err, '排序保存失败'))
+    await load()
+  }
+}
+
+function onDragStart(event: DragEvent, project: ProjectSummary) {
+  dragId.value = project.id
+  dropTarget.value = null
+  if (!event.dataTransfer) return
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('text/plain', project.id)
+  const card = (event.currentTarget as HTMLElement).closest('.pg-card') as HTMLElement | null
+  // 拖起来的只有一个小把手，拖影换成整张卡片，视觉上才知道在拖哪张。
+  if (card && event.dataTransfer.setDragImage) event.dataTransfer.setDragImage(card, 24, 24)
+}
+
+function onDragOver(event: DragEvent, project: ProjectSummary) {
+  if (!dragId.value || dragId.value === project.id) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const before = dropBefore(rect, { x: event.clientX, y: event.clientY })
+  if (!dropTarget.value || dropTarget.value.id !== project.id || dropTarget.value.before !== before) {
+    dropTarget.value = { id: project.id, before }
+  }
+}
+
+async function onDrop(event: DragEvent, project: ProjectSummary) {
+  event.preventDefault()
+  const sourceId = dragId.value
+  const target = dropTarget.value
+  resetDrag()
+  if (!sourceId || !target || sourceId === target.id) return
+  const source = projects.value.find((item) => item.id === sourceId)
+  if (!source) return
+  const pinned = source.pinned
+  const group = pinned ? pinnedProjects.value : otherProjects.value
+  const ids = reorderIds(sectionIds(group), sourceId, project.id, target.before)
+  await commitOrder(
+    pinned ? ids : sectionIds(pinnedProjects.value),
+    pinned ? sectionIds(otherProjects.value) : ids,
+  )
+}
+
+function resetDrag() {
+  dragId.value = ''
+  dropTarget.value = null
+}
+
+function onDragEnd() {
+  resetDrag()
+}
+
+/** 键盘排序：把手聚焦后用上下方向键移动项目（拖拽之外的可达路径）。 */
+async function onHandleKeydown(event: KeyboardEvent, project: ProjectSummary) {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  const group = project.pinned ? pinnedProjects.value : otherProjects.value
+  const index = group.findIndex((item) => item.id === project.id)
+  const target = event.key === 'ArrowUp' ? group[index - 1] : group[index + 1]
+  if (!target) return
+  event.preventDefault()
+  const ids = reorderIds(sectionIds(group), project.id, target.id, event.key === 'ArrowUp')
+  await commitOrder(
+    project.pinned ? ids : sectionIds(pinnedProjects.value),
+    project.pinned ? sectionIds(otherProjects.value) : ids,
+  )
+}
+
+async function togglePin(project: ProjectSummary) {
+  try {
+    await projectsApi.updateProject(project.id, { pinned: !project.pinned })
+    ElMessage.success(project.pinned ? '已取消固定' : '已固定到顶部')
+    await load()
+  } catch (err) {
+    ElMessage.error(friendlyApiMessage(err, '操作失败'))
+  }
+}
 
 async function load() {
   loading.value = true
@@ -111,43 +235,87 @@ onMounted(load)
       <p>还没有项目。点右上角「新建项目」开始。</p>
     </div>
 
-    <div v-else class="pg-grid">
-      <article
-        v-for="project in projects"
-        :key="project.id"
-        class="pg-card"
-        tabindex="0"
-        role="button"
-        @click="openProject(project)"
-        @keydown.enter="openProject(project)"
-      >
-        <div class="pg-card__main">
-          <span class="pg-card__emoji" aria-hidden="true">{{ project.emoji || '📁' }}</span>
-          <div class="pg-card__text">
-            <h2 class="pg-card__name">{{ project.name }}</h2>
-            <div class="pg-card__meta">
-              <span class="pg-card__count">{{ project.canvasCount }} 张画布</span>
-              <span class="pg-card__bar" role="img" :aria-label="`进度 ${project.progress}%`">
-                <i :style="{ width: Math.max(0, Math.min(100, project.progress)) + '%' }"></i>
-              </span>
-              <span class="pg-card__pct">{{ project.progress }}%</span>
+    <div v-else class="pg-sections">
+      <section v-for="section in sections" :key="section.key" class="pg-section">
+        <header v-if="section.title" class="pg-section__head">
+          <span class="pg-section__title">{{ section.title }}</span>
+          <span class="pg-section__count">{{ section.items.length }}</span>
+          <span class="pg-section__line" aria-hidden="true"></span>
+        </header>
+        <div class="pg-grid">
+          <article
+            v-for="project in section.items"
+            :key="project.id"
+            class="pg-card"
+            :class="{
+              'is-dragging': dragId === project.id,
+              'is-drop-before': dropTarget?.id === project.id && dropTarget.before,
+              'is-drop-after': dropTarget?.id === project.id && !dropTarget.before,
+            }"
+            tabindex="0"
+            role="button"
+            @click="openProject(project)"
+            @keydown.enter="openProject(project)"
+            @dragover="onDragOver($event, project)"
+            @drop="onDrop($event, project)"
+          >
+            <div class="pg-card__main">
+              <span class="pg-card__emoji" aria-hidden="true">{{ project.emoji || '📁' }}</span>
+              <div class="pg-card__text">
+                <h2 class="pg-card__name">
+                  {{ project.name }}
+                  <span v-if="project.pinned" class="pg-card__pin" title="已固定到顶部">
+                    <el-icon><StarFilled /></el-icon>
+                  </span>
+                </h2>
+                <div class="pg-card__meta">
+                  <span class="pg-card__count">{{ project.canvasCount }} 张画布</span>
+                  <span class="pg-card__bar" role="img" :aria-label="`进度 ${project.progress}%`">
+                    <i :style="{ width: Math.max(0, Math.min(100, project.progress)) + '%' }"></i>
+                  </span>
+                  <span class="pg-card__pct">{{ project.progress }}%</span>
+                </div>
+              </div>
             </div>
-          </div>
+            <div class="pg-card__actions" @click.stop>
+              <button
+                class="pg-card__handle"
+                type="button"
+                draggable="true"
+                title="拖动排序（也可聚焦后用上下方向键移动）"
+                aria-label="拖动排序"
+                @click.stop
+                @keydown.stop="onHandleKeydown($event, project)"
+                @dragstart="onDragStart($event, project)"
+                @dragend="onDragEnd"
+              >
+                <el-icon><Rank /></el-icon>
+              </button>
+              <el-dropdown
+                trigger="click"
+                @command="(cmd: string) => {
+                  if (cmd === 'pin') togglePin(project)
+                  else if (cmd === 'rename') renameProject(project)
+                  else deleteProject(project)
+                }"
+              >
+                <button class="pg-more-btn" type="button" title="更多操作" aria-label="更多操作">
+                  <el-icon><MoreFilled /></el-icon>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="pin">
+                      <el-icon><Star /></el-icon>{{ project.pinned ? '取消固定' : '固定到顶部' }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="rename"><el-icon><Edit /></el-icon>重命名</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided><el-icon><Delete /></el-icon>删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
+          </article>
         </div>
-        <div class="pg-card__actions" @click.stop>
-          <el-dropdown trigger="click" @command="(cmd: string) => cmd === 'rename' ? renameProject(project) : deleteProject(project)">
-            <button class="pg-more-btn" type="button" title="更多操作" aria-label="更多操作">
-              <el-icon><MoreFilled /></el-icon>
-            </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="rename"><el-icon><Edit /></el-icon>重命名</el-dropdown-item>
-                <el-dropdown-item command="delete" divided><el-icon><Delete /></el-icon>删除</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
-      </article>
+      </section>
     </div>
 
     <ProjectCreateDialog v-model="createOpen" @created="onCreated" />
@@ -270,18 +438,53 @@ onMounted(load)
   gap: 16px;
 }
 
+.pg-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.pg-section__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.pg-section__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mm-text, #1d2129);
+}
+
+.pg-section__count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  font-size: 11px;
+  color: var(--mm-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pg-section__line {
+  flex: 1;
+  height: 1px;
+  background: rgba(15, 23, 42, 0.08);
+}
+
 .pg-card {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  position: relative;
   padding: 16px 16px 15px;
   border: 1px solid rgba(15, 23, 42, 0.07);
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.78);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 
 .pg-card:hover {
@@ -289,6 +492,28 @@ onMounted(load)
   transform: translateY(-2px);
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.09);
 }
+
+/* 正在被拖动的卡片：半透明，让用户看清落点。 */
+.pg-card.is-dragging {
+  opacity: 0.4;
+  border-color: rgba(22, 93, 255, 0.4);
+  box-shadow: none;
+}
+
+/* 落点指示：目标卡片的上 / 下边缘画一条品牌蓝线。 */
+.pg-card.is-drop-before::before,
+.pg-card.is-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--mm-blue, #165dff);
+}
+
+.pg-card.is-drop-before::before { top: -9px; }
+.pg-card.is-drop-after::after { bottom: -9px; }
 
 .pg-card__main {
   display: flex;
@@ -314,6 +539,9 @@ onMounted(load)
 }
 
 .pg-card__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   font-size: 16px;
   font-weight: 650;
@@ -321,6 +549,14 @@ onMounted(load)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pg-card__pin {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: #f0a020;
+  font-size: 13px;
 }
 
 .pg-card__meta {
@@ -360,7 +596,38 @@ onMounted(load)
 .pg-card__actions {
   display: flex;
   flex: none;
+  align-items: center;
+  gap: 2px;
 }
+
+/* 拖拽把手：默认半透明，hover 卡片时高亮。 */
+.pg-card__handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #8a94a3;
+  cursor: grab;
+  opacity: 0.55;
+  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.pg-card:hover .pg-card__handle,
+.pg-card__handle:focus-visible {
+  opacity: 1;
+}
+
+.pg-card__handle:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #1d2129;
+}
+
+.pg-card__handle:active { cursor: grabbing; }
+
 .pg-more-btn {
   display: inline-flex;
   align-items: center;

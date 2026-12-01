@@ -38,7 +38,12 @@ type Project struct {
 	// Emoji 是项目的基本信息之一：一个表情让列表一眼能认出项目。
 	Emoji string `gorm:"type:varchar(16);not null;default:'📁'" json:"emoji"`
 	// Progress 是项目进度（0-100），由使用者自己维护。
-	Progress  int       `gorm:"not null;default:0" json:"progress"`
+	Progress int `gorm:"not null;default:0" json:"progress"`
+	// SortOrder 是项目在列表里的手工顺序位（越小越靠前）。
+	// 拖拽排序时整体重排这个值；列表排序 = 置顶优先 + sort_order 升序。
+	SortOrder int `gorm:"not null;default:0" json:"sortOrder"`
+	// Pinned 表示项目被「固定」在列表顶部。
+	Pinned    bool      `gorm:"not null;default:false" json:"pinned"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`
 	UpdatedAt time.Time `gorm:"type:timestamptz;not null;index:idx_projects_owner_updated,priority:2,sort:desc" json:"updatedAt"`
 }
@@ -51,6 +56,8 @@ type ProjectSummary struct {
 	Name        string    `json:"name"`
 	Emoji       string    `json:"emoji"`
 	Progress    int       `json:"progress"`
+	SortOrder   int       `json:"sortOrder"`
+	Pinned      bool      `json:"pinned"`
 	CanvasCount int64     `json:"canvasCount"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
