@@ -84,6 +84,7 @@ import {
   createView,
   deleteRecord,
   ensureBase,
+  retryMigration,
   getRecord,
   listFieldTypes,
   listTables,
@@ -352,6 +353,24 @@ const viewIcon = (type: ViewType) =>
             : Picture;
 
 // —— 加载链路 ——
+
+const retryingMigration = ref(false)
+
+async function retryLegacyMigration() {
+  if (!base.value) return
+  retryingMigration.value = true
+  try {
+    await retryMigration(props.projectId, base.value.id)
+    legacy.value = null
+    legacyReason.value = ''
+    await bootstrap()
+    if (!legacy.value) ElMessage.success('已重新迁移')
+  } catch (err) {
+    ElMessage.error((err as Error).message || '重新迁移失败')
+  } finally {
+    retryingMigration.value = false
+  }
+}
 
 async function bootstrap() {
   loading.value = true;
@@ -1447,6 +1466,22 @@ function hasPersonalQuery(view: BaseView): boolean {
   return !!view.config?.personal?.[uid]?.query;
 }
 
+async function onKanbanWip(limit: number) {
+  const view = activeView.value
+  if (!view) return
+  const layout = { ...((view.config?.layout as Record<string, unknown>) ?? {}), kanbanWip: limit }
+  try {
+    await updateView(props.projectId, view.id, {
+      config: { ...(view.config ?? {}), layout },
+      version: view.version,
+    })
+    views.value = await listViews(props.projectId, activeTableId.value)
+    ElMessage.success(limit > 0 ? `每列最多 ${limit} 条` : '已取消每列上限')
+  } catch (err) {
+    ElMessage.error((err as Error).message || '上限保存失败')
+  }
+}
+
 async function saveViewSettings(payload: {
   name: string;
   personal: boolean;
@@ -2142,8 +2177,9 @@ onBeforeUnmount(() => {
             :closable="false"
             show-icon
             :title="`迁移到新版表格失败，已进入只读模式：${legacyReason}`"
-            description="旧版数据仍完整保留。请联系管理员修复后重新打开；在此之前可以导出旧数据。"
+            description="旧版数据仍完整保留。可以重试迁移；在成功之前这张表只读。"
           />
+          <el-button type="primary" :loading="retryingMigration" @click="retryLegacyMigration">重新迁移</el-button>
           <div class="be-legacy__table">
             <table>
               <thead>
@@ -2211,6 +2247,7 @@ onBeforeUnmount(() => {
           :link-titles="linkTitles"
           :link-options="linkOptions"
           :project-id="projectId"
+          :view-id="activeView?.id"
           @update-cell="onCellUpdate"
           @create-record="onFormSubmit"
           @open-record="onOpenRecord"
@@ -2244,6 +2281,7 @@ onBeforeUnmount(() => {
           @open-record="onOpenRecord"
           @add-row="onAddRow"
           @reorder="onReorderRows"
+          @set-wip="onKanbanWip"
           @open-record-ref="onOpenRecordRef"
         />
         <!--

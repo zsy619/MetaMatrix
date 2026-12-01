@@ -176,7 +176,9 @@ type BaseView struct {
 	// Scope 是视图可见范围：
 	//   shared  —— 空间内共享（默认），配置对所有成员生效；
 	//   personal —— 仅创建者可见，用于「我自己的一套视图」。
-	Scope     string    `gorm:"type:varchar(16);not null;default:'shared'" json:"scope"`
+	Scope string `gorm:"type:varchar(16);not null;default:'shared'" json:"scope"`
+	// FormToken 是表单视图的对外收集链接。空表示未开放。
+	FormToken string    `gorm:"type:varchar(64);index" json:"formToken,omitempty"`
 	OwnerID   uuid.UUID `gorm:"type:uuid;not null;index" json:"ownerId"`
 	Version   int64     `gorm:"not null;default:1" json:"version"`
 	Status    int       `gorm:"not null;default:1" json:"status"`
@@ -278,8 +280,8 @@ type BaseOperationLog struct {
 	// 让审计能当「变更历史」回放，而不只是两份完整快照。
 	// 与 BeforeData / AfterData 一样受字段级可见性约束：读出时隐藏字段会被剥掉。
 	ChangeSet datatypes.JSON `gorm:"type:jsonb" json:"changeSet"`
-	RequestID  string         `gorm:"type:varchar(64);not null;default:''" json:"requestId"`
-	CreatedAt  time.Time      `gorm:"type:timestamptz;not null" json:"createdAt"`
+	RequestID string         `gorm:"type:varchar(64);not null;default:''" json:"requestId"`
+	CreatedAt time.Time      `gorm:"type:timestamptz;not null" json:"createdAt"`
 }
 
 func (BaseOperationLog) TableName() string { return "base_operation_logs" }

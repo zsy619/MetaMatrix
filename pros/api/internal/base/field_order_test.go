@@ -184,6 +184,7 @@ type baseViewSQLite struct {
 	Config    string    `gorm:"type:text;not null;default:'{}'"`
 	IsDefault bool      `gorm:"not null;default:false"`
 	Scope     string    `gorm:"type:varchar(16);not null;default:'shared'"`
+	FormToken string    `gorm:"type:varchar(64);not null;default:''"`
 	OwnerID   uuid.UUID `gorm:"type:uuid;not null"`
 	Version   int64     `gorm:"not null;default:1"`
 	Status    int       `gorm:"not null;default:1"`

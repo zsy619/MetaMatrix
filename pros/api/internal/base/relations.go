@@ -136,7 +136,15 @@ func (s *Service) validateLinkRefs(ctx context.Context, baseID, projectID, userI
 					return fmt.Errorf("%w: %s 关联的记录不在当前空间", ErrFieldValueInvalid, spec.fieldName)
 				}
 			} else if targetApp.ProjectID != projectID {
-				return fmt.Errorf("%w: %s 关联的记录不在当前空间", ErrFieldValueInvalid, spec.fieldName)
+				// 跨空间关联：操作者必须是目标空间的成员，并且能看见那条记录。
+				// 猜到别人的记录 ID 但没有目标空间权限时，仍然拒绝。
+				if err := s.assertAccess(userID, targetApp.ProjectID, RoleViewer); err != nil {
+					return fmt.Errorf("%w: %s 关联的记录不在你能访问的空间", ErrFieldValueInvalid, spec.fieldName)
+				}
+				if _, err := s.scopeLoadRecord(ctx, userID, targetApp.ProjectID, targetID); err != nil {
+					return fmt.Errorf("%w: %s 关联的记录不可见", ErrFieldValueInvalid, spec.fieldName)
+				}
+				continue
 			}
 			// 记录级可见范围：看不见的记录不能被关联（否则等于绕过权限拿到线索）。
 			if userID != uuid.Nil {

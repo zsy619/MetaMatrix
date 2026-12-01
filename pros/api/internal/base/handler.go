@@ -116,6 +116,79 @@ func pathUUID(c *app.RequestContext, name string) (uuid.UUID, bool) {
 
 // —— Base ——
 
+// RetryMigration 再试一次失败的旧表迁移。
+func (h *Handler) RetryMigration(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := projectID(c)
+	if !ok {
+		return
+	}
+	baseID, ok := pathUUID(c, "baseId")
+	if !ok {
+		return
+	}
+	info, err := h.svc.RetryMigration(ctx, uid, projectID, baseID)
+	if err != nil {
+		handleErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, info)
+}
+
+// IssueFormLink 签发表单的对外收集链接。
+func (h *Handler) IssueFormLink(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := projectID(c)
+	if !ok {
+		return
+	}
+	viewID, ok := pathUUID(c, "viewId")
+	if !ok {
+		return
+	}
+	token, err := h.svc.IssueFormLink(ctx, uid, projectID, viewID)
+	if err != nil {
+		handleErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, map[string]string{"token": token, "path": "/public/base-forms/" + token})
+}
+
+// DescribePublicForm 打开收集链接时返回题目。
+func (h *Handler) DescribePublicForm(ctx context.Context, c *app.RequestContext) {
+	token := strings.TrimSpace(c.Param("token"))
+	schema, err := h.svc.DescribePublicForm(ctx, token)
+	if err != nil {
+		handleErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, schema)
+}
+
+// SubmitPublicForm 凭收集链接提交一条新记录，不需要登录。
+func (h *Handler) SubmitPublicForm(ctx context.Context, c *app.RequestContext) {
+	token := strings.TrimSpace(c.Param("token"))
+	var body struct {
+		Fields map[string]any `json:"fields"`
+	}
+	if err := c.BindAndValidate(&body); err != nil {
+		fail(c, http.StatusBadRequest, "invalid body", "40001", err.Error())
+		return
+	}
+	row, err := h.svc.SubmitPublicForm(ctx, token, body.Fields)
+	if err != nil {
+		handleErr(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, row)
+}
+
 // EnsureBase 取或创建当前节点对应的 Base。
 func (h *Handler) EnsureBase(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)

@@ -17,7 +17,7 @@ function readLaunchVisible(): boolean {
   } catch {
     skipped = null
   }
-  return shouldShowLaunch(window.location.search, skipped)
+  return shouldShowLaunch(window.location.search, skipped, window.location.pathname)
 }
 
 const showLaunch = ref(readLaunchVisible())

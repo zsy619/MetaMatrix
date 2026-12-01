@@ -8,8 +8,9 @@
  *   - 依赖关系来自「关联记录」字段，在条形之间画依赖线；
  *   - 时间轴按天分格，支持左右滚动。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { FieldMeta, RecordRow, ViewConfig } from '../types'
+import { ganttDayWidth, resizeBar, shiftBar, toggleDependency, type GanttZoom } from '../ganttLayout'
 
 const props = defineProps<{
   fields: FieldMeta[]
@@ -27,8 +28,10 @@ const emit = defineEmits<{
   (e: 'open-record-ref', payload: { tableId: string; recordId: string; title: string }): void
 }>()
 
-const DAY_WIDTH = 46
 const ROW_HEIGHT = 40
+const zoom = ref<GanttZoom>('day')
+const dayWidth = computed(() => ganttDayWidth(zoom.value))
+const selectedId = ref('')
 
 /** 视��配置里的开始 / 结束字段。 */
 const layout = computed(() => (props.viewConfig?.layout ?? {}) as Record<string, unknown>)
@@ -63,6 +66,11 @@ function parseDate(value: unknown): Date | null {
   const d = new Date(raw.replace(' ', 'T'))
   if (Number.isNaN(d.getTime())) return null
   return d
+}
+
+function localIso(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 function dayIndex(d: Date): number {
@@ -124,8 +132,10 @@ const bars = computed(() =>
       endDay,
       /** 未填开始日期 → 未排期：不画条形，只在左侧列表标注。 */
       unscheduled: !s,
-      offset: (startDay - timelineStart.value) * DAY_WIDTH,
-      width: Math.max(DAY_WIDTH, (endDay - startDay + 1) * DAY_WIDTH),
+      offset: (startDay - timelineStart.value) * dayWidth.value,
+      width: Math.max(dayWidth.value, (endDay - startDay + 1) * dayWidth.value),
+      startIso: s ? localIso(s) : '',
+      endIso: e ? localIso(e) : s ? localIso(s) : '',
       title: titleField.value
         ? String(row.fields?.[titleField.value.id] ?? '未命名')
         : '未命名',
@@ -152,6 +162,57 @@ const dependencies = computed(() => {
   return lines
 })
 
+function writeDates(rowId: string, start: string, end: string) {
+  const startFieldId = startField.value?.id
+  const endFieldId = endField.value?.id
+  if (startFieldId) emit('update-cell', { recordId: rowId, fieldId: startFieldId, value: start })
+  if (endFieldId && endFieldId !== startFieldId) {
+    emit('update-cell', { recordId: rowId, fieldId: endFieldId, value: end })
+  }
+}
+
+function onBarPointerDown(event: PointerEvent, rowId: string, edge: 'move' | 'start' | 'end') {
+  if (!props.editable) return
+  const bar = bars.value.find((item) => item.row.id === rowId)
+  if (!bar || !bar.startIso) return
+  event.preventDefault()
+  event.stopPropagation()
+  selectedId.value = rowId
+  const originX = event.clientX
+  const startIso = bar.startIso
+  const endIso = bar.endIso || bar.startIso
+  const width = dayWidth.value
+  let delta = 0
+  function move(ev: PointerEvent) {
+    delta = Math.round((ev.clientX - originX) / width)
+  }
+  function up() {
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+    if (!delta) return
+    const next = edge === 'move' ? shiftBar(startIso, endIso, delta) : resizeBar(startIso, endIso, edge, delta)
+    writeDates(rowId, next.start, next.end)
+  }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', up)
+}
+
+function onPickDependency(rowId: string) {
+  const field = dependencyField.value
+  if (!props.editable || !field) return
+  if (!selectedId.value || selectedId.value === rowId) {
+    selectedId.value = rowId
+    return
+  }
+  const row = props.rows.find((item) => item.id === rowId)
+  if (!row) return
+  emit('update-cell', {
+    recordId: rowId,
+    fieldId: field.id,
+    value: toggleDependency(row.fields?.[field.id], selectedId.value),
+  })
+}
+
 /** 时间轴表头（按天）。 */
 const days = computed(() =>
   Array.from({ length: totalDays.value }, (_, i) => {
@@ -171,6 +232,24 @@ const days = computed(() =>
 
 <template>
   <div class="be-gantt">
+    <div class="be-gantt__zoom" role="group" aria-label="时间刻度">
+      <button
+        v-for="item in [
+          { id: 'day', label: '日' },
+          { id: 'week', label: '周' },
+          { id: 'month', label: '月' },
+        ]"
+        :key="item.id"
+        type="button"
+        class="be-gantt__zoom-btn"
+        :aria-pressed="zoom === item.id"
+        @click="zoom = item.id as GanttZoom"
+      >
+        {{ item.label }}
+      </button>
+      <span class="be-gantt__zoom-hint">拖动色条改日期，拖两端改工期。先点一条，再点另一条的「接上」，建立或取消依赖。</span>
+    </div>
+    <div class="be-gantt__sheet">
     <div class="be-gantt__side">
       <div class="be-gantt__side-head">记录</div>
       <div
@@ -182,17 +261,25 @@ const days = computed(() =>
       >
         <span class="be-gantt__side-title">{{ bar.title }}</span>
         <span v-if="bar.unscheduled" class="be-gantt__side-tag">未排期</span>
+        <button
+          v-if="editable && dependencyField"
+          type="button"
+          class="be-gantt__link-btn"
+          @click.stop="onPickDependency(bar.row.id)"
+        >
+          {{ selectedId && selectedId !== bar.row.id ? '接上' : '选为前置' }}
+        </button>
       </div>
     </div>
 
     <div class="be-gantt__main">
-      <div class="be-gantt__head" :style="{ width: `${totalDays * DAY_WIDTH}px` }">
+      <div class="be-gantt__head" :style="{ width: `${totalDays * dayWidth}px` }">
         <div
           v-for="day in days"
           :key="day.index"
           class="be-gantt__day"
           :class="{ 'is-weekend': day.weekend }"
-          :style="{ width: `${DAY_WIDTH}px` }"
+          :style="{ width: `${dayWidth}px` }"
         >
           <span class="be-gantt__day-label">{{ day.label }}</span>
           <span v-if="day.monthLabel" class="be-gantt__day-month">{{
@@ -201,18 +288,18 @@ const days = computed(() =>
         </div>
       </div>
 
-      <div class="be-gantt__body" :style="{ width: `${totalDays * DAY_WIDTH}px` }">
+      <div class="be-gantt__body" :style="{ width: `${totalDays * dayWidth}px` }">
         <div class="be-gantt__grid">
           <div
             v-for="day in days"
             :key="day.index"
             class="be-gantt__grid-col"
             :class="{ 'is-weekend': day.weekend }"
-            :style="{ width: `${DAY_WIDTH}px` }"
+            :style="{ width: `${dayWidth}px` }"
           />
         </div>
 
-        <svg class="be-gantt__lines" :width="totalDays * DAY_WIDTH" :height="bars.length * ROW_HEIGHT">
+        <svg class="be-gantt__lines" :width="totalDays * dayWidth" :height="bars.length * ROW_HEIGHT">
           <path
             v-for="line in dependencies"
             :key="`${line.fromId}-${line.toId}`"
@@ -230,13 +317,17 @@ const days = computed(() =>
           <div
             v-if="!bar.unscheduled"
             class="be-gantt__bar"
+            :class="{ 'is-selected': selectedId === bar.row.id }"
             :style="{ left: `${bar.offset}px`, width: `${bar.width}px` }"
-            @click="emit('open-record', bar.row.id)"
+            @pointerdown="onBarPointerDown($event, bar.row.id, 'move')"
           >
+            <button type="button" class="be-gantt__handle be-gantt__handle--start" aria-label="改开始日期" @pointerdown.stop="onBarPointerDown($event, bar.row.id, 'start')" />
             <span class="be-gantt__bar-label">{{ bar.title }}</span>
+            <button type="button" class="be-gantt__handle be-gantt__handle--end" aria-label="改结束日期" @pointerdown.stop="onBarPointerDown($event, bar.row.id, 'end')" />
           </div>
         </div>
       </div>
+    </div>
     </div>
   </div>
 </template>
@@ -244,12 +335,70 @@ const days = computed(() =>
 <style scoped>
 .be-gantt {
   display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
   border: 1px solid var(--tg-border);
   border-radius: 12px;
   overflow: hidden;
   background: var(--tg-surface, #fff);
+}
+
+.be-gantt__sheet {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+.be-gantt__zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--tg-border, #e4e6e8);
+}
+
+.be-gantt__zoom-btn,
+.be-gantt__link-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--tg-border, #e4e6e8);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.be-gantt__zoom-btn[aria-pressed='true'] {
+  background: var(--tg-blue, #3390ec);
+  border-color: var(--tg-blue, #3390ec);
+  color: #fff;
+}
+
+.be-gantt__zoom-hint {
+  color: #5f6368;
+  font-size: 12px;
+}
+
+.be-gantt__bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  cursor: grab;
+}
+
+.be-gantt__bar.is-selected {
+  outline: 2px solid #3390ec;
+}
+
+.be-gantt__handle {
+  width: 8px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  cursor: ew-resize;
+  flex: 0 0 8px;
 }
 
 .be-gantt__day {
@@ -394,6 +543,8 @@ const days = computed(() =>
 }
 
 .be-gantt__bar-label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

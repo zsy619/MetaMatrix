@@ -5,8 +5,19 @@
  * 三种视图共用同一份记录数据，只是组织方式不同 —— 数据与视图分离。
  */
 import { computed, ref } from "vue";
+import { ElMessage } from "element-plus";
 import { ArrowLeft, ArrowRight, Grid, Plus } from "@element-plus/icons-vue";
 import BaseFieldCell from "../fields/BaseFieldCell.vue";
+import {
+  attachmentCoverUrl,
+  calendarCells,
+  galleryCardFields,
+  kanbanColumnKey,
+  kanbanDropValue,
+  kanbanOverLimit,
+  shiftCalendarAnchor,
+  type CalendarMode,
+} from "../boardLayout";
 import type { FieldMeta, RecordRow, ViewConfig, ViewType } from "../types";
 import { isComputedField } from "../fields/registry";
 
@@ -35,13 +46,15 @@ const emit = defineEmits<{
   (e: "add-row", groupKey?: string): void;
   /** 画廊手动排序：给出目标顺序的记录 ID 列表。 */
   (e: "reorder", ids: string[]): void;
+  (e: "set-wip", limit: number): void;
   (
     e: "open-record-ref",
     payload: { tableId: string; recordId: string; title: string },
   ): void;
 }>();
 
-const monthOffset = ref(0);
+const calendarMode = ref<CalendarMode>("month");
+const calendarAnchor = ref(new Date());
 /** 看板拖拽：正在拖动的记录、悬停的目标列。 */
 const draggingId = ref("");
 const dragOverKey = ref("");
@@ -82,14 +95,13 @@ const galleryFields = computed<FieldMeta[]>(() => {
   const configured = (
     props.viewConfig?.layout as { galleryFields?: string[] } | undefined
   )?.galleryFields;
-  if (Array.isArray(configured) && configured.length) {
-    return configured
-      .map((id) => props.fields.find((f) => f.id === id))
-      .filter((f): f is FieldMeta => Boolean(f));
-  }
-  return props.fields
-    .filter((f) => !f.isPrimary && f.type !== "formula")
-    .slice(0, 2);
+  return galleryCardFields(props.fields, configured);
+});
+
+const kanbanLimit = computed(() => {
+  const raw = (props.viewConfig?.layout as { kanbanWip?: number } | undefined)?.kanbanWip;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : null;
 });
 const titleField = computed(
   () => props.fields.find((f) => f.isPrimary) ?? props.fields[0],
@@ -125,16 +137,9 @@ const groups = computed(() => {
     : [];
   for (const preset of presets) map.set(preset, []);
   for (const row of props.rows) {
-    const raw = cellValue(row, field.id);
-    const keys = Array.isArray(raw)
-      ? raw.map(String)
-      : raw === undefined || raw === null || raw === ""
-        ? ["未分类"]
-        : [String(raw)];
-    for (const key of keys) {
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(row);
-    }
+    const key = kanbanColumnKey(cellValue(row, field.id));
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(row);
   }
   return [...map.entries()].map(([key, rows]) => ({ key, rows }));
 });
@@ -175,18 +180,18 @@ function onDrop(key: string) {
     const row = props.rows.find((item) => item.id === recordId);
     if (!row) continue;
     const current = cellValue(row, field.id);
-    if (field.type === "multi_select") {
-      const list = Array.isArray(current) ? current.map(String) : [];
-      if (!list.includes(key))
-        emit("update-cell", {
-          recordId,
-          fieldId: field.id,
-          value: [...list, key],
-        });
+    const fromKey = kanbanColumnKey(current);
+    if (fromKey === key) continue;
+    const targetCount = groups.value.find((group) => group.key === key)?.rows.length ?? 0;
+    if (kanbanOverLimit(targetCount, kanbanLimit.value, false)) {
+      ElMessage.warning(`「${key}」已达上限 ${kanbanLimit.value} 条`);
       continue;
     }
-    if (String(current ?? "") === key) continue;
-    emit("update-cell", { recordId, fieldId: field.id, value: key });
+    emit("update-cell", {
+      recordId,
+      fieldId: field.id,
+      value: kanbanDropValue(field.type, current, key),
+    });
   }
 }
 
@@ -226,26 +231,31 @@ function onTileDrop(target: RecordRow) {
 
 // —— 日历 ——
 
-const baseDate = computed(() => {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth() + monthOffset.value, 1);
+const baseDate = computed(() => calendarAnchor.value);
+
+const calendarDays = computed(() =>
+  calendarCells(baseDate.value, calendarMode.value).map((cell) => ({
+    ...cell,
+    inMonth: cell.inRange,
+  })),
+);
+
+const calendarTitle = computed(() => {
+  const date = baseDate.value;
+  if (calendarMode.value === "day") {
+    return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+  }
+  if (calendarMode.value === "week" || calendarMode.value === "agenda") {
+    const days = calendarDays.value;
+    const last = days[days.length - 1]?.date ?? date;
+    return `${date.getMonth() + 1} 月 ${date.getDate()} 日 – ${last.getMonth() + 1} 月 ${last.getDate()} 日`;
+  }
+  return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月`;
 });
 
-const calendarDays = computed(() => {
-  const year = baseDate.value.getFullYear();
-  const month = baseDate.value.getMonth();
-  const first = new Date(year, month, 1);
-  const start = new Date(first);
-  start.setDate(first.getDate() - first.getDay());
-  const days: { key: string; date: Date; inMonth: boolean }[] = [];
-  for (let i = 0; i < 42; i += 1) {
-    const date = new Date(start);
-    date.setDate(start.getDate() + i);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    days.push({ key, date, inMonth: date.getMonth() === month });
-  }
-  return days;
-});
+function moveCalendar(delta: number) {
+  calendarAnchor.value = shiftCalendarAnchor(calendarAnchor.value, calendarMode.value, delta);
+}
 
 const dateField = computed(() =>
   props.fields.find((f) => f.type === "date" || f.type === "datetime"),
@@ -272,12 +282,14 @@ function onDayDrop(dayKey: string) {
   emit("update-cell", { recordId, fieldId: field.id, value: dayKey });
   // 拖到相邻月的格子时自动切到目标月，否则记录会「消失」在别的月份。
   const [y, m] = dayKey.split("-").map(Number);
-  const base = baseDate.value;
-  if (y && m && (y !== base.getFullYear() || m !== base.getMonth() + 1)) {
-    monthOffset.value =
-      (y - base.getFullYear()) * 12 + (m - base.getMonth() - 1);
+  if (y && m) {
+    calendarAnchor.value = new Date(y, m - 1, Number(dayKey.split("-")[2]) || 1);
   }
 }
+
+const agendaDays = computed(() =>
+  calendarDays.value.filter((day) => (rowsByDay.value.get(day.key) ?? []).length > 0),
+);
 
 const rowsByDay = computed(() => {
   const map = new Map<string, RecordRow[]>();
@@ -309,8 +321,21 @@ const rowsByDay = computed(() => {
         @drop.prevent="onDrop(group.key)"
       >
         <header class="base-board__column-head">
+          <label v-if="group.key === groups[0]?.key && editable" class="base-board__wip">
+            每列上限
+            <input
+              type="number"
+              min="0"
+              :value="kanbanLimit ?? ''"
+              aria-label="每列上限"
+              @change="emit('set-wip', Number(($event.target as HTMLInputElement).value) || 0)"
+            />
+          </label>
           <span class="base-board__column-title">{{ group.key }}</span>
-          <span class="base-board__column-count">{{ group.rows.length }}</span>
+          <span
+            class="base-board__column-count"
+            :class="{ 'is-full': kanbanLimit && group.rows.length >= kanbanLimit }"
+          >{{ group.rows.length }}<template v-if="kanbanLimit">/{{ kanbanLimit }}</template></span>
         </header>
         <div class="base-board__cards">
           <article
@@ -385,25 +410,54 @@ const rowsByDay = computed(() => {
     <!-- 日历 -->
     <div v-else-if="type === 'calendar'" class="base-board__calendar">
       <header class="base-board__calendar-head">
-        <el-button text size="small" @click="monthOffset -= 1">
+        <el-button text size="small" aria-label="上一页" @click="moveCalendar(-1)">
           <el-icon><ArrowLeft /></el-icon>
         </el-button>
-        <strong
-          >{{ baseDate.getFullYear() }} 年
-          {{ baseDate.getMonth() + 1 }} 月</strong
-        >
-        <el-button text size="small" @click="monthOffset += 1">
+        <strong>{{ calendarTitle }}</strong>
+        <el-button text size="small" aria-label="下一页" @click="moveCalendar(1)">
           <el-icon><ArrowRight /></el-icon>
         </el-button>
+        <div class="base-board__modes" role="group" aria-label="日历看法">
+          <button
+            v-for="item in [
+              { id: 'month', label: '月' },
+              { id: 'week', label: '周' },
+              { id: 'day', label: '日' },
+              { id: 'agenda', label: '日程' },
+            ]"
+            :key="item.id"
+            type="button"
+            class="base-board__mode"
+            :aria-pressed="calendarMode === item.id"
+            @click="calendarMode = item.id as CalendarMode"
+          >
+            {{ item.label }}
+          </button>
+        </div>
       </header>
-      <div class="base-board__weekdays">
+      <div v-if="calendarMode === 'agenda'" class="base-board__agenda">
+        <section v-for="day in agendaDays" :key="day.key" class="base-board__agenda-day">
+          <h3>{{ day.date.getMonth() + 1 }}月{{ day.date.getDate() }}日</h3>
+          <button
+            v-for="row in rowsByDay.get(day.key) ?? []"
+            :key="row.id"
+            type="button"
+            class="base-board__event"
+            @click="emit('open-record', row.id)"
+          >
+            {{ primaryText(row) }}
+          </button>
+        </section>
+        <p v-if="!agendaDays.length" class="base-board__empty">这 14 天没有安排</p>
+      </div>
+      <div v-else class="base-board__weekdays">
         <span
           v-for="day in ['日', '一', '二', '三', '四', '五', '六']"
           :key="day"
           >{{ day }}</span
         >
       </div>
-      <div class="base-board__days">
+      <div v-if="calendarMode !== 'agenda'" class="base-board__days" :class="`is-${calendarMode}`">
         <div
           v-for="day in calendarDays"
           :key="day.key"
@@ -451,17 +505,8 @@ const rowsByDay = computed(() => {
         @drop.prevent="onTileDrop(row)"
       >
         <div class="base-board__tile-cover">
-          <template
-            v-if="
-              coverField &&
-              Array.isArray(cellValue(row, coverField.id)) &&
-              (cellValue(row, coverField.id) as string[]).length
-            "
-          >
-            <img
-              :src="String((cellValue(row, coverField.id) as string[])[0])"
-              alt=""
-            />
+          <template v-if="attachmentCoverUrl(cellValue(row, coverField?.id))">
+            <img :src="attachmentCoverUrl(cellValue(row, coverField?.id))" alt="" />
           </template>
           <span v-else class="base-board__tile-icon"
             ><el-icon><Grid /></el-icon
@@ -667,6 +712,46 @@ const rowsByDay = computed(() => {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 4px;
+}
+
+.base-board__modes {
+  display: flex;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.base-board__mode {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--tg-border, #e4e6e8);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.base-board__mode[aria-pressed="true"] {
+  background: var(--tg-blue, #3390ec);
+  border-color: var(--tg-blue, #3390ec);
+  color: #fff;
+}
+
+.base-board__column-count.is-full {
+  background: #fdecea;
+  color: #c5221f;
+}
+
+.base-board__agenda {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 4px 16px;
+}
+
+.base-board__agenda-day h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
 }
 
 .base-board__weekdays span {
