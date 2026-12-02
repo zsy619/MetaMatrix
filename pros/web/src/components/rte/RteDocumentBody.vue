@@ -23,7 +23,6 @@ import {
 import { useParentScopeStamp } from './inheritScope'
 import RteMenuGlyph from './RteMenuGlyph.vue'
 import { RTE_SLASH_ITEMS } from '../rteSlashItems'
-import HundredPanels from '../knowledge/HundredPanels.vue'
 
 // 非空断言仅用于让闭包内的命令函数保留注入类型；下一行仍保留运行时防线。
 const rte = inject(RTE_BINDINGS)!
@@ -351,7 +350,6 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
         @drop="rte.onCanvasBlockDrop"
         @scroll="rte.onCanvasScroll"
       >
-        <HundredPanels v-if="rte.viewMode === 'edit'" mode="editor" :editor="rte.editor" />
         <input data-rte-own
           v-if="rte.showTitle && rte.viewMode === 'edit'"
           class="rte-title"
