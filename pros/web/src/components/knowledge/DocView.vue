@@ -1830,11 +1830,13 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   .doc-nav__btn { transition: none; }
 }
 .doc-view__crumb {
-  display: flex; align-items: center; gap: 4px;
+  /* 面包屑胶囊随内容伸缩，最多占 320px，超出部分省略；不再用 flex:1 撑满整行。 */
+  display: inline-flex; align-items: center; gap: 4px;
   font-size: 12px; color: var(--mm-muted, #86909c);
-  max-width: 320px; min-width: 0; overflow: hidden; white-space: nowrap; flex: 1;
+  max-width: 320px; min-width: 0; overflow: hidden; white-space: nowrap;
+  flex: 0 1 auto;
 }
-.doc-view__crumb-item { overflow: hidden; text-overflow: ellipsis; min-width: 0; border: 0; background: transparent; color: inherit; padding: 0; }
+.doc-view__crumb-item { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; min-width: 0; border: 0; background: transparent; color: inherit; padding: 0; }
 .doc-view__crumb-sep { color: var(--mm-faint, #c9cdd4); }
 .doc-view__last-editor { font-size: 12px; color: var(--mm-muted, #86909c); }
 .doc-view__tasks { padding: 12px 12px 16px; display: flex; flex-direction: column; gap: 6px; }
