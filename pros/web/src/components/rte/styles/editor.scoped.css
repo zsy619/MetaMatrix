@@ -5098,7 +5098,7 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   letter-spacing: 0;
 }
 
-/* 功能区：白底表面。栏目是分段控件，命令带在下面，品牌蓝只用于选中态。 */
+/* Word 功能区：栏目横贯全宽，命令带在栏目正下方，分组底边对齐。 */
 .rte-root.expanded .rte-toolbar {
   flex-direction: column;
   flex-wrap: nowrap;
@@ -5107,85 +5107,42 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   width: 100%;
   max-width: 100%;
   padding: 0;
-  background: var(--tg-surface, #fff);
+  background: var(--tg-surface-2, #f4f4f5);
   row-gap: 0;
   column-gap: 0;
 }
-/* 栏目独占第一行，找按钮和编辑/预览/源码挪到命令行右侧，避免栏目被挤出视口。 */
-.rte-root.expanded .rte-toolbar:not(.is-one-row) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas:
-    "tabs tabs tabs"
-    "tools search mode";
-  align-items: center;
-  border-bottom: 1px solid var(--tg-border, #e6e6e6);
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-ribbon-bar {
-  display: contents;
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-ribbon-tabs {
-  grid-area: tabs;
-  justify-self: start;
-  width: max-content;
-  max-width: calc(100% - 20px);
-  margin: 6px 10px 2px;
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-ribbon-bar .rte-toolbar-search {
-  grid-area: search;
-  align-self: center;
-  margin: 0 8px 6px 0;
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-ribbon-bar .rte-mode-bar {
-  grid-area: mode;
-  align-self: center;
-  margin: 0 10px 6px 0;
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-toolbar-tools {
-  grid-area: tools;
-  border-bottom: 0;
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-toolbar-mode-note {
-  grid-area: tabs;
-  justify-self: start;
-  margin-left: 12px;
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-toolbar-search-jump {
-  grid-column: 1 / -1;
-}
 .rte-ribbon-bar {
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
   flex: 0 0 auto;
   align-self: stretch;
   width: 100%;
   max-width: 100%;
-  min-height: 44px;
-  padding: 6px 10px;
+  min-height: 32px;
+  padding: 2px 8px 0 6px;
   box-sizing: border-box;
-  background: var(--tg-surface, #fff);
+  background: var(--tg-surface-2, #f4f4f5);
   border-bottom: 1px solid var(--tg-border, #e6e6e6);
 }
 .rte-ribbon-tabs {
   display: flex;
-  align-items: center;
-  flex: 0 1 auto;
+  align-items: flex-end;
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 100%;
   gap: 0;
-  min-height: 32px;
-  padding: 3px;
-  background: rgba(15, 23, 42, 0.07);
-  border-radius: var(--tg-radius-pill, 999px);
+  min-height: 30px;
+  padding: 0 4px 0 0;
+  background: transparent;
   overflow-x: auto;
   flex-wrap: nowrap;
   /* 横向滚动时不显示任何滚动条（Windows / macOS / Firefox 全覆盖） */
   scrollbar-width: none;
   -ms-overflow-style: none;
   scroll-snap-type: x proximity;
-  mask-image: none;
+  /* 只在真正溢出时才做边缘渐隐，避免「最后一个栏目被抹掉」的误读 */
+  mask-image: linear-gradient(to right, transparent, #000 6px, #000 calc(100% - 6px), transparent);
 }
 .rte-ribbon-tabs::-webkit-scrollbar {
   width: 0;
@@ -5205,91 +5162,48 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
 .rte-root.expanded .rte-toolbar .rte-ribbon-bar .rte-mode-bar {
   flex: 0 0 auto;
   align-self: center;
-  margin: 0 0 0 auto;
-  padding: 3px;
-  gap: 0;
+  margin: 0 2px 3px auto;
+  padding: 0;
   border: none;
-  border-radius: var(--tg-radius-pill, 999px);
-  background: rgba(15, 23, 42, 0.07);
-}
-.rte-ribbon-bar .rte-toolbar-search {
-  flex: 0 1 180px;
-  min-width: 112px;
-  margin: 0;
-}
-.rte-ribbon-bar .rte-toolbar-search input {
-  height: 32px;
-  border: 1px solid var(--tg-border, #e6e6e6);
-  border-radius: var(--tg-radius-md, 12px);
-  padding: 0 28px 0 12px;
-  background: var(--tg-surface, #fff);
-  color: var(--tg-text, #0f0f0f);
-  transition: border-color var(--tg-dur, 160ms) var(--tg-ease, ease), box-shadow var(--tg-dur, 160ms) var(--tg-ease, ease);
-}
-.rte-ribbon-bar .rte-toolbar-search input:focus {
-  outline: none;
-  border-color: var(--tg-blue, #3390ec);
-  box-shadow: 0 0 0 3px rgba(51, 144, 236, 0.16);
-}
-.rte-ribbon-bar .rte-toolbar-search input::placeholder {
-  color: var(--tg-text-3, #8e8e8e);
-}
-.rte-ribbon-bar .rte-mode-bar .rte-view-mode-tool,
-.rte-ribbon-bar .rte-mode-bar .rte-toolbar-fold {
-  height: 26px;
-  min-height: 26px;
-  max-height: 26px;
-  margin: 0;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--tg-radius-pill, 999px);
-  background: transparent;
-  color: var(--tg-text-2, #707579);
-  box-shadow: none;
-}
-.rte-ribbon-bar .rte-mode-bar .rte-view-mode-tool.active {
-  background: #fff;
-  color: var(--tg-blue, #3390ec);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
 }
 .rte-ribbon-tab {
   flex: 0 0 auto;
-  height: 26px;
+  height: 28px;
   margin: 0;
   padding: 0 10px;
-  border: 0;
-  border-radius: var(--tg-radius-pill, 999px);
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
   background: transparent;
-  color: var(--tg-text-2, #707579);
+  color: #5b6675;
   font-size: 12px;
   font-weight: 500;
   line-height: 26px;
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background-color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1)),
-    color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1)),
-    box-shadow var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1));
+    background-color 120ms ease,
+    color 120ms ease;
 }
 .rte-ribbon-tab:hover {
-  background: transparent;
-  color: var(--tg-text, #0f0f0f);
+  background: rgba(15, 23, 42, 0.06);
+  color: #1d2129;
 }
 .rte-ribbon-tab:focus-visible {
   outline: 2px solid var(--tg-blue, #3390ec);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 .rte-ribbon-tab.is-search-miss {
   opacity: 0.45;
 }
 .rte-ribbon-tab.is-search-best {
-  box-shadow: inset 0 -2px 0 #165dff;
+  box-shadow: inset 0 -2px 0 var(--tg-blue, #3390ec);
 }
 .rte-tool-group.is-search-group .rte-tool {
   box-shadow: inset 0 0 0 1px #94bfff;
 }
 .rte-tool-group.is-search-group[data-search-best] .rte-tool {
-  box-shadow: inset 0 0 0 2px #165dff;
+  box-shadow: inset 0 0 0 2px var(--tg-blue, #3390ec);
 }
 .rte-more-item:focus-visible {
   outline: 2px solid #165dff;
@@ -5305,7 +5219,7 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   min-width: 14px;
   margin-left: 4px;
   padding: 0 4px;
-  border-radius: var(--tg-radius-pill, 999px);
+  border-radius: 8px;
   background: var(--tg-blue, #3390ec);
   color: #fff;
   font-size: 10px;
@@ -5315,12 +5229,11 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
 .rte-ribbon-tab.active {
   background: #fff;
   color: var(--tg-blue, #3390ec);
-  border-color: transparent;
+  border-color: var(--tg-border, #e6e6e6);
   font-weight: 600;
   position: relative;
-  margin-bottom: 0;
+  margin-bottom: -1px;
   z-index: 1;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
 }
 .rte-root.expanded .rte-toolbar.is-one-row {
   flex-direction: column;
@@ -5352,12 +5265,11 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   max-width: 100%;
   min-width: 0;
   height: auto;
-  background: var(--tg-surface, #fff);
+  background: #fff;
   border-top: none;
-  border-bottom: 1px solid var(--tg-border, #e6e6e6);
-  padding: 8px 10px 4px;
-  gap: 2px;
-  min-height: 0;
+  padding: 8px 8px 0;
+  gap: 4px;
+  min-height: 108px;
   overflow: visible;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group {
@@ -5373,11 +5285,11 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   width: 100%;
   max-width: 100%;
   height: auto;
-  min-height: 0;
+  min-height: 96px;
   max-height: none;
   margin: 0;
-  gap: 2px;
-  padding: 2px 4px 22px;
+  gap: 4px;
+  padding: 8px 8px 24px;
   border: none;
   border-right: none;
   border-radius: 0;
@@ -5410,9 +5322,9 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-group-label {
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 16px;
-  color: var(--tg-text-3, #8e8e8e);
+  color: #605e5c;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-wrap {
   display: inline-flex;
@@ -5425,30 +5337,15 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  width: auto;
-  min-width: 64px;
+  width: 72px;
+  min-width: 72px;
   max-width: 88px;
-  height: 56px;
-  min-height: 56px;
+  height: 72px;
+  min-height: 72px;
   max-height: none;
   margin: 0;
-  padding: 6px 8px 4px;
-  gap: 2px;
-  border: 1px solid transparent;
-  border-radius: var(--tg-radius-md, 12px);
-  background: transparent;
-  color: var(--tg-text, #0f0f0f);
-  transition:
-    background-color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1)),
-    color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1));
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool:hover {
-  background: var(--tg-surface-2, #f4f4f5);
-  color: var(--tg-text, #0f0f0f);
-}
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.active {
-  background: var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
-  color: var(--tg-blue, #3390ec);
+  padding: 6px 4px 4px;
+  gap: 4px;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-label {
   position: static;
@@ -5466,66 +5363,81 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   text-align: center;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-icon {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
-  font-size: 22px;
-  background: transparent;
-  color: inherit;
-  box-shadow: none;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  font-size: 32px;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group :deep(.rte-ep-icon),
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group :deep(.rte-tool-icon > svg),
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group :deep(svg.rte-ep-icon) {
-  width: 22px !important;
-  height: 22px !important;
-  min-width: 22px;
-  min-height: 22px;
-  font-size: 22px;
-  color: inherit;
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px;
+  min-height: 32px;
+  font-size: 32px;
 }
 .rte-root.is-dark-editor .rte-ribbon-bar,
 .rte-root.is-dark-editor.expanded .rte-toolbar {
-  background: #1f2126;
+  background: #2b2f36;
   border-bottom-color: #3a3f47;
 }
-.rte-root.is-dark-editor .rte-ribbon-tabs,
-.rte-root.is-dark-editor .rte-ribbon-bar .rte-mode-bar {
-  background: rgba(255, 255, 255, 0.08);
-}
 .rte-root.is-dark-editor .rte-ribbon-tab {
-  color: #c8cdd3;
+  color: #f2f3f5;
 }
 .rte-root.is-dark-editor .rte-ribbon-tab:hover {
-  background: transparent;
+  background: rgba(255, 255, 255, 0.06);
+}
+.rte-root.is-dark-editor .rte-ribbon-tab.active {
+  background: #1f2329;
+  color: #7eb6ff;
+  border-color: #3a3f47;
+}
+.rte-tool-group[data-group-id='edit'] { --rte-icon-bg: linear-gradient(160deg, #60a5fa, #1d4ed8); }
+.rte-tool-group[data-group-id='style'] { --rte-icon-bg: linear-gradient(160deg, #4ade80, #15803d); }
+.rte-tool-group[data-group-id='paragraph'] { --rte-icon-bg: linear-gradient(160deg, #38bdf8, #0369a1); }
+.rte-tool-group[data-group-id='insert'] { --rte-icon-bg: linear-gradient(160deg, #2dd4bf, #0f766e); }
+.rte-tool-group[data-group-id='charts'] { --rte-icon-bg: linear-gradient(160deg, #a78bfa, #6d28d9); }
+.rte-tool-group[data-group-id='table'] { --rte-icon-bg: linear-gradient(160deg, #818cf8, #3730a3); }
+.rte-tool-group[data-group-id='blocks'] { --rte-icon-bg: linear-gradient(160deg, #f472b6, #be185d); }
+.rte-tool-group[data-group-id='notes'] { --rte-icon-bg: linear-gradient(160deg, #fbbf24, #b45309); }
+.rte-tool-group[data-group-id='review'] { --rte-icon-bg: linear-gradient(160deg, #fb7185, #b91c1c); }
+.rte-tool-group[data-group-id='view'] { --rte-icon-bg: linear-gradient(160deg, #94a3b8, #334155); }
+.rte-tool-group[data-group-id='tidy'] { --rte-icon-bg: linear-gradient(160deg, #38bdf8, #0369a1); }
+.rte-tool-group[data-group-id='picture'] { --rte-icon-bg: linear-gradient(160deg, #2dd4bf, #0f766e); }
+.rte-tool-group[data-group-id='frame'] { --rte-icon-bg: linear-gradient(160deg, #f472b6, #be185d); }
+.rte-tool-group[data-group-id='writing'] { --rte-icon-bg: linear-gradient(160deg, #38bdf8, #0369a1); }
+.rte-tool-group[data-group-id='page'] { --rte-icon-bg: linear-gradient(160deg, #fdba74, #c2410c); }
+.rte-tool-group[data-group-id='file'] { --rte-icon-bg: linear-gradient(160deg, #fb923c, #9a3412); }
+.rte-tool-group[data-group-id='other'] { --rte-icon-bg: linear-gradient(160deg, #d1d5db, #4b5563); }
+.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-icon {
+  border-radius: 8px;
+  background: var(--rte-icon-bg, var(--rte-head-fg, #1d4ed8));
+  color: #fff;
+  box-shadow: inset 0 -1px 0 rgba(15, 23, 42, 0.12);
+}
+.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool :deep(.rte-ep-icon),
+.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool :deep(.rte-tool-icon > svg) {
   color: #fff;
 }
-.rte-root.is-dark-editor .rte-ribbon-tab.active,
-.rte-root.is-dark-editor .rte-ribbon-bar .rte-mode-bar .rte-view-mode-tool.active {
-  background: #2c3138;
-  color: #8ec5f6;
-  border-color: transparent;
-}
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool:hover .rte-tool-icon {
-  filter: none;
-  background: transparent;
+  filter: brightness(1.08);
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.active .rte-tool-icon {
-  outline: none;
-  background: transparent;
-  color: var(--tg-blue, #3390ec);
+  outline: 2px solid var(--rte-head-fg, #1d4ed8);
+  outline-offset: 2px;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool:disabled .rte-tool-icon,
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.is-disabled .rte-tool-icon {
-  background: transparent;
-  color: var(--tg-text-3, #8e8e8e);
+  background: #e5e6eb;
+  color: #c9cdd4;
   filter: none;
   outline: none;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool:disabled :deep(.rte-ep-icon),
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.is-disabled :deep(.rte-ep-icon) {
-  color: var(--tg-text-3, #8e8e8e);
+  color: #c9cdd4;
 }
 .rte-group-settings {
   border: 0;
@@ -5538,14 +5450,14 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   cursor: pointer;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-icon.rte-color-icon {
-  background: transparent;
-  color: var(--rte-color-bar, var(--tg-text, #0f0f0f));
-  box-shadow: none;
-  overflow: visible;
+  background: var(--rte-icon-bg, var(--rte-head-fg, #15803d));
+  color: #fff;
+  box-shadow: inset 0 -1px 0 rgba(15, 23, 42, 0.12);
+  overflow: hidden;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool :deep(.rte-color-icon > svg),
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool :deep(.rte-color-icon .rte-ep-icon) {
-  color: var(--rte-color-bar, var(--tg-text, #0f0f0f));
+  color: #fff;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-icon.rte-color-icon::after {
   left: 0;
@@ -5565,9 +5477,7 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
 .rte-group-settings:hover {
   text-decoration: underline;
 }
-.rte-ribbon-tab.active {
-  color: var(--tg-blue, #3390ec);
-}
+.rte-ribbon-tab.active { color: var(--tg-blue, #3390ec); }
 .rte-root.is-dark-editor .rte-toolbar:not(.is-one-row) .rte-toolbar-tools {
   background: #1f2329;
 }

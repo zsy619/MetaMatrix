@@ -3,7 +3,7 @@
  * Ribbon 图标统一规范（回归门禁）：
  * - 功能区里每个命令都必须是 SVG 线稿，不能再出现「汉字 / Emoji」当图标；
  * - 所有线稿统一 stroke-width 1.7 + round 端点（与 Telegram 图标语言一致）；
- * - 图标槽位是 22×22 的中性线稿，选中才转品牌蓝。
+ * - 图标槽位保持 32×32（不改变现有图标大小）。
  */
 import { nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
