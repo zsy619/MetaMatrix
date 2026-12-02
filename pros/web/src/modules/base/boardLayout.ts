@@ -33,6 +33,57 @@ export function kanbanOverLimit(count: number, limit: number | null | undefined,
   return count >= limit
 }
 
+/** 同一负责人在这一列的卡片数达到「每人上限」时拒绝放入。 */
+export function kanbanAssigneeOverLimit(
+  assigneeCounts: Record<string, number>,
+  assignee: string,
+  limit: number | null | undefined,
+  alreadyIn: boolean,
+): boolean {
+  if (!assignee || limit == null || !Number.isFinite(limit) || limit <= 0) return false
+  if (alreadyIn) return false
+  return (assigneeCounts[assignee] ?? 0) >= limit
+}
+
+export type RepeatRule = 'none' | 'daily' | 'weekly' | 'monthly'
+
+/** 把一条日程按重复规则展开到可见日期范围内（含开始当天）。 */
+export function expandRecurrence(start: string, rule: string, rangeStart: string, rangeEnd: string): string[] {
+  const first = start.slice(0, 10)
+  const from = rangeStart.slice(0, 10)
+  const to = rangeEnd.slice(0, 10)
+  if (!first || !from || !to || to < from) return first ? [first] : []
+  const kind = (rule || 'none') as RepeatRule
+  if (kind !== 'daily' && kind !== 'weekly' && kind !== 'monthly') {
+    return first >= from && first <= to ? [first] : []
+  }
+  const out: string[] = []
+  let cursor = first
+  for (let guard = 0; guard < 400 && cursor <= to; guard += 1) {
+    if (cursor >= from) out.push(cursor)
+    if (kind === 'daily') cursor = addDaysIso(cursor, 1)
+    else if (kind === 'weekly') cursor = addDaysIso(cursor, 7)
+    else cursor = addMonthsIso(cursor, 1)
+  }
+  return out
+}
+
+function addDaysIso(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const date = new Date(Date.UTC(y, (m || 1) - 1, d || 1))
+  date.setUTCDate(date.getUTCDate() + days)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
+}
+
+function addMonthsIso(iso: string, months: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const date = new Date(Date.UTC(y, (m || 1) - 1, d || 1))
+  date.setUTCMonth(date.getUTCMonth() + months)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
+}
+
 /** 画廊卡片字段：配置优先；否则展示最多 6 个可读字段。 */
 export function galleryCardFields<T extends BoardField>(fields: T[], configured?: string[]): T[] {
   if (Array.isArray(configured) && configured.length) {

@@ -138,6 +138,85 @@ func (h *Handler) ReviseTable(ctx context.Context, c *app.RequestContext) {
 	c.JSON(http.StatusOK, report)
 }
 
+// SaveAutomations 保存表上的自动化规则。
+func (h *Handler) SaveAutomations(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := projectID(c)
+	if !ok {
+		return
+	}
+	tableID, ok := pathUUID(c, "tableId")
+	if !ok {
+		return
+	}
+	var body struct {
+		Rules []AutomationRule `json:"rules"`
+	}
+	if err := c.BindAndValidate(&body); err != nil {
+		fail(c, http.StatusBadRequest, "invalid body", "40001", err.Error())
+		return
+	}
+	if err := h.svc.SaveAutomations(ctx, uid, projectID, tableID, body.Rules); err != nil {
+		handleErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, map[string]any{"saved": len(body.Rules)})
+}
+
+// ListRecordComments 列出记录评论。
+func (h *Handler) ListRecordComments(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := projectID(c)
+	if !ok {
+		return
+	}
+	recordID, ok := pathUUID(c, "recordId")
+	if !ok {
+		return
+	}
+	items, err := h.svc.ListRecordComments(ctx, uid, projectID, recordID)
+	if err != nil {
+		handleErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, map[string]any{"items": items})
+}
+
+// AddRecordComment 给记录写一条评论。
+func (h *Handler) AddRecordComment(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := projectID(c)
+	if !ok {
+		return
+	}
+	recordID, ok := pathUUID(c, "recordId")
+	if !ok {
+		return
+	}
+	var body struct {
+		Body string `json:"body"`
+	}
+	if err := c.BindAndValidate(&body); err != nil {
+		fail(c, http.StatusBadRequest, "invalid body", "40001", err.Error())
+		return
+	}
+	item, err := h.svc.AddRecordComment(ctx, uid, projectID, recordID, body.Body)
+	if err != nil {
+		handleErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
 // RetryMigration 再试一次失败的旧表迁移。
 func (h *Handler) RetryMigration(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)

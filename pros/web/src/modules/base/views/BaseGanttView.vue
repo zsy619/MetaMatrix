@@ -10,7 +10,7 @@
  */
 import { computed, ref } from 'vue'
 import type { FieldMeta, RecordRow, ViewConfig } from '../types'
-import { ganttDayWidth, resizeBar, shiftBar, toggleDependency, type GanttZoom } from '../ganttLayout'
+import { criticalTaskIds, ganttDayWidth, resizeBar, shiftBar, startAfterLag, toggleDependency, type GanttZoom } from '../ganttLayout'
 
 const props = defineProps<{
   fields: FieldMeta[]
@@ -162,6 +162,18 @@ const dependencies = computed(() => {
   return lines
 })
 
+const criticalIds = computed(() => {
+  const tasks = bars.value
+    .filter((bar) => bar.startIso)
+    .map((bar) => ({
+      id: bar.row.id,
+      start: bar.startIso,
+      end: bar.endIso || bar.startIso,
+      deps: dependencies.value.filter((line) => line.toId === bar.row.id).map((line) => line.fromId),
+    }))
+  return new Set(criticalTaskIds(tasks))
+})
+
 function writeDates(rowId: string, start: string, end: string) {
   const startFieldId = startField.value?.id
   const endFieldId = endField.value?.id
@@ -191,7 +203,18 @@ function onBarPointerDown(event: PointerEvent, rowId: string, edge: 'move' | 'st
     window.removeEventListener('pointerup', up)
     if (!delta) return
     const next = edge === 'move' ? shiftBar(startIso, endIso, delta) : resizeBar(startIso, endIso, edge, delta)
-    writeDates(rowId, next.start, next.end)
+    const lag = Number(layout.value.ganttLagDays ?? 0)
+    let start = next.start
+    let end = next.end
+    for (const line of dependencies.value) {
+      if (line.toId !== rowId) continue
+      const pred = bars.value.find((item) => item.row.id === line.fromId)
+      if (!pred?.endIso) continue
+      const min = startAfterLag(pred.endIso, Number.isFinite(lag) ? lag : 0)
+      if (start < min) start = min
+    }
+    if (end < start) end = start
+    writeDates(rowId, start, end)
   }
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)
@@ -317,7 +340,10 @@ const days = computed(() =>
           <div
             v-if="!bar.unscheduled"
             class="be-gantt__bar"
-            :class="{ 'is-selected': selectedId === bar.row.id }"
+            :class="{
+              'is-critical': criticalIds.has(bar.row.id),
+              'is-selected': selectedId === bar.row.id,
+            }"
             :style="{ left: `${bar.offset}px`, width: `${bar.width}px` }"
             @pointerdown="onBarPointerDown($event, bar.row.id, 'move')"
           >
@@ -388,6 +414,7 @@ const days = computed(() =>
   cursor: grab;
 }
 
+.be-gantt__bar.is-critical { outline: 2px solid #e53935; }
 .be-gantt__bar.is-selected {
   outline: 2px solid #3390ec;
 }

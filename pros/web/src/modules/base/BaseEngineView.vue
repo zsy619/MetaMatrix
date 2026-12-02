@@ -38,6 +38,7 @@ import {
   Plus,
   Search,
   Setting,
+  Share,
   Sort,
   Tickets,
   Upload,
@@ -47,6 +48,8 @@ import { ensureUserNames, resolveUserName } from "./fields/userNames";
 import BaseBoardViews from "./views/BaseBoardViews.vue";
 import BaseFormView from "./views/BaseFormView.vue";
 import BaseGanttView from "./views/BaseGanttView.vue";
+import BaseHierarchyView from "./views/BaseHierarchyView.vue";
+import type { FormatRule } from "./conditionalFormat";
 import BaseBatchDialog from "./panels/BaseBatchDialog.vue";
 import BaseFieldManager from "./panels/BaseFieldManager.vue";
 import BaseFormulaDialog from "./panels/BaseFormulaDialog.vue";
@@ -101,6 +104,7 @@ import {
   transferRecord,
   recalcLookupRollup,
   reviseTable,
+  saveAutomations,
   type BaseEmbedder,
 } from "./api";
 import type {
@@ -351,7 +355,9 @@ const viewIcon = (type: ViewType) =>
           ? EditPen
           : type === "gantt"
             ? Histogram
-            : Picture;
+            : type === "hierarchy"
+              ? Share
+              : Picture;
 
 // —— 加载链路 ——
 
@@ -1011,6 +1017,7 @@ async function writeCell(payload: {
       version,
     );
     Object.assign(row, saved);
+    window.dispatchEvent(new CustomEvent("base:record-changed", { detail: { tableId: activeTableId.value } }));
   } catch (err) {
     row.fields[payload.fieldId] = previous;
     const status = (err as { status?: number }).status;
@@ -1494,6 +1501,44 @@ function hasPersonalQuery(view: BaseView): boolean {
   const uid = currentUserId.value;
   if (!uid) return false;
   return !!view.config?.personal?.[uid]?.query;
+}
+
+async function editAutomation() {
+  const tableId = activeTable.value?.id
+  if (!tableId) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      "写成：字段ID=值 => 目标字段ID=要写入的值",
+      "自动化",
+      { confirmButtonText: "保存", cancelButtonText: "取消" },
+    )
+    const matched = String(value || "").match(/^(\S+)=(.+?)\s*=>\s*(\S+)=(.*)$/)
+    if (!matched) {
+      ElMessage.warning("格式应为 字段ID=值 => 目标字段ID=要写入的值")
+      return
+    }
+    await saveAutomations(props.projectId, tableId, [
+      { whenField: matched[1], equals: matched[2].trim(), setField: matched[3], setValue: matched[4] },
+    ])
+    ElMessage.success("已保存自动化")
+  } catch {
+    /* 取消 */
+  }
+}
+
+async function onKanbanUserWip(limit: number) {
+  const view = activeView.value
+  if (!view) return
+  const layout = { ...((view.config?.layout as Record<string, unknown>) ?? {}), kanbanWipByUser: limit }
+  try {
+    await updateView(props.projectId, view.id, {
+      config: { ...(view.config ?? {}), layout },
+      version: view.version,
+    })
+    views.value = await listViews(props.projectId, activeTableId.value)
+  } catch (err) {
+    ElMessage.error((err as Error).message || '每人上限保存失败')
+  }
 }
 
 async function onKanbanWip(limit: number) {
@@ -2137,6 +2182,9 @@ onBeforeUnmount(() => {
               内嵌{{ embedders.length ? ` ${embedders.length}` : "" }}
             </el-button>
           </el-tooltip>
+          <el-tooltip content="当某个字段等于指定值时，自动改另一个字段" placement="bottom">
+            <el-button size="small" @click="editAutomation">自动化</el-button>
+          </el-tooltip>
           <el-tooltip content="谁在什么时候改了什么" placement="bottom">
             <el-button size="small" :icon="Clock" @click="showAudit = true"
               >操作记录</el-button
@@ -2255,6 +2303,7 @@ onBeforeUnmount(() => {
           :summary="summaryResult"
           :summary-group-field-id="summaryGroupFieldId"
           :summary-function="summaryFunction"
+          :format-rules="(activeView?.config as { conditionalFormats?: FormatRule[] } | undefined)?.conditionalFormats"
           @update-cell="onCellUpdate"
           @open-record="onOpenRecord"
           @add-row="onAddRow"
@@ -2289,6 +2338,13 @@ onBeforeUnmount(() => {
           @open-record="onOpenRecord"
           @open-record-ref="onOpenRecordRef"
         />
+        <BaseHierarchyView
+          v-else-if="viewType === 'hierarchy' && !legacy"
+          :fields="fields"
+          :rows="rows"
+          :view-config="activeView?.config"
+          @open-record="onOpenRecord"
+        />
         <BaseGanttView
           v-else-if="viewType === 'gantt' && !legacy"
           :fields="fields"
@@ -2318,6 +2374,7 @@ onBeforeUnmount(() => {
           @add-row="onAddRow"
           @reorder="onReorderRows"
           @set-wip="onKanbanWip"
+          @set-wip-user="onKanbanUserWip"
           @open-record-ref="onOpenRecordRef"
         />
         <!--
@@ -2439,6 +2496,7 @@ onBeforeUnmount(() => {
       :fields="fields"
       :editable="canEdit"
       :project-id="projectId"
+      :base-id="base?.id"
       :link-titles="linkTitles"
       :link-options="linkOptions"
       @close="activeRecord = undefined"

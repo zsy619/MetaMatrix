@@ -48,7 +48,7 @@ func TestTenantIsolationCrossSpaceRecordDenied(t *testing.T) {
 		&model.BaseApp{}, &model.BaseTable{}, &model.BaseField{},
 		&model.BaseRecord{}, &model.BaseRecordValue{}, &model.BaseView{},
 		&model.BaseEventOutbox{}, &model.BaseOperationLog{},
-		&model.BaseRecordLink{}, &model.BaseRecordReverseLink{}, &model.BaseRecordGrant{},
+		&model.BaseRecordLink{}, &model.BaseRecordReverseLink{}, &model.BaseRecordGrant{}, &model.BaseRecordComment{},
 		&model.BaseFieldPolicy{}, &model.BaseViewPref{},
 		&model.BaseFieldFormula{}, &model.BaseFormulaDependency{},
 	); err != nil {

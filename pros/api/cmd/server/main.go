@@ -435,6 +435,8 @@ func main() {
 		baseGroup.GET("/records/:recordId/doc-references", baseH.ListRecordDocReferences)
 		baseGroup.GET("/records/:recordId/grants", baseH.ListRecordGrants)
 		baseGroup.GET("/records/:recordId/relations", baseH.ListRecordRelations)
+		baseGroup.GET("/records/:recordId/comments", baseH.ListRecordComments)
+		baseGroup.POST("/records/:recordId/comments", baseH.AddRecordComment)
 		baseGroup.GET("/tables/:tableId/link-targets", baseH.ListLinkTargets)
 		// 异步导入任务：提交即返回 jobId，进度可轮询、可取消。
 		baseGroup.POST("/tables/:tableId/import-jobs", baseH.CreateImportJob)
@@ -453,6 +455,7 @@ func main() {
 		baseGroup.GET("/tables/:tableId/computed-fields", baseH.ListComputedFields)
 		baseGroup.POST("/tables/:tableId/lookup-rollup/recalc", baseH.RecalcLookupRollup)
 		baseGroup.POST("/tables/:tableId/revise", baseH.ReviseTable)
+		baseGroup.POST("/tables/:tableId/automations", baseH.SaveAutomations)
 		baseGroup.PATCH("/records/:recordId", baseH.UpdateRecord)
 		baseGroup.DELETE("/records/:recordId", baseH.DeleteRecord)
 		baseGroup.PATCH("/views/:viewId", baseH.UpdateView)

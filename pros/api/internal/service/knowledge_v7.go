@@ -133,13 +133,88 @@ func (s *KnowledgeService) resolveNodeShare(share *model.KnowledgeShare, unlocke
 			Data:   datatypes.JSON(defaultNodeData(shareKindForNode(&node))),
 		}
 	}
+	data := json.RawMessage(row.Data)
+	if shareKind(share) == "sheet" {
+		if live, ok := s.liveBaseSheet(*share.NodeID); ok {
+			data = live
+		}
+	}
 	return &SharedDoc{
 		Token:     share.Token,
 		Role:      share.Role,
 		Kind:      shareKind(share),
 		Title:     node.Title,
-		Data:      json.RawMessage(row.Data),
+		Data:      data,
 		ExpiresAt: share.ExpiresAt,
 		AllowCopy: share.AllowCopy,
 	}, nil
+}
+
+// liveBaseSheet 用节点上挂着的 Base 现查最多 200 行，分享页打开时看到的是当前数据。
+func (s *KnowledgeService) liveBaseSheet(nodeID uuid.UUID) ([]byte, bool) {
+	var app model.BaseApp
+	if err := s.db.Where("node_id = ? AND status = 1 AND deleted_at IS NULL", nodeID).First(&app).Error; err != nil {
+		return nil, false
+	}
+	var table model.BaseTable
+	if err := s.db.Where("base_id = ? AND status = 1 AND deleted_at IS NULL", app.ID).Order("sort_order ASC").First(&table).Error; err != nil {
+		return nil, false
+	}
+	var fields []model.BaseField
+	if err := s.db.Where("table_id = ? AND status = 1", table.ID).Order("sort_order ASC").Find(&fields).Error; err != nil || len(fields) == 0 {
+		return nil, false
+	}
+	var records []model.BaseRecord
+	if err := s.db.Where("table_id = ? AND deleted_at IS NULL", table.ID).Order("sort_order ASC").Limit(200).Find(&records).Error; err != nil {
+		return nil, false
+	}
+	type sheetField struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	type sheetRow struct {
+		ID    string         `json:"id"`
+		Cells map[string]any `json:"cells"`
+	}
+	outFields := make([]sheetField, 0, len(fields))
+	for _, field := range fields {
+		kind := "text"
+		switch field.Type {
+		case "number", "currency", "percent", "rating":
+			kind = "number"
+		case "date", "datetime":
+			kind = "date"
+		case "single_select":
+			kind = "select"
+		case "multi_select":
+			kind = "multiSelect"
+		case "checkbox":
+			kind = "checkbox"
+		case "link":
+			kind = "link"
+		case "user", "user_group":
+			kind = "person"
+		}
+		outFields = append(outFields, sheetField{ID: field.ID.String(), Name: field.Name, Type: kind})
+	}
+	outRows := make([]sheetRow, 0, len(records))
+	for _, rec := range records {
+		cells := map[string]any{}
+		_ = json.Unmarshal(rec.Data, &cells)
+		outRows = append(outRows, sheetRow{ID: rec.ID.String(), Cells: cells})
+	}
+	raw, err := json.Marshal(map[string]any{
+		"fields": outFields,
+		"rows":   outRows,
+		"views": []map[string]any{{
+			"id": "live", "name": table.Name, "type": "grid",
+			"filters": []any{}, "sortBy": nil, "sortOrder": "asc", "groupBy": nil,
+		}},
+		"live": true,
+	})
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
 }

@@ -17,6 +17,7 @@ var publicFormTypes = map[string]bool{
 	string(FieldDate): true, string(FieldDateTime): true, string(FieldCheckbox): true,
 	string(FieldSingleSelect): true, string(FieldMultiSelect): true,
 	string(FieldEmail): true, string(FieldPhone): true, string(FieldURL): true,
+	string(FieldAttachment): true, string(FieldUser): true, string(FieldUserGroup): true, string(FieldLink): true,
 }
 
 // IssueFormLink 给表单视图签发或取回对外收集链接。
@@ -92,6 +93,11 @@ func (s *Service) SubmitPublicForm(ctx context.Context, token string, fields map
 		field, ok := allowed[id]
 		if !ok {
 			return nil, fmt.Errorf("%w: 这个表单不接受该字段", ErrFieldValueInvalid)
+		}
+		if field.Type == string(FieldAttachment) {
+			if err := rejectBlockedAttachments(value); err != nil {
+				return nil, fmt.Errorf("%w: %s", ErrFieldValueInvalid, err.Error())
+			}
 		}
 		if field.Required && publicValueEmpty(field.Type, value) {
 			return nil, fmt.Errorf("%w: %s 为必填", ErrFieldValueInvalid, field.Name)

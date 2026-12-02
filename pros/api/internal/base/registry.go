@@ -39,6 +39,10 @@ const (
 	FieldLookup FieldType = "lookup"
 	// FieldRollup 汇总字段：对关联记录里的某个字段做聚合（求和 / 平均 / 计数…）。
 	FieldRollup FieldType = "rollup"
+	// FieldButton 是按钮：点击后打开链接，或把另一个字段写成固定值。
+	FieldButton FieldType = "button"
+	// FieldAutonumber 是自动编号，由服务端在创建记录时分配。
+	FieldAutonumber FieldType = "autonumber"
 )
 
 // 字段值在查询投影表里的物理列类型。
@@ -726,7 +730,7 @@ func (attachmentHandler) ValidateValue(v any, _ map[string]any) error {
 			return errors.New("attachment value must be a list")
 		}
 	}
-	return nil
+	return rejectBlockedAttachments(v)
 }
 func (attachmentHandler) Normalize(v any, _ map[string]any) (any, error) {
 	if v == nil {
@@ -780,7 +784,7 @@ type linkHandler struct{}
 func (linkHandler) Definition() FieldDefinition {
 	return FieldDefinition{
 		Type: FieldLink, Label: "关联记录", Icon: "relation", Version: 1, Color: "#f7bc2f",
-		Description: "关联到同一空间的其他表的记录",
+		Description: "默认同空间关联。跨空间仅当操作者是对方空间成员且能读到那条记录",
 		ConfigSchema: map[string]any{
 			"targetTableId": map[string]any{"type": "string", "default": ""},
 			"multiple":      map[string]any{"type": "boolean", "default": true},
@@ -1034,7 +1038,58 @@ func NewRegistry() *Registry {
 	r.register(systemFieldHandler{kind: FieldUpdatedAt, label: "更新时间", icon: "clock", color: "#8b5cf6", projected: ProjectedDate})
 	r.register(systemFieldHandler{kind: FieldCreatedBy, label: "创建人", icon: "user", color: "#3390ec", projected: ProjectedText})
 	r.register(systemFieldHandler{kind: FieldUpdatedBy, label: "更新人", icon: "user", color: "#3390ec", projected: ProjectedText})
+	r.register(buttonHandler{})
+	r.register(autonumberHandler{})
 	return r
+}
+
+type buttonHandler struct{}
+
+func (buttonHandler) Definition() FieldDefinition {
+	return FieldDefinition{
+		Type: FieldButton, Label: "按钮", Icon: "button", Version: 1, Color: "#3390ec",
+		Description: "点击后打开链接，或把另一个字段写成指定值",
+		ConfigSchema: map[string]any{
+			"label":         map[string]any{"type": "string", "default": "执行"},
+			"url":           map[string]any{"type": "string", "default": ""},
+			"targetFieldId": map[string]any{"type": "string", "default": ""},
+			"targetValue":   map[string]any{"type": "string", "default": ""},
+		},
+		Capabilities: FieldCapabilities{Editable: true, Filterable: false, Sortable: false, Groupable: false, Indexable: false},
+	}
+}
+func (buttonHandler) ValidateConfig(map[string]any) error     { return nil }
+func (buttonHandler) ValidateValue(any, map[string]any) error { return nil }
+func (buttonHandler) Normalize(v any, _ map[string]any) (any, error) {
+	if v == nil {
+		return "", nil
+	}
+	return strings.TrimSpace(fmt.Sprint(v)), nil
+}
+func (buttonHandler) ProjectedType() string { return ProjectedText }
+func (buttonHandler) Text(v any) string     { return fmt.Sprint(v) }
+
+type autonumberHandler struct{}
+
+func (autonumberHandler) Definition() FieldDefinition {
+	return FieldDefinition{
+		Type: FieldAutonumber, Label: "自动编号", Icon: "number", Version: 1, Color: "#707579",
+		Description: "创建记录时由服务端分配，可在配置里加前缀",
+		ConfigSchema: map[string]any{
+			"prefix": map[string]any{"type": "string", "default": ""},
+		},
+		Capabilities: FieldCapabilities{Editable: false, Filterable: true, Sortable: true, Groupable: false, Indexable: true, Computed: true},
+	}
+}
+func (autonumberHandler) ValidateConfig(map[string]any) error            { return nil }
+func (autonumberHandler) ValidateValue(any, map[string]any) error        { return nil }
+func (autonumberHandler) Normalize(v any, _ map[string]any) (any, error) { return v, nil }
+func (autonumberHandler) ProjectedType() string                          { return ProjectedText }
+func (autonumberHandler) Text(v any) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
 }
 
 // Get 返回字段处理器。

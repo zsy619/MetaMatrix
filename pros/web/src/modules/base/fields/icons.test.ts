@@ -25,6 +25,8 @@ const ALL_TYPES: FieldType[] = [
   'formula',
   'link',
   'doc',
+  'button',
+  'autonumber',
 ]
 
 describe('多维表格字段类型图标', () => {

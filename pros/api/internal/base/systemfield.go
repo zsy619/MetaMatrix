@@ -3,9 +3,11 @@ package base
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // —— 系统字段（只读） ——
@@ -124,4 +126,52 @@ func applySystemFields(idx *fieldIndex, data map[string]any, createdAt, updatedA
 			}
 		}
 	}
+}
+
+// applyAutonumbers 给还没有编号的自动编号字段分配「前缀 + 已有条数 + 1」。
+func applyAutonumbers(tx *gorm.DB, tableID uuid.UUID, idx *fieldIndex, data map[string]any) {
+	if tx == nil || idx == nil {
+		return
+	}
+	for id, meta := range idx.byID {
+		if FieldType(meta.Type) != FieldAutonumber {
+			continue
+		}
+		key := id.String()
+		if text := strings.TrimSpace(fmt.Sprint(data[key])); text != "" && data[key] != nil {
+			continue
+		}
+		var count int64
+		if err := tx.Model(&BaseRecordValue{}).Where("field_id = ? AND value_text <> ''", id).Count(&count).Error; err != nil {
+			continue
+		}
+		prefix := ""
+		if meta.Config != nil {
+			if value, ok := meta.Config["prefix"].(string); ok {
+				prefix = value
+			}
+		}
+		data[key] = prefix + strconv.FormatInt(count+1, 10)
+	}
+}
+
+// safeBroadcastChanges 只把没有字段级权限策略的新值放进事件。
+// 配了隐藏或只读策略的字段不带值，订阅端仍按 fieldIds 再拉一遍。
+func safeBroadcastChanges(idx *fieldIndex, data map[string]any, fieldIDs []string) map[string]any {
+	out := map[string]any{}
+	if idx == nil || data == nil {
+		return out
+	}
+	for _, raw := range fieldIDs {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			continue
+		}
+		meta, ok := idx.byID[id]
+		if !ok || meta.Config != nil && meta.Config["permissions"] != nil {
+			continue
+		}
+		out[raw] = data[raw]
+	}
+	return out
 }

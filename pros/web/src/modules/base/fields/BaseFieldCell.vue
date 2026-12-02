@@ -87,6 +87,7 @@ const emit = defineEmits<{
   (e: "update:modelValue", value: unknown): void;
   (e: "request-detail"): void;
   (e: "open-doc", nodeId: string): void;
+  (e: "button-set", payload: { fieldId: string; value: unknown }): void;
   (
     e: "open-record-ref",
     payload: { tableId: string; recordId: string; title: string },
@@ -442,6 +443,13 @@ const display = computed(() => {
 });
 
 const isEmpty = computed(() => display.value === "");
+
+function runButton() {
+  const url = String(props.field.config?.url || "");
+  if (url) window.open(url, "_blank", "noopener,noreferrer");
+  const target = String(props.field.config?.targetFieldId || "");
+  if (target) emit("button-set", { fieldId: target, value: props.field.config?.targetValue ?? "" });
+}
 
 /** 中文输入法组合中：回车用来上屏，不能当成提交。 */
 const composing = ref(false);
@@ -1118,6 +1126,14 @@ watch(
         </template>
         <span v-else class="base-cell__text is-empty">—</span>
       </span>
+      <button
+        v-else-if="field.type === 'button'"
+        type="button"
+        class="base-cell__text"
+        @click.stop="runButton"
+      >
+        {{ String(field.config?.label || '执行') }}
+      </button>
       <span
         v-else-if="field.type === 'checkbox'"
         class="base-cell__check"

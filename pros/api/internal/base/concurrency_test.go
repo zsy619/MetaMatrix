@@ -90,7 +90,7 @@ func newConcFixture(t *testing.T) *concFixture {
 		&model.BaseRecord{}, &model.BaseRecordValue{}, &model.BaseView{},
 		&model.BaseRecordLink{}, &model.BaseEventOutbox{}, &model.BaseOperationLog{},
 		&model.BaseFieldFormula{}, &model.BaseFormulaDependency{},
-		&model.BaseRecordReverseLink{}, &model.BaseRecordGrant{}, &model.BaseFieldPolicy{},
+		&model.BaseRecordReverseLink{}, &model.BaseRecordGrant{}, &model.BaseRecordComment{}, &model.BaseFieldPolicy{},
 		&model.BaseViewPref{}, &model.BaseImportJob{}, &model.BaseUserGroup{},
 	); err != nil {
 		t.Fatalf("migrate failed: %v", err)

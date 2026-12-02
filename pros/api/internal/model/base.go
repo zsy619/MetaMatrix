@@ -425,3 +425,17 @@ type BaseUserGroup struct {
 }
 
 func (BaseUserGroup) TableName() string { return "base_user_groups" }
+
+// BaseRecordComment 是记录上的评论。动态仍走操作审计，评论是给人留言的。
+type BaseRecordComment struct {
+	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	TenantID  uuid.UUID `gorm:"type:uuid;not null;default:'00000000-0000-0000-0000-000000000000';index" json:"tenantId"`
+	ProjectID uuid.UUID `gorm:"type:uuid;not null;index" json:"projectId"`
+	TableID   uuid.UUID `gorm:"type:uuid;not null;index" json:"tableId"`
+	RecordID  uuid.UUID `gorm:"type:uuid;not null;index:idx_base_record_comment_record" json:"recordId"`
+	AuthorID  uuid.UUID `gorm:"type:uuid;not null" json:"authorId"`
+	Body      string    `gorm:"type:text;not null;default:''" json:"body"`
+	CreatedAt time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`
+}
+
+func (BaseRecordComment) TableName() string { return "base_record_comments" }

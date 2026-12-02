@@ -54,6 +54,19 @@ async function submit() {
         .filter(Boolean)
     } else if (field.type === 'number' || field.type === 'currency' || field.type === 'percent' || field.type === 'rating') {
       payload[field.id] = raw === '' || raw == null ? null : Number(raw)
+    } else if (field.type === 'attachment') {
+      const text = String(raw || '')
+      payload[field.id] = text
+        ? text.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+            const [name, url] = line.split('|')
+            return { name: (name || url || '').trim(), url: (url || name || '').trim() }
+          })
+        : []
+    } else if (field.type === 'user' || field.type === 'user_group' || field.type === 'link') {
+      payload[field.id] = String(raw || '')
+        .split(/[,、;；]/)
+        .map((item) => item.trim())
+        .filter(Boolean)
     } else {
       payload[field.id] = raw
     }
@@ -90,6 +103,17 @@ onMounted(load)
       <label v-for="field in fields" :key="field.id" class="form-fill__row">
         <span>{{ field.name }}<i v-if="field.required">*</i></span>
         <textarea v-if="field.type === 'long_text'" v-model="values[field.id] as string" rows="4" />
+        <textarea
+          v-else-if="field.type === 'attachment'"
+          v-model="values[field.id] as string"
+          rows="3"
+          placeholder="每行一个：文件名|https://地址"
+        />
+        <input
+          v-else-if="field.type === 'user' || field.type === 'user_group' || field.type === 'link'"
+          v-model="values[field.id]"
+          :placeholder="field.type === 'link' ? '关联记录编号，多个用逗号分隔' : '成员或分组编号，多个用逗号分隔'"
+        />
         <select v-else-if="field.type === 'single_select'" v-model="values[field.id]">
           <option value="">请选择</option>
           <option v-for="opt in field.options ?? []" :key="opt" :value="opt">{{ opt }}</option>

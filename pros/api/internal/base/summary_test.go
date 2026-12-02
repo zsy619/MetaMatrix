@@ -60,7 +60,7 @@ func newSummaryFixture(t *testing.T) *summaryFixture {
 		&model.BaseRecord{}, &model.BaseRecordValue{}, &model.BaseView{},
 		&model.BaseRecordLink{}, &model.BaseEventOutbox{}, &model.BaseOperationLog{},
 		&model.BaseFieldFormula{}, &model.BaseFormulaDependency{},
-		&model.BaseRecordReverseLink{}, &model.BaseRecordGrant{}, &model.BaseFieldPolicy{},
+		&model.BaseRecordReverseLink{}, &model.BaseRecordGrant{}, &model.BaseRecordComment{}, &model.BaseFieldPolicy{},
 		&model.BaseViewPref{}, &model.BaseImportJob{}, &model.BaseUserGroup{},
 	); err != nil {
 		t.Skipf("建表失败，跳过汇总用例：%v", err)
