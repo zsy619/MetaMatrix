@@ -86,7 +86,7 @@ import { createLiveLinkedDatabaseSync, transactionTouchesLinkedSheet, type LiveL
 import { describeSheetContentConflict } from '../../extensions/databaseBlockSheet'
 import { resolveConflictHtml, type BlockConflictChoice, type SaveConflictChoice } from './saveConflict'
 import { collapseCrumbs, omitKnownDocs } from '../../utils/kbRound'
-import { fillTemplatePlaceholders } from '../../utils/templateFill'
+import { fillTemplatePlaceholders, findTemplatePlaceholders } from '../../utils/templateFill'
 
 const props = defineProps<{
   documentId: string
@@ -269,18 +269,25 @@ const backrefDocIds = ref<string[]>([])
 const visibleRelated = computed(() => omitKnownDocs(relatedDocs.value, backrefDocIds.value))
 
 function refillPlaceholders() {
+  const pending = findTemplatePlaceholders(html.value)
+  if (!pending.length) {
+    ElMessage.info('正文里没有还没填的占位符')
+    return
+  }
   const next = fillTemplatePlaceholders(html.value, {
     title: title.value,
     author: authStore.user?.displayName || '',
   })
   if (next === html.value) {
-    ElMessage.info('正文里没有还没填的 {日期} 或 {作者}')
+    ElMessage.info('正文里没有还没填的占位符')
     return
   }
   html.value = next
   dirty.value = true
-  ElMessage.success('已填入日期和作者')
+  ElMessage.success(`已填入 ${pending.join('、')}`)
 }
+/** 正文里还剩的占位符；一个都没有时，「填入占位」入口整块隐藏。 */
+const pendingPlaceholders = computed(() => findTemplatePlaceholders(html.value))
 /** 阅读位置记忆作用域：同一篇文档下次打开回到上次滚动的地方。 */
 const scrollMemoryKey = computed(() => `doc:${props.documentId}`)
 const route = useRoute()
@@ -1317,7 +1324,13 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
           <span v-if="index < crumbTrail.length - 1" class="doc-view__crumb-sep">/</span>
         </template>
       </nav>
-      <button type="button" class="doc-view__crumb-item" title="把正文里留下的 {日期}、{作者} 填上" @click="refillPlaceholders">填入占位</button>
+      <button
+        v-if="pendingPlaceholders.length"
+        type="button"
+        class="doc-view__crumb-item"
+        :title="`把正文里留下的 ${pendingPlaceholders.join('、')} 填上`"
+        @click="refillPlaceholders"
+      >填入占位</button>
       <IconPickerPopover
         v-if="icon"
         :model-value="icon"
