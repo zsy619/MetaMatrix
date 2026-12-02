@@ -8,6 +8,7 @@ import {
   normalizeSyncBlockStatus,
   refreshSyncBlock,
   renderSyncBlockInto,
+  syncBlockSyncedLabel,
   syncBlockFailureState,
   syncBlockSourceHref,
   syncBlockView,
@@ -125,7 +126,7 @@ describe('同步块渲染', () => {
     expect(el.getAttribute('data-sync-status')).toBe('synced')
     expect(el.textContent).toContain('方案文档')
     expect(el.textContent).toContain('旧快照内容')
-    expect(el.textContent).toContain('同步于 2026-11-04 09:00')
+    expect(el.textContent).toContain('上次成功 2026-11-04 09:00')
     expect(el.querySelector('.rte-sync-block-btn.is-refresh')?.textContent).toBe('刷新')
     expect(el.querySelector('.rte-sync-block-notice')).toBeNull()
   })
@@ -194,6 +195,15 @@ describe('同步块渲染', () => {
     renderSyncBlockInto(el, opts({ status: 'synced' }))
     expect(el.querySelector('.rte-sync-block-btn.is-remove')).toBeNull()
     expect(el.getAttribute('data-sync-status')).toBe('synced')
+  })
+
+  it('写出上次成功时间，刷新中先不写', () => {
+    expect(syncBlockSyncedLabel('2026-12-02T01:05:00Z', 'synced')).toContain('上次成功')
+    expect(syncBlockSyncedLabel('2026-12-02T01:05:00Z', 'missing')).toContain('上次成功')
+    expect(syncBlockSyncedLabel('2026-12-02T01:05:00Z', 'loading')).toBe('')
+    const el = document.createElement('div')
+    renderSyncBlockInto(el, opts({ status: 'synced', syncedAt: '2026-12-02T01:05:00Z' }))
+    expect(el.querySelector('.rte-sync-block-time')?.textContent).toContain('上次成功')
   })
 
   it('来源链接带面板参数', () => {

@@ -6,6 +6,7 @@ import {
   refreshSyncBlock,
   renderSyncBlockInto,
   syncBlockSourceHref,
+  syncBlockSyncedLabel,
   syncBlockView,
 } from '../utils/rteSyncBlock'
 
@@ -131,8 +132,9 @@ export const SyncBlock = Node.create({
         '正在刷新同步内容…',
       ])
     }
-    if (attrs.syncedAt) {
-      children.push(['div', { class: 'rte-sync-block-time' }, `同步于 ${attrs.syncedAt}`])
+    const syncedLabel = syncBlockSyncedLabel(attrs.syncedAt, status)
+    if (syncedLabel) {
+      children.push(['div', { class: 'rte-sync-block-time' }, syncedLabel])
     }
     return [
       'div',

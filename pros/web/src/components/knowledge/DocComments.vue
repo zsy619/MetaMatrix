@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as knowledgeApi from '../../api/knowledge'
 import * as knowledgeApiV5 from '../../api/knowledge_v5'
@@ -15,6 +15,8 @@ const props = defineProps<{
   /** 划线区间（正文字符偏移）：-1 表示整篇评论。 */
   anchorFrom?: number
   anchorTo?: number
+  /** 检索命中的评论，打开后滚到这一条。 */
+  focusId?: string
 }>()
 
 const comments = ref<DocComment[]>([])
@@ -57,6 +59,14 @@ async function load() {
   } finally {
     loading.value = false
   }
+  await scrollToFocus()
+}
+
+async function scrollToFocus() {
+  const id = props.focusId
+  if (!id) return
+  await nextTick()
+  document.getElementById(`kb-comment-${id}`)?.scrollIntoView({ block: 'center' })
 }
 
 async function loadUsers() {
@@ -143,6 +153,8 @@ watch(
     void loadUsers()
   },
 )
+watch(() => props.focusId, () => { void scrollToFocus() })
+
 onMounted(() => {
   void load()
   void loadUsers()
@@ -214,6 +226,7 @@ onMounted(() => {
     <ul v-else class="doc-comments__list">
       <li
         v-for="comment in visible"
+        :id="`kb-comment-${comment.id}`"
         :key="comment.id"
         class="doc-comments__item"
         :class="{ 'is-unread': comment.unread }"

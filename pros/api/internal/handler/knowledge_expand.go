@@ -859,3 +859,66 @@ func (h *KnowledgeHandler) MissingTemplateSections(ctx context.Context, c *app.R
 	}
 	c.JSON(http.StatusOK, map[string][]string{"missing": missing})
 }
+
+// VersionSection 从历史版本里取出一个标题下的正文。
+func (h *KnowledgeHandler) VersionSection(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "docId")
+	if !ok {
+		return
+	}
+	versionID, ok := parseID(c, "versionId")
+	if !ok {
+		return
+	}
+	text, err := h.svc.VersionSection(uid, docID, versionID, string(c.Query("heading")))
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]string{"html": text})
+}
+
+// ListAssetUsages 列出素材被哪些节点引用。
+func (h *KnowledgeHandler) ListAssetUsages(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	assetID, ok := parseID(c, "assetId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListAssetUsages(uid, projectID, assetID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// AuditSpace 返回一个知识库的粗检数字。
+func (h *KnowledgeHandler) AuditSpace(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := parseID(c, "spaceId")
+	if !ok {
+		return
+	}
+	row, err := h.svc.AuditSpace(uid, projectID, spaceID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}

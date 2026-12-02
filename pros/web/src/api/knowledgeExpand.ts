@@ -33,6 +33,12 @@ export function suggestSearch(projectId: string, query: string) {
   )
 }
 
+export type DocPerson = { userId: string; name: string; editing: boolean }
+
+export function listDocPresence(projectId: string, docId: string) {
+  return apiRequest<DocPerson[]>(`/projects/${projectId}/knowledge/docs/${docId}/presence`, { cache: 'no-store' })
+}
+
 export function saveCatalogView(projectId: string, name: string, query: string) {
   return apiRequest(`/projects/${projectId}/knowledge/catalog-views`, {
     method: 'PUT',

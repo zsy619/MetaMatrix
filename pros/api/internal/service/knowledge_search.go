@@ -257,6 +257,7 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	}
 
 	s.fillSpaceNames(hits)
+	s.attachCommentAnchors(hits, query)
 
 	switch f.Sort {
 	case "word":
@@ -265,6 +266,28 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Title < hits[j].Title })
 	}
 	return filterSearchHits(rawQuery, hits), nil
+}
+
+// attachCommentAnchors 给命中了评论正文的结果带上评论 id。
+func (s *KnowledgeService) attachCommentAnchors(hits []KnowledgeSearchHit, query string) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return
+	}
+	like := "%" + strings.ToLower(query) + "%"
+	for i := range hits {
+		if hits[i].DocumentID == "" {
+			continue
+		}
+		var ids []string
+		err := s.db.Table("kb_comments").
+			Where("doc_id = ? AND "+s.ilike("content")+" ?", hits[i].DocumentID, like).
+			Limit(1).Pluck("id", &ids).Error
+		if err != nil || len(ids) == 0 {
+			continue
+		}
+		hits[i].CommentID = ids[0]
+	}
 }
 
 // fillSpaceNames 按知识库 id 补上名称，检索结果才能按库分组。

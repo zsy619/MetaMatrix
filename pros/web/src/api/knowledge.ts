@@ -706,6 +706,8 @@ export type KnowledgeSearchHit = {
   tags: string
   updatedAt: string
   snippet: string
+  /** 命中评论时的评论 id，用来滚到那一条。 */
+  commentId?: string
   /** 正文字数：搜索结果按字数排序时用。 */
   words: number
   /** 检索超时后降级（只按标题命中）时为 true（069）。 */

@@ -646,6 +646,8 @@ type KnowledgeSearchHit struct {
 	Tags      string    `json:"tags"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Snippet   string    `json:"snippet"`
+	// CommentID 是命中了评论时的评论 id，前端用来滚到那一条。
+	CommentID string `json:"commentId,omitempty"`
 	// Words 是正文字数：搜索结果按字数排序时用它。
 	Words int `json:"words"`
 	// Degraded 为真表示这次检索超时降级过：只按标题类字段命中，正文没参与匹配。

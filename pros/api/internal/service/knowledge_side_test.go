@@ -260,3 +260,166 @@ func TestEvidenceIncludesShareOpen(t *testing.T) {
 		t.Fatalf("evidence = %q err=%v", text, err)
 	}
 }
+
+func TestExtractSectionStopsAtSameLevel(t *testing.T) {
+	html := `<h2>背景</h2><p>甲</p><h3>细节</h3><p>乙</p><h2>结论</h2><p>丙</p>`
+	got := ExtractSection(html, "背景")
+	if !strings.Contains(got, "细节") || strings.Contains(got, "结论") {
+		t.Fatalf("section = %q", got)
+	}
+	if ExtractSection(html, "没有") != "" {
+		t.Fatal("missing heading should be empty")
+	}
+}
+
+func TestProjectDeleteForgetsReading(t *testing.T) {
+	db := openProjectsSQLite(t)
+	if err := db.AutoMigrate(&readingStateSQLite{}, &searchHistorySQLite{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := uuid.New()
+	project, err := NewProjectsService(db).Create(owner, "项目", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := db.Create(&readingStateSQLite{
+		ID: uuid.New(), ProjectID: project.ID, UserID: owner, DocID: uuid.New(), UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&searchHistorySQLite{
+		ID: uuid.New(), ProjectID: project.ID, UserID: owner, Query: "周报", CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := NewProjectsService(db).Delete(owner, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	if err := db.Model(&readingStateSQLite{}).Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("reading left = %d err=%v", n, err)
+	}
+	n = 0
+	if err := db.Model(&searchHistorySQLite{}).Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("history left = %d err=%v", n, err)
+	}
+}
+
+type mediaRefSQLite struct {
+	ID           uuid.UUID `gorm:"type:uuid;primaryKey"`
+	UserID       uuid.UUID `gorm:"type:uuid;not null"`
+	AssetID      uuid.UUID `gorm:"type:uuid;not null"`
+	RefType      string    `gorm:"type:varchar(32);not null"`
+	RefID        string    `gorm:"type:varchar(128);not null"`
+	InsertedPath string    `gorm:"type:varchar(255);not null"`
+	CreatedAt    time.Time `gorm:"not null"`
+}
+
+func (mediaRefSQLite) TableName() string { return "media_references" }
+
+func TestAssetUsageAndSpaceAudit(t *testing.T) {
+	db := openProjectsSQLite(t)
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeSQLite{}, &mediaRefSQLite{}, &docPolicySQLite{}, &searchDocSQLite{}, &knowledgeTemplateSQLite{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := uuid.New()
+	project, err := NewProjectsService(db).Create(owner, "库", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewKnowledgeService(db)
+	space, err := svc.CreateSpace(owner, project.ID, KnowledgeSpaceInput{Name: "产品"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	docID := uuid.New()
+	nodeID := uuid.New()
+	pid := project.ID
+	if err := db.Create(&searchDocSQLite{
+		ID: docID, OwnerUserID: owner, CanvasType: "doc", Title: "说明",
+		CurrentData: datatypes.JSON(`{"html":"<h2>背景</h2>"}`),
+		ProjectID:   &pid, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&knowledgeNodeSQLite{
+		ID: nodeID, ProjectID: project.ID, SpaceID: &space.ID, NodeType: "doc",
+		DocumentID: &docID, Title: "说明", CreatedBy: owner, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&knowledgeNodeSQLite{
+		ID: uuid.New(), ProjectID: project.ID, SpaceID: &space.ID, NodeType: "doc",
+		Title: "", CreatedBy: owner, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	assetID := uuid.New()
+	if err := db.Create(&mediaRefSQLite{
+		ID: uuid.New(), UserID: owner, AssetID: assetID, RefType: kbNodeMediaRefType,
+		RefID: nodeID.String(), InsertedPath: "/media/" + assetID.String(), CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	usages, err := svc.ListAssetUsages(owner, project.ID, assetID)
+	if err != nil || len(usages) != 1 || usages[0].Title != "说明" {
+		t.Fatalf("usages = %#v err=%v", usages, err)
+	}
+	tplID := uuid.New()
+	if err := db.Create(&knowledgeTemplateSQLite{
+		ID: tplID, Key: "brief", Label: "简报", HTML: `<h2 data-required="1">背景</h2><h2 data-required="1">结论</h2>`,
+		Properties: datatypes.JSON(`[]`), CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := tplID.String()
+	if _, err := svc.UpdateSpace(owner, project.ID, space.ID, KnowledgeSpaceInput{DefaultTemplateID: &id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&docPolicySQLite{
+		ID: uuid.New(), ProjectID: project.ID, DocID: docID, Classification: "secret",
+		Frozen: true, ReviewStage: "draft", UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	audit, err := svc.AuditSpace(owner, project.ID, space.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if audit.Nodes != 2 || audit.EmptyTitles != 1 || audit.Secret != 1 || audit.Frozen != 1 || audit.MissingRequired != 1 {
+		t.Fatalf("audit = %+v", audit)
+	}
+}
+
+func TestSearchHitCarriesComment(t *testing.T) {
+	db, owner, project, svc := openSearchSQLite(t)
+	docID := uuid.New()
+	now := time.Now().UTC()
+	pid := project.ID
+	commentID := uuid.New()
+	if err := db.Create(&searchDocSQLite{
+		ID: docID, OwnerUserID: owner, CanvasType: "doc", Title: "无标题词",
+		CurrentData: datatypes.JSON(`{}`), ContentText: "正文没有那个词",
+		ProjectID: &pid, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&knowledgeNodeSQLite{
+		ID: uuid.New(), ProjectID: project.ID, NodeType: "doc",
+		DocumentID: &docID, Title: "无标题词", CreatedBy: owner, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&docCommentSQLite{
+		ID: commentID, DocID: docID, AuthorUserID: owner, Content: "请补充预算",
+		Reactions: datatypes.JSON(`{}`), CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	hits, err := svc.SearchSpace(owner, project.ID, KnowledgeSearchFilter{Query: "预算"})
+	if err != nil || len(hits) == 0 || hits[0].CommentID != commentID.String() {
+		t.Fatalf("hits = %#v err=%v", hits, err)
+	}
+}

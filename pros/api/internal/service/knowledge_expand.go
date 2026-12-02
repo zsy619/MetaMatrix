@@ -1748,6 +1748,149 @@ func (s *KnowledgeService) MissingTemplateSections(userID, projectID, docID uuid
 	return missing, nil
 }
 
+// ExtractSection 从 HTML 里取出某个标题及其后文，直到同级或更高级标题。
+func ExtractSection(html, heading string) string {
+	heading = strings.TrimSpace(plainText(heading))
+	if heading == "" || strings.TrimSpace(html) == "" {
+		return ""
+	}
+	matches := requiredHeadingRe.FindAllStringSubmatchIndex(html, -1)
+	for i, match := range matches {
+		if len(match) < 6 || match[4] < 0 {
+			continue
+		}
+		if plainText(html[match[4]:match[5]]) != heading {
+			continue
+		}
+		level := headingLevel(html[match[0]:match[1]])
+		end := len(html)
+		for _, next := range matches[i+1:] {
+			if headingLevel(html[next[0]:next[1]]) <= level {
+				end = next[0]
+				break
+			}
+		}
+		return strings.TrimSpace(html[match[0]:end])
+	}
+	return ""
+}
+
+func headingLevel(tag string) int {
+	lower := strings.ToLower(tag)
+	if len(lower) < 3 || lower[0] != '<' || lower[1] != 'h' || lower[2] < '1' || lower[2] > '6' {
+		return 6
+	}
+	return int(lower[2] - '0')
+}
+
+// VersionSection 从一条历史版本里取出指定标题下的那段正文。
+func (s *KnowledgeService) VersionSection(userID, docID, versionID uuid.UUID, heading string) (string, error) {
+	if _, err := s.accessDocument(userID, docID, SpaceRoleViewer); err != nil {
+		return "", err
+	}
+	var html string
+	if err := s.db.Table("kb_doc_versions").Select("html").
+		Where("id = ? AND document_id = ?", versionID, docID).Scan(&html).Error; err != nil {
+		return "", err
+	}
+	section := ExtractSection(html, heading)
+	if section == "" {
+		return "", ErrValidation
+	}
+	return section, nil
+}
+
+// AssetUsage 是一份素材被哪篇文档引用。
+type AssetUsage struct {
+	NodeID string `json:"nodeId"`
+	Title  string `json:"title"`
+	Path   string `json:"path"`
+}
+
+// ListAssetUsages 列出这份素材在当前项目里被哪些节点引用。
+func (s *KnowledgeService) ListAssetUsages(userID, projectID, assetID uuid.UUID) ([]AssetUsage, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	type ref struct {
+		RefID string
+		Path  string `gorm:"column:inserted_path"`
+	}
+	var refs []ref
+	err := s.db.Table("media_references").Select("ref_id, inserted_path").
+		Where("asset_id = ? AND ref_type = ?", assetID, kbNodeMediaRefType).Scan(&refs).Error
+	if missingRelation(err) {
+		return []AssetUsage{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AssetUsage, 0, len(refs))
+	for _, row := range refs {
+		var titles []string
+		if err := s.db.Table("kb_nodes").Where("id = ? AND project_id = ?", row.RefID, projectID).Limit(1).Pluck("title", &titles).Error; err != nil || len(titles) == 0 {
+			continue
+		}
+		out = append(out, AssetUsage{NodeID: row.RefID, Title: titles[0], Path: row.Path})
+	}
+	return out, nil
+}
+
+// SpaceAudit 是一个知识库的粗检结果。
+type SpaceAudit struct {
+	Nodes           int `json:"nodes"`
+	EmptyTitles     int `json:"emptyTitles"`
+	Secret          int `json:"secret"`
+	Frozen          int `json:"frozen"`
+	MissingRequired int `json:"missingRequired"`
+}
+
+// AuditSpace 统计空标题、秘密、冻结，以及相对默认模板还缺章节的文档数。
+func (s *KnowledgeService) AuditSpace(userID, projectID, spaceID uuid.UUID) (*SpaceAudit, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	if _, err := s.loadSpace(userID, projectID, spaceID); err != nil {
+		return nil, err
+	}
+	out := &SpaceAudit{}
+	var n int64
+	if err := s.db.Table("kb_nodes").Where("space_id = ? AND trashed_at IS NULL", spaceID).Count(&n).Error; err != nil {
+		return nil, err
+	}
+	out.Nodes = int(n)
+	n = 0
+	if err := s.db.Table("kb_nodes").Where("space_id = ? AND trashed_at IS NULL AND title = ''", spaceID).Count(&n).Error; err != nil {
+		return nil, err
+	}
+	out.EmptyTitles = int(n)
+	countPolicy := func(where string, args ...any) int {
+		var c int64
+		err := s.db.Table("kb_doc_policies").
+			Where(where, args...).
+			Count(&c).Error
+		if err != nil {
+			return 0
+		}
+		return int(c)
+	}
+	out.Secret = countPolicy("project_id = ? AND classification = ? AND doc_id IN (SELECT document_id FROM kb_nodes WHERE space_id = ? AND document_id IS NOT NULL)", projectID, "secret", spaceID)
+	out.Frozen = countPolicy("project_id = ? AND frozen = ? AND doc_id IN (SELECT document_id FROM kb_nodes WHERE space_id = ? AND document_id IS NOT NULL)", projectID, true, spaceID)
+	var docIDs []string
+	_ = s.db.Table("kb_nodes").Where("space_id = ? AND document_id IS NOT NULL AND trashed_at IS NULL", spaceID).Limit(40).Pluck("document_id", &docIDs)
+	for _, id := range docIDs {
+		docID, err := uuid.Parse(id)
+		if err != nil {
+			continue
+		}
+		missing, err := s.MissingTemplateSections(userID, projectID, docID)
+		if err == nil && len(missing) > 0 {
+			out.MissingRequired++
+		}
+	}
+	return out, nil
+}
+
 // TextDiff 按行比较两段纯文本，多出来的行以 + 开头，少掉的行以 - 开头。
 func TextDiff(before, after string) string {
 	a := strings.Split(strings.ReplaceAll(before, "\r\n", "\n"), "\n")

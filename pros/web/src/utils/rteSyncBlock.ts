@@ -204,6 +204,16 @@ export async function refreshSyncBlock(params: {
   }
 }
 
+/** 展示上次同步成功的时间。正在刷新时不显示，避免把进行中的请求写成成功。 */
+export function syncBlockSyncedLabel(syncedAt: string | undefined, status?: SyncBlockStatus): string {
+  const raw = (syncedAt || '').trim()
+  if (!raw || status === 'loading') return ''
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return `上次成功 ${raw}`
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `上次成功 ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 /** 来源文档的站内跳转链接（hash 路由）。 */
 export function syncBlockSourceHref(source: {
   documentId: string
@@ -332,7 +342,7 @@ export function renderSyncBlockInto(el: HTMLElement, opts: SyncBlockRenderOption
   if (opts.syncedAt) {
     const time = el.ownerDocument.createElement('div')
     time.className = 'rte-sync-block-time'
-    time.textContent = `同步于 ${opts.syncedAt}`
+    time.textContent = syncBlockSyncedLabel(opts.syncedAt, opts.status)
     el.appendChild(time)
   }
 

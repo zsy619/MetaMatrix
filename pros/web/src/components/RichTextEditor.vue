@@ -189,6 +189,7 @@ import { imageDisplayWidthPatch } from '../utils/rteImageLayout'
 import { DOMSerializer } from '@tiptap/pm/model'
 import { htmlWithSuggestionsAccepted } from '../utils/rteSuggestions'
 import { composePrintBody } from '../utils/rtePrintBody'
+import { glossaryTerms, linkGlossary } from '../utils/rteGlossary'
 import { buildExportHtmlWithCharts } from '../utils/rteExportChartSnapshots'
 import { rewritePrintMediaSrc } from '../utils/rtePrintMedia'
 import { useCommentThreads } from './rte/composables/useCommentThreads'
@@ -687,6 +688,7 @@ const taskOpenOnly = ref(false)
 const printLinkUrls = ref(false)
 const printHideComments = ref(false)
 const printSelectionOnly = ref(false)
+const printCaptionToc = ref(false)
 const printBaseHtml = ref('')
 const printSelectionHtml = ref('')
 const pastePlainTextMode = computed(() => pasteFormatMode.value === 'plain')
@@ -3732,6 +3734,7 @@ function composePrintPreview() {
   const body = composePrintBody(printBaseHtml.value, printSelectionHtml.value, {
     hideComments: printHideComments.value,
     selectionOnly: printSelectionOnly.value,
+    captionToc: printCaptionToc.value,
   })
   const title = (localTitle.value || '').trim()
   printPreviewHtml.value = title
@@ -3802,7 +3805,7 @@ function printHtmlFragment(html: string) {
 
 function confirmPrintFromPreview() {
   const html = printPreviewHtml.value
-  const custom = printHideComments.value || (printSelectionOnly.value && !!printSelectionHtml.value.trim())
+  const custom = printHideComments.value || printCaptionToc.value || (printSelectionOnly.value && !!printSelectionHtml.value.trim())
   closePrintPreview()
   nextTick(() => {
     if (custom) printHtmlFragment(html)
@@ -4656,6 +4659,20 @@ function currentCodeFilename(): string {
   if (!ed || !ed.isActive('codeBlock')) return ''
   const name = ed.getAttributes('codeBlock')?.filename
   return typeof name === 'string' ? name : ''
+}
+
+function applyGlossaryLinks() {
+  const ed = editor.value
+  if (!ed) return
+  const html = ed.getHTML()
+  const terms = glossaryTerms(html)
+  const next = linkGlossary(html, terms)
+  if (!terms.length || next === html) {
+    ElMessage.info('先用定义列表写下术语，正文里出现后再链接')
+    return
+  }
+  ed.commands.setContent(next, { emitUpdate: true })
+  ElMessage.success(`已给 ${terms.length} 个术语加上链接`)
 }
 
 function setCodeFilename(name: string) {
@@ -7816,6 +7833,14 @@ const allTools = computed((): ToolItem[] => {
       run: runDeepOptimize,
     },
     {
+      key: 'glossaryLink',
+      label: '术语链接',
+      title: '把定义列表里的术语，在后文第一次出现时加上链接',
+      icon: '术',
+      iconComp: ic('link'),
+      run: applyGlossaryLinks,
+    },
+    {
       key: 'headingCheck',
       label: '标题检查',
       title: '检查标题是否跳级或为空',
@@ -8660,6 +8685,7 @@ provideRteBindings({
   printLinkUrls,
   printHideComments,
   printSelectionOnly,
+  printCaptionToc,
   composePrintPreview,
   taskOpenOnly,
   toggleTaskOpenOnly,

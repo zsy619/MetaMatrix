@@ -164,8 +164,11 @@ async function loadComments() {
   }
 }
 
-function openDoc(documentId: string) {
-  void router.push({ name: 'knowledge-doc', params: { projectId: props.projectId, documentId } }).catch(() => undefined)
+function openDoc(documentId: string, commentId?: string) {
+  const to = commentId
+    ? { name: 'knowledge-doc' as const, params: { projectId: props.projectId, documentId }, query: { comment: commentId } }
+    : { name: 'knowledge-doc' as const, params: { projectId: props.projectId, documentId } }
+  void router.push(to).catch(() => undefined)
 }
 
 async function importFolder(ev: Event) {
@@ -250,7 +253,7 @@ watch(() => props.projectId, loadComments)
       <h4>{{ group.spaceName }}</h4>
       <ul class="kbw-list">
         <li v-for="hit in group.hits" :key="hit.nodeId || hit.documentId">
-          <button type="button" @click="openDoc(hit.documentId)">
+          <button type="button" @click="openDoc(hit.documentId, hit.commentId)">
             <strong>
               <template v-for="(part, i) in highlightParts(hit.title, terms, 60)" :key="i">
                 <mark v-if="part.hit">{{ part.text }}</mark>

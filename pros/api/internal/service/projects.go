@@ -282,6 +282,9 @@ func (s *ProjectsService) Delete(ownerID, id uuid.UUID) error {
 			Pluck("id", &docIDs).Error; err != nil {
 			return err
 		}
+		if err := forgetProjectKnowledge(tx, id, docIDs); err != nil {
+			return err
+		}
 		if len(docIDs) > 0 {
 			if err := tx.Where("document_id IN ?", docIDs).Delete(&model.CanvasRevision{}).Error; err != nil {
 				return err
@@ -312,6 +315,40 @@ func (s *ProjectsService) Delete(ownerID, id uuid.UUID) error {
 
 		return tx.Unscoped().Where("id = ? AND owner_user_id = ?", id, ownerID).Delete(&model.Project{}).Error
 	})
+}
+
+// forgetProjectKnowledge 删项目时清掉知识库附属记录。表还没建时跳过，避免旧库删项目失败。
+func forgetProjectKnowledge(tx *gorm.DB, projectID uuid.UUID, docIDs []uuid.UUID) error {
+	tables := []string{
+		"kb_reading_states",
+		"kb_personal_highlights",
+		"kb_doc_policies",
+		"kb_search_histories",
+		"kb_catalog_views",
+		"kb_notify_prefs",
+		"kb_trash_marks",
+		"kb_access_requests",
+		"kb_title_redirects",
+	}
+	for _, table := range tables {
+		err := tx.Exec("DELETE FROM "+table+" WHERE project_id = ?", projectID).Error
+		if err != nil && !missingRelation(err) {
+			return err
+		}
+	}
+	if len(docIDs) == 0 {
+		return nil
+	}
+	for _, table := range []struct{ name, col string }{
+		{"kb_doc_audit_events", "document_id"},
+		{"kb_presence", "doc_id"},
+	} {
+		err := tx.Exec("DELETE FROM "+table.name+" WHERE "+table.col+" IN ?", docIDs).Error
+		if err != nil && !missingRelation(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteProjectBaseData 级联清理空间下的多维表格数据。

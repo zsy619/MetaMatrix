@@ -69,7 +69,7 @@ import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import type { PresenceUser } from '../../api/knowledge'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { htmlToMarkdown } from '../../utils/rteExportMd'
-import { addHighlight, getDocPolicy, getNeighbors, getReadingState, putReadingState } from '../../api/knowledgeExpand'
+import { addHighlight, getDocPolicy, getNeighbors, getReadingState, listDocPresence, putReadingState, type DocPerson } from '../../api/knowledgeExpand'
 import { claimDocTab } from '../../utils/rteExpand'
 import { createDraftKeeper, defaultDraftAdapter, evaluateDraft, type RteDraft } from '../../utils/rteDraftStore'
 import AppLoading from '../common/AppLoading.vue'
@@ -165,6 +165,7 @@ const otherTabOpen = ref(false)
 const tabSession = typeof sessionStorage === 'undefined' ? '' : sessionStorage.getItem('mm.tab') || `${Date.now()}`
 if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('mm.tab')) sessionStorage.setItem('mm.tab', tabSession)
 const presence = ref<PresenceUser[]>([])
+const docPeople = ref<DocPerson[]>([])
 const quote = ref('')
 /** 划线区间：正文字符偏移（041）。 */
 const anchorFrom = ref(-1)
@@ -262,6 +263,10 @@ const crumbTrail = computed(() => {
 /** 阅读位置记忆作用域：同一篇文档下次打开回到上次滚动的地方。 */
 const scrollMemoryKey = computed(() => `doc:${props.documentId}`)
 const router = useRouter()
+const commentFocus = computed(() => String(router.currentRoute.value.query.comment || ''))
+watch(commentFocus, (id) => {
+  if (id) sidebarTab.value = 'comments'
+}, { immediate: true })
 
 async function offerLocalDraft() {
   draftOffer.value = null
@@ -749,6 +754,12 @@ async function syncPresence() {
     presence.value = await listPresence(props.documentId)
   } catch {
     /* 心跳失败不打扰用户 */
+  }
+  if (!props.projectId) return
+  try {
+    docPeople.value = await listDocPresence(props.projectId, props.documentId)
+  } catch {
+    docPeople.value = []
   }
 }
 
@@ -1298,6 +1309,11 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
           </el-avatar-group>
           <span v-if="collabOn" class="doc-view__presence-count">在线 {{ presence.length }}</span>
         </div>
+        <span v-if="docPeople.length" class="doc-view__presence-count">
+          <template v-for="(person, index) in docPeople" :key="person.userId">
+            <span v-if="index"> · </span>{{ person.name || '有人' }}{{ person.editing ? '在改' : '在看' }}
+          </template>
+        </span>
       </div>
       <!-- 工具栏：按使用频率排序，「更多」收口放最后 -->
       <div class="doc-view__actions">
@@ -1511,6 +1527,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
             <DocComments
               :document-id="documentId"
               :project-id="projectId"
+              :focus-id="commentFocus"
               :quote="quote"
               :anchor-from="anchorFrom"
               :anchor-to="anchorTo"
