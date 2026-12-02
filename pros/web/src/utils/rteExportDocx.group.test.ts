@@ -69,6 +69,27 @@ describe('标题、表头和题注导出到 Word', () => {
     expect(styles).toContain('heading 6')
     expect(styles).toContain('caption')
   })
+
+  it('合并单元格在 Word 里按跨列跨行对齐', async () => {
+    const html =
+      '<table>' +
+      '<tr><td colspan="2">合</td><td>右</td></tr>' +
+      '<tr><td rowspan="2">左</td><td>中</td><td>右2</td></tr>' +
+      '<tr><td>下</td><td>末</td></tr>' +
+      '</table>'
+    const blob = await buildDocxBlob({ title: '合并', bodyHtml: html })
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const doc = await zip.file('word/document.xml')?.async('string')
+    expect(doc).toContain('w:gridSpan w:val="2"')
+    expect(doc).toContain('w:vMerge w:val="restart"')
+    expect(doc).toContain('w:vMerge w:val="continue"')
+    expect(doc).toContain('合')
+    expect(doc).toContain('左')
+    expect(doc).toContain('下')
+    expect(doc).toContain('末')
+    const lefts = doc?.match(/>左</g) || []
+    expect(lefts).toHaveLength(1)
+  })
 })
 
 describe('分页符导出到 Word', () => {
