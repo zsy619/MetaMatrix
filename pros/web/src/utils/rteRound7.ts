@@ -366,7 +366,8 @@ function blankRowFrom(row: PMNode, schema: Editor['schema']): PMNode {
   const paragraph = schema.nodes.paragraph
   const cells: PMNode[] = []
   row.forEach((cell) => {
-    const attrs = { ...cell.attrs, formula: null }
+    const attrs = { ...cell.attrs }
+    attrs.formula = null
     if (Number(attrs.rowspan) > 1) attrs.rowspan = 1
     const para = paragraph?.create()
     cells.push(cell.type.create(attrs, para || undefined))
