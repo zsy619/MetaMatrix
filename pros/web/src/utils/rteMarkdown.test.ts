@@ -64,6 +64,14 @@ describe('Markdown 块级解析', () => {
     const html = markdownToHtml('|A|B|\n|---|---|\n|1|2|')
     expect(html).toContain('<table><thead><tr><th>A</th><th>B</th></tr></thead>')
     expect(html).toContain('<tbody><tr><td>1</td><td>2</td></tr></tbody></table>')
+    const wide = markdownToHtml('|A|B|\n|---|---|\n|1|2|3|')
+    expect(wide).toContain('<th></th>')
+    expect(wide).toContain('<td>3</td>')
+    const merged = markdownToHtml('<table>\n<tr><td colspan="2">合</td></tr>\n<tr><td rowspan="2">左</td><td>右</td></tr>\n</table>')
+    expect(merged).toContain('colspan="2"')
+    expect(merged).toContain('rowspan="2"')
+    expect(merged).toContain('>合</td>')
+    expect(markdownToHtml('<table><tr><td><script>alert(1)</script>甲</td></tr></table>')).not.toContain('<table>')
   })
 
   it('列表：有序 / 无序 / 嵌套 / 任务列表', () => {

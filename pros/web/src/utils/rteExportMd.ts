@@ -232,7 +232,7 @@ function inlineMd(el: HTMLElement, notes: Map<string, string>, skipLists = false
 }
 
 function tableToMd(table: HTMLElement, notes: Map<string, string>): string {
-  const rows = Array.from(table.querySelectorAll('tr'))
+  const rows = Array.from(table.querySelectorAll('tr')).filter((tr) => !tr.closest('.rte-print-head'))
   if (!rows.length) return ''
   let hidden = 0
   const visible = rows.filter((tr) => {
@@ -243,16 +243,48 @@ function tableToMd(table: HTMLElement, notes: Map<string, string>): string {
     return true
   })
   if (!visible.length) return hidden ? `（筛选未显示 ${hidden} 行）` : ''
+  const hasSpan = visible.some((tr) =>
+    Array.from(tr.children).some((cell) => {
+      const el = cell as HTMLTableCellElement
+      return el.colSpan > 1 || el.rowSpan > 1
+    }),
+  )
+  const note = hidden ? `\n\n（筛选未显示 ${hidden} 行）` : ''
+  if (hasSpan) return htmlTableMd(visible) + note
   const cellsOf = (tr: Element) =>
-    Array.from(tr.querySelectorAll('th,td')).map((c) => inlineMd(c as HTMLElement, notes).replace(/\|/g, '\\|'))
+    Array.from(tr.querySelectorAll(':scope > th, :scope > td')).map((c) => inlineMd(c as HTMLElement, notes).replace(/\|/g, '\\|'))
   const lines: string[] = []
   visible.forEach((tr, i) => {
     const cells = cellsOf(tr)
     lines.push(`| ${cells.join(' | ')} |`)
     if (i === 0) lines.push(`| ${cells.map(() => '---').join(' | ')} |`)
   })
-  const note = hidden ? `\n\n（筛选未显示 ${hidden} 行）` : ''
   return lines.join('\n') + note
+}
+
+function htmlEscape(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** 有合并单元格时用 HTML 表格，普通 Markdown 管道表放不下跨列跨行。 */
+function htmlTableMd(rows: Element[]): string {
+  const lines = ['<table>']
+  for (const tr of rows) {
+    const cells = Array.from(tr.children)
+      .filter((cell) => cell.tagName === 'TD' || cell.tagName === 'TH')
+      .map((cell) => {
+        const el = cell as HTMLTableCellElement
+        const attrs = [
+          el.colSpan > 1 ? ` colspan="${el.colSpan}"` : '',
+          el.rowSpan > 1 ? ` rowspan="${el.rowSpan}"` : '',
+        ].join('')
+        const tag = el.tagName.toLowerCase()
+        return `<${tag}${attrs}>${htmlEscape(el.textContent || '')}</${tag}>`
+      })
+    lines.push(`<tr>${cells.join('')}</tr>`)
+  }
+  lines.push('</table>')
+  return lines.join('\n')
 }
 
 const CALLOUT_ALERT: Record<string, string> = {
