@@ -163,7 +163,7 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDef[] = [
     label: '页面',
     keys: ['pageSetup', 'pageBreak', 'printPreview', 'paperGuide', 'printUrls'],
   },
-  { id: 'other', label: '其他', keys: [] },
+  { id: 'other', label: '其他', keys: ['editorBorder'] },
 ]
 
 export const DEFAULT_TOOLBAR_GROUP_ORDER: readonly string[] = TOOLBAR_GROUPS.map((group) => group.id)

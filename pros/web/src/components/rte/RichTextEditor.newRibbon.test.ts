@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { NodeSelection } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/core'
 import RichTextEditor from '../RichTextEditor.vue'
+import { EDITOR_FRAME_DEFAULT, setEditorFrame } from '../../utils/rteEditorFrame'
 import { useDocumentStore } from '../../stores/document'
 import type { CanvasDocumentJSON } from '../../types/canvas'
 
@@ -643,6 +644,33 @@ describe('新功能区按钮', () => {
     const calloutButtons = [...document.body.querySelectorAll('.rte-callout-menu button')]
     expect(calloutButtons.length).toBeGreaterThan(0)
     expect(calloutButtons.every((button) => !button.querySelector('svg'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('其他栏目能改全局纸张边框，并记在本机', async () => {
+    localStorage.removeItem('metamatrix:rte-editor-frame')
+    setEditorFrame({ ...EDITOR_FRAME_DEFAULT })
+    const wrapper = await mountEditor()
+    await openRibbon(wrapper, '其他')
+    await clickTool(wrapper, '编辑器边框')
+    const menu = () => document.body.querySelector('.rte-editor-frame-menu')
+    expect(menu(), '边框菜单').toBeTruthy()
+    const pick = async (label: string) => {
+      const item = [...(menu()?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.trim() === label || button.getAttribute('aria-label') === label)
+      expect(item, label).toBeTruthy()
+      item!.click()
+      await nextTick()
+      await flushPromises()
+    }
+    await pick('实线')
+    await pick('中')
+    expect(wrapper.attributes('style')).toContain('--rte-frame-style: solid')
+    expect(wrapper.attributes('style')).toContain('--rte-frame-width: 2px')
+    await pick('无边框')
+    expect(wrapper.attributes('style')).toContain('--rte-frame-style: none')
+    expect(JSON.parse(localStorage.getItem('metamatrix:rte-editor-frame') || '{}').style).toBe('none')
+    setEditorFrame({ ...EDITOR_FRAME_DEFAULT })
+    localStorage.removeItem('metamatrix:rte-editor-frame')
     wrapper.unmount()
   })
 })

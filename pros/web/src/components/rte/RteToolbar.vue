@@ -2178,6 +2178,30 @@ function toggleChartGroupMenu(key: string) {
           </button>
         </div>
         <div data-rte-own
+          v-else-if="t.kind === 'editorBorder'"
+          class="rte-tool-wrap"
+          @mouseenter="rte.onToolMenuEnter('editorBorder')"
+          @mouseleave="rte.onToolMenuLeave($event, 'editorBorder', () => (rte.editorBorderOpen = false))"
+        >
+          <button data-rte-own
+            type="button"
+            class="rte-tool"
+            :ref="(el) => rte.setFloatAnchor('editorBorder', el)"
+            data-rte-anchor="editorBorder"
+            :class="{ active: rte.editorBorderOpen }"
+            title="设置纸张正文边框：线型、粗细和颜色。记在本机，所有编辑器共用"
+            aria-label="编辑器边框"
+            aria-haspopup="menu"
+            :aria-expanded="rte.editorBorderOpen"
+            @click.stop="rte.markToolbarMenuOpening(); rte.editorBorderOpen = !rte.editorBorderOpen"
+          >
+            <span data-rte-own class="rte-tool-icon">
+              <component data-rte-own :is="t.iconComp || rte.toolIcon('guide')" class="rte-ep-icon" />
+            </span>
+            <span data-rte-own class="rte-tool-label">边框<span data-rte-own class="rte-caret" aria-hidden="true"></span></span>
+          </button>
+        </div>
+        <div data-rte-own
           v-else-if="t.kind === 'blockOps'"
           class="rte-tool-wrap"
           @mouseenter="rte.onToolMenuEnter('blockOps')"
@@ -2736,7 +2760,7 @@ function toggleChartGroupMenu(key: string) {
               :aria-keyshortcuts="shortcutFromTitle(mt.title || '') || undefined"
               :aria-pressed="mt.active ? !!mt.active() : undefined"
               :disabled="mt.disabled?.() || undefined"
-              @click="rte.onMoreToolClick(mt)"
+              @click="mt.kind === 'editorBorder' && rte.setFloatAnchor('editorBorder', $event.currentTarget as HTMLElement); rte.onMoreToolClick(mt)"
             >
               <span data-rte-own class="rte-more-icon">
                 <component data-rte-own

@@ -172,7 +172,7 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
     typeof localStorage === 'undefined' ? null : localStorage.getItem('rte-ribbon-tab'),
     RIBBON_TABS.map((tab) => tab.id),
   ))
-  /** 没有按钮的分组不占栏目。例如空的「其他」。 */
+  /** 没有按钮的分组不占栏目。 */
   const ribbonTabs = computed(() =>
     RIBBON_TABS.filter((tab) => {
       // 只读态只保留查看 / 导出 / 页面这几个栏目。

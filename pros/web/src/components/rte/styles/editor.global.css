@@ -4416,11 +4416,55 @@ input.rte-timeline-title:focus {
 .rte-root.is-page-sheet .rte-body::before {
   content: '';
   position: absolute;
-  /* 虚线框与正文起始位置对齐（四边留白一致）。 */
+  /* 虚线框与正文起始位置对齐（四边留白一致）。线型来自「其他」里的全局边框设置。 */
   inset: var(--rte-margin-top, 25.4mm) var(--rte-margin-right, 25.4mm) var(--rte-margin-bottom, 25.4mm) max(var(--rte-margin-left, 25.4mm), 26px);
-  border: 1px dashed rgba(51, 112, 255, 0.35);
+  border-width: var(--rte-frame-width, 1px);
+  border-style: var(--rte-frame-style, dashed);
+  border-color: var(--rte-frame-color, rgba(51, 112, 255, 0.35));
   pointer-events: none;
   z-index: 2;
+}
+.rte-editor-frame-menu {
+  min-width: 220px;
+  padding: 8px;
+}
+.rte-editor-frame-label {
+  margin: 6px 4px 2px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #5f6368;
+}
+.rte-editor-frame-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 4px 4px;
+}
+.rte-editor-frame-row > button {
+  min-height: 32px;
+  min-width: 36px;
+  padding: 0 10px;
+}
+.rte-frame-swatch {
+  display: inline-block;
+  width: 28px;
+  margin-right: 8px;
+  border-top: 2px solid #3370ff;
+  vertical-align: middle;
+}
+.rte-frame-swatch[data-style='none'] { border-top-color: transparent; }
+.rte-frame-swatch[data-style='dashed'] { border-top-style: dashed; }
+.rte-frame-swatch[data-style='dotted'] { border-top-style: dotted; }
+.rte-frame-color {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
+}
+.rte-frame-color.active {
+  box-shadow: 0 0 0 2px #3390ec;
 }
 .rte-root.is-dark-editor.is-page-sheet .rte-canvas {
   background: #2a2e36 !important;
