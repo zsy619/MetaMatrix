@@ -14,6 +14,8 @@ import {
   RTE_AFTER_EXPORT_EVENT,
   RTE_BEFORE_EXPORT_EVENT,
 } from '../../../extensions/echartsBlock'
+import { pickExportSurface } from '../../../utils/rteExportPdf'
+import { exportFileBasename } from '../../../utils/rteExportName'
 
 /** 导出菜单与 HTML / 文本 / Markdown / PNG / PDF / Word。 */
 export function useExport(deps: {
@@ -121,9 +123,8 @@ function exportBodyHtml(html: string): string {
   return imageGroupHtmlForDocx(numbered)
 }
 
-function exportFileBasename(): string {
-  const raw = (deps.title.value || '').trim() || '未命名文档'
-  return raw.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, '_').slice(0, 80)
+function currentExportName(): string {
+  return exportFileBasename(deps.title.value || '')
 }
 
 function triggerDownloadBlob(blob: Blob, filename: string) {
@@ -211,7 +212,7 @@ ${withExternalLinkRel(body)}
 </body>
 </html>
 `
-  triggerDownloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), `${exportFileBasename()}.html`)
+  triggerDownloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), `${currentExportName()}.html`)
   deps.onAudit?.('HTML')
   ElMessage.success('已导出 HTML')
 }
@@ -229,7 +230,7 @@ function exportAsPlainText() {
   const content = title ? `${title}\n\n${textBody}` : textBody
   triggerDownloadBlob(
     new Blob([content], { type: 'text/plain;charset=utf-8' }),
-    `${exportFileBasename()}.txt`,
+    `${currentExportName()}.txt`,
   )
   deps.onAudit?.('纯文本')
   ElMessage.success('已导出纯文本')
@@ -240,9 +241,7 @@ async function exportAsPng() {
   deps.closeMore()
   if (exportBusy.value) return
   const root = deps.rootEl.value
-  const el =
-    (root?.querySelector?.('.ProseMirror') as HTMLElement | null) ||
-    (root?.querySelector?.('.rte-body') as HTMLElement | null)
+  const el = pickExportSurface(root)
   if (!el) {
     ElMessage.warning('未找到可导出的正文区域')
     return
@@ -273,7 +272,7 @@ async function exportAsPng() {
     // 编码完成后仍让出一次主线程，确保此时发出的取消也不会落入成功下载分支。
     await yieldToExportMainThread(controller.signal)
     const link = document.createElement('a')
-    link.download = `${exportFileBasename()}.png`
+    link.download = `${currentExportName()}.png`
     link.href = dataUrl
     link.click()
     updateExportProgress({ phase: 'finalize', percent: 100 })
@@ -302,9 +301,7 @@ async function exportAsPdf() {
   deps.closeMore()
   if (exportBusy.value) return
   const root = deps.rootEl.value
-  const el =
-    (root?.querySelector?.('.ProseMirror') as HTMLElement | null) ||
-    (root?.querySelector?.('.rte-body') as HTMLElement | null)
+  const el = pickExportSurface(root)
   if (!el) {
     ElMessage.warning('未找到可导出的正文区域')
     return
@@ -328,7 +325,7 @@ async function exportAsPdf() {
       onProgress: updateExportProgress,
     })
     throwIfExportAborted(controller.signal)
-    triggerDownloadBlob(blob, `${exportFileBasename()}.pdf`)
+    triggerDownloadBlob(blob, `${currentExportName()}.pdf`)
     updateExportProgress({ phase: 'finalize', percent: 100 })
     exportStatus.value = 'success'
     deps.onAudit?.('PDF')
@@ -371,7 +368,7 @@ async function exportAsDocx() {
     )
     const bodyText = ed.getText({ blockSeparator: '\n' }) || ''
     const blob = await buildDocxBlob({ title, bodyHtml, bodyText })
-    triggerDownloadBlob(blob, `${exportFileBasename()}.docx`)
+    triggerDownloadBlob(blob, `${currentExportName()}.docx`)
     deps.onAudit?.('Word')
     ElMessage.success('已导出 Word')
   } catch (err) {
@@ -402,7 +399,7 @@ async function exportAsMarkdown() {
   const md = title ? `# ${title}\n\n${mdBody}` : mdBody
   triggerDownloadBlob(
     new Blob([md], { type: 'text/markdown;charset=utf-8' }),
-    `${exportFileBasename()}.md`,
+    `${currentExportName()}.md`,
   )
   deps.onAudit?.('Markdown')
   ElMessage.success('已导出 Markdown')

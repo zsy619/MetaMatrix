@@ -151,23 +151,106 @@ export async function rasterizeElementForExport(
 
   throwIfExportAborted(signal)
   report('prepare', 0, 0)
-  const width = Math.max(1, el.scrollWidth || el.clientWidth || 1)
-  const height = Math.max(1, el.scrollHeight || el.clientHeight || 1)
+  const box = exportLayoutBox(el)
+  const width = box.width
+  const height = Math.max(box.height, Math.ceil(el.scrollHeight || 0))
   assertRasterPixelBudget(width, height, scale, maxPixels)
 
-  report('rasterize', 0, 10)
-  const canvas = await rasterize(el, {
+  const windowWidth = options.windowWidth && options.windowWidth >= MIN_EXPORT_WIDTH ? options.windowWidth : width
+  const windowHeight = options.windowHeight && options.windowHeight >= 24 ? options.windowHeight : height
+  const rasterOptions = {
     backgroundColor: '#ffffff',
     scale,
     useCORS: true,
     logging: false,
-    windowWidth: options.windowWidth,
-    windowHeight: options.windowHeight,
-  })
+    windowWidth,
+    windowHeight,
+    ignoreElements: skipBlankMedia,
+  }
+
+  report('rasterize', 0, 10)
+  let canvas = await rasterize(el, rasterOptions)
   throwIfExportAborted(signal)
+  if (canvas.width < 2 || canvas.height < 2) {
+    canvas = await rasterizeOnPaper(el, width, height, rasterize, rasterOptions)
+    throwIfExportAborted(signal)
+  }
+  if (canvas.width < 2 || canvas.height < 2) {
+    throw new Error('正文区域没有可排版的宽度，导出已停止，未生成文件')
+  }
   assertRasterPixelBudget(canvas.width, canvas.height, 1, maxPixels)
   report('rasterize', 1, 90)
   return canvas
+}
+
+/** 可见区域宽度为 0 时，把正文放到一张固定宽度的纸上再截。 */
+async function rasterizeOnPaper(
+  el: HTMLElement,
+  width: number,
+  height: number,
+  rasterize: typeof html2canvasType,
+  options: Parameters<typeof html2canvasType>[1],
+): Promise<HTMLCanvasElement> {
+  const host = document.createElement('div')
+  host.setAttribute('data-rte-export-host', '1')
+  host.style.cssText = [
+    'position:fixed',
+    'left:0',
+    'top:0',
+    `width:${width}px`,
+    `min-height:${height}px`,
+    'background:#ffffff',
+    'z-index:-1',
+    'pointer-events:none',
+  ].join(';')
+  host.appendChild(el.cloneNode(true))
+  document.body.appendChild(host)
+  try {
+    return await rasterize(host, { ...options, windowWidth: width, windowHeight: Math.max(height, host.scrollHeight) })
+  } finally {
+    host.remove()
+  }
+}
+
+/** 正文区域至少要有这么宽，html2canvas 才不会做出宽度为 0 的画布。 */
+const MIN_EXPORT_WIDTH = 32
+
+/** 量出可栅格化的宽高。元素自己没宽度时，向上找父级，再退到一页纸的宽度。 */
+export function exportLayoutBox(el: HTMLElement): { width: number; height: number } {
+  const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : { width: 0, height: 0 }
+  let width = Math.ceil(Math.max(el.scrollWidth || 0, el.offsetWidth || 0, rect.width || 0, el.clientWidth || 0))
+  let height = Math.ceil(Math.max(el.scrollHeight || 0, el.offsetHeight || 0, rect.height || 0, el.clientHeight || 0))
+  let node: HTMLElement | null = el.parentElement
+  while (width < MIN_EXPORT_WIDTH && node) {
+    const box = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : { width: 0 }
+    width = Math.ceil(Math.max(node.clientWidth || 0, box.width || 0))
+    node = node.parentElement
+  }
+  if (width < MIN_EXPORT_WIDTH) width = 794
+  if (height < 24) height = 48
+  return { width, height }
+}
+
+/** 多个正文节点时取真正有宽度的那个，避免抓到隐藏的空编辑器。 */
+export function pickExportSurface(root: ParentNode | null): HTMLElement | null {
+  if (!root || typeof root.querySelectorAll !== 'function') return null
+  const mirrors = [...root.querySelectorAll('.ProseMirror')].filter((node): node is HTMLElement => node instanceof HTMLElement)
+  const ranked = mirrors
+    .map((node) => ({
+      node,
+      width: Math.max(node.getBoundingClientRect?.().width || 0, node.scrollWidth || 0, node.clientWidth || 0),
+    }))
+    .sort((a, b) => b.width - a.width)
+  if (ranked[0] && ranked[0].width > 0) return ranked[0].node
+  const body = root.querySelector?.('.rte-body')
+  if (body instanceof HTMLElement) return body
+  return mirrors[0] ?? null
+}
+
+function skipBlankMedia(node: Element): boolean {
+  if (node instanceof HTMLCanvasElement) return node.width < 1 || node.height < 1
+  if (node instanceof HTMLVideoElement) return node.videoWidth < 1 || node.offsetWidth < 1
+  return false
 }
 
 /** 在接近分页处向上寻找「偏白」行，避免切到文字中间 */
@@ -178,6 +261,7 @@ function findSoftBreakY(
   endY: number,
   preferY: number,
 ): number {
+  if (!Number.isFinite(width) || width < 1) return Math.max(startY + 40, preferY)
   const searchFrom = Math.max(startY, preferY - Math.floor((preferY - startY) * 0.12))
   const row = ctx.getImageData(0, 0, width, 1).data
   let best = preferY
@@ -375,8 +459,6 @@ export async function buildPdfFromElement(
     scale,
     maxPixels: opts?.maxPixels,
     signal,
-    windowWidth: el.scrollWidth,
-    windowHeight: el.scrollHeight,
     onProgress: progress => {
       // 正文位图是后续所有页面的源数据，占整个导出流程的前 35%。
       report(progress.phase, progress.completed, progress.total, Math.round(progress.percent * 0.35))

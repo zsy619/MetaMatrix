@@ -100,6 +100,30 @@ describe('PNG / PDF 栅格化预算与取消', () => {
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   })
 
+  it('元素没有宽度时按纸宽栅格化，结果仍是 0 宽就改到离屏纸上再截', async () => {
+    const el = document.createElement('div')
+    el.textContent = '甲'
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, get: () => 0 })
+    Object.defineProperty(el, 'clientWidth', { configurable: true, get: () => 0 })
+    Object.defineProperty(el, 'offsetWidth', { configurable: true, get: () => 0 })
+    el.getBoundingClientRect = () => ({ width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON() { return {} } })
+    const calls: number[] = []
+    const rasterize = vi.fn(async () => {
+      calls.push(1)
+      return fakeCanvas(calls.length === 1 ? 0 : 120, 40)
+    })
+    const canvas = await rasterizeElementForExport(
+      el,
+      { scale: 1, maxPixels: 2_000_000 },
+      rasterize as unknown as typeof html2canvas,
+    )
+    expect(canvas.width).toBe(120)
+    expect(rasterize).toHaveBeenCalledTimes(2)
+    const firstCall = rasterize.mock.calls[0] as unknown as [unknown, { windowWidth?: number }] | undefined
+    expect(firstCall?.[1]?.windowWidth).toBe(794)
+    expect(document.querySelector('[data-rte-export-host]')).toBeNull()
+  })
+
   it('已取消任务不会启动栅格化，正常任务会报告实际阶段进度', async () => {
     const cancelled = new AbortController()
     cancelled.abort()

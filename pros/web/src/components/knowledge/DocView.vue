@@ -1481,6 +1481,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         :show-publish-actions="false"
         placeholder="从这里开始写作…"
         :model-value="html"
+        :title="title"
         @update:model-value="onHtml"
         @click="onEditorClick"
         @mouseup="onSelectionChange"
