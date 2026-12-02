@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowLeft,
+  ArrowRight,
   ChatDotRound,
   Select,
   Clock,
@@ -1253,8 +1254,33 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         @click="emit('back')"
       />
       <!-- 路径只显示到父级：最后一级就是右侧的大标题，重复展示会显得冗余 -->
-      <button v-if="neighborPrev" type="button" class="doc-view__crumb-item" @click="emit('open-node', neighborPrev)">上一篇</button>
-      <button v-if="neighborNext" type="button" class="doc-view__crumb-item" @click="emit('open-node', neighborNext)">下一篇</button>
+      <div
+        v-if="neighborPrev || neighborNext"
+        class="doc-nav"
+        role="group"
+        aria-label="相邻文档"
+      >
+        <button
+          type="button"
+          class="doc-nav__btn"
+          :disabled="!neighborPrev"
+          aria-label="上一篇"
+          @click="neighborPrev && emit('open-node', neighborPrev)"
+        >
+          <el-icon aria-hidden="true"><ArrowLeft /></el-icon>
+          <span>上一篇</span>
+        </button>
+        <button
+          type="button"
+          class="doc-nav__btn"
+          :disabled="!neighborNext"
+          aria-label="下一篇"
+          @click="neighborNext && emit('open-node', neighborNext)"
+        >
+          <span>下一篇</span>
+          <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+        </button>
+      </div>
       <button v-if="quote" type="button" class="doc-view__crumb-item" @click="saveHighlight">保存划线</button>
       <nav v-if="crumbTrail.length" class="doc-view__crumb">
         <template v-for="(item, index) in crumbTrail" :key="item.id">
@@ -1705,6 +1731,55 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   place-items: center;
   color: var(--mm-muted, #86909c);
   font-size: 14px;
+}
+/* 相邻文档：与概览/内容分段同一套，灰底药丸组，单项不另描边 */
+.doc-nav {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.07);
+}
+.doc-nav__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tg-text-2, #5a6472);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 160ms cubic-bezier(0.2, 0.8, 0.3, 1),
+    color 160ms cubic-bezier(0.2, 0.8, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.doc-nav__btn .el-icon {
+  font-size: 14px;
+}
+.doc-nav__btn:hover:not(:disabled),
+.doc-nav__btn:focus-visible:not(:disabled) {
+  background: #fff;
+  color: var(--tg-blue, #3390ec);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+}
+.doc-nav__btn:focus-visible {
+  outline: 2px solid var(--tg-blue, #3390ec);
+  outline-offset: 1px;
+}
+.doc-nav__btn:disabled {
+  color: var(--tg-text-3, #8e8e8e);
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .doc-nav__btn { transition: none; }
 }
 .doc-view__crumb {
   display: flex; align-items: center; gap: 4px;
