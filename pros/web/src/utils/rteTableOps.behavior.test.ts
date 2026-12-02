@@ -195,6 +195,8 @@ describe('表格排序和合计', () => {
     expect(compareTableCellText('2024年1月2日', '2023年12月1日', true)).toBeGreaterThan(0)
     expect(compareTableCellText('10%', '2', true)).toBeLessThan(0)
     expect(compareTableCellText('12月', '3', true)).toBeGreaterThan(0)
+    expect(compareTableCellText('甲', '10', false)).toBeGreaterThan(0)
+    expect(compareTableCellText('2', '10', false)).toBeGreaterThan(0)
     const ed = makeEditor()
     ed.commands.setContent(
       '<table><tbody><tr><th><p>日期</p></th><th><p>比例</p></th></tr><tr><td><p>2024-03-01</p></td><td><p>10%</p></td></tr><tr><td><p>2024-01-15</p></td><td><p>1,200</p></td></tr><tr><td><p>2023-12-01</p></td><td><p>20%</p></td></tr></tbody></table>',
@@ -210,6 +212,12 @@ describe('表格排序和合计', () => {
       return false
     })
     expect(sum).toBe('1200.3')
+    ed.commands.setContent(
+      '<table><tbody><tr><td><p>乙</p></td></tr><tr><td><p>10</p></td></tr><tr><td><p>甲</p></td></tr><tr><td><p>2</p></td></tr></tbody></table>',
+    )
+    focusInsideTable(ed)
+    expect(sortTableByColumn(ed, 0, false)).toBe(true)
+    expect(firstColumn(ed)).toEqual(['10', '2', '乙', '甲'])
   })
 
   it('合并单元格按屏幕上的列合计，跨行的数字只算一次', () => {
