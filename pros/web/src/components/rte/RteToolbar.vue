@@ -2180,7 +2180,7 @@ function toggleChartGroupMenu(key: string) {
         <div data-rte-own
           v-else-if="t.kind === 'editorBorder'"
           class="rte-tool-wrap"
-          @mouseenter="rte.onToolMenuEnter('editorBorder')"
+          @mouseenter="rte.onToolMenuEnter('editorBorder'); rte.openEditorBorderPanel()"
           @mouseleave="rte.onToolMenuLeave($event, 'editorBorder', () => (rte.editorBorderOpen = false))"
         >
           <button data-rte-own
@@ -2193,7 +2193,7 @@ function toggleChartGroupMenu(key: string) {
             aria-label="编辑器边框"
             aria-haspopup="menu"
             :aria-expanded="rte.editorBorderOpen"
-            @click.stop="rte.markToolbarMenuOpening(); rte.editorBorderOpen = !rte.editorBorderOpen"
+            @click.stop="rte.markToolbarMenuOpening(); rte.openEditorBorderPanel()"
           >
             <span data-rte-own class="rte-tool-icon">
               <component data-rte-own :is="t.iconComp || rte.toolIcon('guide')" class="rte-ep-icon" />
@@ -2741,7 +2741,7 @@ function toggleChartGroupMenu(key: string) {
               v-else
               type="button"
               class="rte-more-item"
-              @mouseenter="rte.hoverMoreSubmenu(mt)"
+              @mouseenter="rte.hoverMoreSubmenu(mt, $event)"
               :class="{
                 active:
                   mt.active?.() ||
@@ -2773,7 +2773,7 @@ function toggleChartGroupMenu(key: string) {
               <span data-rte-own>{{ mt.label }}</span>
               <span v-if="shortcutFromTitle(mt.title || '')" data-rte-own class="rte-more-kbd">{{ shortcutFromTitle(mt.title || '') }}</span>
               <span data-rte-own
-                v-if="mt.kind === 'attach' || menuToolNeedsCaret(mt.kind)"
+                v-if="mt.kind === 'attach' || mt.kind === 'editorBorder' || menuToolNeedsCaret(mt.kind)"
                 class="rte-more-caret"
               >{{ mt.kind === 'attach' || mt.kind === 'form' || mt.kind === 'template' ? '▾' : '▸' }}</span>
             </button>

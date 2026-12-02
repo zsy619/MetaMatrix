@@ -6726,10 +6726,21 @@ const MORE_HOVER_KINDS = new Set([
 ])
 
 /** 「更多」里带下级的项，鼠标经过就展开，不重复点击把它关掉。 */
-function hoverMoreSubmenu(t: ToolItem) {
+function hoverMoreSubmenu(t: ToolItem, event?: MouseEvent) {
+  if (t.kind === 'editorBorder') {
+    const anchor = event?.currentTarget as HTMLElement | undefined
+    if (anchor) setFloatAnchor('editorBorder', anchor)
+    openEditorBorderPanel()
+    return
+  }
   if (t.key !== 'highlight' && (t.kind == null || !MORE_HOVER_KINDS.has(t.kind))) return
   if (moreSubmenuOpen(t)) return
   onMoreToolClick(t)
+}
+
+/** 「边框」配置面板：鼠标移到入口上就直接展开，不必再点一下。 */
+function openEditorBorderPanel() {
+  if (!editorBorderOpen.value) editorBorderOpen.value = true
 }
 
 function onMoreToolClick(t: ToolItem) {
@@ -6749,7 +6760,7 @@ function onMoreToolClick(t: ToolItem) {
     return
   }
   if (t.kind === 'editorBorder') {
-    editorBorderOpen.value = !editorBorderOpen.value
+    openEditorBorderPanel()
     return
   }
   if (t.kind === 'color') {
@@ -8457,6 +8468,7 @@ provideRteBindings({
   historyOpen,
   hrOpen,
   editorBorderOpen,
+  openEditorBorderPanel,
   editorFrame,
   EDITOR_FRAME_STYLES,
   EDITOR_FRAME_WIDTHS,

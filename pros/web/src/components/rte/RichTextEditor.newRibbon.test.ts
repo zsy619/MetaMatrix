@@ -673,4 +673,22 @@ describe('新功能区按钮', () => {
     localStorage.removeItem('metamatrix:rte-editor-frame')
     wrapper.unmount()
   })
+
+  it('鼠标移到编辑器边框按钮上就展开配置面板', async () => {
+    const wrapper = await mountEditor()
+    await openRibbon(wrapper, '其他')
+    const button = toolButton(wrapper, '编辑器边框')
+    expect(button, '编辑器边框按钮').toBeTruthy()
+    expect(document.body.querySelector('.rte-editor-frame-menu'), '悬停前没有面板').toBeFalsy()
+    // 悬停绑定在按钮外层的 .rte-tool-wrap 上（鼠标进入按钮时先命中它）。
+    const wrap = wrapper
+      .findAll('.rte-tool-wrap')
+      .find((item) => item.find('button.rte-tool').exists() && item.find('button.rte-tool').attributes('aria-label') === '编辑器边框')
+    expect(wrap, '编辑器边框按钮外层').toBeTruthy()
+    await wrap!.trigger('mouseenter')
+    await nextTick()
+    await flushPromises()
+    expect(document.body.querySelector('.rte-editor-frame-menu'), '悬停后出现面板').toBeTruthy()
+    wrapper.unmount()
+  })
 })
