@@ -517,6 +517,9 @@ function clearRecents() {
 .icon-picker__current-icon .mm-icon-badge.is-letter {
   --mm-badge-font: 12px;
 }
+.icon-picker__current-icon .mm-icon-badge.is-city {
+  --mm-badge-font: 12px;
+}
 .icon-picker__current-text {
   display: flex;
   flex-direction: column;

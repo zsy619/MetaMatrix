@@ -20,7 +20,7 @@ export type IconItem = {
    * （🄰-🄩）是文本样式、与 🅰 家族风格割裂，所以这两组统一走徽标。
    * 徽标的 char 就是它显示的文本（"00" / "A"），存进库即一个普通图标值。
    */
-  badge?: 'number' | 'letter'
+  badge?: 'number' | 'letter' | 'city'
   /** 所属小节标题（网格内整行显示），用于把 00~99 按十位分段。 */
   section?: string
 }
@@ -1116,6 +1116,10 @@ const RAW_GROUPS: IconGroup[] = [
     { char: "⛽", name: "fuelpump" },
     { char: "✈️", name: "airplane" },
     { char: "❄️", name: "snowflake" },
+    { char: "京", name: "北京 京", badge: "city", section: "中国直辖市简称" },
+    { char: "沪", name: "上海 沪", badge: "city", section: "中国直辖市简称" },
+    { char: "津", name: "天津 津", badge: "city", section: "中国直辖市简称" },
+    { char: "渝", name: "重庆 渝", badge: "city", section: "中国直辖市简称" },
   ] },
   { key: "activities", label: "活动与娱乐", items: [
     { char: "🀄", name: "mahjong" },

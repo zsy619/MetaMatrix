@@ -28,10 +28,10 @@ const badgeText = computed(() =>
   kind.value ? iconBadgeText(props.char, kind.value) : text.value,
 )
 
-/** 徽标尺寸：直径随 size 缩放，字号取直径的 54%（数字）/ 58%（字母）/ 62%（方块字母）。 */
+/** 徽标尺寸：直径随 size 缩放，字号取直径的 54%（数字）/ 58%（字母）/ 62%（方块字母）/ 58%（直辖市简称）。 */
 const badgeStyle = computed(() => ({
   '--mm-badge-size': `${props.size}px`,
-  '--mm-badge-font': `${Math.max(9, Math.round(props.size * (kind.value === 'letter' ? 0.58 : kind.value === 'square' ? 0.62 : 0.54)))}px`,
+  '--mm-badge-font': `${Math.max(9, Math.round(props.size * (kind.value === 'letter' ? 0.58 : kind.value === 'square' ? 0.62 : kind.value === 'city' ? 0.58 : 0.54)))}px`,
 }))
 </script>
 

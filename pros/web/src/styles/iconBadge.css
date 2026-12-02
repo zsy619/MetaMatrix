@@ -56,3 +56,18 @@
 .mm-icon-glyph {
   display: inline;
 }
+
+/*
+ * 中国直辖市简称（京 / 沪 / 津 / 渝）：
+ * 与「方块字母」同款方块轮廓，保证与 A/B 徽标视觉一致；
+ * 配色改用红底白字 + 细描边，与字母方的纯红块区分开，一眼能认出是简称。
+ */
+.mm-icon-badge.is-city {
+  min-width: var(--mm-badge-size);
+  padding: 0;
+  border-radius: calc(var(--mm-badge-size) * 0.28);
+  background: linear-gradient(160deg, #e04a3f 0%, #b62f26 100%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  font-size: calc(var(--mm-badge-font) * 1.06);
+  letter-spacing: 0;
+}

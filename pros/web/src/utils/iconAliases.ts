@@ -5,6 +5,10 @@
  * 富文本表情搜索共用，避免两处各维护一份。
  */
 export const CN_ALIAS: Record<string, string[]> = {
+  '京': ['北京', 'beijing', '首都'],
+  '沪': ['上海', 'shanghai'],
+  '津': ['天津', 'tianjin'],
+  '渝': ['重庆', 'chongqing'],
   '📁': ['文件夹', '目录', 'folder'],
   '📄': ['文档', '文件', 'doc'],
   '📃': ['文档', '文件', 'doc'],

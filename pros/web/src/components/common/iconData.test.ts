@@ -11,7 +11,7 @@ describe('iconData', () => {
     expect(ICON_TOTAL).toBeLessThanOrEqual(
       ICON_GROUPS.reduce((sum, g) => sum + g.items.length, 0),
     )
-    expect(ICON_TOTAL).toBe(3637)
+    expect(ICON_TOTAL).toBe(3641)
   })
 
   it('不存在重复字符（跨分组、组内都不重复）', () => {
@@ -129,7 +129,9 @@ describe('iconData', () => {
   })
 
   it('徽标图标都带小节标题：数字按十位分段、字母独立成节', () => {
-    const badges = ICON_SEARCH.filter((item) => item.badge)
+    const badges = ICON_SEARCH.filter(
+      (item) => item.badge === 'number' || item.badge === 'letter',
+    )
     expect(badges.length).toBe(126)
     for (const badge of badges) {
       expect(['number', 'letter']).toContain(badge.badge)
@@ -149,5 +151,24 @@ describe('iconData', () => {
       badges.filter((item) => item.badge === 'letter').map((item) => item.section),
     )
     expect([...letterSections]).toEqual(['A–Z'])
+  })
+
+  it('中国直辖市简称：京/沪/津/渝 在「旅行与地点」分组，格式为城市徽标', () => {
+    const travel = ICON_GROUPS.find((group) => group.key === 'travel')!
+    const cities = travel.items.filter((item) => item.badge === 'city')
+    expect(cities.map((item) => item.char).join('')).toBe('京沪津渝')
+    expect(cities.map((item) => item.section)).toEqual([
+      '中国直辖市简称',
+      '中国直辖市简称',
+      '中国直辖市简称',
+      '中国直辖市简称',
+    ])
+    // 名称带城市全称，便于按「北京」等关键词检索
+    expect(cities.map((item) => item.name)).toEqual([
+      '北京 京',
+      '上海 沪',
+      '天津 津',
+      '重庆 渝',
+    ])
   })
 })
