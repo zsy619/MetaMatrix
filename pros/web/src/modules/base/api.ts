@@ -626,6 +626,16 @@ export function fetchComputedFields(projectId: string, tableId: string) {
   return apiRequest<ComputedFieldSummary[]>(`${baseUrl(projectId)}/tables/${tableId}/computed-fields`)
 }
 
+export type ReviseLine = { done: boolean; text: string }
+export type ReviseReport = { lines: ReviseLine[] }
+
+/** 一键修订：补可搜文本、重算引用汇总、清理失效的排序和分组。 */
+export function reviseTable(projectId: string, tableId: string) {
+  return apiRequest<ReviseReport>(`${baseUrl(projectId)}/tables/${tableId}/revise`, {
+    method: 'POST',
+  })
+}
+
 /** 手动重算引用 / 汇总字段（跨表计算默认异步，界面可手动触发）。 */
 export function recalcLookupRollup(projectId: string, tableId: string) {
   return apiRequest<{ updated: number }>(`${baseUrl(projectId)}/tables/${tableId}/lookup-rollup/recalc`, {

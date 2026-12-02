@@ -452,6 +452,7 @@ func main() {
 		// 引用 / 汇总字段（lookup / rollup）：读配置 + 手动触发重算。
 		baseGroup.GET("/tables/:tableId/computed-fields", baseH.ListComputedFields)
 		baseGroup.POST("/tables/:tableId/lookup-rollup/recalc", baseH.RecalcLookupRollup)
+		baseGroup.POST("/tables/:tableId/revise", baseH.ReviseTable)
 		baseGroup.PATCH("/records/:recordId", baseH.UpdateRecord)
 		baseGroup.DELETE("/records/:recordId", baseH.DeleteRecord)
 		baseGroup.PATCH("/views/:viewId", baseH.UpdateView)
