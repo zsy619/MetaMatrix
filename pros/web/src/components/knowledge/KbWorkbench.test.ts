@@ -49,6 +49,15 @@ beforeEach(() => {
 })
 
 describe('KbWorkbench', () => {
+  it('转到面板按标题打开文档', async () => {
+    const w = mountIt()
+    await flushPromises()
+    await w.findAll('button').find((b) => b.text() === '转到')!.trigger('click')
+    const jump = w.find('.kbw-palette').findAll('button').find((b) => b.text() === '较新')!
+    await jump.trigger('click')
+    expect(push).toHaveBeenCalledWith({ name: 'knowledge-doc', params: { projectId: 'p1', documentId: 'd2' } })
+  })
+
   it('最近更新按时间倒序', async () => {
     const w = mountIt()
     await flushPromises()

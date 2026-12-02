@@ -281,7 +281,7 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 			Kind:             kind,
 			Title:            doc.Title,
 			ExpiresAt:        share.ExpiresAt,
-			AllowCopy:        share.AllowCopy,
+			AllowCopy:        share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
 			RequiresPassword: true,
 		}, nil
 	}
@@ -294,7 +294,7 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 			Kind:      "canvas",
 			Title:     doc.Title,
 			ExpiresAt: share.ExpiresAt,
-			AllowCopy: share.AllowCopy,
+			AllowCopy: share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
 			Canvas: &SharedCanvas{
 				TemplateID: canvasTemplateID(&doc),
 				Data:       json.RawMessage(doc.CurrentData),
@@ -311,7 +311,7 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 		Title:     doc.Title,
 		HTML:      html,
 		ExpiresAt: share.ExpiresAt,
-		AllowCopy: share.AllowCopy,
+		AllowCopy: share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
 	}, nil
 }
 
@@ -633,16 +633,19 @@ func (s *KnowledgeService) userName(id *uuid.UUID) string {
 
 // KnowledgeSearchHit 是一条检索结果。
 type KnowledgeSearchHit struct {
-	NodeID     string    `json:"nodeId"`
-	DocumentID string    `json:"documentId"`
-	Title      string    `json:"title"`
-	Summary    string    `json:"summary"`
-	NodeType   string    `json:"nodeType"`
-	Author     string    `json:"author"`
-	AuthorID   string    `json:"authorId"`
-	Tags       string    `json:"tags"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-	Snippet    string    `json:"snippet"`
+	NodeID     string `json:"nodeId"`
+	DocumentID string `json:"documentId"`
+	Title      string `json:"title"`
+	Summary    string `json:"summary"`
+	NodeType   string `json:"nodeType"`
+	// SpaceID / SpaceName 用来把结果按知识库分组。没归入库的文档留空。
+	SpaceID   string    `json:"spaceId"`
+	SpaceName string    `json:"spaceName"`
+	Author    string    `json:"author"`
+	AuthorID  string    `json:"authorId"`
+	Tags      string    `json:"tags"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	Snippet   string    `json:"snippet"`
 	// Words 是正文字数：搜索结果按字数排序时用它。
 	Words int `json:"words"`
 	// Degraded 为真表示这次检索超时降级过：只按标题类字段命中，正文没参与匹配。

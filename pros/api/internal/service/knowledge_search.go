@@ -172,6 +172,9 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 			Tags:      n.Alias,
 			UpdatedAt: n.UpdatedAt,
 		}
+		if n.SpaceID != nil {
+			hit.SpaceID = n.SpaceID.String()
+		}
 		if n.DocumentID != nil {
 			hit.DocumentID = n.DocumentID.String()
 			docIDs = append(docIDs, *n.DocumentID)
@@ -253,6 +256,8 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		hits[i].Words = len([]rune(strings.TrimSpace(stripHTML(body))))
 	}
 
+	s.fillSpaceNames(hits)
+
 	switch f.Sort {
 	case "word":
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Words > hits[j].Words })
@@ -260,6 +265,28 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Title < hits[j].Title })
 	}
 	return filterSearchHits(rawQuery, hits), nil
+}
+
+// fillSpaceNames 按知识库 id 补上名称，检索结果才能按库分组。
+func (s *KnowledgeService) fillSpaceNames(hits []KnowledgeSearchHit) {
+	cache := map[string]string{}
+	for i := range hits {
+		id := hits[i].SpaceID
+		if id == "" {
+			continue
+		}
+		name, ok := cache[id]
+		if !ok {
+			var names []string
+			if err := s.db.Table("kb_spaces").Where("id = ?", id).Limit(1).Pluck("name", &names).Error; err != nil || len(names) == 0 {
+				name = ""
+			} else {
+				name = names[0]
+			}
+			cache[id] = name
+		}
+		hits[i].SpaceName = name
+	}
 }
 
 // usersByName 按显示名、邮箱或邮箱前缀精确匹配用户（不区分大小写），供 from: 语法使用。

@@ -19,6 +19,7 @@ import {
 import {
   advanceImport,
   buildHomeDigest,
+  groupSearchHits,
   highlightParts,
   importProgress,
   parseSearchQuery,
@@ -46,6 +47,8 @@ const unreadItems = ref<{ docId: string; title: string }[]>([])
 const suggestion = ref('')
 const progress = ref<ImportProgress | null>(null)
 const importNote = ref('')
+const paletteOpen = ref(false)
+const paletteQuery = ref('')
 
 function readHistory(): string[] {
   try {
@@ -68,6 +71,25 @@ const terms = computed(() => {
   return [p.text, ...p.title, ...p.tag].flatMap((x) => x.split(/\s+/)).filter(Boolean)
 })
 const suggestions = computed(() => suggestFromHistory(history.value, query.value))
+const hitGroups = computed(() => groupSearchHits(hits.value))
+const paletteItems = computed(() => {
+  const q = paletteQuery.value.trim().toLowerCase()
+  const items = [
+    ...props.docs.map((d) => ({ id: `doc-${d.id}`, label: d.title || '未命名', docId: d.id })),
+    ...unreadItems.value.map((item) => ({ id: `unread-${item.docId}`, label: `未读 · ${item.title}`, docId: item.docId })),
+  ]
+  return items.filter((item) => !q || item.label.toLowerCase().includes(q)).slice(0, 12)
+})
+
+function openPalette() {
+  paletteQuery.value = ''
+  paletteOpen.value = true
+}
+
+function pickPalette(docId: string) {
+  paletteOpen.value = false
+  openDoc(docId)
+}
 
 async function keepSearch() {
   const name = query.value.trim()
@@ -211,27 +233,40 @@ watch(() => props.projectId, loadComments)
       </datalist>
       <button type="submit" :disabled="searching">搜索</button>
       <button type="button" :disabled="!query.trim()" @click="keepSearch">保存搜索</button>
+      <button type="button" class="kbw-ghost" @click="openPalette">转到</button>
     </form>
+    <div v-if="paletteOpen" class="kbw-palette" role="dialog" aria-label="转到文档">
+      <input v-model="paletteQuery" type="search" aria-label="转到" placeholder="输入标题" @keydown.esc="paletteOpen = false" />
+      <ul class="kbw-list">
+        <li v-for="item in paletteItems" :key="item.id">
+          <button type="button" @click="pickPalette(item.docId)">{{ item.label }}</button>
+        </li>
+      </ul>
+      <p v-if="!paletteItems.length" class="kbw-stat">没有匹配的文档</p>
+    </div>
     <p v-if="suggestion" class="kbw-stat">是不是要找「{{ suggestion }}」</p>
     <p v-if="searchError" class="kbw-err">{{ searchError }}</p>
-    <ul v-if="hits.length" class="kbw-list">
-      <li v-for="hit in hits" :key="hit.nodeId">
-        <button type="button" @click="openDoc(hit.documentId)">
-          <strong>
-            <template v-for="(part, i) in highlightParts(hit.title, terms, 60)" :key="i">
-              <mark v-if="part.hit">{{ part.text }}</mark>
-              <template v-else>{{ part.text }}</template>
-            </template>
-          </strong>
-          <span class="kbw-snippet">
-            <template v-for="(part, i) in highlightParts(hit.snippet || hit.summary || '', terms)" :key="i">
-              <mark v-if="part.hit">{{ part.text }}</mark>
-              <template v-else>{{ part.text }}</template>
-            </template>
-          </span>
-        </button>
-      </li>
-    </ul>
+    <section v-for="group in hitGroups" :key="group.spaceId || 'none'" class="kbw-group">
+      <h4>{{ group.spaceName }}</h4>
+      <ul class="kbw-list">
+        <li v-for="hit in group.hits" :key="hit.nodeId || hit.documentId">
+          <button type="button" @click="openDoc(hit.documentId)">
+            <strong>
+              <template v-for="(part, i) in highlightParts(hit.title, terms, 60)" :key="i">
+                <mark v-if="part.hit">{{ part.text }}</mark>
+                <template v-else>{{ part.text }}</template>
+              </template>
+            </strong>
+            <span class="kbw-snippet">
+              <template v-for="(part, i) in highlightParts(hit.snippet || hit.summary || '', terms)" :key="i">
+                <mark v-if="part.hit">{{ part.text }}</mark>
+                <template v-else>{{ part.text }}</template>
+              </template>
+            </span>
+          </button>
+        </li>
+      </ul>
+    </section>
 
     <div class="kbw-grid">
       <div>
@@ -310,6 +345,26 @@ watch(() => props.projectId, loadComments)
   background: var(--tg-blue, #3390ec);
   color: #fff;
   cursor: pointer;
+}
+.kbw-search button.kbw-ghost {
+  background: #fff;
+  color: #1f2329;
+  border: 1px solid #dee0e3;
+}
+.kbw-palette {
+  margin: 0 0 12px;
+  padding: 8px;
+  border: 1px solid #dee0e3;
+  border-radius: 12px;
+  background: #fff;
+}
+.kbw-palette input {
+  width: 100%;
+  height: 36px;
+  box-sizing: border-box;
+  border: 1px solid #dee0e3;
+  border-radius: 12px;
+  padding: 0 12px;
 }
 .kbw-grid {
   display: grid;

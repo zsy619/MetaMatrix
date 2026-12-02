@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -1361,6 +1362,27 @@ func (s *KnowledgeService) EvidenceText(userID, projectID, docID uuid.UUID) (str
 			b.WriteString("\n")
 		}
 	}
+	b.WriteString("\n## 分享打开\n")
+	type shareOpen struct {
+		Payload string
+	}
+	var opens []shareOpen
+	if err := s.db.Table("kb_events").Select("payload").
+		Where("document_id = ? AND event_type = ?", docID, "share.access").
+		Order("created_at DESC").Limit(20).Scan(&opens).Error; err == nil {
+		if len(opens) == 0 {
+			b.WriteString("（无）\n")
+		}
+		for _, row := range opens {
+			b.WriteString("- ")
+			if strings.TrimSpace(row.Payload) == "" {
+				b.WriteString("打开")
+			} else {
+				b.WriteString(row.Payload)
+			}
+			b.WriteString("\n")
+		}
+	}
 	b.WriteString("\n## 版本\n")
 	if len(labels) == 0 {
 		b.WriteString("（无）\n")
@@ -1609,6 +1631,121 @@ func (s *KnowledgeService) forgetDocSideData(docID uuid.UUID) error {
 		}
 	}
 	return nil
+}
+
+// forgetDocsInSpace 清掉这个知识库里文档的阅读、高亮、策略和审计。
+func (s *KnowledgeService) forgetDocsInSpace(spaceID uuid.UUID) error {
+	var ids []string
+	err := s.db.Table("kb_nodes").Where("space_id = ? AND document_id IS NOT NULL", spaceID).Pluck("document_id", &ids).Error
+	if err != nil {
+		if missingRelation(err) {
+			return nil
+		}
+		return err
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] || strings.TrimSpace(id) == "" {
+			continue
+		}
+		seen[id] = true
+		docID, err := uuid.Parse(id)
+		if err != nil {
+			continue
+		}
+		if err := s.forgetDocSideData(docID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var requiredHeadingRe = regexp.MustCompile(`(?is)<h[1-6]\b([^>]*)>(.*?)</h[1-6]>`)
+var requiredAttrRe = regexp.MustCompile(`(?i)(?:^|\s)data-required(?:\s*=\s*["']1["'])?(?:\s|$)`)
+
+// RequiredHeadings 取出模板里标了 data-required 的标题文字。
+func RequiredHeadings(html string) []string {
+	var out []string
+	for _, match := range requiredHeadingRe.FindAllStringSubmatch(html, -1) {
+		if !requiredAttrRe.MatchString(match[1]) {
+			continue
+		}
+		text := plainText(match[2])
+		if text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// MissingSections 返回模板要求、正文里还没有同名标题的章节。
+func MissingSections(templateHTML, docHTML string) []string {
+	have := map[string]bool{}
+	for _, match := range requiredHeadingRe.FindAllStringSubmatch(docHTML, -1) {
+		text := plainText(match[2])
+		if text != "" {
+			have[text] = true
+		}
+	}
+	var missing []string
+	for _, title := range RequiredHeadings(templateHTML) {
+		if !have[title] {
+			missing = append(missing, title)
+		}
+	}
+	return missing
+}
+
+// shareDownloadAllowed 秘密文档的分享页不能下载或复制。没有密级时允许。
+func shareDownloadAllowed(class string) bool {
+	return strings.ToLower(strings.TrimSpace(class)) != "secret"
+}
+
+func (s *KnowledgeService) docShareDownloadAllowed(docID uuid.UUID) bool {
+	var classes []string
+	err := s.db.Table("kb_doc_policies").Where("doc_id = ?", docID).Limit(1).Pluck("classification", &classes).Error
+	if err != nil || len(classes) == 0 {
+		return true
+	}
+	return shareDownloadAllowed(classes[0])
+}
+
+// MissingTemplateSections 用文档所在库的默认模板，列出正文还缺的必填章节。
+func (s *KnowledgeService) MissingTemplateSections(userID, projectID, docID uuid.UUID) ([]string, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	if err := s.assertDocInProject(docID, projectID); err != nil {
+		return nil, err
+	}
+	var spaceIDs []string
+	if err := s.db.Table("kb_nodes").Where("document_id = ? AND project_id = ?", docID, projectID).Limit(1).Pluck("space_id", &spaceIDs).Error; err != nil || len(spaceIDs) == 0 || strings.TrimSpace(spaceIDs[0]) == "" {
+		return []string{}, nil
+	}
+	var tplIDs []string
+	if err := s.db.Table("kb_spaces").Where("id = ?", spaceIDs[0]).Limit(1).Pluck("default_template_id", &tplIDs).Error; err != nil || len(tplIDs) == 0 || strings.TrimSpace(tplIDs[0]) == "" {
+		return []string{}, nil
+	}
+	var htmls []string
+	if err := s.db.Table("kb_templates").Where("id = ?", strings.TrimSpace(tplIDs[0])).Limit(1).Pluck("html", &htmls).Error; err != nil || len(htmls) == 0 {
+		return []string{}, nil
+	}
+	var raw []string
+	_ = s.db.Table("kb_documents").Where("id = ?", docID).Limit(1).Pluck("current_data", &raw)
+	docHTML := ""
+	if len(raw) > 0 {
+		var payload struct {
+			HTML string `json:"html"`
+		}
+		if json.Unmarshal([]byte(raw[0]), &payload) == nil {
+			docHTML = payload.HTML
+		}
+	}
+	missing := MissingSections(htmls[0], docHTML)
+	if missing == nil {
+		missing = []string{}
+	}
+	return missing, nil
 }
 
 // TextDiff 按行比较两段纯文本，多出来的行以 + 开头，少掉的行以 - 开头。

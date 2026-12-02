@@ -262,3 +262,23 @@ export function advanceImport(p: ImportProgress, path: string, error?: string): 
     ? { ...p, failed: [...p.failed, { path, reason: error }] }
     : { ...p, done: p.done + 1 }
 }
+
+export type SearchHitGroup<T> = { spaceId: string; spaceName: string; hits: T[] }
+
+/** 按知识库把检索结果分成组，同一库保持原来的先后。没归库的放在「未归类」。 */
+export function groupSearchHits<T extends { spaceId?: string; spaceName?: string }>(hits: T[]): SearchHitGroup<T>[] {
+  const order: string[] = []
+  const groups = new Map<string, SearchHitGroup<T>>()
+  for (const hit of hits) {
+    const spaceId = hit.spaceId || ''
+    const key = spaceId || 'none'
+    let group = groups.get(key)
+    if (!group) {
+      group = { spaceId, spaceName: hit.spaceName || (spaceId ? '知识库' : '未归类'), hits: [] }
+      groups.set(key, group)
+      order.push(key)
+    }
+    group.hits.push(hit)
+  }
+  return order.map((key) => groups.get(key)!)
+}

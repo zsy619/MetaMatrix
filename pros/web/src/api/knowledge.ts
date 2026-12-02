@@ -699,6 +699,8 @@ export type KnowledgeSearchHit = {
   title: string
   summary: string
   nodeType: string
+  spaceId?: string
+  spaceName?: string
   author: string
   authorId: string
   tags: string

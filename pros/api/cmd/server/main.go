@@ -511,6 +511,7 @@ func main() {
 		knowledge.GET("/docs/:docId/versions/compare", knH.CompareVersions)
 		knowledge.POST("/docs/:docId/versions/:versionId/pin", knH.PinVersion)
 		knowledge.GET("/docs/:docId/presence", knH.ListDocPresence)
+		knowledge.GET("/docs/:docId/required-sections", knH.MissingTemplateSections)
 		knowledge.POST("/ask", knH.Ask)
 		knowledge.GET("/nodes/:nodeId/data", knH.GetNodeData)
 		knowledge.PUT("/nodes/:nodeId/data", knH.SaveNodeData)

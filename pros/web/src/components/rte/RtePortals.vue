@@ -1156,6 +1156,14 @@ const echartsDialogTemplates = computed(() => {
                 <input data-rte-own v-model="rte.printLinkUrls" type="checkbox" title="打印时在链接后面印出网址" />
                 印出链接
               </label>
+              <label data-rte-own class="rte-print-url-toggle">
+                <input data-rte-own v-model="rte.printHideComments" type="checkbox" title="打印时不带评论锚点和批注" @change="rte.composePrintPreview()" />
+                不印评论
+              </label>
+              <label data-rte-own class="rte-print-url-toggle">
+                <input data-rte-own v-model="rte.printSelectionOnly" type="checkbox" title="只打印当前选中的内容" @change="rte.composePrintPreview()" />
+                只印选区
+              </label>
               <button data-rte-own type="button" class="rte-modal-cancel" title="关掉预览，不打印" @click="rte.closePrintPreview">取消</button>
               <button data-rte-own type="button" class="rte-modal-confirm" title="按当前预览送去打印" @click="rte.confirmPrintFromPreview">
                 <span data-rte-own class="rte-btn-ico"><IconDialogPrint />打印</span>

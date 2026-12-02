@@ -5,6 +5,7 @@ import {
   buildHomeDigest,
   cleanImportName,
   folderDescendants,
+  groupSearchHits,
   highlightParts,
   importProgress,
   moveDocs,
@@ -45,6 +46,19 @@ describe('检索语法', () => {
   })
   it('未知字段当普通文本', () => {
     expect(parseSearchQuery('foo:bar').text).toBe('foo:bar')
+  })
+})
+
+describe('检索分组', () => {
+  it('按知识库分组，未归类单独成组', () => {
+    const groups = groupSearchHits([
+      { spaceId: 'a', spaceName: '产品', title: '一' },
+      { spaceId: 'b', spaceName: '研发', title: '二' },
+      { spaceId: 'a', spaceName: '产品', title: '三' },
+      { title: '散' },
+    ])
+    expect(groups.map((g) => g.spaceName)).toEqual(['产品', '研发', '未归类'])
+    expect(groups[0]!.hits.map((h) => h.title)).toEqual(['一', '三'])
   })
 })
 

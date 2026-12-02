@@ -1209,7 +1209,8 @@
     0 8px 20px -14px rgba(15, 23, 42, .32);
 }
 .rte-code-chrome select,
-.rte-code-chrome button {
+.rte-code-chrome button,
+.rte-code-chrome input {
   height: 24px;
   border: none;
   background: transparent;
@@ -1224,9 +1225,14 @@
 .rte-code-chrome button {
   padding: 0 8px;
 }
-.rte-code-chrome select {
+.rte-code-chrome select,
+.rte-code-chrome input {
   padding: 0 4px 0 6px;
   outline: none;
+}
+.rte-code-chrome input {
+  width: 88px;
+  cursor: text;
 }
 .rte-code-chrome select:focus-visible,
 .rte-code-chrome button:focus-visible {

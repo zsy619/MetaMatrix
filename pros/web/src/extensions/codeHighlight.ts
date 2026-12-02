@@ -68,6 +68,14 @@ export const RteCodeBlockLowlight = CodeBlockLowlight.extend({
       ...this.parent?.(),
       lineNumbers: flagAttr('data-line-numbers'),
       wordWrap: flagAttr('data-word-wrap'),
+      filename: {
+        default: '',
+        parseHTML: (element: HTMLElement) => element.getAttribute('data-filename') || '',
+        renderHTML: (attrs: { filename?: string }) => {
+          const name = String(attrs.filename || '').trim()
+          return name ? { 'data-filename': name } : {}
+        },
+      },
     }
   },
 

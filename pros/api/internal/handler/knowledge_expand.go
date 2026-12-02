@@ -842,3 +842,20 @@ func (h *KnowledgeHandler) ListDocPresence(ctx context.Context, c *app.RequestCo
 	}
 	c.JSON(http.StatusOK, rows)
 }
+
+// MissingTemplateSections 列出相对默认模板还缺的必填章节。
+func (h *KnowledgeHandler) MissingTemplateSections(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	missing, err := h.svc.MissingTemplateSections(uid, projectID, docID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string][]string{"missing": missing})
+}

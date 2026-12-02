@@ -533,6 +533,16 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
               </option>
             </select>
           </label>
+          <label data-rte-own class="rte-code-chrome-file">
+            <span data-rte-own class="rte-sr-only">代码文件名</span>
+            <input data-rte-own
+              :value="rte.currentCodeFilename()"
+              aria-label="代码文件名"
+              title="给这段代码一个文件名"
+              placeholder="文件名"
+              @change="rte.setCodeFilename(($event.target as HTMLInputElement).value)"
+            />
+          </label>
           <button data-rte-own
             type="button"
             :class="{ 'is-on': rte.codeBlockFlag('lineNumbers') }"

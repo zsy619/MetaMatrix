@@ -186,7 +186,9 @@ import { uploadMediaFile } from '../api/mediaUpload'
 import { attachmentInsertHref, rteAttachmentUploadReject } from '../utils/rteAttachment'
 import { imageReplaceSrc } from '../utils/rteImageCrop'
 import { imageDisplayWidthPatch } from '../utils/rteImageLayout'
+import { DOMSerializer } from '@tiptap/pm/model'
 import { htmlWithSuggestionsAccepted } from '../utils/rteSuggestions'
+import { composePrintBody } from '../utils/rtePrintBody'
 import { buildExportHtmlWithCharts } from '../utils/rteExportChartSnapshots'
 import { rewritePrintMediaSrc } from '../utils/rtePrintMedia'
 import { useCommentThreads } from './rte/composables/useCommentThreads'
@@ -683,6 +685,10 @@ function readPasteFormat(): PasteFormatMode {
 const pasteFormatMode = ref<PasteFormatMode>(readPasteFormat())
 const taskOpenOnly = ref(false)
 const printLinkUrls = ref(false)
+const printHideComments = ref(false)
+const printSelectionOnly = ref(false)
+const printBaseHtml = ref('')
+const printSelectionHtml = ref('')
 const pastePlainTextMode = computed(() => pasteFormatMode.value === 'plain')
 /** 浏览器拼写检查（默认关；可工具栏开启） */
 const spellcheckEnabled = ref(false)
@@ -3686,7 +3692,6 @@ async function openPrintPreview() {
     ElMessage.warning('编辑器未就绪')
     return
   }
-  const title = (localTitle.value || '').trim()
   const accepted = htmlWithSuggestionsAccepted(ed.getHTML() || '<p></p>')
   // 打印预览里图表要是真图：复用导出用的白底快照（预览纸面里不是空白块）
   let body = accepted
@@ -3703,13 +3708,35 @@ async function openPrintPreview() {
   } catch {
     /* 图片地址换不成时仍用原文，避免预览打不开 */
   }
-  printPreviewHtml.value = title
-    ? `<h1 class="rte-print-title">${escapeHtml(title)}</h1>${body}`
-    : body
+  printBaseHtml.value = body
+  printSelectionHtml.value = selectedEditorHtml()
+  composePrintPreview()
   scheduleMeasure()
   printPreviewOpen.value = true
   moreOpen.value = false
   recordAudit('export', '打印预览')
+}
+
+function selectedEditorHtml(): string {
+  const ed = editor.value
+  if (!ed || ed.state.selection.empty) return ''
+  const slice = ed.state.selection.content()
+  const serializer = DOMSerializer.fromSchema(ed.schema)
+  const frag = serializer.serializeFragment(slice.content)
+  const holder = document.createElement('div')
+  holder.appendChild(frag)
+  return holder.innerHTML
+}
+
+function composePrintPreview() {
+  const body = composePrintBody(printBaseHtml.value, printSelectionHtml.value, {
+    hideComments: printHideComments.value,
+    selectionOnly: printSelectionOnly.value,
+  })
+  const title = (localTitle.value || '').trim()
+  printPreviewHtml.value = title
+    ? `<h1 class="rte-print-title">${escapeHtml(title)}</h1>${body}`
+    : body
 }
 
 function closePrintPreview() {
@@ -3752,9 +3779,35 @@ function printEditor() {
   setTimeout(cleanup, 1500)
 }
 
+function printHtmlFragment(html: string) {
+  const frame = document.createElement('iframe')
+  frame.setAttribute('aria-hidden', 'true')
+  frame.style.position = 'fixed'
+  frame.style.left = '-10000px'
+  frame.style.width = '800px'
+  frame.style.height = '600px'
+  document.body.appendChild(frame)
+  const doc = frame.contentDocument
+  if (!doc) {
+    frame.remove()
+    return
+  }
+  doc.open()
+  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>打印</title></head><body>${html}</body></html>`)
+  doc.close()
+  frame.contentWindow?.focus()
+  frame.contentWindow?.print()
+  setTimeout(() => frame.remove(), 1500)
+}
+
 function confirmPrintFromPreview() {
+  const html = printPreviewHtml.value
+  const custom = printHideComments.value || (printSelectionOnly.value && !!printSelectionHtml.value.trim())
   closePrintPreview()
-  nextTick(() => printEditor())
+  nextTick(() => {
+    if (custom) printHtmlFragment(html)
+    else printEditor()
+  })
 }
 
 function currentLetterSpacing(): string {
@@ -4596,6 +4649,19 @@ function setCodeLanguage(lang: string) {
   if (!ed || !ed.isActive('codeBlock')) return
   const next = lang || 'plaintext'
   ed.chain().focus().updateAttributes('codeBlock', { language: next }).run()
+}
+
+function currentCodeFilename(): string {
+  const ed = editor.value
+  if (!ed || !ed.isActive('codeBlock')) return ''
+  const name = ed.getAttributes('codeBlock')?.filename
+  return typeof name === 'string' ? name : ''
+}
+
+function setCodeFilename(name: string) {
+  const ed = editor.value
+  if (!ed || !ed.isActive('codeBlock')) return
+  ed.chain().focus().updateAttributes('codeBlock', { filename: name.trim().slice(0, 80) }).run()
 }
 
 const codeBlockUiTick = ref(0)
@@ -8244,6 +8310,7 @@ provideRteBindings({
   insertBelowHoveredBlock,
   onBlockAddClick,
   currentCodeLanguage,
+  currentCodeFilename,
   currentFontFamily,
   currentFontSize,
   currentHighlightColor,
@@ -8591,6 +8658,9 @@ provideRteBindings({
   printPreviewPaperStyle,
   printPreviewOpen,
   printLinkUrls,
+  printHideComments,
+  printSelectionOnly,
+  composePrintPreview,
   taskOpenOnly,
   toggleTaskOpenOnly,
   toggleTableZebra,
@@ -8622,6 +8692,7 @@ provideRteBindings({
   revisions,
   setAlign,
   setCodeLanguage,
+  setCodeFilename,
   setEditorZoom,
   setFloatAnchor,
   setFormulaMode,

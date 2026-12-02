@@ -237,7 +237,7 @@ func (s *KnowledgeService) DeleteSpace(ownerID, projectID, spaceID uuid.UUID) er
 		return ErrLastKnowledgeSpace
 	}
 	now := time.Now()
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
 		// 节点进回收站而不是直接删：内容还能在知识库回收站里找回。
 		if err := tx.Model(&model.KnowledgeNode{}).
 			Where("space_id = ? AND trashed_at IS NULL", sp.ID).
@@ -245,7 +245,10 @@ func (s *KnowledgeService) DeleteSpace(ownerID, projectID, spaceID uuid.UUID) er
 			return err
 		}
 		return tx.Delete(&model.KnowledgeSpace{}, "id = ? AND project_id = ?", sp.ID, projectID).Error
-	})
+	}); err != nil {
+		return err
+	}
+	return s.forgetDocsInSpace(sp.ID)
 }
 
 // loadSpace 取一个知识库，并校验它属于该项目、调用者有查看权。

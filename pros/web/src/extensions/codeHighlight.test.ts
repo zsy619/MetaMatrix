@@ -70,6 +70,19 @@ describe('代码块行号与换行', () => {
     expect(again.getAttributes('codeBlock').wordWrap).toBe(false)
   })
 
+  it('文件名写在 pre 上，空文件名不落属性', () => {
+    const ed = makeEditor(SAMPLE)
+    selectInside(ed)
+    ed.chain().focus().updateAttributes('codeBlock', { filename: 'main.ts' }).run()
+    expect(ed.getHTML()).toContain('data-filename="main.ts"')
+    ed.chain().focus().updateAttributes('codeBlock', { filename: '  ' }).run()
+    expect(ed.getHTML()).not.toContain('data-filename')
+    ed.destroy()
+    editor = undefined
+    const again = makeEditor('<pre data-filename="lib.go"><code>package main</code></pre>')
+    expect(again.getAttributes('codeBlock').filename).toBe('lib.go')
+  })
+
   it('带属性的 HTML 能还原', () => {
     const ed = makeEditor(
       '<pre data-line-numbers="1" data-word-wrap="1"><code class="language-python">print(1)\nprint(2)\nprint(3)</code></pre>',
