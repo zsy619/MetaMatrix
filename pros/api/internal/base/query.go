@@ -814,7 +814,13 @@ func (s *Service) query(ctx context.Context, userID, projectID uuid.UUID, req Qu
 		}
 	}
 
+	// 有排序或分组时先只取记录编号，再按编号回表拿正文。
+	// 这样排序用的投影联表不必把整行 JSON 一起带出来。
+	twoPhase := len(groupJoins)+len(sortJoins) > 0
 	selectCols := "r.id AS id, r.version AS version, r.data AS data, r.updated_at AS updated_at, r.visibility AS visibility, r.created_by AS created_by, r.sort_order AS sort_order"
+	if twoPhase {
+		selectCols = "r.id AS id, r.version AS version, r.updated_at AS updated_at, r.visibility AS visibility, r.created_by AS created_by, r.sort_order AS sort_order"
+	}
 	if sortPlan != nil {
 		// 追加排序列投影：用于生成「自定义排序」的 keyset 游标锚点。
 		selectCols += ", " + sortPlan.selectExpr + " AS sort_key_value"
@@ -892,6 +898,23 @@ func (s *Service) query(ctx context.Context, userID, projectID uuid.UUID, req Qu
 	var raw []rawRow
 	if err := query.Scan(&raw).Error; err != nil {
 		return nil, err
+	}
+	if twoPhase && len(raw) > 0 {
+		ids := make([]uuid.UUID, len(raw))
+		for i, item := range raw {
+			ids[i] = item.ID
+		}
+		var bodies []BaseRecord
+		if err := s.db.WithContext(ctx).Select("id", "data").Where("id IN ?", ids).Find(&bodies).Error; err != nil {
+			return nil, err
+		}
+		dataByID := make(map[uuid.UUID]datatypes.JSON, len(bodies))
+		for _, body := range bodies {
+			dataByID[body.ID] = body.Data
+		}
+		for i := range raw {
+			raw[i].Data = dataByID[raw[i].ID]
+		}
 	}
 	if countWindow && len(raw) > 0 && raw[0].TotalCount != nil {
 		// 窗口计数只在有行时才有值；结果集为空 → 总数就是 0（保持不变）。

@@ -230,7 +230,10 @@ func (s *Service) recalcComputedFields(ctx context.Context, table *BaseTable, id
 	}
 
 	updated := 0
-	err = iterateRecordsByCursor(s.db.WithContext(ctx), table.ID, false, func(chunk []BaseRecord) error {
+	s.recalcMu.Lock()
+	resume := s.recalcCursor[table.ID]
+	s.recalcMu.Unlock()
+	err = iterateRecordsByCursorAfter(s.db.WithContext(ctx), table.ID, false, resume, func(chunk []BaseRecord) error {
 		recordIDs := make([]uuid.UUID, 0, len(chunk))
 		for _, rec := range chunk {
 			recordIDs = append(recordIDs, rec.ID)
@@ -306,11 +309,19 @@ func (s *Service) recalcComputedFields(ctx context.Context, table *BaseTable, id
 			}
 			updated++
 		}
+		if len(chunk) > 0 {
+			s.recalcMu.Lock()
+			s.recalcCursor[table.ID] = chunk[len(chunk)-1].ID
+			s.recalcMu.Unlock()
+		}
 		return nil
 	})
 	if err != nil {
 		return updated, err
 	}
+	s.recalcMu.Lock()
+	delete(s.recalcCursor, table.ID)
+	s.recalcMu.Unlock()
 	return updated, nil
 }
 

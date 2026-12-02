@@ -154,6 +154,7 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&model.BaseFieldPolicy{},
 		&model.BaseRecord{},
 		&model.BaseRecordGrant{},
+		&model.BaseRecordComment{},
 		&model.BaseRecordValue{},
 		&model.BaseView{},
 		&model.BaseViewPref{},

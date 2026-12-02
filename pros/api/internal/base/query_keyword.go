@@ -3,6 +3,7 @@ package base
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -50,7 +51,7 @@ func (s *Service) compileKeyword(
 	//
 	// 有 JSON 分支或「按文档标题」分支时不走快路径 ——
 	// 候选集只覆盖文本字段，不完整，用了会漏结果。
-	if len(textIDs) > 0 && len(jsonIDs) == 0 && len(s.docFieldIDs(idx)) == 0 {
+	if utf8.RuneCountInString(kw) >= 3 && len(textIDs) > 0 && len(jsonIDs) == 0 && len(s.docFieldIDs(idx)) == 0 {
 		if cond, args, ids, ok := s.keywordCandidateCondition(ctx, tableID, textIDs, like); ok {
 			return cond, args, ids
 		}
@@ -69,8 +70,9 @@ func (s *Service) compileKeyword(
 	//（`jsonb::text` 不是 IMMUTABLE，建不了表达式索引）——
 	// 这是整个检索路径上最贵的一段。现在它整条消失了。
 	if len(textIDs) > 0 {
-		parts = append(parts, "r.id IN (SELECT v.record_id FROM base_record_values v WHERE v.table_id = ? AND v.field_id IN ? AND v.value_text ILIKE ?)")
-		args = append(args, tableID, textIDs, like)
+		expr, arg := keywordTextMatch(kw, like)
+		parts = append(parts, "r.id IN (SELECT v.record_id FROM base_record_values v WHERE v.table_id = ? AND v.field_id IN ? AND "+expr+")")
+		args = append(args, tableID, textIDs, arg)
 	}
 	// 「关联文档」按**文档标题**检索：先在目录树里找标题命中的节点，
 	// 再回表匹配 doc 字段的投影值。
@@ -166,6 +168,15 @@ func buildDocTitleBranch(tableID uuid.UUID, docFieldIDs []uuid.UUID, nodeIDs []s
 	}
 	cond := "r.id IN (SELECT dv.record_id FROM base_record_values dv WHERE dv.table_id = ? AND dv.field_id IN ? AND dv.value_text ILIKE ANY (ARRAY[" + strings.Join(placeholders, ",") + "]))"
 	return cond, append([]any{tableID, docFieldIDs}, docArgs...)
+}
+
+// keywordTextMatch 给短词和长词各自一条能命中的比较。
+// 三值组索引要求查询词至少 3 个字符，一两个字改用 strpos，避免短词被索引直接跳过。
+func keywordTextMatch(kw, like string) (string, string) {
+	if utf8.RuneCountInString(kw) < 3 {
+		return "strpos(lower(v.value_text), lower(?)) > 0", kw
+	}
+	return "v.value_text ILIKE ?", like
 }
 
 // keywordFieldIDs 拆出「文本投影字段」与「JSON 投影字段」。

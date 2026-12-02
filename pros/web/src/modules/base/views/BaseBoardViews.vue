@@ -14,6 +14,8 @@ import {
   galleryCardFields,
   kanbanColumnKey,
   kanbanDropValue,
+  expandRecurrence,
+  kanbanAssigneeOverLimit,
   kanbanOverLimit,
   shiftCalendarAnchor,
   type CalendarMode,
@@ -47,6 +49,7 @@ const emit = defineEmits<{
   /** 画廊手动排序：给出目标顺序的记录 ID 列表。 */
   (e: "reorder", ids: string[]): void;
   (e: "set-wip", limit: number): void;
+  (e: "set-wip-user", limit: number): void;
   (
     e: "open-record-ref",
     payload: { tableId: string; recordId: string; title: string },
@@ -103,6 +106,12 @@ const kanbanLimit = computed(() => {
   const num = Number(raw);
   return Number.isFinite(num) && num > 0 ? num : null;
 });
+const kanbanUserLimit = computed(() => {
+  const raw = (props.viewConfig?.layout as { kanbanWipByUser?: number } | undefined)?.kanbanWipByUser;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : null;
+});
+const assigneeField = computed(() => props.fields.find((field) => field.type === "user"));
 const titleField = computed(
   () => props.fields.find((f) => f.isPrimary) ?? props.fields[0],
 );
@@ -186,6 +195,18 @@ function onDrop(key: string) {
     if (kanbanOverLimit(targetCount, kanbanLimit.value, false)) {
       ElMessage.warning(`「${key}」已达上限 ${kanbanLimit.value} 条`);
       continue;
+    }
+    const assignee = assigneeField.value ? String(cellValue(row, assigneeField.value.id) || "") : "";
+    if (assignee && kanbanUserLimit.value) {
+      const counts: Record<string, number> = {};
+      for (const card of groups.value.find((group) => group.key === key)?.rows ?? []) {
+        const who = String(cellValue(card, assigneeField.value?.id) || "");
+        if (who) counts[who] = (counts[who] ?? 0) + 1;
+      }
+      if (kanbanAssigneeOverLimit(counts, assignee, kanbanUserLimit.value, false)) {
+        ElMessage.warning(`${assignee} 在「${key}」已达每人上限 ${kanbanUserLimit.value} 条`);
+        continue;
+      }
     }
     emit("update-cell", {
       recordId,
@@ -294,12 +315,20 @@ const agendaDays = computed(() =>
 const rowsByDay = computed(() => {
   const map = new Map<string, RecordRow[]>();
   if (!dateField.value) return map;
+  const repeatId = (props.viewConfig?.layout as { calendarRepeatFieldId?: string } | undefined)?.calendarRepeatFieldId;
+  const days = calendarDays.value;
+  const rangeStart = days[0]?.key ?? "";
+  const rangeEnd = days[days.length - 1]?.key ?? "";
   for (const row of props.rows) {
     const raw = cellValue(row, dateField.value.id);
     if (!raw) continue;
-    const key = String(raw).slice(0, 10);
-    if (!map.has(key)) map.set(key, []);
-    map.get(key)!.push(row);
+    const start = String(raw).slice(0, 10);
+    const rule = repeatId ? String(cellValue(row, repeatId) || "") : "";
+    const keys = rule ? expandRecurrence(start, rule, rangeStart, rangeEnd) : [start];
+    for (const key of keys) {
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(row);
+    }
   }
   return map;
 });
@@ -329,6 +358,14 @@ const rowsByDay = computed(() => {
               :value="kanbanLimit ?? ''"
               aria-label="每列上限"
               @change="emit('set-wip', Number(($event.target as HTMLInputElement).value) || 0)"
+            />
+            每人
+            <input
+              type="number"
+              min="0"
+              :value="kanbanUserLimit ?? ''"
+              aria-label="每人上限"
+              @change="emit('set-wip-user', Number(($event.target as HTMLInputElement).value) || 0)"
             />
           </label>
           <span class="base-board__column-title">{{ group.key }}</span>

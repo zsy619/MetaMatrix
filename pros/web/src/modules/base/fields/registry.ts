@@ -240,6 +240,23 @@ const plugins: FieldPlugin[] = [
     normalize: (value) => value,
   },
   {
+    type: "button",
+    label: "按钮",
+    icon: "button",
+    color: "#3390ec",
+    description: "点击后打开链接，或把另一个字段写成指定值",
+    normalize: (value) => (value ? String(value) : ""),
+  },
+  {
+    type: "autonumber",
+    label: "自动编号",
+    icon: "number",
+    color: "#707579",
+    description: "创建记录时自动编号，可加前缀",
+    computed: true,
+    normalize: (value) => (value ? String(value) : ""),
+  },
+  {
     type: "created_at",
     label: "创建时间",
     icon: "clock",

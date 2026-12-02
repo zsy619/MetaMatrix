@@ -37,7 +37,7 @@ const error = ref('')
 /** 关联文档字段的标题映射（节点 ID → 标题）。 */
 const docTitles = ref<Record<string, string>>({})
 
-let timer: ReturnType<typeof setTimeout> | null = null
+let timer: ReturnType<typeof setInterval> | null = null
 
 /** 只读的视图列：主字段第一，其余按 sortOrder；视图里隐藏的列不显示。 */
 const canEdit = computed(() => Boolean((props.editor as { isEditable?: boolean } | null)?.isEditable))
@@ -122,13 +122,20 @@ function onOpenSource() {
   )
 }
 
+function onRecordChanged(event: Event) {
+  const detail = (event as CustomEvent<{ tableId?: string }>).detail
+  if (!detail?.tableId || detail.tableId === tableId.value) void load()
+}
+
 onMounted(() => {
   void load()
-  timer = setTimeout(() => void load(), 60_000)
+  timer = setInterval(() => void load(), 15_000)
+  window.addEventListener('base:record-changed', onRecordChanged)
 })
 
 onBeforeUnmount(() => {
-  if (timer) clearTimeout(timer)
+  if (timer) clearInterval(timer)
+  window.removeEventListener('base:record-changed', onRecordChanged)
 })
 
 watch(() => props.node.attrs.tableId, () => void load())

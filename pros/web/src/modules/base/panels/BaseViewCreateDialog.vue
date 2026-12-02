@@ -30,6 +30,7 @@ const TYPE_OPTIONS: Array<{ value: ViewType; label: string; hint: string }> = [
   { value: 'gallery', label: '画廊视图', hint: '卡片式浏览，适合看图看附件' },
   { value: 'form', label: '表单视图', hint: '一次填一条记录，适合信息收集' },
   { value: 'gantt', label: '甘特视图', hint: '按开始 / 结束日期排布，看排期' },
+  { value: 'hierarchy', label: '层级视图', hint: '按父记录收成树' },
 ]
 
 const SCOPE_OPTIONS: Array<{ value: ViewScope; label: string; hint: string }> = [

@@ -321,6 +321,12 @@
       "model": "BaseOperationLog"
     },
     {
+      "name": "base_record_comments",
+      "domain": "base",
+      "purpose": "记录评论",
+      "model": "BaseRecordComment"
+    },
+    {
       "name": "base_record_grants",
       "domain": "base",
       "purpose": "记录可见成员授权（记录级可见性 custom）",

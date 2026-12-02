@@ -42,6 +42,8 @@ type Service struct {
 	// 连续写入会被合并成一次重算（而不是被去抖窗口**吞掉**）。
 	recalcMu     sync.Mutex
 	recalcStates map[uuid.UUID]*recalcState
+	// recalcCursor 记住引用 / 汇总重算跑到的记录，失败后下次从这里继续。
+	recalcCursor map[uuid.UUID]uuid.UUID
 	// recalcSem 是「依赖重算」的全局并发闸门（容量 1）。
 	//
 	// 没有闸门时，50 并发写入会同时拉起 50 轮重算，
@@ -77,6 +79,7 @@ func NewService(db *gorm.DB) *Service {
 		events:       NewEventHub(),
 		maintenance:  DefaultMaintenanceConfig(),
 		recalcStates: map[uuid.UUID]*recalcState{},
+		recalcCursor: map[uuid.UUID]uuid.UUID{},
 		recalcSem:    make(chan struct{}, 1),
 		depCache:     map[uuid.UUID]depCacheEntry{},
 	}
@@ -538,6 +541,30 @@ func (s *Service) CreateTable(ctx context.Context, userID, projectID, baseID uui
 	// 结构变更 → 依赖判定缓存失效（依赖关系是跨表的）。
 	s.invalidateDepCache()
 	return s.tableInfo(ctx, &table)
+}
+
+// SaveAutomations 把「当字段等于某值就改另一个字段」写进表设置。
+func (s *Service) SaveAutomations(ctx context.Context, userID, projectID, tableID uuid.UUID, rules []AutomationRule) error {
+	if err := s.assertAccess(userID, projectID, RoleEditor); err != nil {
+		return err
+	}
+	var table BaseTable
+	if err := s.db.WithContext(ctx).Where("id = ?", tableID).First(&table).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrTableNotFound
+		}
+		return err
+	}
+	bag := map[string]any{}
+	if len(table.Settings) > 0 {
+		_ = json.Unmarshal(table.Settings, &bag)
+	}
+	bag["automations"] = rules
+	raw, err := json.Marshal(bag)
+	if err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).Model(&table).Update("settings", datatypes.JSON(raw)).Error
 }
 
 // UpdateTable 改表信息。
@@ -1711,10 +1738,12 @@ func (s *Service) persistRecord(
 		rec.SortOrder = sortBase + 1
 		// 系统字段（创建时间 / 创建人 …）先落库，公式才能引用它们。
 		applySystemFields(io.idx, normalized, now, now, userID, userID)
+		applyAutonumbers(tx, io.table.ID, io.idx, normalized)
 		computed, err := s.applyFormulas(io.table, io.idx, normalized, io.tableFormulas(tx))
 		if err != nil {
 			return err
 		}
+		applyAutomations(io.table.Settings, computed)
 		normalized = computed
 		raw, _ := json.Marshal(normalized)
 		rec.Data = raw
@@ -1742,6 +1771,7 @@ func (s *Service) persistRecord(
 			projectID, io.table.BaseID, &io.table.ID, &rec.ID, "record", "record.created", map[string]any{
 				"version":  rec.Version,
 				"fieldIds": fieldIDsOf(normalized),
+				"changes":  safeBroadcastChanges(io.idx, normalized, fieldIDsOf(normalized)),
 			}))
 		return nil
 	}
@@ -1917,6 +1947,7 @@ func (s *Service) updateRecord(ctx context.Context, userID, projectID, recordID 
 			if err != nil {
 				return err
 			}
+			applyAutomations(table.Settings, computed)
 			raw, _ := json.Marshal(computed)
 			updates := map[string]any{
 				"data":       raw,
@@ -1963,6 +1994,7 @@ func (s *Service) updateRecord(ctx context.Context, userID, projectID, recordID 
 			if err := s.writeEvent(tx, projectID, table.BaseID, &rec.TableID, &rec.ID, "record.updated", map[string]any{
 				"version":  rec.Version,
 				"fieldIds": fieldIDsOf(patch),
+				"changes":  safeBroadcastChanges(idx, data, fieldIDsOf(patch)),
 			}); err != nil {
 				return err
 			}
@@ -3029,7 +3061,7 @@ func viewPersonalKey(userID uuid.UUID) string { return userID.String() }
 //	gallery —— 画廊视图
 //	form    —— 表单视图（一次填一条记录）
 //	gantt   —— 甘特视图（按开始 / 结束日期排布）
-var ValidViewTypes = []string{"grid", "kanban", "calendar", "gallery", "form", "gantt"}
+var ValidViewTypes = []string{"grid", "kanban", "calendar", "gallery", "form", "gantt", "hierarchy"}
 
 // IsValidViewType 判断视图类型是否受支持。
 func IsValidViewType(t string) bool {

@@ -122,7 +122,7 @@ export type BaseTable = {
 
 /** 视图。 */
 export type ViewType =
-  "grid" | "kanban" | "calendar" | "gallery" | "form" | "gantt";
+  "grid" | "kanban" | "calendar" | "gallery" | "form" | "gantt" | "hierarchy";
 
 /** 视图配置。 */
 /** 个人偏好段：只影响自己，不改共享配置。 */

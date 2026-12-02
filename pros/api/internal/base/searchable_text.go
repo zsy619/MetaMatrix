@@ -12,7 +12,7 @@ import (
 // 背景：附件 / 成员 / 关联记录这些字段的值是 JSON 数组，
 // 关键字检索原来只能走 `value_json::text ILIKE ?` ——
 // 每行都要把 JSONB 序列化成文本再比，而且走不了任何索引
-//（`jsonb::text` 不是 IMMUTABLE，建不了表达式索引），
+// （`jsonb::text` 不是 IMMUTABLE，建不了表达式索引），
 // 是整个检索路径上最贵的一段。
 //
 // 现在把可搜内容**顺手落到 value_text**（和文本字段一样），

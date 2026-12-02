@@ -16,6 +16,9 @@ import {
   listRecordGrants,
   listUserGroups,
   listRecordRelations,
+  listRecordComments,
+  addRecordComment,
+  listAudit,
   listSpaceDepartments,
   type RecordDocReference,
   type RecordRelationSet,
@@ -31,6 +34,7 @@ const props = defineProps<{
   editable?: boolean
   /** 空间 ID：用于反查「引用本记录的文档」。 */
   projectId?: string
+  baseId?: string
   /** 关联记录字段：记录 ID → 标题。 */
   linkTitles?: Record<string, string>
   /** 关联记录字段：按目标表分组的候选记录。 */
@@ -94,6 +98,40 @@ async function loadRelations(recordId: string) {
   }
 }
 
+const comments = ref<Array<{ id: string; body: string; createdAt: string }>>([])
+const activity = ref<Array<{ id: string; operation: string; createdAt: string }>>([])
+const commentDraft = ref('')
+
+async function loadComments(recordId: string) {
+  if (!props.projectId) return
+  try {
+    const page = await listRecordComments(props.projectId, recordId)
+    comments.value = page.items ?? []
+  } catch {
+    comments.value = []
+  }
+  if (!props.baseId) return
+  try {
+    const audit = await listAudit(props.projectId, props.baseId, { recordId, limit: 8 })
+    activity.value = (audit.items ?? []).map((item) => ({
+      id: item.id,
+      operation: item.operation,
+      createdAt: item.createdAt,
+    }))
+  } catch {
+    activity.value = []
+  }
+}
+
+async function submitComment() {
+  const id = props.row?.id
+  const text = commentDraft.value.trim()
+  if (!props.projectId || !id || !text) return
+  await addRecordComment(props.projectId, id, text)
+  commentDraft.value = ''
+  await loadComments(id)
+}
+
 async function loadDocRefs(recordId: string) {
   if (!props.projectId) {
     docRefs.value = []
@@ -115,9 +153,12 @@ watch(
     if (id) {
       void loadDocRefs(id)
       void loadRelations(id)
+      void loadComments(id)
     } else {
       docRefs.value = []
       relations.value = null
+      comments.value = []
+      activity.value = []
     }
   },
   { immediate: true },
@@ -698,6 +739,15 @@ function clearGrants() {
       <div class="be-panel__hint">版本 {{ row.version }} · 更新于 {{ row.updatedAt }}</div>
     </div>
     <el-empty v-else description="记录不存在" />
+
+    <section v-if="row" class="be-record__scope">
+      <div class="be-record__scope-head"><span class="be-record__scope-title">动态</span></div>
+      <p v-for="item in activity" :key="item.id" class="be-embedders__hint">{{ item.operation }} · {{ item.createdAt }}</p>
+      <div class="be-record__scope-head"><span class="be-record__scope-title">评论</span></div>
+      <p v-for="item in comments" :key="item.id">{{ item.body }}</p>
+      <textarea v-model="commentDraft" rows="2" placeholder="写一条评论" />
+      <el-button size="small" @click="submitComment">发送</el-button>
+    </section>
 
     <template #footer>
       <el-button

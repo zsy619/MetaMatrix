@@ -203,6 +203,30 @@ export type AuditPage = {
 }
 
 /** 列出操作记录（分页 + 筛选）。 */
+export type RecordComment = { id: string; recordId: string; authorId: string; body: string; createdAt: string }
+
+export function listRecordComments(projectId: string, recordId: string) {
+  return apiRequest<{ items: RecordComment[] }>(`${baseUrl(projectId)}/records/${recordId}/comments`)
+}
+
+export function addRecordComment(projectId: string, recordId: string, body: string) {
+  return apiRequest<RecordComment>(`${baseUrl(projectId)}/records/${recordId}/comments`, {
+    method: 'POST',
+    body: { body },
+  })
+}
+
+export function saveAutomations(
+  projectId: string,
+  tableId: string,
+  rules: Array<{ whenField: string; equals: string; setField: string; setValue: string }>,
+) {
+  return apiRequest<{ saved: number }>(`${baseUrl(projectId)}/tables/${tableId}/automations`, {
+    method: 'POST',
+    body: { rules },
+  })
+}
+
 export function listAudit(projectId: string, baseId: string, query: AuditQuery = {}) {
   const params = new URLSearchParams()
   if (query.limit) params.set('limit', String(query.limit))

@@ -24,7 +24,10 @@ const recordChunkSize = 500
 //
 // fn 收到的每一批是**独立切片**，fn 可以安全地持有它。
 func iterateRecordsByCursor(tx *gorm.DB, tableID uuid.UUID, includeDeleted bool, fn func([]BaseRecord) error) error {
-	var cursor uuid.UUID
+	return iterateRecordsByCursorAfter(tx, tableID, includeDeleted, uuid.Nil, fn)
+}
+
+func iterateRecordsByCursorAfter(tx *gorm.DB, tableID uuid.UUID, includeDeleted bool, cursor uuid.UUID, fn func([]BaseRecord) error) error {
 	for {
 		q := tx.Where("table_id = ?", tableID)
 		if !includeDeleted {

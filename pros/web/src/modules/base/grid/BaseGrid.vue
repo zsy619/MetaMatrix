@@ -39,6 +39,7 @@ import {
 import { ElMessage } from "element-plus";
 import BaseFieldCell from "../fields/BaseFieldCell.vue";
 import { isEmptyFieldValue } from "../required";
+import { cellFormatColor, type FormatRule } from "../conditionalFormat";
 import BaseColumnMenu from "./BaseColumnMenu.vue";
 import { fieldTypeIcon } from "../fields/icons";
 import { fieldPlugin } from "../fields/registry";
@@ -92,6 +93,8 @@ const props = defineProps<{
   summaryGroupFieldId?: string;
   /** 汇总口径：sum = 合计，avg = 平均，count = 计数。 */
   summaryFunction?: "sum" | "avg" | "count";
+  /** 条件格式规则，来自视图配置。 */
+  formatRules?: FormatRule[];
 }>();
 
 /** 该字段是否因「条件可见」策略而对本行隐藏。 */
@@ -1144,6 +1147,7 @@ function ctxOpenRecord() {
       size="small"
       :row-config="{ isHover: true, isCurrent: true }"
       :scroll-y="{ enabled: true, gt: 40 }"
+      :scroll-x="{ enabled: true, gt: 8 }"
       :show-footer="!!summary"
       :footer-method="footerMethod"
       height="100%"
@@ -1316,6 +1320,7 @@ function ctxOpenRecord() {
         <div
           class="base-grid__cell"
           :class="{ 'is-summary': !!row.__summary }"
+          :style="row.__summary ? undefined : { background: cellFormatColor(props.formatRules, column.field, row.fields?.[column.field]) || undefined }"
           @click.stop="onCellClick(row.id, column.field)"
           @dblclick.stop="onCellClick(row.id, column.field)"
           @contextmenu.prevent="onCellContextMenu($event, row, column.field)"
@@ -1347,6 +1352,7 @@ function ctxOpenRecord() {
             :focused="
               focus?.rowId === row.id && focus?.fieldId === column.field
             "
+            @button-set="emit('update-cell', { recordId: row.id, fieldId: $event.fieldId, value: $event.value })"
             :edit-signal="editSignal"
             :doc-titles="docTitles"
             :doc-options="docOptions"

@@ -94,6 +94,7 @@ var TableRegistry = []TableEntry{
 	{Name: "base_formula_dependencies", Domain: "base", Purpose: "公式依赖图", Model: "BaseFormulaDependency"},
 	{Name: "base_import_jobs", Domain: "base", Purpose: "大批量导入后台任务", Model: "BaseImportJob"},
 	{Name: "base_operation_logs", Domain: "base", Purpose: "多维表格操作审计", Model: "BaseOperationLog"},
+	{Name: "base_record_comments", Domain: "base", Purpose: "记录评论", Model: "BaseRecordComment"},
 	{Name: "base_record_grants", Domain: "base", Purpose: "记录可见成员授权（记录级可见性 custom）", Model: "BaseRecordGrant"},
 	{Name: "base_record_links", Domain: "base", Purpose: "记录关联关系", Model: "BaseRecordLink"},
 	{Name: "base_record_reverse_links", Domain: "base", Purpose: "记录反向关联索引（谁关联了我）", Model: "BaseRecordReverseLink"},
