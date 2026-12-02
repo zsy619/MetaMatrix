@@ -76,10 +76,10 @@ log "验证生产接口…"
 curl -fsS https://metamatrix.api.yy24365.com/health || die "生产 /health 未返回 200"
 log "验证生产首页…"
 BUNDLE="$(curl -fsS https://metamatrix.yy24365.com/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)"
-[ -n "$BUNDLE" ] || die "首页未取到 bundle 文件名"
-if [ -f "$OUT/web/assets/$(basename "$BUNDLE")" ]; then
-  log "生产 bundle：$BUNDLE（与本地产物一致）"
+[ -n "${BUNDLE}" ] || die "首页未取到 bundle 文件名"
+if [ -f "$OUT/web/assets/$(basename "${BUNDLE}")" ]; then
+  log "生产 bundle：${BUNDLE}（与本地产物一致）"
 else
-  log "生产 bundle：$BUNDLE（与本地产物不一致，请检查 Caddy 缓存/目录）"
+  log "生产 bundle：${BUNDLE}（与本地产物不一致，请检查 Caddy 缓存/目录）"
 fi
 log "部署完成（备份时间戳 ${STAMP}）"
