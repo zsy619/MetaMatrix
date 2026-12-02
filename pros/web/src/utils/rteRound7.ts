@@ -361,12 +361,13 @@ function visualColumnAt(table: { forEach: (fn: (row: { forEach: (fn: (cell: { at
   return found
 }
 
-/** 按最后一行的格子结构补一行空行。跨行合并不再往下延伸，避免和新行叠在一起。 */
+/** 按最后一行的格子结构补一行空行。跨行合并不再往下延伸，公式也不带走。 */
 function blankRowFrom(row: PMNode, schema: Editor['schema']): PMNode {
   const paragraph = schema.nodes.paragraph
   const cells: PMNode[] = []
   row.forEach((cell) => {
     const attrs = { ...cell.attrs }
+    attrs.formula = null
     if (Number(attrs.rowspan) > 1) attrs.rowspan = 1
     const para = paragraph?.create()
     cells.push(cell.type.create(attrs, para || undefined))
@@ -418,7 +419,7 @@ export function pasteTsvIntoTable(editor: Editor, plain: string): boolean {
     if (grown?.type.name === 'table') liveTable = grown
   }
   const stepsBeforeFill = tr.steps.length
-  const jobs: Array<{ from: number; to: number; text: string }> = []
+  const jobs: Array<{ from: number; to: number; text: string; cellPos: number }> = []
   const occupied: boolean[][] = []
   let rowIndex = 0
   liveTable.forEach((rowNode, rowOffset) => {
@@ -442,6 +443,7 @@ export function pasteTsvIntoTable(editor: Editor, plain: string): boolean {
               from: cellPos + 2,
               to: cellPos + 1 + para.nodeSize - 1,
               text: value,
+              cellPos,
             })
           }
         }
@@ -460,6 +462,11 @@ export function pasteTsvIntoTable(editor: Editor, plain: string): boolean {
     const map = tr.mapping.slice(stepsBeforeFill)
     const mappedFrom = map.map(job.from)
     const mappedTo = map.map(job.to)
+    const cellPos = map.map(job.cellPos, -1)
+    const cell = tr.doc.nodeAt(cellPos)
+    if (cell && (cell.type.name === 'tableCell' || cell.type.name === 'tableHeader') && cell.attrs.formula) {
+      tr = tr.setNodeMarkup(cellPos, undefined, { ...cell.attrs, formula: null })
+    }
     const next = job.text ? state.schema.text(job.text) : []
     tr = tr.replaceWith(mappedFrom, mappedTo, next)
   }
