@@ -183,10 +183,10 @@ onMounted(() => {
         <SharedCanvasView :template-id="doc.canvas.templateId" :data="doc.canvas.data" />
       </div>
       <div v-else-if="kind === 'mindmap'" class="share-view__structured">
-        <MindmapPreview :data="doc?.data ?? null" />
+        <MindmapPreview :data="doc?.data ?? null" :storage-key="String(route.params.token || '')" />
       </div>
       <div v-else-if="kind === 'sheet'" class="share-view__structured">
-        <SheetPreview :data="doc?.data ?? null" />
+        <SheetPreview :data="doc?.data ?? null" :storage-key="String(route.params.token || '')" />
       </div>
       <div v-if="editing" class="share-view__editor">
         <el-input

@@ -4,13 +4,30 @@
  *
  * 按视图类型呈现：表格、看板、画廊、日历，不再把所有视图摊成同一张表。
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { cellText, migrateSheet, viewRows, type SheetData, type SheetRow } from './sheetModel'
+import { readSharePreview, writeSharePreview } from '../../utils/sharePreviewMemory'
 
-const props = defineProps<{ data: unknown }>()
+const props = defineProps<{ data: unknown; storageKey?: string }>()
 
 const sheet = computed<SheetData>(() => migrateSheet(props.data))
 const viewIndex = ref(0)
+
+function memoryKey() {
+  return props.storageKey ? `mm.share.preview.${props.storageKey}` : ''
+}
+
+onMounted(() => {
+  const key = memoryKey()
+  if (!key || typeof localStorage === 'undefined') return
+  viewIndex.value = readSharePreview(localStorage.getItem(key)).view
+})
+watch(viewIndex, (view) => {
+  const key = memoryKey()
+  if (!key || typeof localStorage === 'undefined') return
+  const prev = readSharePreview(localStorage.getItem(key))
+  localStorage.setItem(key, writeSharePreview({ ...prev, view }))
+})
 const view = computed(() => sheet.value.views[viewIndex.value] ?? sheet.value.views[0] ?? null)
 const fields = computed(() => sheet.value.fields)
 const rows = computed(() => (view.value ? viewRows(sheet.value, view.value) : sheet.value.rows))

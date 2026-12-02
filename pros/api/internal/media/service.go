@@ -91,6 +91,19 @@ type AssetView struct {
 	PreviewURL       string    `json:"previewUrl"`
 	Created          bool      `json:"created"`
 	CreatedAt        time.Time `json:"createdAt"`
+	// Warning 在文件接近单文件上限时提醒，不阻止这次上传。
+	Warning string `json:"warning,omitempty"`
+}
+
+// UploadSizeWarning 在文件达到上限的八成时给出提醒。超过上限的拒绝由写入层负责。
+func UploadSizeWarning(size, limit int64) string {
+	if size <= 0 || limit <= 0 || size > limit {
+		return ""
+	}
+	if size*10 >= limit*8 {
+		return "这份文件已经接近单文件上限"
+	}
+	return ""
 }
 
 func (s *Service) Save(ctx context.Context, userID uuid.UUID, in SaveInput) (AssetView, error) {

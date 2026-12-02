@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"metamatrix/api/internal/model"
@@ -879,6 +880,75 @@ func (h *KnowledgeHandler) VersionSection(ctx context.Context, c *app.RequestCon
 		return
 	}
 	c.JSON(http.StatusOK, map[string]string{"html": text})
+}
+
+type versionSectionBody struct {
+	Heading string `json:"heading"`
+}
+
+// ApplyVersionSection 把历史版本里的一节写回正文。
+func (h *KnowledgeHandler) ApplyVersionSection(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "docId")
+	if !ok {
+		return
+	}
+	versionID, ok := parseID(c, "versionId")
+	if !ok {
+		return
+	}
+	var body versionSectionBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	if err := h.svc.ApplyVersionSection(uid, docID, versionID, body.Heading); handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+type retargetAssetBody struct {
+	NodeID string `json:"nodeId"`
+	Path   string `json:"path"`
+}
+
+// RetargetAsset 改一份素材的引用路径，可以只改一个节点或全部。
+func (h *KnowledgeHandler) RetargetAsset(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	assetID, ok := parseID(c, "assetId")
+	if !ok {
+		return
+	}
+	var body retargetAssetBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	var nodeID *uuid.UUID
+	if strings.TrimSpace(body.NodeID) != "" {
+		id, err := uuid.Parse(body.NodeID)
+		if err != nil {
+			BadRequest(c, "invalid nodeId")
+			return
+		}
+		nodeID = &id
+	}
+	n, err := h.svc.RetargetAsset(uid, projectID, assetID, nodeID, body.Path)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]int{"updated": n})
 }
 
 // ListAssetUsages 列出素材被哪些节点引用。

@@ -39,6 +39,12 @@ export function listDocPresence(projectId: string, docId: string) {
   return apiRequest<DocPerson[]>(`/projects/${projectId}/knowledge/docs/${docId}/presence`, { cache: 'no-store' })
 }
 
+export type CatalogView = { id: string; name: string; query: string }
+
+export function listCatalogViews(projectId: string) {
+  return apiRequest<CatalogView[]>(`/projects/${projectId}/knowledge/catalog-views`, { cache: 'no-store' })
+}
+
 export function saveCatalogView(projectId: string, name: string, query: string) {
   return apiRequest(`/projects/${projectId}/knowledge/catalog-views`, {
     method: 'PUT',

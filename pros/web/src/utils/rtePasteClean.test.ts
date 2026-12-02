@@ -75,4 +75,9 @@ assert.equal(FEISHU_TEXT_COLORS.length, 8)
 assert.equal(FEISHU_HIGHLIGHT_COLORS.length, 8)
 assert.ok(FEISHU_TEXT_COLORS.includes('#245bdb'))
 
+const quarantined = sanitizePastedHtml('<div data-type="mystery">坏块</div>')
+assert.match(quarantined, /data-type="quarantine"/)
+assert.match(quarantined, /data-original="mystery"/)
+assert.match(quarantined, /坏块/)
+
 console.log('feishu paste clean ok')

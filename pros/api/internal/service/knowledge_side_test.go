@@ -261,6 +261,69 @@ func TestEvidenceIncludesShareOpen(t *testing.T) {
 	}
 }
 
+func TestReplaceSectionWritesBackAndRetargetsOne(t *testing.T) {
+	doc := `<h2>背景</h2><p>旧</p><h2>结论</h2><p>留</p>`
+	got := ReplaceSection(doc, "背景", `<h2>背景</h2><p>新</p>`)
+	if !strings.Contains(got, "<p>新</p>") || !strings.Contains(got, "结论") || strings.Contains(got, "<p>旧</p>") {
+		t.Fatalf("replaced = %q", got)
+	}
+	db := openProjectsSQLite(t)
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeSQLite{}, &mediaRefSQLite{}, &docPolicySQLite{}); err != nil {
+		t.Fatal(err)
+	}
+	owner := uuid.New()
+	project, err := NewProjectsService(db).Create(owner, "库", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewKnowledgeService(db)
+	space, err := svc.CreateSpace(owner, project.ID, KnowledgeSpaceInput{Name: "产品"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	keep := uuid.New()
+	other := uuid.New()
+	assetID := uuid.New()
+	for _, id := range []uuid.UUID{keep, other} {
+		if err := db.Create(&knowledgeNodeSQLite{
+			ID: id, ProjectID: project.ID, SpaceID: &space.ID, NodeType: "doc",
+			Title: "稿", CreatedBy: owner, CreatedAt: now, UpdatedAt: now,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&mediaRefSQLite{
+			ID: uuid.New(), UserID: owner, AssetID: assetID, RefType: kbNodeMediaRefType,
+			RefID: id.String(), InsertedPath: "/old", CreatedAt: now,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := svc.RetargetAsset(owner, project.ID, assetID, &keep, "/one")
+	if err != nil || n != 1 {
+		t.Fatalf("one = %d err=%v", n, err)
+	}
+	var paths []string
+	if err := db.Model(&mediaRefSQLite{}).Where("ref_id = ?", other.String()).Pluck("inserted_path", &paths).Error; err != nil || len(paths) != 1 || paths[0] != "/old" {
+		t.Fatalf("other = %#v err=%v", paths, err)
+	}
+	n, err = svc.RetargetAsset(owner, project.ID, assetID, nil, "/all")
+	if err != nil || n != 2 {
+		t.Fatalf("all = %d err=%v", n, err)
+	}
+	docID := uuid.New()
+	if err := db.Create(&docPolicySQLite{
+		ID: uuid.New(), ProjectID: project.ID, DocID: docID, Classification: "public",
+		Frozen: true, ReviewStage: "draft", UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := documentFrozen(db, docID)
+	if err != nil || !frozen {
+		t.Fatalf("frozen = %v err=%v", frozen, err)
+	}
+}
+
 func TestExtractSectionStopsAtSameLevel(t *testing.T) {
 	html := `<h2>背景</h2><p>甲</p><h3>细节</h3><p>乙</p><h2>结论</h2><p>丙</p>`
 	got := ExtractSection(html, "背景")

@@ -10,9 +10,11 @@ import {
   listReadLater,
   listSearchHistory,
   listUnread,
+  listCatalogViews,
   rememberSearch,
   saveCatalogView,
   suggestSearch,
+  type CatalogView,
   type AssignedComment,
   type ReadingState,
 } from '../../api/knowledgeExpand'
@@ -47,6 +49,7 @@ const unreadItems = ref<{ docId: string; title: string }[]>([])
 const suggestion = ref('')
 const progress = ref<ImportProgress | null>(null)
 const importNote = ref('')
+const savedViews = ref<CatalogView[]>([])
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 
@@ -91,12 +94,27 @@ function pickPalette(docId: string) {
   openDoc(docId)
 }
 
+async function loadSavedViews() {
+  if (!props.projectId) return
+  try {
+    savedViews.value = await listCatalogViews(props.projectId)
+  } catch {
+    savedViews.value = []
+  }
+}
+
+function openSavedView(view: CatalogView) {
+  query.value = view.query || view.name
+  void runSearch()
+}
+
 async function keepSearch() {
   const name = query.value.trim()
   if (!name || !props.projectId) return
   try {
     await saveCatalogView(props.projectId, name.slice(0, 32), name)
     importNote.value = `已保存检索「${name.slice(0, 32)}」`
+    await loadSavedViews()
   } catch (err) {
     searchError.value = err instanceof Error ? err.message : '保存搜索失败'
   }
@@ -217,6 +235,7 @@ async function importFolder(ev: Event) {
 onMounted(() => {
   void loadSearchHistory()
   void loadComments()
+  void loadSavedViews()
 })
 watch(() => props.projectId, loadComments)
 </script>
@@ -247,6 +266,9 @@ watch(() => props.projectId, loadComments)
       </ul>
       <p v-if="!paletteItems.length" class="kbw-stat">没有匹配的文档</p>
     </div>
+    <p v-if="savedViews.length" class="kbw-saved">
+      <button v-for="view in savedViews" :key="view.id" type="button" @click="openSavedView(view)">{{ view.name }}</button>
+    </p>
     <p v-if="suggestion" class="kbw-stat">是不是要找「{{ suggestion }}」</p>
     <p v-if="searchError" class="kbw-err">{{ searchError }}</p>
     <section v-for="group in hitGroups" :key="group.spaceId || 'none'" class="kbw-group">
@@ -402,6 +424,19 @@ h4 {
 .kbw-snippet {
   font-size: 12px;
   color: #646a73;
+}
+.kbw-saved {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.kbw-saved button {
+  height: 32px;
+  border: 1px solid #dee0e3;
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
 }
 .kbw-stat {
   margin: 0 0 4px;

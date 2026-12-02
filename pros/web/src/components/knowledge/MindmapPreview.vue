@@ -5,10 +5,40 @@
  * 与编辑器共用数据模型与自动布局：同一份 nodes/edges，渲染结果一致，
  * 只是没有交互（不能拖拽、不能编辑、不能保存）。
  */
-import { computed } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { applyLayout, migrateMindmap, type MindmapDoc } from './mindmapModel'
+import { clampShareZoom, readSharePreview, writeSharePreview } from '../../utils/sharePreviewMemory'
 
-const props = defineProps<{ data: unknown }>()
+const props = defineProps<{ data: unknown; storageKey?: string }>()
+
+const zoom = ref(1)
+const focusId = ref('')
+
+function memoryKey() {
+  return props.storageKey ? `mm.share.preview.${props.storageKey}` : ''
+}
+
+function loadMemory() {
+  const key = memoryKey()
+  if (!key || typeof localStorage === 'undefined') return
+  const saved = readSharePreview(localStorage.getItem(key))
+  zoom.value = saved.zoom
+  focusId.value = saved.nodeId
+}
+
+function saveMemory() {
+  const key = memoryKey()
+  if (!key || typeof localStorage === 'undefined') return
+  localStorage.setItem(key, writeSharePreview({ zoom: zoom.value, nodeId: focusId.value, view: 0 }))
+}
+
+onMounted(loadMemory)
+watch(() => props.storageKey, loadMemory)
+watch([zoom, focusId], saveMemory)
+
+function bumpZoom(delta: number) {
+  zoom.value = clampShareZoom(zoom.value + delta)
+}
 
 const doc = computed<MindmapDoc>(() => applyLayout(migrateMindmap(props.data), 'mindmap'))
 
@@ -79,7 +109,11 @@ function shortText(text: string, width: number): string {
 
 <template>
   <div class="mm-preview">
-    <svg v-if="visibleNodes.length" class="mm-preview__svg" :viewBox="viewBox">
+    <div v-if="storageKey" class="mm-preview__zoom">
+      <button type="button" @click="bumpZoom(-0.2)">缩小</button>
+      <button type="button" @click="bumpZoom(0.2)">放大</button>
+    </div>
+    <svg v-if="visibleNodes.length" class="mm-preview__svg" :viewBox="viewBox" :style="{ transform: `scale(${zoom})`, transformOrigin: 'top left' }">
       <path
         v-for="edge in visibleEdges"
         :key="edge.id"
@@ -96,8 +130,9 @@ function shortText(text: string, width: number): string {
           :height="node.height"
           rx="8"
           :fill="nodeFill(node.id)"
-          :stroke="nodeStroke(node.id)"
-          stroke-width="1.5"
+          :stroke="focusId === node.id ? '#3370ff' : nodeStroke(node.id)"
+          :stroke-width="focusId === node.id ? 2.5 : 1.5"
+          @click="focusId = node.id"
         />
         <text
           :x="node.x + 12"
@@ -115,6 +150,19 @@ function shortText(text: string, width: number): string {
 </template>
 
 <style scoped>
+.mm-preview__zoom {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.mm-preview__zoom button {
+  height: 32px;
+  min-width: 64px;
+  border: 1px solid #dee0e3;
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+}
 .mm-preview {
   width: 100%;
 }

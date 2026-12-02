@@ -4,7 +4,9 @@ import {
   estimatePageCount,
   formatPageNumber,
   groupSlides,
+  chapterTitleIn,
   headerForPage,
+  headerWithChapter,
   normalizePageChrome,
   pageBreakGap,
   pageIndexAt,
@@ -157,6 +159,9 @@ assert.deepEqual(shiftGutterSide({ top: 10, right: 12, bottom: 10, left: 20 }, 8
 assert.equal(headerForPage(sideChrome, 0), '奇数')
 assert.equal(headerForPage(sideChrome, 1), '奇数')
 assert.equal(headerForPage(sideChrome, 2), '偶数')
+assert.equal(chapterTitleIn('<h1>甲</h1><p>x</p><h1>乙</h1>'), '乙')
+assert.equal(headerWithChapter('第 {章节} 章', '乙'), '第 乙 章')
+assert.equal(headerWithChapter('固定页眉', '乙'), '固定页眉')
 assert.deepEqual(
   applyChromeReserve({ top: 0, bottom: 0 }, {
     header: '',

@@ -1,7 +1,7 @@
 /** 飞书日常编辑：粘贴清洗与裸链接识别。保留标题、列表、强调和安全颜色。 */
 import { imageLinkHref } from './rteImageLayout'
 import { convertWordPaste } from './rteWordPaste'
-import { mapPastedHtml } from './rteExpand'
+import { mapPastedHtml, quarantineUnknown } from './rteExpand'
 
 export const FEISHU_TEXT_COLORS = [
   '#1f2329',
@@ -178,6 +178,10 @@ function rebuildPasted(node: Node, doc: Document): Node | null {
         : null
   if (parent && structural) {
     parent.setAttribute('data-type', structural)
+    if (structural === 'quarantine') {
+      const original = el.getAttribute('data-original')
+      if (original) parent.setAttribute('data-original', original)
+    }
     if (structural === 'callout') {
       const variant = el.getAttribute('data-variant')
       if (variant) parent.setAttribute('data-variant', variant)
@@ -254,15 +258,15 @@ function sanitizeWithDom(html: string): string {
     const next = rebuildPasted(child, parsed)
     if (next) holder.appendChild(next)
   })
-  return absorbPastedFigureCaptions(
+  return quarantineUnknown(absorbPastedFigureCaptions(
     holder.innerHTML
       .replace(/<p([^>]*)>\s*(?:&nbsp;|\s)*<\/p>/gi, '')
       .replace(/(<br\s*\/?>\s*){3,}/gi, '<br><br>'),
-  )
+  ))
 }
 
 export function sanitizePastedHtml(html: string): string {
-  const stripped = stripDangerousMarkup(mapPastedHtml(convertWordPaste(html)))
+  const stripped = quarantineUnknown(stripDangerousMarkup(mapPastedHtml(convertWordPaste(html))))
   if (typeof DOMParser !== 'undefined') return sanitizeWithDom(stripped)
   let out = stripped
     .replace(/\s(href|src)\s*=\s*(['"])([^'"]*)\2/gi, (_all, attr: string, quote: string, value: string) => {
@@ -312,12 +316,12 @@ export function sanitizePastedHtml(html: string): string {
     .replace(/\s(lang|face|size)\s*=\s*("[^"]*"|'[^']*')/gi, '')
     .replace(/<p([^>]*)>\s*(?:&nbsp;|\s)*<\/p>/gi, '')
     .replace(/(<br\s*\/?>\s*){3,}/gi, '<br><br>')
-  return out
+  return quarantineUnknown(out)
 }
 
 function structuralPasteType(el: HTMLElement): string {
   const type = el.getAttribute('data-type') || ''
-  if (type === 'callout' || type === 'columns' || type === 'column' || type === 'image-group') return type
+  if (type === 'callout' || type === 'columns' || type === 'column' || type === 'image-group' || type === 'quarantine') return type
   const className = el.className || ''
   if (/callout|highlight-block|ace-highlight/i.test(className)) return 'callout'
   if (/columns|column-block/i.test(className)) return 'columns'

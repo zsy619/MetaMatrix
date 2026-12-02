@@ -197,7 +197,10 @@ onBeforeUnmount(() => {
           <p v-else-if="kind === 'docx' || kind === 'doc'" class="rte-attach-preview-status">
             这份文档里没有可预览的文字，可以下载原文件。
           </p>
-          <p v-else class="rte-attach-preview-status">此格式请下载后查看。</p>
+          <p v-else class="rte-attach-preview-status">
+            此格式请下载后查看。
+            <a v-if="target?.href" :href="target.href" target="_blank" rel="noopener noreferrer">用新标签打开</a>
+          </p>
         </div>
       </div>
     </div>

@@ -111,6 +111,22 @@ function pageOrdinal(page: number): number {
   return Number.isFinite(n) && n >= 1 ? n : 1
 }
 
+/** 取这段 HTML 里最后一个一级标题，当作这一页之前的章节名。 */
+export function chapterTitleIn(html: string): string {
+  let last = ''
+  for (const match of String(html || '').matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi)) {
+    const text = match[1]!.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    if (text) last = text
+  }
+  return last
+}
+
+/** 页眉里的 {章节} 换成当前章节名。没有这个记号时原样返回。 */
+export function headerWithChapter(header: string, chapter: string): string {
+  if (!header.includes('{章节}')) return header
+  return header.replaceAll('{章节}', chapter)
+}
+
 /** 奇数页用页眉，偶数页有单独页眉时用偶数页眉。页码从 1 起算。 */
 export function headerForPage(chrome: PanelPageChrome, page: number): string {
   const even = pageOrdinal(page) % 2 === 0

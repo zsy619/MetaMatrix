@@ -11,6 +11,7 @@ import (
 	"metamatrix/api/internal/model"
 
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -1798,6 +1799,131 @@ func (s *KnowledgeService) VersionSection(userID, docID, versionID uuid.UUID, he
 		return "", ErrValidation
 	}
 	return section, nil
+}
+
+// ReplaceSection 用一段新正文换掉同名标题下的原段落。正文里没有这个标题时接到末尾。
+func ReplaceSection(docHTML, heading, section string) string {
+	section = strings.TrimSpace(section)
+	if section == "" {
+		return docHTML
+	}
+	heading = strings.TrimSpace(plainText(heading))
+	if heading == "" {
+		if strings.TrimSpace(docHTML) == "" {
+			return section
+		}
+		return strings.TrimSpace(docHTML) + section
+	}
+	matches := requiredHeadingRe.FindAllStringSubmatchIndex(docHTML, -1)
+	for i, match := range matches {
+		if len(match) < 6 || match[4] < 0 || plainText(docHTML[match[4]:match[5]]) != heading {
+			continue
+		}
+		level := headingLevel(docHTML[match[0]:match[1]])
+		end := len(docHTML)
+		for _, next := range matches[i+1:] {
+			if headingLevel(docHTML[next[0]:next[1]]) <= level {
+				end = next[0]
+				break
+			}
+		}
+		return strings.TrimSpace(docHTML[:match[0]] + section + docHTML[end:])
+	}
+	if strings.TrimSpace(docHTML) == "" {
+		return section
+	}
+	return strings.TrimSpace(docHTML) + section
+}
+
+// ApplyVersionSection 把历史版本里的一节写回当前正文。冻结的文档连所有者也不能改。
+func (s *KnowledgeService) ApplyVersionSection(userID, docID, versionID uuid.UUID, heading string) error {
+	doc, err := s.accessDocument(userID, docID, SpaceRoleEditor)
+	if err != nil {
+		return err
+	}
+	if doc.ProjectID != nil {
+		if err := s.CheckDocEdit(userID, *doc.ProjectID, docID); err != nil {
+			return err
+		}
+	} else if frozen, ferr := documentFrozen(s.db, docID); ferr != nil {
+		return ferr
+	} else if frozen {
+		return ErrDocFrozen
+	}
+	section, err := s.VersionSection(userID, docID, versionID, heading)
+	if err != nil {
+		return err
+	}
+	next := ReplaceSection(documentHTML(doc), heading, section)
+	payload := map[string]any{}
+	if len(doc.CurrentData) > 0 {
+		_ = json.Unmarshal(doc.CurrentData, &payload)
+	}
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payload["html"] = next
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return s.db.Table("kb_documents").Where("id = ?", docID).Updates(map[string]any{
+		"current_data": datatypes.JSON(raw),
+		"content_text": plainText(next),
+		"updated_at":   time.Now().UTC(),
+	}).Error
+}
+
+// documentFrozen 判断这篇文档是否被冻结。策略表还没建时当作没冻结。
+func documentFrozen(tx *gorm.DB, docID uuid.UUID) (bool, error) {
+	var n int64
+	err := tx.Table("kb_doc_policies").Where("doc_id = ? AND frozen = ?", docID, true).Count(&n).Error
+	if missingRelation(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// RetargetAsset 改素材引用路径。nodeID 为空时改当前项目里的全部引用，否则只改那一个节点。
+func (s *KnowledgeService) RetargetAsset(userID, projectID, assetID uuid.UUID, nodeID *uuid.UUID, path string) (int, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return 0, err
+	}
+	path = strings.TrimSpace(path)
+	if path == "" || utf8.RuneCountInString(path) > 255 {
+		return 0, ErrValidation
+	}
+	var nodeIDs []string
+	err := s.db.Table("kb_nodes").Where("project_id = ? AND id IS NOT NULL", projectID).Pluck("id", &nodeIDs).Error
+	if err != nil {
+		return 0, err
+	}
+	allowed := map[string]bool{}
+	for _, id := range nodeIDs {
+		allowed[id] = true
+	}
+	q := s.db.Table("media_references").Where("asset_id = ? AND ref_type = ?", assetID, kbNodeMediaRefType)
+	if nodeID != nil {
+		if !allowed[nodeID.String()] {
+			return 0, ErrNodeNotFound
+		}
+		q = q.Where("ref_id = ?", nodeID.String())
+	} else if len(nodeIDs) == 0 {
+		return 0, nil
+	} else {
+		q = q.Where("ref_id IN ?", nodeIDs)
+	}
+	res := q.Update("inserted_path", path)
+	if missingRelation(res.Error) {
+		return 0, nil
+	}
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	return int(res.RowsAffected), nil
 }
 
 // AssetUsage 是一份素材被哪篇文档引用。

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
-import { footerForPage, formatPageNumber, headerForPage, splitPreviewPages } from '../../utils/rtePageChrome'
+import { chapterTitleIn, footerForPage, formatPageNumber, headerForPage, headerWithChapter, splitPreviewPages } from '../../utils/rtePageChrome'
 import { RTE_BINDINGS } from './bindings'
 import { TABLE_MENU_ICONS } from './tableMenuIcons'
 import { TABLE_MENU_GROUPS, placeMenuFlyout } from './tableMenuGroups'
@@ -14,7 +14,8 @@ useParentScopeStamp()
 
 const previewPages = computed(() => splitPreviewPages(String(rte.printPreviewHtml || '')))
 
-const previewHeader = (page: number) => headerForPage(rte.pageChrome, page)
+const previewHeader = (page: number) =>
+  headerWithChapter(headerForPage(rte.pageChrome, page), chapterTitleIn(previewPages.value.slice(0, page).join('')))
 
 const previewFooter = (page: number) => footerForPage(rte.pageChrome, page)
 

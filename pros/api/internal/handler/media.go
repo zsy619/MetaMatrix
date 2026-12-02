@@ -169,6 +169,7 @@ func (h *MediaHandler) Upload(ctx context.Context, c *app.RequestContext) {
 		h.fail(c, err)
 		return
 	}
+	view.Warning = media.UploadSizeWarning(fh.Size, media.MaxUploadBytes)
 	status := http.StatusOK
 	if view.Created {
 		status = http.StatusCreated

@@ -1137,6 +1137,13 @@ func (s *DocumentsService) Update(ownerID, docID uuid.UUID, in UpdateDocumentInp
 			if err := GuardLockedBlockMutations(tx, docID, in.CurrentData, role, canWrite); err != nil {
 				return err
 			}
+			frozen, ferr := documentFrozen(tx, docID)
+			if ferr != nil {
+				return ferr
+			}
+			if frozen {
+				return ErrDocFrozen
+			}
 			// 只有内容确实变化才重写大 JSON；元数据保存不再触碰 current_data。
 			updates["current_data"] = datatypes.JSON(in.CurrentData)
 		}
