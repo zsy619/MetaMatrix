@@ -33,6 +33,13 @@ export function suggestSearch(projectId: string, query: string) {
   )
 }
 
+export function saveCatalogView(projectId: string, name: string, query: string) {
+  return apiRequest(`/projects/${projectId}/knowledge/catalog-views`, {
+    method: 'PUT',
+    body: { name, query, layout: 'list' },
+  })
+}
+
 export function listSearchHistory(projectId: string) {
   return apiRequest<string[]>(`/projects/${projectId}/knowledge/search/history`, { cache: 'no-store' })
 }

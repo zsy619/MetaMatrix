@@ -11,6 +11,7 @@ import {
   listSearchHistory,
   listUnread,
   rememberSearch,
+  saveCatalogView,
   suggestSearch,
   type AssignedComment,
   type ReadingState,
@@ -67,6 +68,17 @@ const terms = computed(() => {
   return [p.text, ...p.title, ...p.tag].flatMap((x) => x.split(/\s+/)).filter(Boolean)
 })
 const suggestions = computed(() => suggestFromHistory(history.value, query.value))
+
+async function keepSearch() {
+  const name = query.value.trim()
+  if (!name || !props.projectId) return
+  try {
+    await saveCatalogView(props.projectId, name.slice(0, 32), name)
+    importNote.value = `已保存检索「${name.slice(0, 32)}」`
+  } catch (err) {
+    searchError.value = err instanceof Error ? err.message : '保存搜索失败'
+  }
+}
 
 async function runSearch() {
   const q = query.value.trim()
@@ -198,6 +210,7 @@ watch(() => props.projectId, loadComments)
         <option v-for="s in suggestions" :key="s" :value="s" />
       </datalist>
       <button type="submit" :disabled="searching">搜索</button>
+      <button type="button" :disabled="!query.trim()" @click="keepSearch">保存搜索</button>
     </form>
     <p v-if="suggestion" class="kbw-stat">是不是要找「{{ suggestion }}」</p>
     <p v-if="searchError" class="kbw-err">{{ searchError }}</p>

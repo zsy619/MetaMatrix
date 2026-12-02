@@ -26,6 +26,7 @@ vi.mock('../../api/knowledgeExpand', () => ({
   listUnread: vi.fn(async () => []),
   listSearchHistory: vi.fn(async () => []),
   rememberSearch: vi.fn(async () => ({})),
+  saveCatalogView: vi.fn(async () => ({})),
   suggestSearch: vi.fn(async () => ({ suggestion: '' })),
 }))
 

@@ -1340,6 +1340,27 @@ func (s *KnowledgeService) EvidenceText(userID, projectID, docID uuid.UUID) (str
 		b.WriteString(c)
 		b.WriteString("\n")
 	}
+	b.WriteString("\n## 审计\n")
+	type auditRow struct {
+		Action string
+		Detail string
+	}
+	var audits []auditRow
+	if err := s.db.Table("kb_doc_audit_events").Select("action, detail").
+		Where("document_id = ?", docID).Order("created_at DESC").Limit(20).Scan(&audits).Error; err == nil {
+		if len(audits) == 0 {
+			b.WriteString("（无）\n")
+		}
+		for _, row := range audits {
+			b.WriteString("- ")
+			b.WriteString(row.Action)
+			if row.Detail != "" {
+				b.WriteString(" ")
+				b.WriteString(row.Detail)
+			}
+			b.WriteString("\n")
+		}
+	}
 	b.WriteString("\n## 版本\n")
 	if len(labels) == 0 {
 		b.WriteString("（无）\n")
@@ -1567,6 +1588,123 @@ func (s *KnowledgeService) Neighbors(userID, projectID, nodeID uuid.UUID) (*Neig
 	}
 	prev, next := SiblingNav(ids, nodeID.String())
 	return &NeighborDocs{PrevID: prev, NextID: next}, nil
+}
+
+func (s *KnowledgeService) forgetDocSideData(docID uuid.UUID) error {
+	tables := []struct {
+		table string
+		col   string
+	}{
+		{"kb_reading_states", "doc_id"},
+		{"kb_personal_highlights", "doc_id"},
+		{"kb_doc_policies", "doc_id"},
+		{"kb_title_redirects", "to_doc_id"},
+		{"kb_access_requests", "doc_id"},
+		{"kb_doc_audit_events", "document_id"},
+	}
+	for _, item := range tables {
+		err := s.db.Exec("DELETE FROM "+item.table+" WHERE "+item.col+" = ?", docID).Error
+		if err != nil && !missingRelation(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// TextDiff 按行比较两段纯文本，多出来的行以 + 开头，少掉的行以 - 开头。
+func TextDiff(before, after string) string {
+	a := strings.Split(strings.ReplaceAll(before, "\r\n", "\n"), "\n")
+	b := strings.Split(strings.ReplaceAll(after, "\r\n", "\n"), "\n")
+	var out []string
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		if a[i] == b[j] {
+			i++
+			j++
+			continue
+		}
+		out = append(out, "- "+a[i])
+		out = append(out, "+ "+b[j])
+		i++
+		j++
+	}
+	for ; i < len(a); i++ {
+		out = append(out, "- "+a[i])
+	}
+	for ; j < len(b); j++ {
+		out = append(out, "+ "+b[j])
+	}
+	return strings.Join(out, "\n")
+}
+
+func plainText(html string) string {
+	re := regexp.MustCompile(`<[^>]+>`)
+	return strings.TrimSpace(re.ReplaceAllString(html, ""))
+}
+
+// CompareVersions 比较两个历史版本的正文纯文本。
+func (s *KnowledgeService) CompareVersions(userID, docID, leftID, rightID uuid.UUID) (string, error) {
+	if _, err := s.accessDocument(userID, docID, SpaceRoleViewer); err != nil {
+		return "", err
+	}
+	load := func(id uuid.UUID) (string, error) {
+		var html string
+		err := s.db.Table("kb_doc_versions").Select("html").
+			Where("id = ? AND document_id = ?", id, docID).Scan(&html).Error
+		return html, err
+	}
+	left, err := load(leftID)
+	if err != nil {
+		return "", err
+	}
+	right, err := load(rightID)
+	if err != nil {
+		return "", err
+	}
+	return TextDiff(plainText(left), plainText(right)), nil
+}
+
+// PinVersion 给版本备注加上「固定:」前缀，列表里可以靠它识别不能当普通版本丢掉。
+func (s *KnowledgeService) PinVersion(userID, docID, versionID uuid.UUID) (*model.KnowledgeDocVersion, error) {
+	var row model.KnowledgeDocVersion
+	if err := s.db.Where("id = ? AND document_id = ?", versionID, docID).First(&row).Error; err != nil {
+		return nil, ErrDocumentNotFound
+	}
+	label := strings.TrimSpace(row.Label)
+	if label == "" {
+		label = "版本"
+	}
+	if !strings.HasPrefix(label, "固定:") {
+		label = "固定:" + label
+	}
+	return s.LabelVersion(userID, docID, versionID, label)
+}
+
+// DocPresence 是一篇文档上最近还在的人。
+type DocPresence struct {
+	UserID  uuid.UUID `json:"userId"`
+	Name    string    `json:"name"`
+	Editing bool      `json:"editing"`
+}
+
+// ListDocPresence 返回 45 秒内还有心跳的人，区分只读和正在编辑。
+func (s *KnowledgeService) ListDocPresence(userID, projectID, docID uuid.UUID, now time.Time) ([]DocPresence, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var rows []model.KnowledgePresence
+	err := s.db.Where("doc_id = ? AND last_seen >= ?", docID, now.Add(-45*time.Second)).Find(&rows).Error
+	if missingRelation(err) {
+		return []DocPresence{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DocPresence, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, DocPresence{UserID: row.UserID, Name: row.Name, Editing: row.Editing})
+	}
+	return out, nil
 }
 
 func (s *KnowledgeService) markTrashed(projectID uuid.UUID, node *model.KnowledgeNode, actor uuid.UUID) error {

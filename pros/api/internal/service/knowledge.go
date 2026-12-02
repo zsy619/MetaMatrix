@@ -552,6 +552,7 @@ func (s *KnowledgeService) deleteOrphanDocuments(ownerID uuid.UUID, docIDs []uui
 		if err := s.docs().Delete(ownerID, docID); err != nil && !errors.Is(err, ErrDocumentNotFound) {
 			return err
 		}
+		_ = s.forgetDocSideData(docID)
 	}
 	return nil
 }

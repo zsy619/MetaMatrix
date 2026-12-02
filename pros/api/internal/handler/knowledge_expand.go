@@ -777,3 +777,68 @@ func (h *KnowledgeHandler) RecordEditSummary(ctx context.Context, c *app.Request
 	}
 	c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
+
+// CompareVersions 比较两个历史版本的正文。
+func (h *KnowledgeHandler) CompareVersions(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "docId")
+	if !ok {
+		return
+	}
+	left, err := uuid.Parse(string(c.Query("left")))
+	if err != nil {
+		BadRequest(c, "invalid left")
+		return
+	}
+	right, err := uuid.Parse(string(c.Query("right")))
+	if err != nil {
+		BadRequest(c, "invalid right")
+		return
+	}
+	text, err := h.svc.CompareVersions(uid, docID, left, right)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]string{"diff": text})
+}
+
+// PinVersion 给版本加上固定前缀。
+func (h *KnowledgeHandler) PinVersion(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "docId")
+	if !ok {
+		return
+	}
+	versionID, ok := parseID(c, "versionId")
+	if !ok {
+		return
+	}
+	row, err := h.svc.PinVersion(uid, docID, versionID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
+// ListDocPresence 返回正在看或正在改这篇文档的人。
+func (h *KnowledgeHandler) ListDocPresence(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, docID, ok := h.docParam(c)
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListDocPresence(uid, projectID, docID, time.Now().UTC())
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
