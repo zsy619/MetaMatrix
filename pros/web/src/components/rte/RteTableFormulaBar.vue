@@ -13,6 +13,7 @@ import {
   cellFormulaText,
   findSelectedCell,
   tableGrid,
+  type TableCellLocation,
 } from '../../utils/rteTableFormulaOps'
 import { evaluateFormula, formulaReferences, isFormulaCell } from '../../utils/rteTableFormula'
 import {
@@ -104,6 +105,9 @@ const refsText = computed(() => {
   return list.length ? `引用 ${list.join('、')}` : ''
 })
 const editing = ref(false)
+/** 开始输入时的格子。光标移走后再写入，避免写到新选中的格子。 */
+let editingAt: TableCellLocation | null = null
+let skipBlur = false
 
 watch(
   () => [address.value, source.value] as const,
@@ -113,49 +117,50 @@ watch(
   { immediate: true },
 )
 
-let autoApplyTimer: ReturnType<typeof setTimeout> | null = null
-
-/** 公式已经能算出结果时写入单元格，不必再点一次「应用」。 */
-watch(draft, (value) => {
-  if (autoApplyTimer) {
-    clearTimeout(autoApplyTimer)
-    autoApplyTimer = null
-  }
-  if (!editing.value) return
-  const loc = active.value
-  if (!loc || !isFormulaCell(value) || value.trim() === source.value.trim()) return
-  const grid = tableGrid(loc.table)
-  if (!grid[loc.rowIndex]) return
-  const trial = grid.map((row) => [...row])
-  trial[loc.rowIndex]![loc.colIndex] = value.trim()
-  const evaluated = evaluateFormula(value, trial, loc.rowIndex, loc.colIndex)
-  if (!evaluated.ok) return
-  autoApplyTimer = setTimeout(() => {
-    autoApplyTimer = null
-    if (editing.value && draft.value.trim() === value.trim()) apply()
-  }, 280)
+watch(address, (next, prev) => {
+  if (!editing.value || !prev || next === prev) return
+  commitDraft()
 })
 
-onBeforeUnmount(() => {
-  if (autoApplyTimer) clearTimeout(autoApplyTimer)
-})
-
-/** 回写公式并重算。 */
-function apply() {
+/** 回写公式并重算。只在回车、应用或离开输入框时写入，输入过程中不提前落盘。 */
+function commitDraft() {
   const ed = rawEditor.value
-  const loc = active.value
+  const loc = editingAt || active.value
+  editingAt = null
+  editing.value = false
   if (!ed || !loc) return
   applyCellInput(ed, loc, draft.value)
-  editing.value = false
   bump()
+}
+
+function apply() {
+  commitDraft()
+}
+
+function onInput(event: Event) {
+  const value = (event.target as HTMLInputElement).value
+  if (!editing.value) editingAt = active.value
+  editing.value = true
+  draft.value = value
 }
 
 function onEnter() {
   apply()
 }
 
+function onBlur() {
+  if (skipBlur) {
+    skipBlur = false
+    return
+  }
+  if (!editing.value) return
+  commitDraft()
+}
+
 function onEscape() {
+  skipBlur = true
   editing.value = false
+  editingAt = null
   draft.value = source.value
 }
 
@@ -236,7 +241,8 @@ watch(barEl, (el) => {
       placeholder="输入公式，如 =SUM(A1:B3)"
       title="公式写在等号后面。Enter 写入并重算，Esc 放弃"
       aria-label="单元格公式"
-      @input="editing = true; draft = ($event.target as HTMLInputElement).value"
+      @input="onInput"
+      @blur="onBlur"
       @keydown.enter.prevent="onEnter"
       @keydown.esc.prevent="onEscape"
     />
