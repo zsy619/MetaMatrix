@@ -754,6 +754,7 @@ func (s *KnowledgeService) AddComment(ownerID, docID uuid.UUID, parentID *uuid.U
 	if err := s.db.Create(comment).Error; err != nil {
 		return nil, err
 	}
+	s.noteCommentUnread(docID, ownerID)
 	s.notifyNewComment(comment)
 	return comment, nil
 }
@@ -908,6 +909,14 @@ func (s *KnowledgeService) ListEvents(ownerID, projectID uuid.UUID, limit int, s
 	var rows []model.KnowledgeEvent
 	if err := q.Order("created_at DESC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
+	}
+	if s.digestEnabled(ownerID, projectID) && len(rows) > 1 {
+		summary := rows[0]
+		summary.EventType = "digest"
+		summary.Payload = DigestLine(rows)
+		summary.NodeID = nil
+		summary.DocumentID = nil
+		return []model.KnowledgeEvent{summary}, nil
 	}
 	return rows, nil
 }

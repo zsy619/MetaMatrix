@@ -10,6 +10,7 @@ import {
   type SaveConflictChoice,
   type SaveConflictVersions,
 } from './saveConflict'
+import { differingParagraphs } from './conflictParagraphs'
 
 const props = defineProps<{
   versions: SaveConflictVersions
@@ -38,6 +39,9 @@ const theirsHeading = computed(() => props.versions.theirsLabel || '对方的版
 const mineHeading = computed(() => props.versions.mineLabel || '你的版本')
 const mergePreview = computed(() => htmlPreviewText(mergeConflictHtml(props.versions, blockChoices.value), 360))
 const mergeSummary = computed(() => describeBlockMerge(summarizeBlockMerge(props.versions)))
+const paragraphPairs = computed(() =>
+  conflictBlocks.value.length ? [] : differingParagraphs(props.versions.mineHtml, props.versions.theirsHtml),
+)
 
 function previewBlock(html: string) {
   return htmlPreviewText(html, 120)
@@ -73,6 +77,15 @@ function choose(choice: SaveConflictChoice) {
         <pre class="save-conflict-panel__preview">{{ theirsPreview || '（空）' }}</pre>
       </section>
     </div>
+    <section v-if="paragraphPairs.length" class="save-conflict-panel__blocks">
+      <h3>不一样的段落</h3>
+      <article v-for="(pair, index) in paragraphPairs" :key="index" class="save-conflict-panel__block">
+        <div class="save-conflict-panel__block-previews">
+          <pre class="save-conflict-panel__preview" data-side="theirs">{{ pair.theirs || '（空）' }}</pre>
+          <pre class="save-conflict-panel__preview" data-side="mine">{{ pair.mine || '（空）' }}</pre>
+        </div>
+      </article>
+    </section>
     <section v-if="conflictBlocks.length" class="save-conflict-panel__blocks">
       <h3>冲突块</h3>
       <p class="save-conflict-panel__hint">可按块选择保留哪一边；未改的默认并排保留。不是飞书级三方合并。</p>

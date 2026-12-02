@@ -6,7 +6,7 @@ import { listDocBackrefs, type DocBackref } from '../../modules/base/api'
 
 const props = defineProps<{ documentId: string; projectId: string; /** 知识库节点 ID（用于反查多维表格引用）。 */
   nodeId?: string }>()
-const emit = defineEmits<{ back: []; 'open-node': [nodeId: string] }>()
+const emit = defineEmits<{ back: []; 'open-node': [nodeId: string]; sources: [ids: string[]] }>()
 
 const refs = ref<PageReference[]>([])
 /** 多维表格引用：哪些表格记录通过「关联文档」字段指向本文档。 */
@@ -18,10 +18,12 @@ async function load() {
   loading.value = true
   try {
     refs.value = await listBackrefs(props.documentId)
+    emit('sources', refs.value.map((item) => item.sourceDocId).filter(Boolean))
   } catch (err) {
     // 静默失败：反向引用是辅助信息，不打扰用户。
     refs.value = []
     baseRefs.value = []
+    emit('sources', [])
   } finally {
     loading.value = false
   }

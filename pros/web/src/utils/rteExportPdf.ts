@@ -36,6 +36,8 @@ export type RasterizeExportOptions = {
   /** 兼容 html2canvas 的文档渲染尺寸，PDF 会传入正文完整尺寸。 */
   windowWidth?: number
   windowHeight?: number
+  /** 画布底色。暗色编辑区导出图片时跟纸色，不要再被改成白。 */
+  backgroundColor?: string
 }
 
 /** 像素预算错误必须与普通导出失败区分，且文案明确说明没有生成不完整文件。 */
@@ -158,8 +160,9 @@ export async function rasterizeElementForExport(
 
   const windowWidth = options.windowWidth && options.windowWidth >= MIN_EXPORT_WIDTH ? options.windowWidth : width
   const windowHeight = options.windowHeight && options.windowHeight >= 24 ? options.windowHeight : height
+  const paper = options.backgroundColor || '#ffffff'
   const rasterOptions = {
-    backgroundColor: '#ffffff',
+    backgroundColor: paper,
     scale,
     useCORS: true,
     logging: false,
@@ -199,7 +202,7 @@ async function rasterizeOnPaper(
     'top:0',
     `width:${width}px`,
     `min-height:${height}px`,
-    'background:#ffffff',
+    `background:${options?.backgroundColor || '#ffffff'}`,
     'z-index:-1',
     'pointer-events:none',
   ].join(';')

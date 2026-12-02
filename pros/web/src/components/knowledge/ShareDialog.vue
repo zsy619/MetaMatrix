@@ -12,6 +12,7 @@ import {
 } from '../../api/knowledge'
 import { setShareAllowList } from '../../api/knowledge_v5'
 import { setNodeShareAllowList } from '../../api/knowledge'
+import { listSpaceMembers, type SpaceMember } from '../../api/knowledge_v6'
 import type { KnowledgeShare } from '../../api/knowledge'
 
 const props = defineProps<{
@@ -38,6 +39,7 @@ const password = ref('')
 /** 是否允许复制正文（分享页禁用复制与导出）。 */
 const allowCopy = ref(true)
 const loading = ref(false)
+const members = ref<SpaceMember[]>([])
 const busy = ref(false)
 /** 二维码（076）：扫码在手机上打开分享页。 */
 const qrOf = ref<Record<string, string>>({})
@@ -60,9 +62,33 @@ const effectiveRole = computed<'view' | 'comment' | 'edit'>(() => {
   return 'view'
 })
 
+function allowIds(shareId: string): string[] {
+  return (allowInput.value[shareId] || '')
+    .split(/[,，\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function setAllowIds(shareId: string, ids: string[]) {
+  allowInput.value[shareId] = ids.join(',')
+}
+
+async function loadMembers() {
+  if (!props.projectId) {
+    members.value = []
+    return
+  }
+  try {
+    members.value = await listSpaceMembers(props.projectId)
+  } catch {
+    members.value = []
+  }
+}
+
 async function load() {
   if (!props.visible) return
   loading.value = true
+  void loadMembers()
   try {
     shares.value = isNodeShare.value
       ? await listNodeShares(props.projectId!, props.nodeId!)
@@ -267,7 +293,26 @@ onMounted(load)
             <div class="share__foot">
               <div class="share__allow">
                 <span class="share__allow-label">白名单</span>
+                <el-select
+                  v-if="members.length"
+                  :model-value="allowIds(share.id)"
+                  multiple
+                  filterable
+                  collapse-tags
+                  size="small"
+                  placeholder="从空间成员里选择"
+                  style="min-width: 180px"
+                  @update:model-value="(ids: string[]) => setAllowIds(share.id, ids)"
+                >
+                  <el-option
+                    v-for="member in members"
+                    :key="member.userId"
+                    :label="member.name || member.email"
+                    :value="member.userId"
+                  />
+                </el-select>
                 <el-input
+                  v-else
                   v-model="allowInput[share.id]"
                   size="small"
                   placeholder="用户 ID，逗号分隔（留空表示公开）"

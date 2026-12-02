@@ -50,6 +50,18 @@ export function directoryUserOptions(): DirectoryUser[] {
   return userOptions.value;
 }
 
+/** 知识库成员排在前面，通讯录里同一个人不重复出现。 */
+export function mergeDirectoryUsers(primary: DirectoryUser[], extra: DirectoryUser[]): DirectoryUser[] {
+  const seen = new Set<string>();
+  const out: DirectoryUser[] = [];
+  for (const user of [...extra, ...primary]) {
+    if (!user?.id || seen.has(user.id)) continue;
+    seen.add(user.id);
+    out.push(user);
+  }
+  return out;
+}
+
 /** 人员搜索中。 */
 export function directoryUserSearching(): boolean {
   return userSearching.value;

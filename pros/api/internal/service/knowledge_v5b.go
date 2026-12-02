@@ -92,6 +92,7 @@ func (s *KnowledgeService) AddCommentDetailed(ownerID, docID uuid.UUID, parentID
 	if err := s.db.Create(comment).Error; err != nil {
 		return nil, err
 	}
+	s.noteCommentUnread(docID, ownerID)
 	s.notifyNewComment(comment)
 	return comment, nil
 }

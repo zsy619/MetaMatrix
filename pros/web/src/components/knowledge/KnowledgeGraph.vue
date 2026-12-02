@@ -467,6 +467,12 @@ function onResize() {
 watch(() => props.projectId, load)
 // 切换知识库要重画：图谱的口径跟着当前知识库走。
 watch(() => props.spaceId, load)
+watch([query, placed], () => {
+  const key = query.value.trim().toLowerCase()
+  if (!key) return
+  const hit = placed.value.find((node) => node.title.toLowerCase().includes(key))
+  if (hit) selectedId.value = hit.id
+})
 watch(clustered, () => layout())
 watch(typeFilter, () => {
   selectedId.value = ''

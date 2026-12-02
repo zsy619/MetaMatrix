@@ -16,6 +16,7 @@ import {
 } from '../../../extensions/echartsBlock'
 import { pickExportSurface } from '../../../utils/rteExportPdf'
 import { exportFileBasename } from '../../../utils/rteExportName'
+import { exportPaperColor, prepareExportHtml } from '../../../utils/rteExportPrep'
 
 /** 导出菜单与 HTML / 文本 / Markdown / PNG / PDF / Word。 */
 export function useExport(deps: {
@@ -119,7 +120,8 @@ function imageGroupHtmlForDocx(html: string): string {
 }
 
 function exportBodyHtml(html: string): string {
-  const numbered = deps.headingNumbers?.() ? withHeadingNumbers(html) : html
+  const prepared = prepareExportHtml(html)
+  const numbered = deps.headingNumbers?.() ? withHeadingNumbers(prepared) : prepared
   return imageGroupHtmlForDocx(numbered)
 }
 
@@ -251,6 +253,7 @@ async function exportAsPng() {
   root?.classList.add('rte-printing')
   // 图表块在这里换成白底静态快照，导出结束后还原。
   window.dispatchEvent(new CustomEvent(RTE_BEFORE_EXPORT_EVENT))
+  let filterNote: HTMLParagraphElement | null = null
   try {
     // 重型栅格化与 PDF 模块仅在真正导出时加载，保持编辑器首屏的动态拆包策略。
     const {
@@ -259,11 +262,20 @@ async function exportAsPng() {
       yieldToExportMainThread,
     } = await import('../../../utils/rteExportPdf')
     throwIfExportAborted(controller.signal)
+    const hiddenRows = el.querySelectorAll('tr[data-rte-filter-hide="1"]').length
+    if (hiddenRows) {
+      filterNote = document.createElement('p')
+      filterNote.textContent = `（筛选未显示 ${hiddenRows} 行）`
+      el.appendChild(filterNote)
+    }
     const canvas = await rasterizeElementForExport(el, {
       scale: 2,
       signal: controller.signal,
       onProgress: updateExportProgress,
+      backgroundColor: exportPaperColor(!!deps.rootEl.value?.classList.contains('is-dark-editor')),
     })
+    filterNote?.remove()
+    filterNote = null
     updateExportProgress({ phase: 'render', percent: 92 })
     await yieldToExportMainThread(controller.signal)
     const dataUrl = canvas.toDataURL('image/png')
@@ -289,6 +301,7 @@ async function exportAsPng() {
       ElMessage.error(`导出图片失败：${rasterExportErrorMessage(err)}`)
     }
   } finally {
+    filterNote?.remove()
     window.dispatchEvent(new CustomEvent(RTE_AFTER_EXPORT_EVENT))
     root?.classList.remove('rte-printing')
     if (activeExportController === controller) activeExportController = null

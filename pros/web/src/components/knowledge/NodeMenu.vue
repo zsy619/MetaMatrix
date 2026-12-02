@@ -46,6 +46,9 @@ const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
     <button type="button" @click="emit('command', 'move', node)">
       <el-icon><FolderChecked /></el-icon>移动到…
     </button>
+    <button type="button" @click="emit('command', 'space', node)">
+      <el-icon><FolderChecked /></el-icon>搬到其他知识库
+    </button>
     <button
       v-if="node.nodeType === 'doc' && node.documentId"
       type="button"

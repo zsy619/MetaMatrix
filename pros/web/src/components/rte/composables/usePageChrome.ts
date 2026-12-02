@@ -5,7 +5,9 @@ import {
   footerForPage,
   formatPageNumber,
   groupSlides,
+  chapterTitleIn,
   headerForPage,
+  headerWithChapter,
   normalizePageChrome,
   pageChromeIsEmpty,
   pageBreakGap,
@@ -13,6 +15,7 @@ import {
   pagesWithBreaks,
   readPageChrome,
   segmentHeights,
+  splitPreviewPages,
   unwrapPageBreaks,
   type PanelPageChrome,
   type StoredPageChrome,
@@ -53,7 +56,12 @@ export function usePageChrome(deps: {
   const screenPageLabel = computed(() =>
     formatPageNumber(deps.pageChrome.value.pageNumber, pageIndex.value, pageCount.value),
   )
-  const screenHeader = computed(() => headerForPage(deps.pageChrome.value, pageIndex.value))
+  const screenHeader = computed(() => {
+    const page = pageIndex.value
+    const html = deps.editor()?.getHTML() || ''
+    const before = splitPreviewPages(html).slice(0, Math.max(page, 1)).join('')
+    return headerWithChapter(headerForPage(deps.pageChrome.value, page), chapterTitleIn(before))
+  })
   const screenFooter = computed(() => footerForPage(deps.pageChrome.value, pageIndex.value))
   const previewPageLabel = computed(() => formatPageNumber(deps.pageChrome.value.pageNumber, 1, pageCount.value))
 

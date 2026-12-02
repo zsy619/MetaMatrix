@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowLeft,
+  CopyDocument,
   Delete,
   DocumentAdd,
   Edit,
@@ -144,6 +145,22 @@ async function renameSpace(space: KnowledgeSpace) {
   } catch (err) {
     if (err === 'cancel' || err === 'close') return
     ElMessage.error(friendlyApiMessage(err, '重命名失败'))
+  }
+}
+
+async function copySpace(space: KnowledgeSpace) {
+  try {
+    await ElMessageBox.confirm(
+      '会复制目录、图标和文档正文。不会复制评论、冻结策略、阅读进度和分享链接。',
+      `复制「${space.name}」`,
+      { confirmButtonText: '复制', cancelButtonText: '取消' },
+    )
+    const copied = await knowledgeApi.copyKnowledgeSpace(projectId.value, space.id)
+    ElMessage.success((copied.copyNotes || []).join('；') || '已复制知识库')
+    await load()
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error(friendlyApiMessage(err, '复制知识库失败'))
   }
 }
 
@@ -628,6 +645,7 @@ onMounted(load)
                     @command="(cmd: string) => {
                       if (cmd === 'pin') toggleSpacePin(space)
                       else if (cmd === 'rename') renameSpace(space)
+                      else if (cmd === 'copy') void copySpace(space)
                       else deleteSpace(space)
                     }"
                   >
@@ -640,6 +658,7 @@ onMounted(load)
                           <el-icon><Star /></el-icon>{{ space.pinned ? '取消固定' : '固定到顶部' }}
                         </el-dropdown-item>
                         <el-dropdown-item command="rename"><el-icon><Edit /></el-icon>重命名</el-dropdown-item>
+                        <el-dropdown-item command="copy"><el-icon><CopyDocument /></el-icon>复制</el-dropdown-item>
                         <el-dropdown-item command="delete" divided><el-icon><Delete /></el-icon>删除</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>

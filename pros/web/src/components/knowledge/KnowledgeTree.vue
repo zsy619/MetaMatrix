@@ -33,6 +33,7 @@ import { RTE_DOC_TEMPLATES, RTE_DOC_TEMPLATE_GROUPS } from '../rteDocTemplates'
 import { SHEET_PRESETS, type SheetPreset } from './sheetModel'
 import { mindmapFromHeadings } from './mindmapModel'
 import IconGlyph from '../common/IconGlyph.vue'
+import { fillTemplatePlaceholders } from '../../utils/templateFill'
 // 图标库按需加载：右键菜单里点「改图标」时才下载。
 const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 
@@ -71,6 +72,16 @@ const templates = ref<KnowledgeTemplate[]>([])
 const loading = ref(false)
 const error = ref('')
 const view = ref<'all' | 'favorite' | 'archived' | 'trash'>('all')
+const crossFavorites = ref<KnowledgeNode[] | null>(null)
+watch(view, (next) => {
+  crossFavorites.value = null
+  if (next !== 'favorite' || !props.projectId) return
+  void knowledgeApi.getKnowledgeTree(props.projectId).then((all) => {
+    if (view.value === 'favorite') crossFavorites.value = all.filter((node) => node.favorite)
+  }).catch(() => {
+    crossFavorites.value = null
+  })
+})
 /** 检索筛选区暂时隐藏（保留代码，改回 true 即恢复）。 */
 const showSearchFilters = false
 const archivedNodes = ref<KnowledgeNode[]>([])
@@ -113,6 +124,10 @@ const batchMoveParent = ref<string | null>(null)
 /** 单节点「移动到…」：右键菜单直接可达，不用先去批量栏。 */
 const moveDialogOpen = ref(false)
 const moveTargetParent = ref<string | null>(null)
+const spaceMoveOpen = ref(false)
+const spaceMoveTarget = ref<KnowledgeNode | null>(null)
+const spaceMoveId = ref('')
+const otherSpaces = ref<{ id: string; name: string }[]>([])
 const moveTargetNode = ref<KnowledgeNode | null>(null)
 /** 批量改节点类型。 */
 const batchTypeValue = ref<KnowledgeNode['nodeType']>('doc')
@@ -198,9 +213,10 @@ interface DropTarget {
   childNodes: DropTarget[]
 }
 
-const visibleNodes = computed(() =>
-  view.value === 'favorite' ? nodes.value.filter((n) => n.favorite) : nodes.value,
-)
+const visibleNodes = computed(() => {
+  if (view.value !== 'favorite') return nodes.value
+  return crossFavorites.value ?? nodes.value.filter((n) => n.favorite)
+})
 /** 按最近更新排序时目录拉平成一列。 */
 const treeData = computed<TreeNode[]>(() => {
   if (sortMode.value === 'updated') {
@@ -685,18 +701,8 @@ function onTreeKeydown(event: KeyboardEvent) {
 
 // ---------------------------------------------------------------- 模板占位符
 
-/** 模板占位符替换：{标题}/{日期}/{负责人} 在创建时填成实际值。 */
-function fillTemplatePlaceholders(html: string, title: string) {
-  const today = new Date()
-  const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
-    today.getDate(),
-  ).padStart(2, '0')}`
-  const owner = auth.user?.displayName ?? ''
-  return html
-    .replace(/\{标题\}/g, title)
-    .replace(/\{日期\}/g, date)
-    .replace(/\{负责人\}/g, owner)
-    .replace(/\{作者\}/g, owner)
+function fillNodeTemplate(html: string, title: string) {
+  return fillTemplatePlaceholders(html, { title, author: auth.user?.displayName ?? '' })
 }
 
 // ---------------------------------------------------------------- 空间级操作
@@ -854,7 +860,7 @@ async function addDocWithTemplate(parentId: string | null, title: string, html: 
     title,
     createDoc: true,
   })
-  const filled = fillTemplatePlaceholders(html, title)
+  const filled = fillNodeTemplate(html, title)
   if (filled && node.documentId) {
     await updateDocument(node.documentId, {
       title,
@@ -1034,10 +1040,43 @@ async function archiveNode(node: KnowledgeNode) {
   await load()
 }
 
-async function restoreNode(node: KnowledgeNode) {
+const restoreParentOpen = ref(false)
+const restoreNodeTarget = ref<KnowledgeNode | null>(null)
+const restoreParentId = ref<string | null>(null)
+
+function parentStillThere(node: KnowledgeNode) {
+  if (!node.parentId) return true
+  return nodes.value.some((item) => item.id === node.parentId)
+}
+
+async function finishRestore(node: KnowledgeNode, parentId: string | null) {
   await knowledgeApi.updateNodeMeta(props.projectId, node.id, { trashed: false })
-  ElMessage.success('已恢复')
+  if (!parentStillThere(node)) {
+    await knowledgeApi.moveKnowledgeNode(props.projectId, node.id, { parentId })
+  }
+  ElMessage.success(parentStillThere(node) ? '已恢复' : '原文件夹已不在，已恢复到新位置')
   await load()
+}
+
+async function restoreNode(node: KnowledgeNode) {
+  if (!parentStillThere(node)) {
+    restoreNodeTarget.value = node
+    restoreParentId.value = null
+    restoreParentOpen.value = true
+    return
+  }
+  await finishRestore(node, node.parentId)
+}
+
+async function applyRestoreParent() {
+  const node = restoreNodeTarget.value
+  restoreParentOpen.value = false
+  if (!node) return
+  try {
+    await finishRestore(node, restoreParentId.value)
+  } catch {
+    ElMessage.error('恢复失败')
+  }
 }
 
 /** 取消归档：节点回到默认目录。 */
@@ -1082,6 +1121,26 @@ async function batch(op: string, value = '') {
 }
 
 async function onDrop(dragging: DropTarget, drop: DropTarget, dropType: 'before' | 'after' | 'inner') {
+  const fromSpace = dragging.data.node.spaceId || ''
+  const toSpace = drop.data.node.spaceId || ''
+  if (fromSpace && toSpace && fromSpace !== toSpace) {
+    try {
+      await ElMessageBox.confirm(
+        `把「${dragging.data.node.title}」搬到另一个知识库？`,
+        '搬到其他知识库',
+        { confirmButtonText: '搬走', cancelButtonText: '取消', type: 'warning' },
+      )
+      await knowledgeApi.moveNodeToSpace(props.projectId, dragging.data.node.id, {
+        spaceId: toSpace,
+        parentId: dropType === 'inner' ? drop.data.node.id : drop.data.node.parentId,
+      })
+      ElMessage.success('已搬到其他知识库')
+    } catch (err) {
+      if (err !== 'cancel' && err !== 'close') ElMessage.error('搬走失败')
+    }
+    await load()
+    return
+  }
   // 回调触发时 el-tree 已把节点插到新位置，落点所在那一层的 childNodes 就是新顺序。
   const inner = dropType === 'inner'
   const siblings = (inner ? drop : drop.parent)?.childNodes ?? []
@@ -1430,6 +1489,7 @@ async function onContext(cmd: string, node: KnowledgeNode) {
   if (cmd === 'access') return openAccess(node)
   if (cmd === 'mindmap') return convertToMindmap(node)
   if (cmd === 'move') return openMoveDialog(node)
+  if (cmd === 'space') return openSpaceMove(node)
 }
 
 /** 打开单节点移动对话框：可选目标文件夹，不选则移到根。 */
@@ -1437,6 +1497,48 @@ function openMoveDialog(node: KnowledgeNode) {
   moveTargetNode.value = node
   moveTargetParent.value = node.parentId
   moveDialogOpen.value = true
+}
+
+async function openSpaceMove(node: KnowledgeNode) {
+  try {
+    const spaces = await knowledgeApi.listKnowledgeSpaces(props.projectId)
+    otherSpaces.value = spaces
+      .filter((space) => space.id !== (node.spaceId || props.spaceId))
+      .map((space) => ({ id: space.id, name: space.name }))
+  } catch {
+    ElMessage.error('读取知识库失败')
+    return
+  }
+  if (!otherSpaces.value.length) {
+    ElMessage.info('这个项目没有其他知识库')
+    return
+  }
+  spaceMoveTarget.value = node
+  spaceMoveId.value = otherSpaces.value[0]!.id
+  spaceMoveOpen.value = true
+}
+
+async function applySpaceMove() {
+  const node = spaceMoveTarget.value
+  const space = otherSpaces.value.find((item) => item.id === spaceMoveId.value)
+  if (!node || !space) return
+  try {
+    await ElMessageBox.confirm(`把「${node.title}」搬到「${space.name}」？`, '搬到其他知识库', {
+      confirmButtonText: '搬走',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  spaceMoveOpen.value = false
+  try {
+    await knowledgeApi.moveNodeToSpace(props.projectId, node.id, { spaceId: space.id, parentId: null })
+    ElMessage.success('已搬到其他知识库')
+    await load()
+  } catch {
+    ElMessage.error('搬走失败')
+  }
 }
 
 /** 执行单节点移动。 */
@@ -1766,6 +1868,11 @@ onBeforeUnmount(() => {
     <div v-if="selectedIds.length" class="kn-tree__batch">
       <span>已选 {{ selectedIds.length }} 项</span>
       <el-button size="small" text @click="batch('favorite', 'on')">收藏</el-button>
+      <IconPickerPopover title="批量改图标" @update:model-value="(icon: string) => batch('icon', icon)">
+        <template #default>
+          <el-button size="small" text>改图标</el-button>
+        </template>
+      </IconPickerPopover>
       <el-button size="small" text @click="batch('archive', 'on')">归档</el-button>
       <el-button size="small" text @click="batchMoveOpen = true">移动</el-button>
       <el-select v-model="batchTypeValue" size="small" class="kn-tree__batch-type">
@@ -1925,6 +2032,33 @@ onBeforeUnmount(() => {
       <template #footer>
         <el-button size="small" @click="deleteDialogOpen = false">取消</el-button>
         <el-button size="small" type="danger" @click="confirmDelete">删除</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="restoreParentOpen" title="选择恢复位置" width="380px" append-to-body>
+      <p class="kn-move__hint">原来的文件夹已经不在，请给「{{ restoreNodeTarget?.title || '' }}」选一个新位置。不选则放到根目录。</p>
+      <el-tree-select
+        v-model="restoreParentId"
+        :data="moveTargets"
+        check-strictly
+        clearable
+        placeholder="不选则恢复到根目录"
+        :props="{ label: 'label', children: 'children' }"
+      />
+      <template #footer>
+        <el-button size="small" @click="restoreParentOpen = false">取消</el-button>
+        <el-button size="small" type="primary" @click="applyRestoreParent">恢复</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="spaceMoveOpen" title="搬到其他知识库" width="380px" append-to-body>
+      <p class="kn-move__hint">选择目标知识库。确认后才会搬走。</p>
+      <el-select v-model="spaceMoveId" style="width: 100%">
+        <el-option v-for="space in otherSpaces" :key="space.id" :label="space.name" :value="space.id" />
+      </el-select>
+      <template #footer>
+        <el-button size="small" @click="spaceMoveOpen = false">取消</el-button>
+        <el-button size="small" type="primary" @click="applySpaceMove">搬走</el-button>
       </template>
     </el-dialog>
 

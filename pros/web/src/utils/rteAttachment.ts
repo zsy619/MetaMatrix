@@ -83,21 +83,31 @@ export function attachmentKindFor(name: string, href: string, mime: string): Att
   return attachmentKind(path, '')
 }
 
-/** 文本按 UTF-8 读。没有 BOM 且出现乱码时，再试国标编码。 */
-export async function attachmentText(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer())
+/** 预览超过这个大小就不再整文件读进内存。 */
+export const ATTACHMENT_PREVIEW_BYTES = 8 * 1024 * 1024
+
+export function attachmentPreviewTooLarge(size: number, limit = ATTACHMENT_PREVIEW_BYTES): boolean {
+  return size > limit
+}
+
+/** 文本按 UTF-8 读。没有 BOM 且出现乱码时，再试国标编码。大文件只读开头。 */
+export async function attachmentText(blob: Blob, maxBytes = 256 * 1024): Promise<string> {
+  const clipped = blob.size > maxBytes
+  const source = clipped ? blob.slice(0, maxBytes) : blob
+  const bytes = new Uint8Array(await source.arrayBuffer())
   const utf8Offset = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0
   const utf8 = new TextDecoder('utf-8').decode(bytes.subarray(utf8Offset)).replace(/^\uFEFF/, '')
+  const tail = clipped ? '\n…（文件较大，只预览开头）' : ''
   const bad = (utf8.match(/\uFFFD/g) || []).length
-  if (!bad || utf8Offset) return utf8
+  if (!bad || utf8Offset) return utf8 + tail
   try {
     const gbk = new TextDecoder('gb18030').decode(bytes)
     const gbkBad = (gbk.match(/\uFFFD/g) || []).length
-    if (gbkBad < bad) return gbk.replace(/^\uFEFF/, '')
+    if (gbkBad < bad) return gbk.replace(/^\uFEFF/, '') + tail
   } catch {
     /* 环境不支持国标编码时仍用 UTF-8 */
   }
-  return utf8
+  return utf8 + tail
 }
 
 const DANGEROUS_ATTACHMENT_EXT = new Set(['svg', 'html', 'htm', 'js', 'mjs', 'xhtml'])

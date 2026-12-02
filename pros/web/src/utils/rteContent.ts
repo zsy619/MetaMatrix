@@ -29,6 +29,11 @@ export function countWords(raw: string): number {
   return countWordParts(raw).total
 }
 
+/** 题注、状态、进度和代码文件名不在正文文本节点里，统计时要另算。 */
+export function extraWordParts(snippets: string[]): { cn: number; en: number; total: number } {
+  return countWordParts(snippets.map((item) => item.trim()).filter(Boolean).join('\n'))
+}
+
 export function rtePlaceholderText(
   placeholder: string,
   args: {

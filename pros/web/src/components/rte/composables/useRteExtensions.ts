@@ -1,4 +1,6 @@
 import { nextTick } from 'vue'
+import { shortcutBlockedByIme } from '../../../utils/rteIme'
+import { refreshLinkCard } from '../../../extensions/linkCard'
 import { ElMessage } from 'element-plus'
 import { useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
@@ -717,6 +719,14 @@ const editor = useEditor({
     },
     handleClick(_view, _pos, event) {
       const target = event.target as HTMLElement | null
+      const retry = target?.closest?.('[data-link-retry]')
+      if (retry) {
+        event.preventDefault()
+        const href = retry.closest('[data-type="link-card"]')?.getAttribute('data-href') || ''
+        const ed = editor.value
+        if (href && ed) void refreshLinkCard(ed, href)
+        return true
+      }
       if (event.altKey && target) {
         const ed = editor.value
         const qr = target.closest('img[data-qr]')
@@ -842,6 +852,7 @@ const editor = useEditor({
       },
     },
     handleKeyDown(view, event) {
+      if (shortcutBlockedByIme(event)) return false
       /*
        * ⌘/Ctrl + Enter：打开光标所在的链接。
        * 这是双击打开的键盘等价操作 —— 同一个动作两种输入方式，

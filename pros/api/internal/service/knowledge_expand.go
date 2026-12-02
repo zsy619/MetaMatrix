@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -787,6 +788,9 @@ func (s *KnowledgeService) DecideAccess(userID, projectID, requestID uuid.UUID, 
 		if err := s.grantNodeReader(projectID, row.DocID, row.RequesterID); err != nil {
 			return nil, err
 		}
+		if err := s.ensureSpaceEditor(userID, projectID, row.RequesterID); err != nil {
+			return nil, err
+		}
 	} else {
 		row.Status = "rejected"
 	}
@@ -828,6 +832,31 @@ func (s *KnowledgeService) grantNodeReader(projectID, docID, userID uuid.UUID) e
 		}
 	}
 	return nil
+}
+
+// ensureSpaceEditor 批准访问后把申请人提升为可编辑。已经是编辑或管理员时不动。
+func (s *KnowledgeService) ensureSpaceEditor(actor, projectID, target uuid.UUID) error {
+	if s.db == nil || !s.db.Migrator().HasTable("kb_members") || !s.db.Migrator().HasTable("core_users") {
+		return nil
+	}
+	var n int64
+	if err := s.db.Model(&model.User{}).Where("id = ?", target).Count(&n).Error; err != nil || n == 0 {
+		return nil
+	}
+	role := lookupSpaceRole(s.db, target, projectID)
+	if role == SpaceRoleAdmin || role == SpaceRoleEditor {
+		return nil
+	}
+	now := time.Now().UTC()
+	if role == "" {
+		return s.db.Create(&model.KnowledgeMember{
+			ID: uuid.New(), ProjectID: projectID, UserID: target, Role: SpaceRoleEditor,
+			CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
+		}).Error
+	}
+	return s.db.Model(&model.KnowledgeMember{}).
+		Where("project_id = ? AND user_id = ?", projectID, target).
+		Updates(map[string]any{"role": SpaceRoleEditor, "updated_at": now}).Error
 }
 
 // PutCommentTask 给评论指定负责人、截止日期。解决时必须写原因。
@@ -1274,6 +1303,19 @@ func (s *KnowledgeService) ListSearchHistory(userID, projectID uuid.UUID, limit 
 	return out, nil
 }
 
+// ForgetSearch 删掉一条检索历史，其它词保留。
+func (s *KnowledgeService) ForgetSearch(userID, projectID uuid.UUID, query string) error {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return err
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return ErrValidation
+	}
+	return s.db.Where("user_id = ? AND project_id = ? AND query = ?", userID, projectID, query).
+		Delete(&model.KnowledgeSearchHistory{}).Error
+}
+
 // UnreadDoc 是读者还没看过最新版本的文档。
 type UnreadDoc struct {
 	DocID   uuid.UUID `json:"docId"`
@@ -1311,6 +1353,76 @@ func (s *KnowledgeService) ListUnread(userID, projectID uuid.UUID) ([]UnreadDoc,
 		out = append(out, UnreadDoc{DocID: row.ID, Title: row.Title, Seen: row.Seen, Current: row.Version})
 	}
 	return out, nil
+}
+
+// CommentedDoc 是当前用户评论过的文档。
+type CommentedDoc struct {
+	DocID uuid.UUID `json:"docId"`
+	Title string    `json:"title"`
+}
+
+// ListCommented 列出这个人评论过的文档，不按知识库拆开。
+func (s *KnowledgeService) ListCommented(userID, projectID uuid.UUID) ([]CommentedDoc, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	var rows []CommentedDoc
+	err := s.db.Raw(`
+SELECT d.id AS doc_id, d.title AS title
+FROM kb_documents d
+WHERE d.project_id = ?
+  AND d.id IN (SELECT doc_id FROM kb_comments WHERE author_user_id = ?)
+ORDER BY d.updated_at DESC
+LIMIT 50`, projectID, userID).Scan(&rows).Error
+	if missingRelation(err) {
+		return []CommentedDoc{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// noteCommentUnread 新评论让其他已经读完的人重新变成未读。评论作者自己不算。
+func (s *KnowledgeService) noteCommentUnread(docID, author uuid.UUID) {
+	if s.db == nil || !s.db.Migrator().HasTable("kb_reading_states") {
+		return
+	}
+	_ = s.db.Exec(
+		`UPDATE kb_reading_states SET seen_version = seen_version - 1 WHERE doc_id = ? AND user_id <> ? AND seen_version > 0`,
+		docID, author,
+	).Error
+}
+
+// DigestLine 把一批事件收成一条摘要。
+func DigestLine(rows []model.KnowledgeEvent) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	counts := map[string]int{}
+	order := make([]string, 0)
+	for _, row := range rows {
+		if counts[row.EventType] == 0 {
+			order = append(order, row.EventType)
+		}
+		counts[row.EventType]++
+	}
+	parts := make([]string, 0, len(order))
+	for _, kind := range order {
+		parts = append(parts, fmt.Sprintf("%s %d", kind, counts[kind]))
+	}
+	return fmt.Sprintf("摘要：%d 条更新（%s）", len(rows), strings.Join(parts, "，"))
+}
+
+func (s *KnowledgeService) digestEnabled(userID, projectID uuid.UUID) bool {
+	if s.db == nil || !s.db.Migrator().HasTable("kb_notify_prefs") {
+		return false
+	}
+	var pref model.KnowledgeNotifyPref
+	if err := s.db.Where("user_id = ? AND project_id = ?", userID, projectID).First(&pref).Error; err != nil {
+		return false
+	}
+	return pref.Digest
 }
 
 // EvidenceText 把标题、评论和版本备注收成一段文字，便于取证导出。

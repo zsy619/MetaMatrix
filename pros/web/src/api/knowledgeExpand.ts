@@ -26,6 +26,19 @@ export function rememberSearch(projectId: string, query: string) {
   })
 }
 
+export function forgetSearch(projectId: string, query: string) {
+  const q = new URLSearchParams({ query })
+  return apiRequest(`/projects/${projectId}/knowledge/search/history?${q.toString()}`, {
+    method: 'DELETE',
+  })
+}
+
+export type CommentedDoc = { docId: string; title: string }
+
+export function listCommented(projectId: string) {
+  return apiRequest<CommentedDoc[]>(`/projects/${projectId}/knowledge/commented`, { cache: 'no-store' })
+}
+
 export function suggestSearch(projectId: string, query: string) {
   return apiRequest<{ suggestion: string }>(
     `/projects/${projectId}/knowledge/search/suggest?q=${encodeURIComponent(query)}`,

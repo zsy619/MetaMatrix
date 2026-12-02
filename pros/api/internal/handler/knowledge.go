@@ -493,11 +493,11 @@ func (h *KnowledgeHandler) CopySpace(ctx context.Context, c *app.RequestContext)
 	if !ok {
 		return
 	}
-	space, err := h.svc.CopySpace(uid, projectID, spaceID)
+	copied, err := h.svc.CopySpaceWithNotes(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
-	c.JSON(http.StatusOK, space)
+	c.JSON(http.StatusOK, copied)
 }
 
 // CreateSpace 新建知识库。

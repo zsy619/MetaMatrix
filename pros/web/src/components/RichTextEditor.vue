@@ -74,6 +74,7 @@ import { normalizeLinkHref } from '../utils/rteLinkHref'
 import {
   embedIframeSrc,
 } from '../utils/rteRound6'
+import { refreshLinkCard } from '../extensions/linkCard'
 import {
   filterLabeledTargets,
   mentionEmptyHint,
@@ -179,7 +180,7 @@ import {
 import { matchingFootnote } from '../extensions/footnote'
 import { TEXT_MENU_ITEMS, TEXT_TIDY_ACTIONS } from '../utils/rteTextTidy'
 import { applyTextTidy } from '../utils/rteTextPlay'
-import { countWordParts, countWords, normalizeHtml, toEditorContent } from '../utils/rteContent'
+import { countWordParts, countWords, extraWordParts, normalizeHtml, toEditorContent } from '../utils/rteContent'
 import { createExternalContentGuard } from '../utils/rteExternalContent'
 import { getToken } from '../api/http'
 import { uploadMediaFile } from '../api/mediaUpload'
@@ -759,7 +760,15 @@ function confirmLinkCardDialog() {
   }
   const ok = editor.value?.chain().focus().insertLinkCard({ href, mode }).run()
   if (!ok) ElMessage.warning('链接无效（仅支持 http/https）')
-  else ElMessage.success(mode === 'iframe' ? '已插入嵌入' : '已插入链接卡片')
+  else {
+    ElMessage.success(mode === 'iframe' ? '已插入嵌入' : '已插入链接卡片')
+    const ed = editor.value
+    if (ed && mode === 'card') {
+      void refreshLinkCard(ed, href).then((status) => {
+        if (status === 'failed') ElMessage.warning('没有取到网页标题，可以在卡片上重新获取')
+      })
+    }
+  }
   closeLinkCardDialog()
 }
 /** 视图：缩放 / 专注 / 暗色 / 纸张参考线 */
@@ -1576,10 +1585,26 @@ const charCount = computed(() => {
 const wordParts = computed(() => {
   const parts = countWordParts(editor.value?.getText() ?? '')
   let images = 0
+  const extras: string[] = []
   editor.value?.state.doc.descendants((node) => {
-    if (node.type.name === 'image') images += 1
+    if (node.type.name === 'image') {
+      images += 1
+      const caption = String(node.attrs.caption || node.attrs.title || '').trim()
+      const alt = String(node.attrs.alt || '').trim()
+      if (caption) extras.push(caption)
+      if (alt && alt !== caption) extras.push(alt)
+    } else if (node.type.name === 'statusChip') {
+      extras.push(String(node.attrs.label || ''))
+    } else if (node.type.name === 'progressBar') {
+      const label = String(node.attrs.label || '').trim()
+      if (label) extras.push(label)
+    } else if (node.type.name === 'codeBlock') {
+      const filename = String(node.attrs.filename || '').trim()
+      if (filename) extras.push(filename)
+    }
   })
-  return { ...parts, images }
+  const extra = extraWordParts(extras)
+  return { cn: parts.cn + extra.cn, en: parts.en + extra.en, total: parts.total + extra.total, images }
 })
 const wordCount = computed(() => wordParts.value.total)
 

@@ -1,4 +1,4 @@
-import { Node, mergeAttributes } from '@tiptap/core'
+import { Node, mergeAttributes, type Editor } from '@tiptap/core'
 
 export type LinkCardMode = 'card' | 'iframe'
 
@@ -56,6 +56,12 @@ export const LinkCard = Node.create({
           'data-mode': attrs.mode === 'iframe' ? 'iframe' : 'card',
         }),
       },
+      status: {
+        default: '',
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-status') || '',
+        renderHTML: (attrs: { status?: string }) =>
+          attrs.status ? { 'data-status': attrs.status } : {},
+      },
     }
   },
 
@@ -67,6 +73,7 @@ export const LinkCard = Node.create({
     const href = String(HTMLAttributes['data-href'] || '')
     const title = String(HTMLAttributes['data-title'] || href || '链接')
     const mode = HTMLAttributes['data-mode'] === 'iframe' ? 'iframe' : 'card'
+    const failed = HTMLAttributes['data-status'] === 'failed' || (!HTMLAttributes['data-title'] && !!href)
     const root = mergeAttributes(HTMLAttributes, {
       'data-type': 'link-card',
       class: `rte-link-card rte-link-card--${mode}`,
@@ -106,6 +113,9 @@ export const LinkCard = Node.create({
         },
         ['span', { class: 'rte-link-card-title' }, title || '链接卡片'],
         ['span', { class: 'rte-link-card-url' }, href],
+        ...(failed
+          ? [['button', { type: 'button', class: 'rte-link-card-retry', 'data-link-retry': '1' }, '重新获取'] as const]
+          : []),
       ],
     ]
   },
@@ -131,3 +141,43 @@ export const LinkCard = Node.create({
 })
 
 export { safeHref as safeLinkCardHref }
+
+/** 再向网页要一次标题。跨域或超时记为失败，卡片上可以再点一次。 */
+export async function readLinkCardTitle(href: string): Promise<string> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 4000)
+  try {
+    const res = await fetch(href, { signal: ctrl.signal, credentials: 'omit' })
+    if (!res.ok) throw new Error(String(res.status))
+    const html = (await res.text()).slice(0, 200_000)
+    const title = (/<title[^>]*>([^<]+)/i.exec(html)?.[1] || '').replace(/\s+/g, ' ').trim()
+    if (!title) throw new Error('empty')
+    return title.slice(0, 120)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function refreshLinkCard(editor: Editor, href: string): Promise<'ok' | 'failed'> {
+  let title = href
+  let status: 'ok' | 'failed' = 'failed'
+  try {
+    title = await readLinkCardTitle(href)
+    status = 'ok'
+  } catch {
+    status = 'failed'
+  }
+  let found = -1
+  let mode: 'card' | 'iframe' = 'card'
+  editor.state.doc.descendants((node, at) => {
+    if (found >= 0) return false
+    if (node.type.name === 'linkCard' && String(node.attrs.href || '') === href) {
+      found = at
+      mode = node.attrs.mode === 'iframe' ? 'iframe' : 'card'
+      return false
+    }
+  })
+  if (found < 0) return status
+  editor.view.dispatch(editor.state.tr.setNodeMarkup(found, undefined, { href, title, mode, status }))
+  return status
+}

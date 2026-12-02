@@ -673,6 +673,22 @@ func (h *KnowledgeHandler) RememberSearch(ctx context.Context, c *app.RequestCon
 	c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
 
+// ForgetSearch 删掉一条检索历史。
+func (h *KnowledgeHandler) ForgetSearch(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	if err := h.svc.ForgetSearch(uid, projectID, string(c.Query("query"))); handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
 // ListSearchHistory 返回最近的检索词。
 func (h *KnowledgeHandler) ListSearchHistory(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)
@@ -701,6 +717,23 @@ func (h *KnowledgeHandler) ListUnread(ctx context.Context, c *app.RequestContext
 		return
 	}
 	rows, err := h.svc.ListUnread(uid, projectID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// ListCommented 返回当前用户评论过的文档。
+func (h *KnowledgeHandler) ListCommented(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListCommented(uid, projectID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}

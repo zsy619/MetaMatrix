@@ -6,6 +6,7 @@ import {
   attachmentTable,
   attachmentText,
   downloadAttachment,
+  attachmentPreviewTooLarge,
   loadAttachment,
   type LoadedAttachment,
 } from '../../utils/rteAttachment'
@@ -41,6 +42,9 @@ function objectType(kind: LoadedAttachment['kind'], mime: string): string {
 }
 
 async function openObject(blob: Blob, type: string) {
+  if (attachmentPreviewTooLarge(blob.size)) {
+    throw new Error('文件较大，整份读入会占满内存。请下载后在本地打开。')
+  }
   const typed = blob.type === type ? blob : new Blob([await blob.arrayBuffer()], { type })
   objectOwned = URL.createObjectURL(typed)
   objectUrl.value = objectOwned
@@ -102,6 +106,9 @@ watch(target, async (next) => {
     const file = await loadAttachment(next.href, next.name)
     if (rte.attachmentPreview?.href !== next.href) return
     loaded.value = file
+    if (attachmentPreviewTooLarge(file.blob.size) && file.kind !== 'text') {
+      throw new Error('文件较大，整份读入会占满内存。请下载后在本地打开。')
+    }
     if (file.kind === 'text') text.value = await attachmentText(file.blob)
     else if (file.kind === 'docx') html.value = await previewDocx(file.blob)
     else if (file.kind === 'doc') html.value = await previewDoc(file.blob)

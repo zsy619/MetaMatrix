@@ -156,6 +156,24 @@ export function updateKnowledgeNode(
   )
 }
 
+export function copyKnowledgeSpace(projectId: string, spaceId: string) {
+  return apiRequest<KnowledgeSpace & { copyNotes?: string[] }>(
+    `/projects/${projectId}/knowledge/spaces/${spaceId}/copy`,
+    { method: 'POST' },
+  )
+}
+
+export function moveNodeToSpace(
+  projectId: string,
+  nodeId: string,
+  input: { spaceId: string; parentId?: string | null },
+) {
+  return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/nodes/${nodeId}/space`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
 export function moveKnowledgeNode(
   projectId: string,
   nodeId: string,

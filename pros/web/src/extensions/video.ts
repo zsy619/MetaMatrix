@@ -1,4 +1,5 @@
 import type { ResizableNodeViewDirection, ResizableNodeViewOptions } from '@tiptap/core'
+import { videoPosterDataUrl } from '../utils/rteExportPrep'
 import {
   Node,
   ResizableNodeView,
@@ -11,6 +12,7 @@ export interface VideoAttrs {
   controls?: boolean
   width?: number | null
   height?: number | null
+  poster?: string | null
 }
 
 export interface VideoOptions {
@@ -118,6 +120,13 @@ export const Video = Node.create<VideoOptions>({
           return { height: String(attrs.height) }
         },
       },
+      poster: {
+        default: null,
+        parseHTML: (el: HTMLElement) => el.getAttribute('poster'),
+        renderHTML: (attrs: VideoAttrs) => ({
+          poster: attrs.poster || videoPosterDataUrl('视频'),
+        }),
+      },
     }
   },
 
@@ -140,7 +149,7 @@ export const Video = Node.create<VideoOptions>({
     }
 
     const { directions, minWidth, minHeight, alwaysPreserveAspectRatio } = this.options.resize
-    const resizeManagedAttributes = new Set(['src', 'width', 'height', 'controls'])
+    const resizeManagedAttributes = new Set(['src', 'width', 'height', 'controls', 'poster'])
 
     return ({ node, getPos, HTMLAttributes, editor }) => {
       const el = document.createElement('video')
@@ -178,6 +187,7 @@ export const Video = Node.create<VideoOptions>({
       }
 
       syncVideoSource(HTMLAttributes.src)
+      el.poster = String(HTMLAttributes.poster || videoPosterDataUrl('视频'))
 
       const onUpdate: ResizableNodeViewOptions['onUpdate'] = (updatedNode) => {
         if (updatedNode.type !== node.type) return false
@@ -200,6 +210,7 @@ export const Video = Node.create<VideoOptions>({
         })
 
         syncVideoSource(newHTMLAttributes.src)
+        el.poster = String(newHTMLAttributes.poster || videoPosterDataUrl('视频'))
         previousHTMLAttributes = newHTMLAttributes
         return true
       }

@@ -3,14 +3,21 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { SheetCellValue, SheetField } from './sheetModel'
 import { cellText } from './sheetModel'
+import { personFieldOptions } from '../../utils/kbRound'
 
 const props = defineProps<{
   field: SheetField
   value: SheetCellValue | undefined
   /** 详情抽屉里常驻编辑态 */
   alwaysEdit?: boolean
+  /** 知识库成员姓名。人员字段和成员用同一份名单。 */
+  people?: string[]
 }>()
 const emit = defineEmits<{ update: [value: SheetCellValue] }>()
+
+const choiceOptions = computed(() =>
+  props.field.type === 'person' ? personFieldOptions(props.field.options, props.people) : props.field.options ?? [],
+)
 
 const editing = ref(false)
 const draft = ref<SheetCellValue | undefined>(undefined)
@@ -161,7 +168,7 @@ function displayValue() {
         :model-value="Array.isArray(draft) ? draft : []"
         @update:model-value="(v: string[]) => { draft = v; commit() }"
       >
-        <el-option v-for="opt in field.options ?? []" :key="opt" :label="opt" :value="opt" />
+        <el-option v-for="opt in choiceOptions" :key="opt" :label="opt" :value="opt" />
       </el-select>
 
       <el-checkbox

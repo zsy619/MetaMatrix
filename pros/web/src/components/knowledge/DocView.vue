@@ -84,6 +84,8 @@ import { syncLinkedDatabaseBlock, type DatabaseBlockSafeSyncSummary } from '../.
 import { createLiveLinkedDatabaseSync, transactionTouchesLinkedSheet, type LiveLinkedDatabaseSync } from '../../extensions/databaseBlockLiveSync'
 import { describeSheetContentConflict } from '../../extensions/databaseBlockSheet'
 import { resolveConflictHtml, type BlockConflictChoice, type SaveConflictChoice } from './saveConflict'
+import { collapseCrumbs, omitKnownDocs } from '../../utils/kbRound'
+import { fillTemplatePlaceholders } from '../../utils/templateFill'
 
 const props = defineProps<{
   documentId: string
@@ -259,8 +261,25 @@ const panelId = computed(() => `doc:${props.documentId}`)
 /** 面包屑去掉最后一级：右侧已经有大标题，重复显示没有意义。 */
 const crumbTrail = computed(() => {
   const list = props.breadcrumb ?? []
-  return list.length > 1 ? list.slice(0, -1) : []
+  const trail = list.length > 1 ? list.slice(0, -1) : []
+  return collapseCrumbs(trail)
 })
+const backrefDocIds = ref<string[]>([])
+const visibleRelated = computed(() => omitKnownDocs(relatedDocs.value, backrefDocIds.value))
+
+function refillPlaceholders() {
+  const next = fillTemplatePlaceholders(html.value, {
+    title: title.value,
+    author: authStore.user?.displayName || '',
+  })
+  if (next === html.value) {
+    ElMessage.info('正文里没有还没填的 {日期} 或 {作者}')
+    return
+  }
+  html.value = next
+  dirty.value = true
+  ElMessage.success('已填入日期和作者')
+}
 /** 阅读位置记忆作用域：同一篇文档下次打开回到上次滚动的地方。 */
 const scrollMemoryKey = computed(() => `doc:${props.documentId}`)
 const router = useRouter()
@@ -1288,6 +1307,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
           <span v-if="index < crumbTrail.length - 1" class="doc-view__crumb-sep">/</span>
         </template>
       </nav>
+      <button type="button" class="doc-view__crumb-item" title="把正文里留下的 {日期}、{作者} 填上" @click="refillPlaceholders">填入占位</button>
       <IconPickerPopover
         v-if="icon"
         :model-value="icon"
@@ -1571,6 +1591,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
               :node-id="props.nodeId"
               @back="emit('back')"
               @open-node="(nodeId) => emit('open-node', nodeId)"
+              @sources="(ids) => { backrefDocIds = ids }"
             />
           </el-tab-pane>
           <el-tab-pane name="history">
@@ -1606,10 +1627,10 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
               </template>
             
             <p v-if="relatedLoading" class="doc-view__related-empty">加载中…</p>
-            <p v-else-if="!relatedDocs.length" class="doc-view__related-empty">暂无相关文档。</p>
+            <p v-else-if="!visibleRelated.length" class="doc-view__related-empty">暂无相关文档。</p>
             <ul v-else class="doc-view__related">
               <li
-                v-for="item in relatedDocs"
+                v-for="item in visibleRelated"
                 :key="item.nodeId"
                 class="doc-view__related-item"
                 @click="item.documentId && emit('open-related', item.documentId)"
@@ -1627,7 +1648,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
       :project-id="props.projectId"
       :parent-id="props.nodeId ?? null"
     />
-    <ShareDialog :document-id="documentId" :visible="shareVisible" @close="shareVisible = false" />
+    <ShareDialog :document-id="documentId" :project-id="projectId" :visible="shareVisible" @close="shareVisible = false" />
     <SaveConflictPanel
       v-if="conflictOpen"
       :versions="{ mineHtml: conflictMineHtml, theirsHtml: conflictTheirsHtml }"
@@ -1784,9 +1805,9 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 .doc-view__crumb {
   display: flex; align-items: center; gap: 4px;
   font-size: 12px; color: var(--mm-muted, #86909c);
-  max-width: 320px; overflow: hidden; white-space: nowrap;
+  max-width: 320px; min-width: 0; overflow: hidden; white-space: nowrap; flex: 1;
 }
-.doc-view__crumb-item { overflow: hidden; text-overflow: ellipsis; }
+.doc-view__crumb-item { overflow: hidden; text-overflow: ellipsis; min-width: 0; border: 0; background: transparent; color: inherit; padding: 0; }
 .doc-view__crumb-sep { color: var(--mm-faint, #c9cdd4); }
 .doc-view__last-editor { font-size: 12px; color: var(--mm-muted, #86909c); }
 .doc-view__tasks { padding: 12px 12px 16px; display: flex; flex-direction: column; gap: 6px; }

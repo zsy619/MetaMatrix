@@ -169,6 +169,20 @@ export function renderInlineMarkdown(source: string, ctx: Ctx): string {
   while (i < text.length) {
     const ch = text[i]
 
+    if (text.startsWith('[[status:', i)) {
+      const end = text.indexOf(']]', i + 9)
+      if (end > i) {
+        const body = text.slice(i + 9, end)
+        const splitAt = body.indexOf(':')
+        const toneRaw = splitAt >= 0 ? body.slice(0, splitAt) : 'blue'
+        const label = (splitAt >= 0 ? body.slice(splitAt + 1) : body).trim() || '状态'
+        const tone = /^(gray|blue|green|orange|red|purple)$/.test(toneRaw) ? toneRaw : 'blue'
+        out += `<span data-type="status-chip" data-tone="${tone}" data-label="${escapeAttr(label)}">${escapeText(label)}</span>`
+        i = end + 2
+        continue
+      }
+    }
+
     // 反斜杠转义
     if (ch === '\\' && i + 1 < text.length && /[\\`*{}\[\]()#+\-.!_>~|=]/.test(text[i + 1]!)) {
       out += escapeText(text[i + 1]!)
@@ -350,7 +364,26 @@ function isTableDelimiter(line: string): boolean {
   return cells.every((cell) => /^:?-{1,}:?$/.test(cell.trim()))
 }
 
-const RE_FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)\s*$/
+const RE_FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/
+
+function fenceMeta(info: string): { lang: string; filename: string; lineNumbers: boolean } {
+  const parts = info.trim().split(/\s+/).filter(Boolean)
+  let lang = ''
+  let filename = ''
+  let lineNumbers = false
+  for (const part of parts) {
+    if (part === 'ln') {
+      lineNumbers = true
+      continue
+    }
+    if (!lang && !part.includes('.')) {
+      lang = part
+      continue
+    }
+    if (!filename) filename = part
+  }
+  return { lang, filename, lineNumbers }
+}
 const RE_ATX = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/
 const RE_HR = /^ {0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/
 const RE_QUOTE = /^ {0,3}>\s?(.*)$/
@@ -406,11 +439,71 @@ function parseBlocks(lines: string[], ctx: Ctx): string[] {
       continue
     }
 
+    const columnsMark = /^<!--\s*columns:(\d+)\s*-->$/.exec(line.trim())
+    if (columnsMark) {
+      const chunks: string[][] = [[]]
+      i += 1
+      while (i < lines.length) {
+        const current = (lines[i] ?? '').trim()
+        if (current === '<!-- /columns -->') {
+          i += 1
+          break
+        }
+        if (current === '<!-- column -->') {
+          chunks.push([])
+          i += 1
+          continue
+        }
+        chunks[chunks.length - 1]!.push(lines[i] ?? '')
+        i += 1
+      }
+      const cols = chunks
+        .map((chunk) => `<div data-type="column">${parseBlocks(chunk, ctx).join('') || '<p></p>'}</div>`)
+        .join('')
+      out.push(`<div data-type="columns" data-cols="${chunks.length}">${cols}</div>`)
+      continue
+    }
+
+    if (line.trim().startsWith(':::toggle')) {
+      const summary = line.trim().replace(/^:::toggle\s*/, '') || '折叠标题'
+      const body: string[] = []
+      i += 1
+      while (i < lines.length && (lines[i] ?? '').trim() !== ':::') {
+        body.push(lines[i] ?? '')
+        i += 1
+      }
+      if ((lines[i] ?? '').trim() === ':::') i += 1
+      const inner = parseBlocks(body, ctx).join('') || '<p></p>'
+      out.push(
+        `<div data-type="toggle-block" data-summary="${escapeAttr(summary)}" data-open="true"><div class="rte-toggle-summary">${escapeText(summary)}</div><div class="rte-toggle-body">${inner}</div></div>`,
+      )
+      continue
+    }
+
+    const progress = /^\[\[progress:(\d{1,3})(?::([^\]]*))?\]\]$/.exec(line.trim())
+    if (progress) {
+      const percent = Math.max(0, Math.min(100, Number(progress[1])))
+      const label = (progress[2] || '').trim()
+      const labelAttr = label ? ` data-label="${escapeAttr(label)}"` : ''
+      out.push(
+        `<div data-type="progress-bar" data-percent="${percent}"${labelAttr}><div class="rte-progress-bar-meta">${escapeText(label || '进度')}<span class="rte-progress-bar-pct">${percent}%</span></div><div class="rte-progress-bar-track"><div class="rte-progress-bar-fill" style="width:${percent}%;background:#1677ff"></div></div></div>`,
+      )
+      i += 1
+      continue
+    }
+
+    if (line.trim() === '<!-- page-break -->') {
+      out.push('<div data-page-break="true" class="rte-page-break"></div>')
+      i += 1
+      continue
+    }
+
     // 围栏代码块
     const fence = RE_FENCE.exec(line)
     if (fence) {
       const marker = fence[1]!
-      const lang = fence[2] ?? ''
+      const meta = fenceMeta(fence[2] ?? '')
+      const lang = meta.lang
       const indent = line.length - line.trimStart().length
       const body: string[] = []
       i += 1
@@ -425,7 +518,9 @@ function parseBlocks(lines: string[], ctx: Ctx): string[] {
         i += 1
       }
       const cls = lang ? ` class="language-${escapeAttr(lang)}"` : ''
-      out.push(`<pre><code${cls}>${escapeText(body.join('\n'))}</code></pre>`)
+      const filename = meta.filename ? ` data-filename="${escapeAttr(meta.filename)}"` : ''
+      const numbers = meta.lineNumbers ? ' data-line-numbers="true"' : ''
+      out.push(`<pre${filename}${numbers}><code${cls}>${escapeText(body.join('\n'))}</code></pre>`)
       continue
     }
 

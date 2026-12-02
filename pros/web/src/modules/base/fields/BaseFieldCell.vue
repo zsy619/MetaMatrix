@@ -27,6 +27,7 @@ import {
   directoryUserOptions,
   directoryUserSearching,
   ensureUserGroups,
+  mergeDirectoryUsers,
   resolveGroupName,
   resolveGroupNames,
   searchUsers,
@@ -115,8 +116,30 @@ const userSearching = computed(() => directoryUserSearching());
  * 不补这一份的话，编辑态的 el-select 找不到已选 id 对应的 option，
  * 会直接把 UUID 当标签显示（展示态却显示姓名），同一格里两种样子。
  */
+const spaceMembers = ref<DirectoryUser[]>([]);
+watch(
+  () => [props.projectId, props.field.type] as const,
+  ([projectId, type]) => {
+    spaceMembers.value = [];
+    if (!projectId || type !== "user") return;
+    void import("../../../api/knowledge_v6")
+      .then(({ listSpaceMembers }) => listSpaceMembers(projectId))
+      .then((rows) => {
+        if (props.projectId !== projectId) return;
+        spaceMembers.value = rows.map((member) => ({
+          id: member.userId,
+          name: member.name || member.email,
+        }));
+      })
+      .catch(() => {
+        spaceMembers.value = [];
+      });
+  },
+  { immediate: true },
+);
+
 const userFieldOptions = computed<DirectoryUser[]>(() => {
-  const list = directoryUserOptions();
+  const list = mergeDirectoryUsers(directoryUserOptions(), spaceMembers.value);
   const known = new Set(list.map((item) => item.id));
   const selected = Array.isArray(draft.value) ? draft.value.map(String) : [];
   const missing = selected

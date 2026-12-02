@@ -365,6 +365,28 @@ func (s *KnowledgeService) CopySpace(ownerID, projectID, spaceID uuid.UUID) (*mo
 	return dst, nil
 }
 
+// SpaceCopyNotes 说明复制知识库时哪些东西会跟着走。
+func SpaceCopyNotes() []string {
+	return []string{
+		"会复制目录、图标和文档正文",
+		"不会复制评论、冻结策略、阅读进度和分享链接",
+	}
+}
+
+// CopiedSpace 是复制结果，附带一份没有被复制的清单。
+type CopiedSpace struct {
+	*model.KnowledgeSpace
+	CopyNotes []string `json:"copyNotes"`
+}
+
+func (s *KnowledgeService) CopySpaceWithNotes(ownerID, projectID, spaceID uuid.UUID) (*CopiedSpace, error) {
+	space, err := s.CopySpace(ownerID, projectID, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	return &CopiedSpace{KnowledgeSpace: space, CopyNotes: SpaceCopyNotes()}, nil
+}
+
 func topoNodes(nodes []model.KnowledgeNode) []model.KnowledgeNode {
 	byParent := map[string][]model.KnowledgeNode{}
 	for _, n := range nodes {
@@ -432,6 +454,18 @@ func (s *KnowledgeService) MoveSpaceToProject(userID, fromProject, spaceID, toPr
 		}
 		if len(docIDs) > 0 {
 			if err := tx.Table("kb_documents").Where("id IN ?", docIDs).Update("project_id", toProject).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable("kb_shares") {
+			if len(docIDs) > 0 {
+				if err := tx.Table("kb_shares").Where("document_id IN ?", docIDs).Update("project_id", toProject).Error; err != nil {
+					return err
+				}
+			}
+			if err := tx.Table("kb_shares").
+				Where("node_id IN (SELECT id FROM kb_nodes WHERE space_id = ?)", spaceID).
+				Update("project_id", toProject).Error; err != nil {
 				return err
 			}
 		}

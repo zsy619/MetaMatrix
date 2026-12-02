@@ -8,9 +8,20 @@ import (
 	"gorm.io/datatypes"
 )
 
+type shareMoveSQLite struct {
+	ID         uuid.UUID  `gorm:"type:uuid;primaryKey"`
+	DocumentID *uuid.UUID `gorm:"type:uuid"`
+	NodeID     *uuid.UUID `gorm:"type:uuid"`
+	ProjectID  uuid.UUID  `gorm:"type:uuid;not null"`
+	Token      string     `gorm:"type:varchar(64);not null"`
+	Role       string     `gorm:"type:varchar(16);not null;default:'view'"`
+}
+
+func (shareMoveSQLite) TableName() string { return "kb_shares" }
+
 func TestMoveSpaceKeepsSourceFromBecomingEmpty(t *testing.T) {
 	db := openProjectsSQLite(t)
-	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeSQLite{}, &searchDocSQLite{}); err != nil {
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeSQLite{}, &searchDocSQLite{}, &shareMoveSQLite{}); err != nil {
 		t.Fatal(err)
 	}
 	owner := uuid.New()
@@ -41,9 +52,20 @@ func TestMoveSpaceKeepsSourceFromBecomingEmpty(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	nodeID := uuid.New()
 	if err := db.Create(&knowledgeNodeSQLite{
-		ID: uuid.New(), ProjectID: fromID, SpaceID: &move.ID, NodeType: "doc",
+		ID: nodeID, ProjectID: fromID, SpaceID: &move.ID, NodeType: "doc",
 		DocumentID: &docID, Title: "说明", CreatedBy: owner, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&shareMoveSQLite{
+		ID: uuid.New(), DocumentID: &docID, ProjectID: fromID, Token: "doc-share", Role: "view",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&shareMoveSQLite{
+		ID: uuid.New(), NodeID: &nodeID, ProjectID: fromID, Token: "node-share", Role: "view",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +91,18 @@ func TestMoveSpaceKeepsSourceFromBecomingEmpty(t *testing.T) {
 	}
 	if doc.ProjectID == nil || *doc.ProjectID != toID {
 		t.Fatalf("doc project = %v", doc.ProjectID)
+	}
+	var shares []shareMoveSQLite
+	if err := db.Find(&shares).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(shares) != 2 {
+		t.Fatalf("shares = %d", len(shares))
+	}
+	for _, share := range shares {
+		if share.ProjectID != toID {
+			t.Fatalf("share %s stayed in %s", share.Token, share.ProjectID)
+		}
 	}
 	if err := svc.MoveSpaceToProject(owner, fromID, keep.ID, toID); err != ErrLastKnowledgeSpace {
 		t.Fatalf("last space = %v", err)

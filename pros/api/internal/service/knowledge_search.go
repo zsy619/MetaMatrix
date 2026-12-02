@@ -24,6 +24,7 @@ import (
 	"metamatrix/api/internal/model"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // knowledgeSearchTimeout 是单次检索的墙钟上限。
@@ -99,6 +100,7 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		// 否则「在当前知识库里搜」却搜出别的库的内容，会让人以为串库了。
 		q = q.Where("space_id = ?", *f.SpaceID)
 	}
+	q = s.excludeArchivedSpaces(q, false)
 	if f.FolderID != nil && projectID != nil {
 		ids := s.folderSubtreeIDs(*projectID, *f.FolderID)
 		if len(ids) == 0 {
@@ -206,6 +208,7 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		} else {
 			docQ = docQ.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
 		}
+		docQ = s.excludeArchivedSpaces(docQ, true)
 		var loose []model.CanvasDocument
 		if err := docQ.Order("updated_at DESC").Limit(f.Limit).Find(&loose).Error; err != nil {
 			return nil, err
@@ -470,4 +473,25 @@ func (s *KnowledgeService) folderSubtreeIDs(projectID, folderID uuid.UUID) []uui
 	}
 	walk(folderID)
 	return out
+}
+
+// excludeArchivedSpaces 让已归档知识库里的文档不再出现在全项目搜索里。
+// 表还不存在时保持原查询，避免把检索语句做失败。
+func (s *KnowledgeService) excludeArchivedSpaces(q *gorm.DB, documents bool) *gorm.DB {
+	if s.db == nil || !s.db.Migrator().HasTable("kb_spaces") {
+		return q
+	}
+	if documents {
+		return q.Where(`id NOT IN (
+			SELECT n.document_id FROM kb_nodes n
+			WHERE n.document_id IS NOT NULL
+				AND n.space_id IN (SELECT id FROM kb_spaces WHERE archived_at IS NOT NULL)
+				AND n.document_id NOT IN (
+					SELECT n2.document_id FROM kb_nodes n2
+					WHERE n2.document_id IS NOT NULL
+						AND (n2.space_id IS NULL OR n2.space_id NOT IN (SELECT id FROM kb_spaces WHERE archived_at IS NOT NULL))
+				)
+		)`)
+	}
+	return q.Where(`space_id IS NULL OR space_id NOT IN (SELECT id FROM kb_spaces WHERE archived_at IS NOT NULL)`)
 }

@@ -245,16 +245,29 @@ export function printSheetCss(size: string, box: PageMarginBox, gutter = 0): str
   return `@media print { @page { size: ${safeSize}; margin: ${odd}; } @page :left { margin: ${even}; } }`
 }
 
+function printHeaderText(chrome: PanelPageChrome, page: number): string {
+  const raw = headerForPage(chrome, page)
+  // {章节} 要按每一页的标题替换，浏览器的 @page 填不了，留给屏幕页眉。
+  if (raw.includes('{章节}')) return ''
+  return raw
+}
+
 /** 浏览器打印时，奇数页和偶数页各用自己的页眉页脚，页码留在页边。 */
 export function printPageSideCss(chrome: PanelPageChrome): string {
-  if (!chrome.headerEven.trim() && !chrome.footerEven.trim()) return ''
-  const odd = pageSideRule(':right', headerForPage(chrome, 1), footerForPage(chrome, 1), chrome.pageNumber)
-  const even = pageSideRule(':left', headerForPage(chrome, 2), footerForPage(chrome, 2), chrome.pageNumber)
+  const hasHeader = Boolean(chrome.header.trim() || chrome.headerEven.trim())
+  const hasFooter = Boolean(chrome.footer.trim() || chrome.footerEven.trim())
+  if (!hasHeader && !hasFooter && chrome.pageNumber === 'none') return ''
+  const odd = pageSideRule(':right', printHeaderText(chrome, 1), footerForPage(chrome, 1), chrome.pageNumber)
+  const even = pageSideRule(':left', printHeaderText(chrome, 2), footerForPage(chrome, 2), chrome.pageNumber)
+  const chapter = chrome.header.includes('{章节}') || chrome.headerEven.includes('{章节}')
+  const hideRunning = chapter
+    ? ''
+    : `.rte-root.rte-printing .rte-running-header,
+    .rte-root.rte-printing .rte-running-footer { visibility: hidden !important; }`
   return `@media print {
     ${odd}
     ${even}
-    .rte-root.rte-printing .rte-running-header,
-    .rte-root.rte-printing .rte-running-footer { visibility: hidden !important; }
+    ${hideRunning}
   }`
 }
 

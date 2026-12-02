@@ -504,6 +504,8 @@ func main() {
 		knowledge.GET("/search", knH.SearchSpace)
 		knowledge.GET("/search/history", knH.ListSearchHistory)
 		knowledge.POST("/search/history", knH.RememberSearch)
+		knowledge.DELETE("/search/history", knH.ForgetSearch)
+		knowledge.GET("/commented", knH.ListCommented)
 		knowledge.GET("/unread", knH.ListUnread)
 		knowledge.GET("/docs/:docId/evidence", knH.Evidence)
 		knowledge.POST("/docs/:docId/transfer", knH.TransferDocument)

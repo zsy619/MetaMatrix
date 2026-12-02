@@ -178,7 +178,8 @@ assert.match(printSheetCss('A4', { top: 20, right: 15, bottom: 20, left: 15 }, 8
 assert.equal(printSheetCss('A4', { top: 20, right: 15, bottom: 20, left: 15 }, 0).includes(':left'), false)
 assert.match(printPageSideCss(sideChrome), /@page :left/)
 assert.match(printPageSideCss(sideChrome), /偶数/)
-assert.equal(printPageSideCss(normalizePageChrome({ header: '只有奇数', pageNumber: 'none' })), '')
+assert.match(printPageSideCss(normalizePageChrome({ header: '只有奇数', pageNumber: 'none' })), /只有奇数/)
+assert.match(printPageSideCss(normalizePageChrome({ header: '只有奇数', pageNumber: 'none' })), /rte-running-header/)
 const numbered = normalizePageChrome({
   header: '奇数',
   headerEven: '偶数',

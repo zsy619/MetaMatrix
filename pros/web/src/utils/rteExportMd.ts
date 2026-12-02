@@ -2,6 +2,7 @@
  * 轻量 HTML → Markdown（覆盖标题/列表/引用/代码/链接/粗斜体/高亮/脚注/表格粗略/分割线）
  */
 import { imageLinkHref } from './rteImageLayout'
+import { isPendingMediaUrl, PENDING_MEDIA_NOTE } from './rteExportPrep'
 /** 导出的 HTML 里，外链补上 rel，已有 rel 的不改。 */
 export function withExternalLinkRel(html: string): string {
   return String(html || '').replace(/<a\b([^>]*?)>/gi, (full, attrs: string) => {
@@ -71,6 +72,12 @@ function nodeToMd(root: HTMLElement, notes: Map<string, string>): string {
         parts.push(calloutToMd(e, notes))
       } else if (e.getAttribute('data-type') === 'columns') {
         parts.push(columnsToMd(e, notes))
+      } else if (e.getAttribute('data-type') === 'toggle-block' || e.getAttribute('data-type') === 'toggle') {
+        parts.push(toggleToMd(e, notes))
+      } else if (e.getAttribute('data-type') === 'progress-bar') {
+        parts.push(progressToMd(e))
+      } else if (e.getAttribute('data-page-break') === 'true' || e.classList.contains('rte-page-break')) {
+        parts.push('<!-- page-break -->\n\n')
       } else if (e.getAttribute('data-type') === 'echarts-block') {
         parts.push(chartToMd(e))
       } else if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') {
@@ -104,7 +111,10 @@ function nodeToMd(root: HTMLElement, notes: Map<string, string>): string {
         const code = e.textContent || ''
         const langClass = `${e.querySelector('code')?.className || ''} ${e.getAttribute('class') || ''}`
         const lang = /language-([\w-]+)/.exec(langClass)?.[1] || ''
-        parts.push(`\`\`\`${lang}\n${code.replace(/\n$/, '')}\n\`\`\`\n\n`)
+        const filename = (e.getAttribute('data-filename') || e.querySelector('code')?.getAttribute('data-filename') || '').trim()
+        const numbered = e.getAttribute('data-line-numbers') === 'true' || e.querySelector('code')?.getAttribute('data-line-numbers') === 'true'
+        const info = [lang, filename, numbered ? 'ln' : ''].filter(Boolean).join(' ')
+        parts.push(`\`\`\`${info}\n${code.replace(/\n$/, '')}\n\`\`\`\n\n`)
       } else if (tag === 'hr') {
         parts.push('---\n\n')
       } else if (tag === 'table') {
@@ -124,6 +134,7 @@ function nodeToMd(root: HTMLElement, notes: Map<string, string>): string {
 
 function imageMarkdown(img: HTMLElement): string {
   const src = img.getAttribute('src') || ''
+  if (isPendingMediaUrl(src)) return `${PENDING_MEDIA_NOTE}\n\n`
   const caption = (img.getAttribute('data-caption') || '').trim()
   const rawAlt = (img.getAttribute('alt') || '').trim()
   const title = (img.getAttribute('title') || '').trim()
@@ -207,6 +218,11 @@ function inlineMd(el: HTMLElement, notes: Map<string, string>, skipLists = false
       out += `~~${inlineMd(e, notes)}~~`
     } else if (tag === 'br') out += '  \n'
     else if (tag === 'mark') out += `==${inlineMd(e, notes)}==`
+    else if (e.getAttribute('data-type') === 'status-chip') {
+      const tone = e.getAttribute('data-tone') || 'blue'
+      const label = (e.getAttribute('data-label') || e.textContent || '状态').trim()
+      out += `[[status:${tone}:${label}]]`
+    }
     else if (e.getAttribute('data-type') === 'footnote' || e.hasAttribute('data-fn-id')) {
       out += `[^${footnoteLabel(e, notes)}]`
     }
@@ -218,15 +234,25 @@ function inlineMd(el: HTMLElement, notes: Map<string, string>, skipLists = false
 function tableToMd(table: HTMLElement, notes: Map<string, string>): string {
   const rows = Array.from(table.querySelectorAll('tr'))
   if (!rows.length) return ''
+  let hidden = 0
+  const visible = rows.filter((tr) => {
+    if (tr.getAttribute('data-rte-filter-hide') === '1') {
+      hidden += 1
+      return false
+    }
+    return true
+  })
+  if (!visible.length) return hidden ? `（筛选未显示 ${hidden} 行）` : ''
   const cellsOf = (tr: Element) =>
     Array.from(tr.querySelectorAll('th,td')).map((c) => inlineMd(c as HTMLElement, notes).replace(/\|/g, '\\|'))
   const lines: string[] = []
-  rows.forEach((tr, i) => {
+  visible.forEach((tr, i) => {
     const cells = cellsOf(tr)
     lines.push(`| ${cells.join(' | ')} |`)
     if (i === 0) lines.push(`| ${cells.map(() => '---').join(' | ')} |`)
   })
-  return lines.join('\n')
+  const note = hidden ? `\n\n（筛选未显示 ${hidden} 行）` : ''
+  return lines.join('\n') + note
 }
 
 const CALLOUT_ALERT: Record<string, string> = {
@@ -242,6 +268,26 @@ function calloutToMd(el: HTMLElement, notes: Map<string, string>): string {
   const inner = nodeToMd(el, notes).replace(/\n{3,}/g, '\n\n').trim()
   const lines = inner ? inner.split('\n').map((line) => (line ? `> ${line}` : '>')) : []
   return [`> [!${alert}]`, ...lines].join('\n') + '\n\n'
+}
+
+function toggleToMd(el: HTMLElement, notes: Map<string, string>): string {
+  const summary = (el.getAttribute('data-summary') || el.querySelector('.rte-toggle-summary')?.textContent || '折叠标题').trim()
+  const body = el.querySelector('.rte-toggle-body')
+  let source: HTMLElement
+  if (body instanceof HTMLElement) source = body
+  else {
+    source = el.cloneNode(true) as HTMLElement
+    source.querySelectorAll('.rte-toggle-summary').forEach((node) => node.remove())
+    source.removeAttribute('data-type')
+  }
+  const inner = nodeToMd(source, notes).replace(/\n{3,}/g, '\n\n').trim()
+  return `:::toggle ${summary}\n\n${inner}\n\n:::\n\n`
+}
+
+function progressToMd(el: HTMLElement): string {
+  const percent = el.getAttribute('data-percent') || '0'
+  const label = (el.getAttribute('data-label') || '').trim()
+  return label ? `[[progress:${percent}:${label}]]\n\n` : `[[progress:${percent}]]\n\n`
 }
 
 /** 分栏导出成按列顺序排列的正文，用注释标出栏边界，方便再导入时识别。 */

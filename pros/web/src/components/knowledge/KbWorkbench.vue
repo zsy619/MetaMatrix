@@ -8,6 +8,8 @@ import { listOpenComments, type OpenComment } from '../../api/knowledgeWorkspace
 import {
   listAssignedComments,
   listReadLater,
+  forgetSearch,
+  listCommented,
   listSearchHistory,
   listUnread,
   listCatalogViews,
@@ -16,6 +18,7 @@ import {
   suggestSearch,
   type CatalogView,
   type AssignedComment,
+  type CommentedDoc,
   type ReadingState,
 } from '../../api/knowledgeExpand'
 import {
@@ -31,6 +34,7 @@ import {
   type ImportProgress,
 } from '../../utils/kbDeep'
 import { loadKbState } from '../../utils/kbHundred'
+import { dropSearchHistory } from '../../utils/kbRound'
 
 const props = defineProps<{ projectId: string; docs: DocumentSummary[] }>()
 const router = useRouter()
@@ -41,6 +45,7 @@ const hits = ref<KnowledgeSearchHit[]>([])
 const searching = ref(false)
 const searchError = ref('')
 const history = ref<string[]>(readHistory())
+const commented = ref<CommentedDoc[]>([])
 const comments = ref<OpenComment[]>([])
 const later = ref<ReadingState[]>([])
 const assigned = ref<AssignedComment[]>([])
@@ -142,6 +147,26 @@ async function runSearch() {
   }
 }
 
+async function removeHistory(item: string) {
+  history.value = dropSearchHistory(history.value, item)
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value))
+  if (!props.projectId) return
+  try {
+    await forgetSearch(props.projectId, item)
+  } catch {
+    /* 服务端删不掉时，本机已经去掉 */
+  }
+}
+
+async function loadCommented() {
+  if (!props.projectId) return
+  try {
+    commented.value = await listCommented(props.projectId)
+  } catch {
+    commented.value = []
+  }
+}
+
 async function loadSearchHistory() {
   if (!props.projectId) return
   try {
@@ -236,6 +261,7 @@ onMounted(() => {
   void loadSearchHistory()
   void loadComments()
   void loadSavedViews()
+  void loadCommented()
 })
 watch(() => props.projectId, loadComments)
 </script>
@@ -257,6 +283,20 @@ watch(() => props.projectId, loadComments)
       <button type="button" :disabled="!query.trim()" @click="keepSearch">保存搜索</button>
       <button type="button" class="kbw-ghost" @click="openPalette">转到</button>
     </form>
+    <p v-if="history.length" class="kbw-saved">
+      <span v-for="item in history" :key="item">
+        <button type="button" @click="query = item">{{ item }}</button>
+        <button type="button" :aria-label="`删除检索 ${item}`" @click="removeHistory(item)">×</button>
+      </span>
+    </p>
+    <section v-if="commented.length" class="kbw-group">
+      <h4>我评论过的</h4>
+      <ul class="kbw-list">
+        <li v-for="item in commented" :key="item.docId">
+          <button type="button" @click="openDoc(item.docId)">{{ item.title || '未命名文档' }}</button>
+        </li>
+      </ul>
+    </section>
     <div v-if="paletteOpen" class="kbw-palette" role="dialog" aria-label="转到文档">
       <input v-model="paletteQuery" type="search" aria-label="转到" placeholder="输入标题" @keydown.esc="paletteOpen = false" />
       <ul class="kbw-list">
