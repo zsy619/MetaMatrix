@@ -245,7 +245,7 @@
   background: rgba(15, 23, 42, 0.06) !important;
 }
 .rte-root.expanded .rte-ribbon-tab.active {
-  color: var(--rte-tg-accent) !important;
+  color: var(--tg-blue, #3390ec) !important;
   font-weight: 600;
 }
 /* Ribbon 命令块：hover 浅面 + 轻微上浮（Office 观感保留） */
@@ -259,7 +259,7 @@
   transform: translateY(-1px);
 }
 .rte-root.expanded .rte-toolbar-tools .rte-tool.active {
-  color: var(--rte-tg-accent) !important;
+  color: var(--tg-blue, #3390ec) !important;
 }
 
 /* --------------------------------------------------------------------------
@@ -279,46 +279,14 @@
    table 7.16 / blocks 5.61 / notes 4.85 / review 5.98 / view 9.36 /
    tidy 4.71 / picture 4.58 / frame 5.61 / writing 4.71 / page 4.90 /
    file 6.70 / other 6.94（图形对象阈值 3:1，全部满足） */
-.rte-root .rte-tool-group[data-group-id='edit'] { --rte-icon-fg: #2563eb; }
-.rte-root .rte-tool-group[data-group-id='style'] { --rte-icon-fg: #15803d; }
-.rte-root .rte-tool-group[data-group-id='paragraph'] { --rte-icon-fg: #0e7490; }
-.rte-root .rte-tool-group[data-group-id='insert'] { --rte-icon-fg: #0f766e; }
-.rte-root .rte-tool-group[data-group-id='charts'] { --rte-icon-fg: #6d28d9; }
-.rte-root .rte-tool-group[data-group-id='table'] { --rte-icon-fg: #4338ca; }
-.rte-root .rte-tool-group[data-group-id='blocks'] { --rte-icon-fg: #be185d; }
-.rte-root .rte-tool-group[data-group-id='notes'] { --rte-icon-fg: #b45309; }
-.rte-root .rte-tool-group[data-group-id='review'] { --rte-icon-fg: #b91c1c; }
-.rte-root .rte-tool-group[data-group-id='view'] { --rte-icon-fg: #334155; }
-.rte-root .rte-tool-group[data-group-id='tidy'] { --rte-icon-fg: #0e7490; }
-.rte-root .rte-tool-group[data-group-id='picture'] { --rte-icon-fg: #0f766e; }
-.rte-root .rte-tool-group[data-group-id='frame'] { --rte-icon-fg: #be185d; }
-.rte-root .rte-tool-group[data-group-id='writing'] { --rte-icon-fg: #0e7490; }
-.rte-root .rte-tool-group[data-group-id='page'] { --rte-icon-fg: #c2410c; }
-.rte-root .rte-tool-group[data-group-id='file'] { --rte-icon-fg: #9a3412; }
-.rte-root .rte-tool-group[data-group-id='other'] { --rte-icon-fg: #4b5563; }
+.rte-root .rte-tool-group { --rte-icon-fg: var(--tg-text, #0f0f0f); }
 
 /* —— 深色底分组色（图形 vs 底 #1f2126，WCAG 图形对象阈值 3:1）——
    edit 5.85 / style 7.03 / paragraph 8.02 / insert 7.96 / charts 5.28 /
    table 5.55 / blocks 5.65 / notes 9.08 / review 5.79 / view 6.32 /
    tidy 8.02 / picture 7.96 / frame 5.65 / writing 8.02 / page 7.34 /
    file 7.34 / other 6.52 */
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='edit'] { --rte-icon-fg: #60a5fa; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='style'] { --rte-icon-fg: #4ade80; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='paragraph'] { --rte-icon-fg: #22d3ee; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='insert'] { --rte-icon-fg: #2dd4bf; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='charts'] { --rte-icon-fg: #a78bfa; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='table'] { --rte-icon-fg: #818cf8; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='blocks'] { --rte-icon-fg: #f472b6; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='notes'] { --rte-icon-fg: #fbbf24; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='review'] { --rte-icon-fg: #f87171; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='view'] { --rte-icon-fg: #94a3b8; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='tidy'] { --rte-icon-fg: #22d3ee; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='picture'] { --rte-icon-fg: #2dd4bf; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='frame'] { --rte-icon-fg: #f472b6; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='writing'] { --rte-icon-fg: #22d3ee; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='page'] { --rte-icon-fg: #fb923c; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='file'] { --rte-icon-fg: #fb923c; }
-.rte-root.is-dark-editor .rte-tool-group[data-group-id='other'] { --rte-icon-fg: #9ca3af; }
+.rte-root.is-dark-editor .rte-tool-group { --rte-icon-fg: #f4f4f5; }
 
 /* 图标本体：底色透明，只有彩色线稿 */
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-icon {
@@ -335,13 +303,15 @@
 }
 /* 悬停：同色系浅底 + 上浮 1px */
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool:hover .rte-tool-icon {
-  background: color-mix(in srgb, var(--rte-icon-fg, #2563eb) 12%, transparent) !important;
+  background: rgba(15, 23, 42, 0.06) !important;
   transform: translateY(-1px);
 }
-/* 选中：同色系 18% 底 + 1.5px 同色描边 */
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.active .rte-tool-icon {
-  background: color-mix(in srgb, var(--rte-icon-fg, #2563eb) 18%, transparent) !important;
-  box-shadow: inset 0 0 0 1.5px var(--rte-icon-fg, #2563eb) !important;
+/* 选中：品牌蓝浅底 + 1.5px 蓝描边 */
+.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.active .rte-tool-icon,
+.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.active .rte-ep-icon {
+  color: var(--tg-blue, #3390ec) !important;
+  background: var(--tg-blue-soft, rgba(51, 144, 236, 0.12)) !important;
+  box-shadow: inset 0 0 0 1.5px var(--tg-blue, #3390ec) !important;
 }
 /* 禁用态：淡灰线稿，无底色 */
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool:disabled .rte-tool-icon,
@@ -357,7 +327,8 @@
   color: #c9cdd4 !important;
 }
 /* 颜色类图标（字体颜色 / 高亮）：图形直接取当前颜色，底色保持透明 */
-.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-icon.rte-color-icon {
+.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-icon.rte-color-icon,
+.rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool-icon.rte-color-icon .rte-ep-icon {
   background: transparent !important;
   color: var(--rte-color-bar, #1d2129) !important;
   box-shadow: none !important;
@@ -939,22 +910,20 @@
 }
 
 /* Ribbon：Telegram 浅灰页面底 + 白色磁贴（命令块悬停白底圆角） */
-.rte-root.expanded:not(.is-dark-editor) .rte-toolbar {
-  background: var(--rte-tg-page) !important;
-}
+.rte-root.expanded:not(.is-dark-editor) .rte-toolbar,
 .rte-root.expanded:not(.is-dark-editor) .rte-ribbon-bar {
-  background: var(--rte-tg-page) !important;
-  border-bottom-color: #d8d8dc !important;
+  background: var(--tg-surface-2, #f4f4f5) !important;
+  border-bottom-color: var(--tg-border, #e6e6e6) !important;
 }
 .rte-root.expanded:not(.is-dark-editor) .rte-toolbar:not(.is-one-row) .rte-toolbar-tools {
-  background: var(--rte-tg-page) !important;
+  background: var(--tg-surface-2, #f4f4f5) !important;
 }
 .rte-root.expanded:not(.is-dark-editor) .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool:hover {
   background: #fff !important;
   border-radius: 6px;
 }
 .rte-root.expanded:not(.is-dark-editor) .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.active {
-  background: #fff !important;
+  background: var(--tg-blue-soft, rgba(51, 144, 236, 0.12)) !important;
 }
 .rte-root.expanded:not(.is-dark-editor) .rte-toolbar:not(.is-one-row) .rte-tool-group + .rte-tool-group {
   box-shadow: inset 1px 0 0 #d8d8dc !important;
@@ -982,5 +951,11 @@
   filter: none !important;
 }
 .rte-root.is-dark-editor.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool:hover .rte-tool-icon {
-  background: color-mix(in srgb, var(--rte-icon-fg, #60a5fa) 20%, transparent) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+.rte-root.is-dark-editor.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.active .rte-tool-icon,
+.rte-root.is-dark-editor.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group .rte-tool.active .rte-ep-icon {
+  color: #8ec5f6 !important;
+  background: rgba(51, 144, 236, 0.2) !important;
+  box-shadow: inset 0 0 0 1.5px #8ec5f6 !important;
 }
