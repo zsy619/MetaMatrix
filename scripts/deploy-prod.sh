@@ -74,6 +74,12 @@ ssh "$HOST" "cd '${API_DIR}' && cp linux-amd64/metamatrix-api linux-amd64/metama
 sleep 3
 log "验证生产接口…"
 curl -fsS https://metamatrix.api.yy24365.com/health || die "生产 /health 未返回 200"
+# 站点域的 /api 必须反代到后端（去掉 /api 前缀），否则前端同源请求会拿到 SPA 的 index.html。
+if curl -fsS -o /dev/null "https://metamatrix.yy24365.com/api/health"; then
+  log "站点域 /api 反代正常"
+else
+  log "警告：站点域 /api 反代异常，请检查 Caddyfile 是否包含 handle /api/* { uri strip_prefix /api }"
+fi
 log "验证生产首页…"
 BUNDLE="$(curl -fsS https://metamatrix.yy24365.com/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)"
 [ -n "${BUNDLE}" ] || die "首页未取到 bundle 文件名"
