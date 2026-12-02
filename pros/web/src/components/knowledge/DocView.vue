@@ -1291,7 +1291,6 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
       <IconPickerPopover
         v-if="icon"
         :model-value="icon"
-        :width="420"
         title="更换图标"
         @update:model-value="pickIcon"
       >

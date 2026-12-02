@@ -478,7 +478,6 @@ onMounted(load)
                 <div class="pg-canvas__main">
                   <IconPickerPopover
                     :model-value="canvas.icon || '🎨'"
-                    :width="320"
                     placement="right-start"
                     title="更换图标"
                     @update:model-value="(icon: string) => pickCanvasIcon(canvas, icon)"
@@ -582,7 +581,6 @@ onMounted(load)
                 <div class="pg-canvas__main">
                   <IconPickerPopover
                     :model-value="space.icon || '📚'"
-                    :width="320"
                     placement="right-start"
                     title="更换图标"
                     @update:model-value="(icon: string) => pickSpaceIcon(space, icon)"
@@ -681,7 +679,7 @@ onMounted(load)
         </section>
         <section class="pg-edit__main">
           <span class="pg-field__label">项目表情</span>
-          <IconPicker v-model="editEmoji" :width="520" />
+          <IconPicker v-model="editEmoji" />
         </section>
       </div>
       <template #footer>

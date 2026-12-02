@@ -12,6 +12,7 @@
  *   - 表面按 telegram.css 规范：纯白底、12px 圆角、中性投影。
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { ICON_PICKER_HEIGHT, ICON_PICKER_WIDTH } from './iconPickerSize'
 
 const IconPicker = defineAsyncComponent(() => import('./IconPicker.vue'))
 
@@ -30,8 +31,8 @@ const props = withDefaults(
   }>(),
   {
     modelValue: '',
-    width: 320,
-    height: 560,
+    width: ICON_PICKER_WIDTH,
+    height: ICON_PICKER_HEIGHT,
     placement: 'bottom-start',
     title: '选择图标',
   },
@@ -64,7 +65,7 @@ function close() {
 
 function measure() {
   panelSize.value = {
-    width: props.width,
+    width: Math.min(props.width, window.innerWidth - 24),
     height: Math.min(props.height, window.innerHeight - 24),
   }
 }
@@ -124,7 +125,7 @@ onBeforeUnmount(() => {
 const panelStyle = computed(() => ({
   top: `${pos.value.top}px`,
   left: `${pos.value.left}px`,
-  width: `${props.width}px`,
+  width: `${panelSize.value.width}px`,
   height: `${panelSize.value.height}px`,
 }))
 </script>
@@ -149,8 +150,9 @@ const panelStyle = computed(() => ({
             >✕</button>
           </header>
           <IconPicker
+            embedded
             :model-value="props.modelValue"
-            :width="props.width"
+            :width="panelSize.width"
             @update:model-value="(value: string) => emit('update:modelValue', value)"
           />
         </div>
@@ -188,6 +190,8 @@ const panelStyle = computed(() => ({
 .icon-picker-pop__panel :deep(.icon-picker) {
   flex: 1;
   min-height: 0;
+  height: auto;
+  width: 100% !important;
   border: none;
   border-radius: 0;
   background: transparent;

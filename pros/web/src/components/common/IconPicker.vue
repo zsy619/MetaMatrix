@@ -19,6 +19,7 @@ import { CN_ALIAS } from '../../utils/iconAliases'
 import { rankIconResults, type IconCandidate } from '../../utils/iconSearch'
 import { clearIconRecents, pushIconRecent, readIconRecents } from '../../utils/iconRecents'
 import { iconBadgeKind, iconBadgeText } from '../../utils/iconBadge'
+import { ICON_PICKER_HEIGHT, ICON_PICKER_WIDTH } from './iconPickerSize'
 
 const props = withDefaults(
   defineProps<{
@@ -27,8 +28,10 @@ const props = withDefaults(
     defaultIcon?: string
     /** 面板宽度（px）。 */
     width?: number
+    /** 嵌在固定弹层里时由外层定高，自己不再写死高度。 */
+    embedded?: boolean
   }>(),
-  { modelValue: '', defaultIcon: '', width: 320 },
+  { modelValue: '', defaultIcon: '', width: ICON_PICKER_WIDTH, embedded: false },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -140,7 +143,13 @@ function clearRecents() {
 </script>
 
 <template>
-  <div class="icon-picker" :style="{ width: `${props.width}px` }">
+  <div
+    class="icon-picker"
+    :style="{
+      width: `${props.width}px`,
+      height: props.embedded ? undefined : `${ICON_PICKER_HEIGHT}px`,
+    }"
+  >
     <div class="icon-picker__head">
       <div class="icon-picker__search">
         <el-icon class="icon-picker__search-icon"><Search /></el-icon>
@@ -388,7 +397,9 @@ function clearRecents() {
 .icon-picker__grid {
   display: flex;
   flex-direction: column;
-  max-height: 268px;
+  flex: 1;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   padding: 10px 12px 12px;
   border-top: 1px solid var(--glass-ring);

@@ -1848,7 +1848,6 @@ onBeforeUnmount(() => {
         >
             <IconPickerPopover
               :model-value="data.node.icon"
-              :width="300"
               placement="right-start"
               title="更换图标"
               @update:model-value="(icon: string) => applyEmoji(data.node, icon)"
