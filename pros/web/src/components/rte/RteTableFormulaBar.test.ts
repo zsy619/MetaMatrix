@@ -9,7 +9,7 @@ import { Table } from '@tiptap/extension-table'
 import { TableRow } from '@tiptap/extension-table-row'
 import StarterKit from '@tiptap/starter-kit'
 import { mount, flushPromises } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RteTableCell, RteTableHeader } from '../../extensions/rteTableCells'
 import RteTableFormulaBar from './RteTableFormulaBar.vue'
 
@@ -191,6 +191,24 @@ describe('RteTableFormulaBar', () => {
     expect(wrapper.find('.rte-formula-error').exists()).toBe(false)
     expect(ed.getHTML()).toContain('手工填的数')
     expect(ed.getHTML()).not.toContain('data-formula')
+    wrapper.unmount()
+  })
+
+  it('停顿后仍不把写到一半的公式写进单元格，离开输入框才写入', async () => {
+    vi.useFakeTimers()
+    const ed = mountEditor()
+    const wrapper = mount(RteTableFormulaBar, { props: { editor: ed } })
+    focusCell(3, 1)
+    await flushPromises()
+    const input = wrapper.find('.rte-formula-input')
+    await input.setValue('=B2')
+    await vi.advanceTimersByTimeAsync(600)
+    expect(ed.getHTML()).not.toContain('data-formula="=B2"')
+    await input.trigger('blur')
+    await flushPromises()
+    expect(ed.getHTML()).toContain('data-formula="=B2"')
+    expect(ed.getHTML()).toContain('>10<')
+    vi.useRealTimers()
     wrapper.unmount()
   })
 })
