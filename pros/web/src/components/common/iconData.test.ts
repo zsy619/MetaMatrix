@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   CN_MUNICIPALITIES,
+  CN_PROVINCES,
+  CN_REGIONS,
   ICON_GROUP_ORDER,
   ICON_GROUPS,
   ICON_SEARCH,
@@ -17,7 +19,7 @@ describe('iconData', () => {
     expect(ICON_TOTAL).toBeLessThanOrEqual(
       ICON_GROUPS.reduce((sum, g) => sum + g.items.length, 0),
     )
-    expect(ICON_TOTAL).toBe(3641)
+    expect(ICON_TOTAL).toBe(3676)
   })
 
   it('不存在重复字符（跨分组、组内都不重复）', () => {
@@ -159,36 +161,45 @@ describe('iconData', () => {
     expect([...letterSections]).toEqual(['A–Z'])
   })
 
-  it('中国直辖市简称：京/沪/津/渝 一个不缺，在「旅行与地点」分组，格式为城市徽标', () => {
+  it('中国省级行政区简称一个不缺：4 直辖市 + 30 省级 + 5 别称 = 39', () => {
     const travel = ICON_GROUPS.find((group) => group.key === 'travel')!
-    const cities = travel.items.filter((item) => item.badge === 'city')
-    expect(cities.map((item) => item.char).join('')).toBe('京沪津渝')
-    // 权威清单：4 个直辖市，一个都不能漏
-    expect(CN_MUNICIPALITIES.map((item) => item.char).join('')).toBe('京沪津渝')
-    expect(CN_MUNICIPALITIES.map((item) => item.city)).toEqual([
-      '北京',
-      '上海',
-      '天津',
-      '重庆',
-    ])
-    expect(cities.map((item) => item.section)).toEqual([
-      '中国直辖市简称',
-      '中国直辖市简称',
-      '中国直辖市简称',
-      '中国直辖市简称',
-    ])
+    const badges = travel.items.filter((item) => item.badge === 'city')
+    expect(badges).toHaveLength(39)
+
+    // 权威清单：34 个省级行政区（4 直辖市 + 23 省 + 5 自治区 + 2 特别行政区）
+    const OFFICIAL =
+      '京津沪渝冀晋辽吉黑苏浙皖闽赣鲁豫鄂湘粤桂琼川贵云藏陕甘青宁新台港澳蒙'
+    expect(OFFICIAL).toHaveLength(34)
+    const officialChars = [...OFFICIAL]
+    expect([...CN_MUNICIPALITIES.map((i) => i.char)].sort().join('')).toBe(
+      [...'京津沪渝'].sort().join(''),
+    )
+    expect([...CN_PROVINCES.map((i) => i.char)].sort().join('')).toBe(
+      officialChars.filter((char) => !'京津沪渝'.includes(char)).sort().join(''),
+    )
+    expect([...CN_REGIONS.map((i) => i.char)].sort().join('')).toBe(
+      [...officialChars, '滇', '蜀', '黔', '秦', '陇'].sort().join(''),
+    )
+
+    // 图标库里的条目与清单一一对应，一个都不少
+    expect(badges.map((item) => item.char).join('')).toBe(CN_REGIONS.map((i) => i.char).join(''))
+
+    // 小节标题：直辖市 / 省份 / 别称
+    expect(badges.filter((i) => i.section === '中国直辖市简称')).toHaveLength(4)
+    expect(badges.filter((i) => i.section === '中国省份简称')).toHaveLength(30)
+    expect(badges.filter((i) => i.section === '省份别称简称')).toHaveLength(5)
+
     // 每条都有全称、拼音、英文和别称，检索不会漏
-    for (const item of CN_MUNICIPALITIES) {
-      expect(item.pinyin).toMatch(/^[a-z]+$/)
-      expect(item.en).toMatch(/^[a-z]+$/)
-      expect(item.aka.length).toBeGreaterThan(0)
+    for (const item of CN_REGIONS) {
+      expect(item.pinyin, `${item.char} 缺拼音`).toMatch(/^[a-z]+$/)
+      expect(item.en, `${item.char} 缺英文`).toMatch(/^[a-z]+$/)
+      expect(item.aka.length, `${item.char} 缺别称`).toBeGreaterThan(0)
     }
-    // 名称带城市全称，便于按「北京」等关键词检索
-    expect(cities.map((item) => item.name)).toEqual([
-      '北京 京',
-      '上海 沪',
-      '天津 津',
-      '重庆 渝',
-    ])
+
+    // 名称带全称，便于按「北京」「河北」等关键词检索
+    expect(badges[0].name).toBe('北京 京')
+    expect(badges.find((i) => i.char === '冀')!.name).toBe('河北 冀')
+    expect(badges.find((i) => i.char === '蒙')!.name).toBe('内蒙古 蒙')
+    expect(badges.find((i) => i.char === '滇')!.name).toBe('云南 滇')
   })
 })

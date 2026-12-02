@@ -4,11 +4,11 @@
  * 搜「文件」能命中 📄，搜「脑图」能命中 🧠；供 IconPicker 的搜索排序与
  * 富文本表情搜索共用，避免两处各维护一份。
  */
-import { CN_MUNICIPALITIES } from '../components/common/iconData'
+import { CN_REGIONS } from '../components/common/iconData'
 
 export const CN_ALIAS: Record<string, string[]> = {
   ...Object.fromEntries(
-    CN_MUNICIPALITIES.map((item) => [
+    CN_REGIONS.map((item) => [
       item.char,
       [item.city, ...item.aka, item.pinyin, item.en],
     ]),

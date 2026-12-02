@@ -28,18 +28,19 @@ export type IconItem = {
 export type IconGroup = { key: string; label: string; items: IconItem[] }
 
 /**
- * 中国直辖市简称（车牌 / 行政区通用简称）。
+ * 中国省级行政区简称（车牌 / 通用简称）。
  *
  * 全库唯一数据源：图标条目、搜索别名、中文拼音都从这里派生，
  * 避免「图标里加了、别名里漏了」这类遗漏。
  *
- *   京 = 北京（首都）　沪 = 上海（申城 / 魔都）
- *   津 = 天津（海河）　　渝 = 重庆（山城 / 渝都）
+ *   4 个直辖市 + 23 个省 + 5 个自治区 + 2 个特别行政区 = 34 个，
+ *   再补 5 个民间别称简称（云 / 滇 / 蜀 / 黔 / 秦 / 陇 里的别称），
+ *   一个都不能少。
  */
 export type CityAbbr = {
   /** 简称字符（徽标里显示的字）。 */
   char: string
-  /** 城市全称。 */
+  /** 全称（直辖市是城市名，省份是省 / 自治区 / 特别行政区名）。 */
   city: string
   /** 拼音。 */
   pinyin: string
@@ -59,13 +60,80 @@ export const CN_MUNICIPALITIES: CityAbbr[] = [
 /** 直辖市简称在图标库里的分组小节标题。 */
 export const CN_MUNICIPALITY_SECTION = '中国直辖市简称'
 
-/** 由直辖市数据派生图标条目（名称里带城市全称，搜「北京」能直接命中）。 */
-export function cityAbbrItems(): IconItem[] {
-  return CN_MUNICIPALITIES.map((item) => ({
+/**
+ * 23 个省 + 5 个自治区 + 2 个特别行政区（车牌官方简称）。
+ *
+ * 车牌 / 邮政 / 通用简称各有一套，本表统一取车牌官方简称：
+ * 冀 晋 辽 吉 黑 苏 浙 皖 闽 赣 鲁 豫 鄂 湘 粤 桂 琼 川 贵
+ * 云 藏 陕 甘 青 宁 新 台 港 澳 蒙。
+ */
+export const CN_PROVINCES: CityAbbr[] = [
+  { char: '冀', city: '河北', pinyin: 'hebei', en: 'hebei', aka: ['燕赵'] },
+  { char: '晋', city: '山西', pinyin: 'shanxi', en: 'shanxi', aka: ['三晋'] },
+  { char: '辽', city: '辽宁', pinyin: 'liaoning', en: 'liaoning', aka: ['辽东', '东北'] },
+  { char: '吉', city: '吉林', pinyin: 'jilin', en: 'jilin', aka: ['松花江'] },
+  { char: '黑', city: '黑龙江', pinyin: 'heilongjiang', en: 'heilongjiang', aka: ['北大仓', '东三省'] },
+  { char: '苏', city: '江苏', pinyin: 'jiangsu', en: 'jiangsu', aka: ['江南'] },
+  { char: '浙', city: '浙江', pinyin: 'zhejiang', en: 'zhejiang', aka: ['钱塘'] },
+  { char: '皖', city: '安徽', pinyin: 'anhui', en: 'anhui', aka: ['皖南'] },
+  { char: '闽', city: '福建', pinyin: 'fujian', en: 'fujian', aka: ['八闽', '闽南'] },
+  { char: '赣', city: '江西', pinyin: 'jiangxi', en: 'jiangxi', aka: ['赣鄱'] },
+  { char: '鲁', city: '山东', pinyin: 'shandong', en: 'shandong', aka: ['齐鲁'] },
+  { char: '豫', city: '河南', pinyin: 'henan', en: 'henan', aka: ['中原'] },
+  { char: '鄂', city: '湖北', pinyin: 'hubei', en: 'hubei', aka: ['荆楚'] },
+  { char: '湘', city: '湖南', pinyin: 'hunan', en: 'hunan', aka: ['三湘', '湘江'] },
+  { char: '粤', city: '广东', pinyin: 'guangdong', en: 'guangdong', aka: ['岭南', '南粤'] },
+  { char: '桂', city: '广西', pinyin: 'guangxi', en: 'guangxi', aka: ['八桂'] },
+  { char: '琼', city: '海南', pinyin: 'hainan', en: 'hainan', aka: ['琼州'] },
+  { char: '川', city: '四川', pinyin: 'sichuan', en: 'sichuan', aka: ['巴蜀', '天府'] },
+  { char: '贵', city: '贵州', pinyin: 'guizhou', en: 'guizhou', aka: ['林城'] },
+  { char: '云', city: '云南', pinyin: 'yunnan', en: 'yunnan', aka: ['彩云之南'] },
+  { char: '藏', city: '西藏', pinyin: 'xizang', en: 'tibet', aka: ['雪域'] },
+  { char: '陕', city: '陕西', pinyin: 'shaanxi', en: 'shaanxi', aka: ['三秦'] },
+  { char: '甘', city: '甘肃', pinyin: 'gansu', en: 'gansu', aka: ['陇原', '河西走廊'] },
+  { char: '青', city: '青海', pinyin: 'qinghai', en: 'qinghai', aka: ['三江'] },
+  { char: '宁', city: '宁夏', pinyin: 'ningxia', en: 'ningxia', aka: ['塞上江南'] },
+  { char: '新', city: '新疆', pinyin: 'xinjiang', en: 'xinjiang', aka: ['瓜州'] },
+  { char: '台', city: '台湾', pinyin: 'taiwan', en: 'taiwan', aka: ['宝岛'] },
+  { char: '港', city: '香港', pinyin: 'xianggang', en: 'hongkong', aka: ['东方之珠'] },
+  { char: '澳', city: '澳门', pinyin: 'aomen', en: 'macao', aka: ['濠江'] },
+  { char: '蒙', city: '内蒙古', pinyin: 'neimenggu', en: 'neimenggu', aka: ['草原', '塞上'] },
+]
+
+/** 省份民间别称简称（车牌官方简称之外的第二选择，也一并收进来）。 */
+export const CN_PROVINCE_ALIASES: CityAbbr[] = [
+  { char: '滇', city: '云南', pinyin: 'dian', en: 'dian', aka: ['彩云之南'] },
+  { char: '蜀', city: '四川', pinyin: 'shu', en: 'shu', aka: ['巴蜀'] },
+  { char: '黔', city: '贵州', pinyin: 'qian', en: 'qian', aka: ['林城'] },
+  { char: '秦', city: '陕西', pinyin: 'qin', en: 'qin', aka: ['三秦'] },
+  { char: '陇', city: '甘肃', pinyin: 'long', en: 'long', aka: ['陇原'] },
+]
+
+/** 省份简称在图标库里的分组小节标题。 */
+export const CN_PROVINCE_SECTION = '中国省份简称'
+
+/** 省份别称简称在图标库里的分组小节标题。 */
+export const CN_PROVINCE_ALIAS_SECTION = '省份别称简称'
+
+/** 全部省级行政区简称（4 直辖市 + 30 省级 + 5 别称）。 */
+export const CN_REGIONS: CityAbbr[] = [
+  ...CN_MUNICIPALITIES,
+  ...CN_PROVINCES,
+  ...CN_PROVINCE_ALIASES,
+]
+
+/** 由省级简称数据派生图标条目（名称里带全称，搜「北京」能直接命中）。 */
+export function regionAbbrItems(): IconItem[] {
+  const sectionOf = (item: CityAbbr): string => {
+    if (CN_MUNICIPALITIES.includes(item)) return CN_MUNICIPALITY_SECTION
+    if (CN_PROVINCE_ALIASES.includes(item)) return CN_PROVINCE_ALIAS_SECTION
+    return CN_PROVINCE_SECTION
+  }
+  return CN_REGIONS.map((item) => ({
     char: item.char,
     name: `${item.city} ${item.char}`,
     badge: 'city' as const,
-    section: CN_MUNICIPALITY_SECTION,
+    section: sectionOf(item),
   }))
 }
 
@@ -1158,7 +1226,7 @@ const RAW_GROUPS: IconGroup[] = [
     { char: "⛽", name: "fuelpump" },
     { char: "✈️", name: "airplane" },
     { char: "❄️", name: "snowflake" },
-    ...cityAbbrItems(),
+    ...regionAbbrItems(),
   ] },
   { key: "activities", label: "活动与娱乐", items: [
     { char: "🀄", name: "mahjong" },
