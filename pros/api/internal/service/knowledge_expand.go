@@ -1875,7 +1875,11 @@ func (s *KnowledgeService) ApplyVersionSection(userID, docID, versionID uuid.UUI
 }
 
 // documentFrozen 判断这篇文档是否被冻结。策略表还没建时当作没冻结。
+// 先确认表在不在：Postgres 上直接查缺表会把当前事务标成失败，后面的保存就全部作废。
 func documentFrozen(tx *gorm.DB, docID uuid.UUID) (bool, error) {
+	if !tx.Migrator().HasTable("kb_doc_policies") {
+		return false, nil
+	}
 	var n int64
 	err := tx.Table("kb_doc_policies").Where("doc_id = ? AND frozen = ?", docID, true).Count(&n).Error
 	if missingRelation(err) {

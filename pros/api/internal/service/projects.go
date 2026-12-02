@@ -331,6 +331,9 @@ func forgetProjectKnowledge(tx *gorm.DB, projectID uuid.UUID, docIDs []uuid.UUID
 		"kb_title_redirects",
 	}
 	for _, table := range tables {
+		if !tx.Migrator().HasTable(table) {
+			continue
+		}
 		err := tx.Exec("DELETE FROM "+table+" WHERE project_id = ?", projectID).Error
 		if err != nil && !missingRelation(err) {
 			return err
@@ -343,6 +346,9 @@ func forgetProjectKnowledge(tx *gorm.DB, projectID uuid.UUID, docIDs []uuid.UUID
 		{"kb_doc_audit_events", "document_id"},
 		{"kb_presence", "doc_id"},
 	} {
+		if !tx.Migrator().HasTable(table.name) {
+			continue
+		}
 		err := tx.Exec("DELETE FROM "+table.name+" WHERE "+table.col+" IN ?", docIDs).Error
 		if err != nil && !missingRelation(err) {
 			return err
