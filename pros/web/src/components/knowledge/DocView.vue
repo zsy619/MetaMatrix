@@ -71,6 +71,7 @@ import type { PresenceUser } from '../../api/knowledge'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { htmlToMarkdown } from '../../utils/rteExportMd'
 import { addHighlight, getDocPolicy, getNeighbors, getReadingState, listDocPresence, putReadingState, type DocPerson } from '../../api/knowledgeExpand'
+import { plainSensitiveKinds } from '../../utils/sensitivePlain'
 import { claimDocTab } from '../../utils/rteExpand'
 import { createDraftKeeper, defaultDraftAdapter, evaluateDraft, type RteDraft } from '../../utils/rteDraftStore'
 import AppLoading from '../common/AppLoading.vue'
@@ -1024,11 +1025,18 @@ function onEditorBlur() {
   void save()
 }
 
+const sensitiveNoted = ref(false)
+
 async function save() {
   if (!doc.value) return false
   if (policyFrozen.value) {
     ElMessage.warning('文档已冻结，不能保存')
     return false
+  }
+  const kinds = plainSensitiveKinds(`${title.value}\n${html.value}`)
+  if (kinds.length && !sensitiveNoted.value) {
+    sensitiveNoted.value = true
+    ElMessage.warning(`正文里有${kinds.join('、')}，已继续保存，发出去前请再看一眼`)
   }
   if (saveTimer.value) {
     clearTimeout(saveTimer.value)
@@ -1457,7 +1465,11 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 
     <div v-if="locked" class="doc-view__lock">
       <el-icon><Lock /></el-icon>
-      此文档已被锁定，当前为只读状态。
+      目录已锁定，当前只读。解锁后才能改正文。
+    </div>
+    <div v-else-if="policyFrozen" class="doc-view__lock">
+      <el-icon><Lock /></el-icon>
+      文档已冻结，保存会被拒绝。这和目录锁定不是一回事。
     </div>
     <div v-else-if="collabOn && !collabWritable" class="doc-view__lock">
       <el-icon><Lock /></el-icon>

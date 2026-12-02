@@ -86,12 +86,36 @@ export async function makeQrDataUrl(text: string): Promise<string> {
   return QRCode.toDataURL(text, { margin: 1, width: 256, errorCorrectionLevel: 'M' })
 }
 
-export function speakText(text: string, lang = 'zh-CN'): boolean {
+export function speakResumeKey(text: string): string {
+  let hash = 2166136261
+  const sample = text.slice(0, 4000)
+  for (let i = 0; i < sample.length; i += 1) {
+    hash ^= sample.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `mm.rte.speak.${(hash >>> 0).toString(16)}`
+}
+
+export function readSpeakResume(text: string): number {
+  if (typeof sessionStorage === 'undefined') return 0
+  const raw = Number(sessionStorage.getItem(speakResumeKey(text)))
+  return Number.isFinite(raw) && raw > 0 && raw < text.length ? Math.floor(raw) : 0
+}
+
+export function speakText(text: string, lang = 'zh-CN', start = 0): boolean {
   const t = (text || '').trim()
   if (!t || typeof window === 'undefined' || !window.speechSynthesis) return false
   window.speechSynthesis.cancel()
-  const u = new SpeechSynthesisUtterance(t.slice(0, 4000))
+  const from = Math.max(0, Math.min(Math.floor(start), t.length - 1))
+  const u = new SpeechSynthesisUtterance(t.slice(from, from + 4000))
   u.lang = lang
+  u.onboundary = (event) => {
+    if (typeof sessionStorage === 'undefined') return
+    sessionStorage.setItem(speakResumeKey(t), String(from + (event.charIndex || 0)))
+  }
+  u.onend = () => {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(speakResumeKey(t))
+  }
   window.speechSynthesis.speak(u)
   return true
 }
