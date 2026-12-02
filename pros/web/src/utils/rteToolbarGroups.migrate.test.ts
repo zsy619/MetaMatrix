@@ -101,9 +101,9 @@ describe('旧画布 JSON → 工具栏迁移', () => {
         order,
         config,
       )
-      // other 兜底组没有按钮，会被过滤掉 → 剩下 11 个可见分组
+      // 「其他」现在放全局边框设置，是一个有按钮的分组
       const ids = groups.map((group) => group.id)
-      expect(ids).not.toContain('other')
+      expect(ids).toContain('other')
       expect(ids.length).toBeGreaterThan(0)
       expect(new Set(ids).size).toBe(ids.length)
       for (const group of groups) {

@@ -25,6 +25,7 @@ export function useFloatMenus(deps: {
   calloutOpen: () => { value: boolean }
   moreCalloutOpen: () => { value: boolean }
   hrOpen: () => { value: boolean }
+  editorBorderOpen: () => { value: boolean }
   blockOpsOpen: () => { value: boolean }
   insertDateOpen: () => { value: boolean }
   codeLangOpen: () => { value: boolean }
@@ -346,6 +347,7 @@ function closeAllToolbarMenus() {
   deps.calloutOpen().value = false
   deps.moreCalloutOpen().value = false
   deps.hrOpen().value = false
+  deps.editorBorderOpen().value = false
   deps.blockOpsOpen().value = false
   deps.insertDateOpen().value = false
   deps.codeLangOpen().value = false
