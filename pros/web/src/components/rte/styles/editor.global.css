@@ -4424,27 +4424,6 @@ input.rte-timeline-title:focus {
   pointer-events: none;
   z-index: 2;
 }
-.rte-editor-frame-menu {
-  min-width: 220px;
-  padding: 8px;
-}
-.rte-editor-frame-label {
-  margin: 6px 4px 2px;
-  font-size: 12px;
-  font-weight: 650;
-  color: #5f6368;
-}
-.rte-editor-frame-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 2px 4px 4px;
-}
-.rte-editor-frame-row > button {
-  min-height: 32px;
-  min-width: 36px;
-  padding: 0 10px;
-}
 .rte-frame-swatch {
   display: inline-block;
   width: 28px;

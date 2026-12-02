@@ -959,3 +959,246 @@
   background: rgba(51, 144, 236, 0.2) !important;
   box-shadow: inset 0 0 0 1.5px #8ec5f6 !important;
 }
+.rte-editor-frame-menu {
+  /* 与「导入」下拉同一张卡：白底 + 12px 圆角 + 中性投影 */
+  min-width: 240px;
+  padding: 8px;
+  gap: 2px;
+  border-radius: 12px !important;
+  border: 1px solid var(--tg-border, #e6e6e6) !important;
+  background: var(--tg-surface, #fff) !important;
+  box-shadow: var(--tg-shadow-3, 0 24px 64px rgba(15, 23, 42, 0.18)) !important;
+}
+.rte-frame-card__head {
+  margin: 6px 6px 2px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--tg-text-secondary, #5f6368);
+}
+.rte-frame-card__hint {
+  margin: 0 6px 6px;
+  font-size: 11px;
+  color: var(--tg-text-tertiary, #86909c);
+}
+.rte-frame-card__sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--tg-border, #ebebeb);
+}
+.rte-frame-card__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 10px !important;
+  border: none !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  cursor: pointer;
+  font-size: 13px !important;
+  color: var(--tg-text-primary, #1d2129) !important;
+  text-align: left;
+}
+.rte-frame-card__row:hover {
+  background: var(--tg-fill-quaternary, #f2f3f5);
+}
+.rte-frame-card__row.is-active {
+  background: var(--tg-fill-quaternary, #f2f3f5);
+  color: var(--tg-blue, #3390ec);
+  font-weight: 600;
+}
+.rte-frame-card__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.rte-frame-card__pill {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tg-fill-quaternary, #f2f3f5);
+  color: var(--tg-text-tertiary, #86909c);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.rte-frame-card__row.is-active .rte-frame-card__pill {
+  background: var(--tg-blue, #3390ec);
+  color: #fff;
+}
+.rte-frame-card__row--chips {
+  gap: 6px;
+  justify-content: flex-start;
+}
+.rte-frame-chip {
+  min-width: 40px;
+  height: 30px;
+  padding: 0 12px !important;
+  border: 1px solid var(--tg-border, #e6e6e6) !important;
+  border-radius: 8px !important;
+  background: var(--tg-surface, #fff) !important;
+  color: var(--tg-text-primary, #1d2129) !important;
+  font-size: 13px !important;
+  cursor: pointer;
+}
+.rte-frame-chip:hover:not(:disabled) {
+  background: var(--tg-fill-quaternary, #f2f3f5);
+}
+.rte-frame-chip.is-active {
+  border-color: var(--tg-blue, #3390ec);
+  color: var(--tg-blue, #3390ec);
+  font-weight: 600;
+}
+.rte-frame-chip:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.rte-frame-card__row--colors {
+  justify-content: flex-start;
+  gap: 8px;
+}
+/* 色块按钮要压掉 .rte-float-menu button 的通用 padding/min-height，否则圆角方块会被拉扁 */
+.rte-float-menu .rte-frame-color {
+  min-width: 28px !important;
+  min-height: 28px !important;
+  width: 28px;
+  height: 28px;
+  padding: 0 !important;
+  border-radius: 8px !important;
+  border: 2px solid #fff !important;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18) !important;
+}
+.rte-float-menu .rte-frame-color.is-active {
+  box-shadow: 0 0 0 2px var(--tg-blue, #3390ec) !important;
+}
+.rte-float-menu .rte-frame-swatch {
+  width: 28px;
+  margin-right: 0;
+}
+
+/* ==========================================================================
+   「边框」配置面板（与「导入」下拉同一张卡）
+   --------------------------------------------------------------------------
+   放在 telegram.ui.css 末尾：本层在 editor.global.css 之后加载，
+   .rte-float-menu 的通用规则（!important）会压住普通层，
+   所以边框面板的卡片外观必须写在这里才能保持一致。
+   ========================================================================== */
+.rte-editor-frame-menu {
+  /* 与「导入」下拉同一张卡：白底 + 12px 圆角 + 中性投影 */
+  min-width: 240px;
+  padding: 8px;
+  gap: 2px;
+  border-radius: 12px !important;
+  border: 1px solid var(--tg-border, #e6e6e6) !important;
+  background: var(--tg-surface, #fff) !important;
+  box-shadow: var(--tg-shadow-3, 0 24px 64px rgba(15, 23, 42, 0.18)) !important;
+}
+.rte-frame-card__head {
+  margin: 6px 6px 2px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--tg-text-secondary, #5f6368);
+}
+.rte-frame-card__hint {
+  margin: 0 6px 6px;
+  font-size: 11px;
+  color: var(--tg-text-tertiary, #86909c);
+}
+.rte-frame-card__sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--tg-border, #ebebeb);
+}
+.rte-frame-card__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 10px !important;
+  border: none !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  cursor: pointer;
+  font-size: 13px !important;
+  color: var(--tg-text-primary, #1d2129) !important;
+  text-align: left;
+}
+.rte-frame-card__row:hover {
+  background: var(--tg-fill-quaternary, #f2f3f5);
+}
+.rte-frame-card__row.is-active {
+  background: var(--tg-fill-quaternary, #f2f3f5);
+  color: var(--tg-blue, #3390ec);
+  font-weight: 600;
+}
+.rte-frame-card__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.rte-frame-card__pill {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tg-fill-quaternary, #f2f3f5);
+  color: var(--tg-text-tertiary, #86909c);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.rte-frame-card__row.is-active .rte-frame-card__pill {
+  background: var(--tg-blue, #3390ec);
+  color: #fff;
+}
+.rte-frame-card__row--chips {
+  gap: 6px;
+  justify-content: flex-start;
+}
+.rte-frame-chip {
+  min-width: 40px;
+  height: 30px;
+  padding: 0 12px !important;
+  border: 1px solid var(--tg-border, #e6e6e6) !important;
+  border-radius: 8px !important;
+  background: var(--tg-surface, #fff) !important;
+  color: var(--tg-text-primary, #1d2129) !important;
+  font-size: 13px !important;
+  cursor: pointer;
+}
+.rte-frame-chip:hover:not(:disabled) {
+  background: var(--tg-fill-quaternary, #f2f3f5);
+}
+.rte-frame-chip.is-active {
+  border-color: var(--tg-blue, #3390ec);
+  color: var(--tg-blue, #3390ec);
+  font-weight: 600;
+}
+.rte-frame-chip:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.rte-frame-card__row--colors {
+  justify-content: flex-start;
+  gap: 8px;
+}
+/* 色块按钮要压掉 .rte-float-menu button 的通用 padding/min-height，否则圆角方块会被拉扁 */
+.rte-float-menu .rte-frame-color {
+  min-width: 28px !important;
+  min-height: 28px !important;
+  width: 28px;
+  height: 28px;
+  padding: 0 !important;
+  border-radius: 8px !important;
+  border: 2px solid #fff !important;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18) !important;
+}
+.rte-float-menu .rte-frame-color.is-active {
+  box-shadow: 0 0 0 2px var(--tg-blue, #3390ec) !important;
+}
+.rte-float-menu .rte-frame-swatch {
+  width: 28px;
+  margin-right: 0;
+}
+

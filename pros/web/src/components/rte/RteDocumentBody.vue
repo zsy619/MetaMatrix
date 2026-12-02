@@ -100,40 +100,47 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
         @mouseenter="rte.onToolMenuEnter('editorBorder')"
         @mouseleave="rte.onToolMenuLeave($event, 'editorBorder', () => (rte.editorBorderOpen = false))"
       >
-        <div data-rte-own class="rte-menu-section-label">边框线 · 所有编辑器共用</div>
-        <div data-rte-own class="rte-editor-frame-label">线型</div>
+        <div data-rte-own class="rte-frame-card__head">边框线</div>
+        <div data-rte-own class="rte-frame-card__hint">所有编辑器共用，记在本机</div>
         <button data-rte-own
           v-for="opt in rte.EDITOR_FRAME_STYLES"
           :key="'frame-style-' + opt.id"
           type="button"
-          :class="{ active: rte.editorFrame.style === opt.id }"
+          class="rte-frame-card__row"
+          :class="{ 'is-active': rte.editorFrame.style === opt.id }"
           :aria-pressed="rte.editorFrame.style === opt.id"
           @click="rte.setEditorFrame({ style: opt.id })"
         >
-          <span data-rte-own class="rte-frame-swatch" :data-style="opt.id" aria-hidden="true" />
-          {{ opt.label }}
+          <span data-rte-own class="rte-frame-card__left">
+            <span data-rte-own class="rte-frame-swatch" :data-style="opt.id" aria-hidden="true" />
+            <span data-rte-own>{{ opt.label }}</span>
+          </span>
+          <span data-rte-own class="rte-frame-card__pill">{{
+            rte.editorFrame.style === opt.id ? '当前' : ''
+          }}</span>
         </button>
-        <div data-rte-own class="rte-menu-sep" aria-hidden="true" />
-        <div data-rte-own class="rte-editor-frame-label">粗细</div>
-        <div data-rte-own class="rte-editor-frame-row">
+        <div data-rte-own class="rte-frame-card__sep" aria-hidden="true" />
+        <div data-rte-own class="rte-frame-card__head">粗细</div>
+        <div data-rte-own class="rte-frame-card__row rte-frame-card__row--chips">
           <button data-rte-own
             v-for="opt in rte.EDITOR_FRAME_WIDTHS"
             :key="'frame-width-' + opt.id"
             type="button"
-            :class="{ active: rte.editorFrame.width === opt.id }"
+            class="rte-frame-chip"
+            :class="{ 'is-active': rte.editorFrame.width === opt.id }"
             :aria-pressed="rte.editorFrame.width === opt.id"
             :disabled="rte.editorFrame.style === 'none'"
             @click="rte.setEditorFrame({ width: opt.id })"
           >{{ opt.label }}</button>
         </div>
-        <div data-rte-own class="rte-editor-frame-label">颜色</div>
-        <div data-rte-own class="rte-editor-frame-row">
+        <div data-rte-own class="rte-frame-card__head">颜色</div>
+        <div data-rte-own class="rte-frame-card__row rte-frame-card__row--colors">
           <button data-rte-own
             v-for="opt in rte.EDITOR_FRAME_COLORS"
             :key="'frame-color-' + opt.id"
             type="button"
             class="rte-frame-color"
-            :class="{ active: rte.editorFrame.color === opt.id }"
+            :class="{ 'is-active': rte.editorFrame.color === opt.id }"
             :aria-pressed="rte.editorFrame.color === opt.id"
             :aria-label="opt.label"
             :title="opt.label"

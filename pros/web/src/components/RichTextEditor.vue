@@ -6567,6 +6567,7 @@ function toolbarSubmenuOpen(key: string): boolean {
     case 'caseTransform': return caseMenuOpen.value
     case 'zoom': return zoomMenuOpen.value
     case 'viewExtras': return viewExtrasOpen.value
+    case 'editorBorder': return editorBorderOpen.value
     case 'more': return moreOpen.value
     default: return false
   }
@@ -6621,6 +6622,7 @@ function openToolbarSubmenu(key: string) {
     case 'caseTransform': caseMenuOpen.value = true; break
     case 'zoom': zoomMenuOpen.value = true; break
     case 'viewExtras': viewExtrasOpen.value = true; break
+    case 'editorBorder': editorBorderOpen.value = true; break
     case 'more': moreOpen.value = true; break
     default: break
   }
