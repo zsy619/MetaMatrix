@@ -71,3 +71,19 @@
   font-size: calc(var(--mm-badge-font) * 1.06);
   letter-spacing: 0;
 }
+
+/*
+ * 文字徽标（上 / 下 / 是 / 一 / 元 等中文单字）：
+ * 白底 + 深灰描边的方块，和数字（蓝）、字母（靛紫）、城市（红）四类都区分得开，
+ * 一眼能看出这是「文字标」而不是 emoji。
+ */
+.mm-icon-badge.is-text {
+  min-width: var(--mm-badge-size);
+  padding: 0;
+  border-radius: calc(var(--mm-badge-size) * 0.28);
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.24);
+  color: #1f2937;
+  font-weight: 650;
+  letter-spacing: 0;
+}

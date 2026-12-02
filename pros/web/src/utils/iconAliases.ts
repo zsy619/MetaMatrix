@@ -6,7 +6,48 @@
  */
 import { CN_REGIONS } from '../components/common/iconData'
 
-export const CN_ALIAS: Record<string, string[]> = {
+/**
+ * 文字徽标的中文别名：搜「上线」「金额」能命中 上 / 元 这类单字图标。
+ */
+const TEXT_MARK_ALIAS: Record<string, string[]> = {
+  上: ['向上', '上线', '高层', 'top'],
+  下: ['向下', '下线', '底层', 'bottom'],
+  中: ['中间', '中心', 'center'],
+  左: ['左侧'],
+  右: ['右侧'],
+  前: ['向前', '前面'],
+  后: ['向后', '后面'],
+  是: ['yes', '正确', '对'],
+  否: ['no', '错误', '不对'],
+  新: ['新增', 'new'],
+  旧: ['历史', 'old'],
+  高: ['较高', '高级'],
+  低: ['较低', '低级'],
+  优: ['优秀', '优质'],
+  良: ['良好'],
+  差: ['较差', '差异'],
+  甲: ['甲方', '第一'],
+  乙: ['乙方', '第二'],
+  丙: ['丙方', '第三'],
+  一: ['一个', 'first', '第一'],
+  二: ['两个', 'second', '第二'],
+  三: ['三个', 'third', '第三'],
+  日: ['日期', 'day'],
+  月: ['月份', 'month'],
+  年: ['年度', 'year'],
+  时: ['小时', 'time'],
+  分: ['分钟', '分钟数'],
+  元: ['金额', 'money', '人民币'],
+  百: ['百分比', 'hundred'],
+  千: ['千位', 'thousand'],
+  万: ['万位', 'ten thousand'],
+  页: ['页面', 'page'],
+  首: ['首页', 'first'],
+  末: ['末尾', 'end'],
+  共: ['合计', 'total'],
+}
+
+const BASE_ALIAS: Record<string, string[]> = {
   ...Object.fromEntries(
     CN_REGIONS.map((item) => [
       item.char,
@@ -84,3 +125,25 @@ export const CN_ALIAS: Record<string, string[]> = {
   '🧹': ['清理', '维护', 'clean'],
   '🗒️': ['记录', '备忘', 'note'],
 }
+
+/** 合并别名表：同一个字符的别名取并集，不覆盖。 */
+function mergeAliases(...tables: Record<string, string[]>[]): Record<string, string[]> {
+  const merged: Record<string, string[]> = {}
+  for (const table of tables) {
+    for (const [key, list] of Object.entries(table)) {
+      merged[key] = [...new Set([...(merged[key] ?? []), ...list])]
+    }
+  }
+  return merged
+}
+
+export const CN_ALIAS: Record<string, string[]> = mergeAliases(
+  Object.fromEntries(
+    CN_REGIONS.map((item) => [
+      item.char,
+      [item.city, ...item.aka, item.pinyin, item.en],
+    ]),
+  ),
+  TEXT_MARK_ALIAS,
+  BASE_ALIAS,
+)

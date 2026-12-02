@@ -520,6 +520,9 @@ function clearRecents() {
 .icon-picker__current-icon .mm-icon-badge.is-city {
   --mm-badge-font: 12px;
 }
+.icon-picker__current-icon .mm-icon-badge.is-text {
+  --mm-badge-font: 12px;
+}
 .icon-picker__current-text {
   display: flex;
   flex-direction: column;

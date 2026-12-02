@@ -19,7 +19,7 @@ describe('iconData', () => {
     expect(ICON_TOTAL).toBeLessThanOrEqual(
       ICON_GROUPS.reduce((sum, g) => sum + g.items.length, 0),
     )
-    expect(ICON_TOTAL).toBe(3676)
+    expect(ICON_TOTAL).toBe(3791)
   })
 
   it('不存在重复字符（跨分组、组内都不重复）', () => {
@@ -201,5 +201,34 @@ describe('iconData', () => {
     expect(badges.find((i) => i.char === '冀')!.name).toBe('河北 冀')
     expect(badges.find((i) => i.char === '蒙')!.name).toBe('内蒙古 蒙')
     expect(badges.find((i) => i.char === '滇')!.name).toBe('云南 滇')
+  })
+
+  it('「文字与符号徽标」分组：实用中文单字按用途分小节', () => {
+    const group = ICON_GROUPS.find((item) => item.key === 'textmarks')!
+    expect(group).toBeTruthy()
+    expect(group.items.length).toBeGreaterThanOrEqual(100)
+    expect(group.items.every((item) => item.badge === 'text')).toBe(true)
+
+    const sections = new Set(group.items.map((item) => item.section))
+    expect(sections.size).toBeGreaterThanOrEqual(6)
+    expect([...sections]).toContain('方向与方位')
+    expect([...sections]).toContain('金额与计量')
+    // 同小节的条目在网格里必须连续（IconPicker 按连续同标签分段渲染）
+    const labels = group.items.map((item) => item.section)
+    const compact = labels.filter((label, index) => label !== labels[index - 1])
+    expect(new Set(compact).size).toBe(labels.length ? new Set(labels).size : 0)
+  })
+
+  it('每个分组内部都做了小节细分（不再是一整屏平铺）', () => {
+    const detailed = ['favorites', 'smileys', 'people', 'animals', 'food', 'travel', 'activities', 'objects', 'flags', 'arrows', 'shapes', 'status', 'tech', 'math', 'office']
+    for (const key of detailed) {
+      const group = ICON_GROUPS.find((item) => item.key === key)!
+      const sections = new Set(group.items.map((item) => item.section))
+      expect(sections.size, `分组 ${key} 没有小节细分`).toBeGreaterThan(1)
+      // 小节内连续
+      const labels = group.items.map((item) => item.section)
+      const runs = labels.filter((label, index) => label !== labels[index - 1]).length
+      expect(runs, `分组 ${key} 的小节不连续`).toBe(sections.size)
+    }
   })
 })

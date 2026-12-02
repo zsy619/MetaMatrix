@@ -10,6 +10,8 @@
  * 全局扁平索引按字符去重后仍只保留一条。
  */
 
+import { applySections } from './iconSections'
+
 export type IconItem = {
   char: string
   name: string
@@ -20,7 +22,7 @@ export type IconItem = {
    * （🄰-🄩）是文本样式、与 🅰 家族风格割裂，所以这两组统一走徽标。
    * 徽标的 char 就是它显示的文本（"00" / "A"），存进库即一个普通图标值。
    */
-  badge?: 'number' | 'letter' | 'city'
+  badge?: 'number' | 'letter' | 'city' | 'text'
   /** 所属小节标题（网格内整行显示），用于把 00~99 按十位分段。 */
   section?: string
 }
@@ -135,6 +137,35 @@ export function regionAbbrItems(): IconItem[] {
     badge: 'city' as const,
     section: sectionOf(item),
   }))
+}
+
+/**
+ * 实用文字徽标：中文单字 + 常用符号。
+ *
+ * Unicode emoji 已经很全，但「上 / 下 / 是 / 否 / 一 / 二 / 甲 / 元」这类
+ * 中文标识在企业场景里高频出现，emoji 里根本没有对应字形，
+ * 所以和数字、字母一样走 CSS 徽标渲染。
+ */
+export const TEXT_MARK_GROUPS: { section: string; chars: string }[] = [
+  { section: '方向与方位', chars: '上下左右中前后内外东西南北' },
+  { section: '判断与状态', chars: '是否有无新旧增减正负开关' },
+  { section: '等级与序列', chars: '高低优良差甲乙丙丁戊' },
+  { section: '数字与计数', chars: '一二三四五六七八九十百千万亿零' },
+  { section: '时间与周期', chars: '日月年时分秒早晚午周季首末页第共' },
+  { section: '金额与计量', chars: '元角厘毫斤尺寸米里' },
+  { section: '常用汉字', chars: '我你他她的了和就人都也很到说要去会着没看好自什怎' },
+  { section: '标点与符号', chars: '！？～＋－×÷＝（）【】《》「」％' },
+]
+
+/** 由文字数据派生徽标条目（名称即字形本身，便于按字检索）。 */
+export function textMarkItems(): IconItem[] {
+  const items: IconItem[] = []
+  for (const group of TEXT_MARK_GROUPS) {
+    for (const char of group.chars) {
+      items.push({ char, name: char, badge: 'text' as const, section: group.section })
+    }
+  }
+  return items
 }
 
 const RAW_GROUPS: IconGroup[] = [
@@ -1227,6 +1258,9 @@ const RAW_GROUPS: IconGroup[] = [
     { char: "✈️", name: "airplane" },
     { char: "❄️", name: "snowflake" },
     ...regionAbbrItems(),
+  ] },
+  { key: "textmarks", label: "文字与符号徽标", items: [
+    ...textMarkItems(),
   ] },
   { key: "activities", label: "活动与娱乐", items: [
     { char: "🀄", name: "mahjong" },
@@ -3678,6 +3712,7 @@ export const ICON_GROUP_ORDER = [
   'animals',
   'food',
   'travel',
+  'textmarks',
   'activities',
   'objects',
   'digits',
@@ -3803,7 +3838,7 @@ function buildGroups(): IconGroup[] {
     }
     // 「数字与字母」先占位，稍后由原有图标 + 徽标图标填充
     if (items.length || group.key === 'digits') {
-      result.push({ key: group.key, label: group.label, items })
+      result.push({ key: group.key, label: group.label, items: applySections(items, group.key) })
     }
   }
 

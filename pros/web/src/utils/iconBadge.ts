@@ -10,7 +10,7 @@
 
 import { ICON_SEARCH } from '../components/common/iconData'
 
-export type IconBadgeKind = 'number' | 'letter' | 'square' | 'city'
+export type IconBadgeKind = 'number' | 'letter' | 'square' | 'city' | 'text'
 
 /** 字符 → 徽标类型（构建期一次建表，运行时 O(1)）。 */
 const BADGE_BY_CHAR: Map<string, IconBadgeKind> = new Map(
