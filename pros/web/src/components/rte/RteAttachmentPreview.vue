@@ -6,12 +6,15 @@ import {
   attachmentTable,
   attachmentText,
   downloadAttachment,
+  attachmentKindFor,
   attachmentPreviewTooLarge,
+  fetchOfficePreviewPdf,
   loadAttachment,
   type LoadedAttachment,
 } from '../../utils/rteAttachment'
 import { previewDoc, previewDocx, previewSheets, type SheetPreview } from '../../utils/rteOfficePreview'
 import { applyMediaPlaceholder, placeholderKind } from '../../utils/mediaPlaceholder'
+import OfficeFilePreview from '../common/OfficeFilePreview.vue'
 
 const rte = inject(RTE_BINDINGS)
 if (!rte) throw new Error('RteAttachmentPreview 必须放在 RichTextEditor 里')
@@ -24,6 +27,8 @@ const sheets = ref<SheetPreview[]>([])
 const sheetIndex = ref(0)
 const objectUrl = ref('')
 const loaded = ref<LoadedAttachment | null>(null)
+/** Office 原件的 1:1 预览（服务端转 PDF）：命中时用 PDF 渲染，而不是浏览器端解析。 */
+const officeExact = ref(false)
 
 const target = computed(() => rte.attachmentPreview as { href: string; name: string } | null)
 const open = computed(() => !!target.value)
@@ -82,7 +87,17 @@ function onImageError(event: Event) {
   })
 }
 
-function onDownload() {
+async function onDownload() {
+  // 1:1 预览时预览的是 PDF，但下载的仍是原文件。
+  if (officeExact.value && target.value?.href) {
+    try {
+      const original = await loadAttachment(target.value.href, target.value.name)
+      downloadAttachment(original.blob, original.name)
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : '下载失败'
+    }
+    return
+  }
   if (!loaded.value) return
   downloadAttachment(loaded.value.blob, loaded.value.name)
 }
@@ -99,10 +114,21 @@ watch(target, async (next) => {
   html.value = ''
   sheets.value = []
   sheetIndex.value = 0
+  officeExact.value = false
   error.value = ''
   if (!next?.href) return
   loading.value = true
   try {
+    // Office 文档先要服务端转换的 PDF：版式与原文件 1:1 一致。
+    const previewKind = attachmentKindFor(next.name || '', next.href, '')
+    if (previewKind === 'docx' || previewKind === 'doc' || previewKind === 'sheet' || previewKind === 'slides') {
+      const pdf = await fetchOfficePreviewPdf(next.href)
+      if (pdf && pdf.size > 0 && rte.attachmentPreview?.href === next.href) {
+        officeExact.value = true
+        await openObject(pdf, 'application/pdf')
+        return
+      }
+    }
     const file = await loadAttachment(next.href, next.name)
     if (rte.attachmentPreview?.href !== next.href) return
     loaded.value = file
@@ -148,7 +174,7 @@ onBeforeUnmount(() => {
         <header class="rte-attach-preview-head">
           <h3>{{ fileName }}</h3>
           <div class="rte-attach-preview-actions">
-            <button type="button" :disabled="!loaded" @click="onDownload">下载</button>
+            <button type="button" :disabled="!loaded && !officeExact" @click="onDownload">下载</button>
             <button type="button" aria-label="关闭预览" @click="close">关闭</button>
           </div>
         </header>
@@ -162,7 +188,11 @@ onBeforeUnmount(() => {
             class="rte-attach-image"
             @error="onImageError"
           />
-          <iframe v-else-if="kind === 'pdf' && objectUrl" :src="objectUrl" :title="fileName"></iframe>
+          <iframe
+            v-else-if="(kind === 'pdf' || officeExact) && objectUrl"
+            :src="objectUrl"
+            :title="fileName"
+          ></iframe>
           <audio v-else-if="kind === 'audio' && objectUrl" :src="objectUrl" :aria-label="fileName" controls></audio>
           <video v-else-if="kind === 'video' && objectUrl" :src="objectUrl" :aria-label="fileName" controls></video>
           <div v-else-if="kind === 'sheet'" class="rte-attach-sheet">
@@ -191,6 +221,9 @@ onBeforeUnmount(() => {
             class="rte-attach-doc"
             v-html="html"
           ></div>
+          <div v-else-if="kind === 'slides' && loaded" class="rte-attach-slides">
+            <OfficeFilePreview kind="slides" :blob="loaded.blob" />
+          </div>
           <div v-else-if="kind === 'text' && textRows.length" class="rte-attach-sheet-table">
             <table>
               <tbody>
@@ -361,6 +394,12 @@ onBeforeUnmount(() => {
 .rte-attach-doc :deep(img) {
   max-width: 100%;
   height: auto;
+}
+.rte-attach-slides {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
 }
 .rte-attach-sheet-tabs {
   display: flex;

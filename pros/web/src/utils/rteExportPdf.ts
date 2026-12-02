@@ -440,6 +440,105 @@ function drawStrip(
   pdf.addImage(img.toDataURL('image/png'), 'PNG', xMm, yMm, wMm, Math.max(3, hMm))
 }
 
+/** 一条书签：层级、标题、落在第几页（正文页，1 起）。 */
+export interface PdfOutlineEntry {
+  /** 标题层级 1-6 */
+  level: number
+  title: string
+  /** 正文页码，1 起；不含目录页 */
+  page: number
+}
+
+/** 正文里某个纵坐标落在第几页（0 起）。 */
+function pageIndexOfY(yPx: number, slices: number[]): number {
+  let cursor = 0
+  for (let page = 0; page < slices.length; page += 1) {
+    const height = slices[page]!
+    if (yPx < cursor + height) return page
+    cursor += height
+  }
+  return Math.max(0, slices.length - 1)
+}
+
+/**
+ * 收集正文标题并映射到页码，用于生成 PDF 书签大纲与目录页。
+ *
+ * 纵坐标换算与 `canvasPageMarks` 用同一套比例，页码才不会和正文错位。
+ */
+export function collectPdfOutline(
+  el: HTMLElement,
+  slices: number[],
+  canvasHeight: number,
+): PdfOutlineEntry[] {
+  if (!slices.length) return []
+  const root = el.getBoundingClientRect()
+  const scaleY = canvasHeight / Math.max(1, el.scrollHeight)
+  const entries: PdfOutlineEntry[] = []
+  const nodes = [...el.querySelectorAll('h1, h2, h3, h4, h5, h6')]
+  for (const node of nodes) {
+    if (!(node instanceof HTMLElement)) continue
+    const title = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim()
+    if (!title) continue
+    const yPx = (node.getBoundingClientRect().top - root.top) * scaleY
+    entries.push({
+      level: Number(node.tagName.slice(1)) || 1,
+      title: title.slice(0, 120),
+      page: pageIndexOfY(yPx, slices) + 1,
+    })
+  }
+  return entries
+}
+
+/** 按层级把书签写进 PDF 大纲（左侧导航树）。 */
+export function applyPdfOutline(
+  pdf: jsPDF,
+  entries: PdfOutlineEntry[],
+  pageOffset = 0,
+): void {
+  if (!entries.length) return
+  const stack: Array<{ level: number; item: { children: unknown[] } }> = []
+  for (const entry of entries) {
+    while (stack.length && stack[stack.length - 1]!.level >= entry.level) stack.pop()
+    const parent = stack.length ? stack[stack.length - 1]!.item : null
+    const item = pdf.outline.add(parent, entry.title, { pageNumber: entry.page + pageOffset })
+    stack.push({ level: entry.level, item })
+  }
+}
+
+/** 目录页：标题 + 条目 + 右对齐页码。 */
+function drawTocPage(
+  pdf: jsPDF,
+  entries: PdfOutlineEntry[],
+  opts: {
+    title: string
+    marginLeft: number
+    marginTop: number
+    usableW: number
+    pageHeight: number
+    pageOffset: number
+  },
+): void {
+  try {
+    pdf.setFont('DroidSansFallback', 'normal')
+  } catch {
+    /* 字体没载入时用默认字体 */
+  }
+  pdf.setFontSize(18)
+  pdf.setTextColor(29, 33, 41)
+  pdf.text(opts.title, opts.marginLeft, opts.marginTop + 6)
+  pdf.setFontSize(11)
+  pdf.setTextColor(78, 89, 105)
+  let y = opts.marginTop + 20
+  for (const entry of entries) {
+    if (y > opts.pageHeight - 16) break
+    const indent = (entry.level - 1) * 6
+    pdf.text(entry.title.slice(0, 60), opts.marginLeft + indent, y)
+    pdf.text(String(entry.page + opts.pageOffset), opts.marginLeft + opts.usableW, y, { align: 'right' })
+    y += 7
+  }
+  pdf.setTextColor(0, 0, 0)
+}
+
 export async function buildPdfFromElement(
   el: HTMLElement,
   opts?: {
@@ -449,6 +548,12 @@ export async function buildPdfFromElement(
     chrome?: PanelPageChrome
     /** 与 PNG 共用同一位图预算，超出时明确失败，不降低分辨率或裁掉后续页面。 */
     maxPixels?: number
+    /** 是否生成左侧书签大纲（按正文标题），默认 true。 */
+    outline?: boolean
+    /** 是否在正文前插入一页带页码的目录，默认 false。 */
+    toc?: boolean
+    /** 目录页标题，默认取文档标题。 */
+    tocTitle?: string
     signal?: AbortSignal
     onProgress?: (progress: ExportProgress) => void
   },
@@ -510,6 +615,9 @@ export async function buildPdfFromElement(
 
   const chrome = opts?.chrome && !pageChromeIsEmpty(opts.chrome) ? opts.chrome : null
   const total = Math.max(1, slices.length)
+  // 书签大纲与目录页共用同一份标题清单；目录页插在正文前，正文页码整体后移一页。
+  const outlineEntries = opts?.outline === false ? [] : collectPdfOutline(el, slices, canvas.height)
+  const pageOffset = opts?.toc && outlineEntries.length ? 1 : 0
   await useCjkFont(pdf, signal)
   const cjkReady = Boolean(cachedCjkFont)
   const headerImgs: Array<HTMLCanvasElement | null> = []
@@ -518,11 +626,16 @@ export async function buildPdfFromElement(
     for (let i = 0; i < total; i += 1) {
       // 每页页眉页脚都是独立栅格化任务，必须让出主线程并响应取消。
       await yieldToExportMainThread(signal)
-      const header = headerForPage(chrome, i + 1)
+      const header = headerForPage(chrome, i + 1 + pageOffset)
       headerImgs.push(header ? await rasterLine(header, canvas.width / scale, signal) : null)
-      const footer = footerForPage(chrome, i + 1)
+      const footer = footerForPage(chrome, i + 1 + pageOffset)
       if (footer || chrome.pageNumber !== 'none') {
-        const line = [footer, formatPageNumber(chrome.pageNumber, i + 1, total)].filter(Boolean).join('    ')
+        const line = [
+          footer,
+          formatPageNumber(chrome.pageNumber, i + 1 + pageOffset, total + pageOffset),
+        ]
+          .filter(Boolean)
+          .join('    ')
         footerImgs.push(line ? await rasterLine(line, canvas.width / scale, signal) : null)
       } else {
         footerImgs.push(null)
@@ -531,9 +644,25 @@ export async function buildPdfFromElement(
     }
   }
 
+  if (pageOffset) {
+    // 目录页画在第一页上，正文从第二页开始。
+    drawTocPage(pdf, outlineEntries, {
+      title: (opts?.tocTitle || opts?.title || '目录').trim(),
+      marginLeft,
+      marginTop,
+      usableW,
+      pageHeight,
+      pageOffset,
+    })
+  }
+  applyPdfOutline(pdf, outlineEntries, pageOffset)
+
   if (!slices.length) {
+    if (pageOffset) pdf.addPage()
     pdf.text(opts?.title || '', marginLeft, marginTop + 6)
-    if (cjkReady && chrome) paintChromeText(pdf, headerForPage(chrome, 1), marginLeft, 6)
+    if (cjkReady && chrome) {
+      paintChromeText(pdf, headerForPage(chrome, 1 + pageOffset), marginLeft, 6)
+    }
     else drawStrip(pdf, headerImgs[0] || null, marginLeft, 2, usableW)
     throwIfExportAborted(signal)
     const blob = pdf.output('blob')
@@ -561,16 +690,16 @@ export async function buildPdfFromElement(
       throw new Error(`PDF 第 ${pageIndex + 1} 页图像编码失败，未生成不完整文件`)
     }
     const sliceHmm = (sliceH * imgWmm) / canvas.width
-    if (pageIndex > 0) pdf.addPage()
+    if (pageIndex > 0 || pageOffset > 0) pdf.addPage()
     pdf.addImage(imgData, 'JPEG', marginLeft, marginTop, imgWmm, sliceHmm)
     // 编码数据已交给 jsPDF，立即释放本页位图，避免正文 Canvas 与所有分页 Canvas 同时常驻。
     pageCanvas.width = 1
     pageCanvas.height = 1
     if (cjkReady && chrome) {
-      paintChromeText(pdf, headerForPage(chrome, pageIndex + 1), marginLeft, 6)
+      paintChromeText(pdf, headerForPage(chrome, pageIndex + 1 + pageOffset), marginLeft, 6)
       const footerLine = [
-        footerForPage(chrome, pageIndex + 1),
-        formatPageNumber(chrome.pageNumber, pageIndex + 1, total),
+        footerForPage(chrome, pageIndex + 1 + pageOffset),
+        formatPageNumber(chrome.pageNumber, pageIndex + 1 + pageOffset, total + pageOffset),
       ]
         .filter(Boolean)
         .join('    ')
@@ -591,7 +720,7 @@ export async function buildPdfFromElement(
   if (offset > canvas.height || canvas.height - offset > 2) {
     throw new Error(`PDF 分页不完整：正文高度 ${canvas.height}，已导出高度 ${offset}`)
   }
-  await addSelectableLayer(pdf, el, canvas, slices, marginLeft, marginTop, imgWmm, signal)
+  await addSelectableLayer(pdf, el, canvas, slices, marginLeft, marginTop, imgWmm, signal, pageOffset)
   report('finalize', 0, 1, 95)
   await yieldToExportMainThread(signal)
   const blob = pdf.output('blob')
@@ -610,6 +739,7 @@ async function addSelectableLayer(
   marginTop: number,
   imgWmm: number,
   signal?: AbortSignal,
+  pageOffset = 0,
 ) {
   const root = el.getBoundingClientRect()
   const scaleX = canvas.width / Math.max(1, el.scrollWidth)
@@ -636,7 +766,7 @@ async function addSelectableLayer(
     const yPx = (rect.top - root.top) * scaleY
     const found = pageOf(yPx)
     if (!found) continue
-    pdf.setPage(found.page + 1)
+    pdf.setPage(found.page + 1 + pageOffset)
     try {
       pdf.setFont('DroidSansFallback', 'normal')
     } catch {
@@ -660,7 +790,7 @@ async function addSelectableLayer(
     const yPx = (rect.top - root.top) * scaleY
     const found = pageOf(yPx)
     if (!found) continue
-    pdf.setPage(found.page + 1)
+    pdf.setPage(found.page + 1 + pageOffset)
     pdf.link(
       marginLeft + toMm((rect.left - root.left) * scaleX),
       marginTop + toMm(found.y),

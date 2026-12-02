@@ -289,8 +289,10 @@ function lex(src: string): LexToken[] {
       i += m[0].length
       continue
     }
-    if (/[A-Za-z]/.test(ch)) {
-      const m = /^[A-Za-z][A-Za-z0-9]*/.exec(src.slice(i))!
+    // 标识符：函数名（SUM）、单元格地址（A1）、命名区域（销售额 / sales_total）。
+    // 中文名是这套表格的主要用法，所以标识符允许中文与下划线。
+    if (/[A-Za-z_\u4e00-\u9fa5]/.test(ch)) {
+      const m = /^[A-Za-z_\u4e00-\u9fa5][A-Za-z0-9_\u4e00-\u9fa5]*/.exec(src.slice(i))!
       tokens.push({ t: 'ident', v: m[0] })
       i += m[0].length
       continue
@@ -352,8 +354,11 @@ const FUNC_NAMES = new Set(['SUM', 'AVERAGE', 'COUNT', 'MAX', 'MIN', 'IF', 'ROUN
 class Parser {
   tokens: LexToken[]
   pos = 0
-  constructor(tokens: LexToken[]) {
+  /** 命名区域：名字 → 区域（1 基，含首尾）。 */
+  names: ReadonlyMap<string, { from: CellAddress; to: CellAddress }>
+  constructor(tokens: LexToken[], names?: ReadonlyMap<string, { from: CellAddress; to: CellAddress }>) {
     this.tokens = tokens
+    this.names = names ?? new Map()
   }
   peek(): LexToken | undefined {
     return this.tokens[this.pos]
@@ -462,17 +467,23 @@ class Parser {
       if (upper === 'ABOVE') return { k: 'above' }
       if (upper === 'LEFT') return { k: 'left' }
       const addr = parseCellAddress(t.v)
-      if (!addr) throw new FormulaError('#NAME?')
-      return { k: 'ref', addr }
+      if (addr) return { k: 'ref', addr }
+      // 不是单元格地址 → 当作命名区域查一次。
+      const named = this.names.get(t.v) ?? this.names.get(upper)
+      if (named) return { k: 'range', from: named.from, to: named.to }
+      throw new FormulaError('#NAME?')
     }
     throw new FormulaError('#VALUE!')
   }
 }
 
-function parseFormula(body: string): Node {
+function parseFormula(
+  body: string,
+  names?: ReadonlyMap<string, { from: CellAddress; to: CellAddress }>,
+): Node {
   const tokens = lex(body)
   if (!tokens.length) throw new FormulaError('#VALUE!')
-  const parser = new Parser(tokens)
+  const parser = new Parser(tokens, names)
   const node = parser.parseCompare()
   if (parser.pos !== parser.tokens.length) throw new FormulaError('#VALUE!')
   return node
@@ -486,6 +497,8 @@ type Ctx = {
   grid: readonly (readonly string[])[]
   /** 正在求值的公式单元格（1 基），用于循环引用检测。 */
   visiting: Set<string>
+  /** 命名区域（1 基，含首尾）。 */
+  names: ReadonlyMap<string, { from: CellAddress; to: CellAddress }>
 }
 
 type CellValue =
@@ -1446,7 +1459,7 @@ function evalNode(node: Node, ctx: Ctx, at: CellAddress): EvalValue {
 function evalFormulaText(body: string, ctx: Ctx, at: CellAddress): EvalValue {
   const text = normalizeFormulaPunctuation(String(body ?? '')).trim().replace(/\$/g, '')
   if (!text) throw new FormulaError('#VALUE!')
-  const node = parseFormula(text)
+  const node = parseFormula(text, ctx.names)
   return evalNode(node, ctx, at)
 }
 
@@ -1459,6 +1472,9 @@ export type FormulaEvalResult =
   | { ok: true; value: string; error: null }
   | { ok: false; value: null; error: FormulaErrorCode }
 
+/** 命名区域（1 基，含首尾）。名字 → 区域。 */
+export type FormulaNamedRanges = ReadonlyMap<string, { from: CellAddress; to: CellAddress }>
+
 /**
  * 求值一个公式单元格。formula 是单元格文本（可以带前导 =）。
  * grid 为整个表格的二维文本；row / col 是公式自身的位置（0 基）。
@@ -1468,10 +1484,11 @@ export function evaluateFormula(
   grid: readonly (readonly string[])[],
   row = 0,
   col = 0,
+  names?: FormulaNamedRanges,
 ): FormulaEvalResult {
   const raw = String(formula ?? '').trim()
   if (!raw.startsWith('=')) return { ok: false, value: null, error: '#VALUE!' }
-  const ctx: Ctx = { grid, visiting: new Set() }
+  const ctx: Ctx = { grid, visiting: new Set(), names: names ?? new Map() }
   try {
     const value = evalFormulaText(raw.slice(1), ctx, { row: row + 1, col: col + 1 })
     if (isError(value)) return { ok: false, value: null, error: value.error }
@@ -1491,8 +1508,9 @@ export function evaluateCellFormula(
   grid: readonly (readonly string[])[],
   row = 0,
   col = 0,
+  names?: FormulaNamedRanges,
 ): string | null {
-  const result = evaluateFormula(formula, grid, row, col)
+  const result = evaluateFormula(formula, grid, row, col, names)
   return result.ok ? result.value : null
 }
 
@@ -1512,7 +1530,10 @@ export type FormulaCellOutcome = {
  * 重算整张表：公式单元格替换为计算结果（错误单元格写入错误码）。
  * grid 的每个元素若是公式（以 = 开头），会被解析；否则视为常量。
  */
-export function evaluateTableFormulas(grid: readonly (readonly string[])[]): {
+export function evaluateTableFormulas(
+  grid: readonly (readonly string[])[],
+  names?: FormulaNamedRanges,
+): {
   grid: string[][]
   cells: FormulaCellOutcome[]
 } {
@@ -1523,7 +1544,7 @@ export function evaluateTableFormulas(grid: readonly (readonly string[])[]): {
     for (let c = 0; c < source[r]!.length; c += 1) {
       const text = source[r]![c]!
       if (!isFormulaCell(text)) continue
-      const result = evaluateFormula(text, source, r, c)
+      const result = evaluateFormula(text, source, r, c, names)
       const value = result.ok ? result.value : result.error
       out[r]![c] = value
       cells.push({ row: r, col: c, formula: text, result: value, error: result.error })
@@ -1535,14 +1556,17 @@ export function evaluateTableFormulas(grid: readonly (readonly string[])[]): {
 /**
  * 重算整张表：公式单元格替换为计算结果（历史行为：出错写空串）。
  */
-export function recalculateTable(grid: readonly (readonly string[])[]): string[][] {
+export function recalculateTable(
+  grid: readonly (readonly string[])[],
+  names?: FormulaNamedRanges,
+): string[][] {
   const source = (grid || []).map((row) => (row || []).map((cell) => String(cell ?? '')))
   const out = source.map((row) => [...row])
   for (let r = 0; r < source.length; r += 1) {
     for (let c = 0; c < source[r]!.length; c += 1) {
       const text = source[r]![c]!
       if (!isFormulaCell(text)) continue
-      const result = evaluateFormula(text, source, r, c)
+      const result = evaluateFormula(text, source, r, c, names)
       out[r]![c] = result.ok ? result.value : ''
     }
   }

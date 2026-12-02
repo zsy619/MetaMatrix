@@ -3,6 +3,9 @@ import JSZip from 'jszip'
 import { describe, expect, it, vi } from 'vitest'
 import {
   attachmentDownloadName,
+  fetchOfficePreviewPdf,
+  mediaIdFromPath,
+  mediaPreviewUrl,
   attachmentInsertHref,
   attachmentKind,
   attachmentKindFor,
@@ -192,5 +195,48 @@ describe('附件链接', () => {
     expect(text).toContain('你好&世界')
     expect(text).not.toContain('paraId')
     expect(text).not.toContain('HYPERLINK')
+  })
+})
+
+
+describe('Office 1:1 预览', () => {
+  it('从素材路径里取出 id，并拼出预览地址', () => {
+    expect(mediaIdFromPath('/media/asset-1')).toBe('asset-1')
+    expect(mediaIdFromPath('/media/asset-1?x=1')).toBe('asset-1')
+    expect(mediaIdFromPath('https://example.com/a.docx')).toBeNull()
+    expect(mediaPreviewUrl('asset-1')).toBe('/api/media/preview/asset-1')
+    expect(mediaPreviewUrl('../etc')).toBeNull()
+  })
+
+  it('带令牌取回服务端转换出的 PDF', async () => {
+    const fetchImpl = vi.fn(async () => new Response('pdf-bytes', {
+      status: 200,
+      headers: { 'Content-Type': 'application/pdf' },
+    }))
+    const blob = await fetchOfficePreviewPdf('/media/asset-1', { fetch: fetchImpl, token: 'token' })
+    expect(blob).not.toBeNull()
+    expect(await blob!.text()).toBe('pdf-bytes')
+    expect(fetchImpl).toHaveBeenCalledWith('/api/media/preview/asset-1', {
+      headers: { Authorization: 'Bearer token' },
+    })
+  })
+
+  it('服务器没有转换器时返回 null，交给调用方回落到简化预览', async () => {
+    const missing = vi.fn(async () => new Response('{"code":"office_preview_unavailable"}', {
+      status: 501,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    expect(await fetchOfficePreviewPdf('/media/asset-1', { fetch: missing, token: 'token' })).toBeNull()
+
+    const notPdf = vi.fn(async () => new Response('{}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    expect(await fetchOfficePreviewPdf('/media/asset-1', { fetch: notPdf, token: 'token' })).toBeNull()
+
+    // 非素材路径：不去请求预览接口
+    const unused = vi.fn()
+    expect(await fetchOfficePreviewPdf('https://example.com/a.docx', { fetch: unused, token: 'token' })).toBeNull()
+    expect(unused).not.toHaveBeenCalled()
   })
 })

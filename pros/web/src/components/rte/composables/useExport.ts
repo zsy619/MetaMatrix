@@ -16,7 +16,16 @@ import {
 } from '../../../extensions/echartsBlock'
 import { pickExportSurface } from '../../../utils/rteExportPdf'
 import { exportFileBasename } from '../../../utils/rteExportName'
-import { exportPaperColor, prepareExportHtml } from '../../../utils/rteExportPrep'
+import {
+  applyExportCleanOptions,
+  DEFAULT_EXPORT_CLEAN_OPTIONS,
+  exportPaperColor,
+  prepareExportHtml,
+  withExportCleanStyles,
+  type ExportCleanOptions,
+} from '../../../utils/rteExportPrep'
+import { exportSingleFileHtml } from '../../../utils/rteExportHtmlSingle'
+import { exportEpub } from '../../../utils/rteExportEpub'
 
 /** 导出菜单与 HTML / 文本 / Markdown / PNG / PDF / Word。 */
 export function useExport(deps: {
@@ -35,6 +44,15 @@ export function useExport(deps: {
 }) {
 const exportMenuOpen = ref(false)
 const exportBusy = ref(false)
+/**
+ * 导出剔除选项：默认三项全剔（批注 / 版本标记 / 在场人），对外是干净版。
+ * 菜单里的开关通过 `setExportCleanOption` 改。
+ */
+const exportCleanOptions = ref<Required<ExportCleanOptions>>({ ...DEFAULT_EXPORT_CLEAN_OPTIONS })
+/** PDF 是否生成左侧书签大纲（按正文标题）。 */
+const exportPdfOutline = ref(true)
+/** PDF 是否在正文前插入一页带页码的目录。 */
+const exportPdfToc = ref(false)
 /** PNG / PDF 的真实阶段进度；工具栏或其他调用方可直接订阅，不使用计时器伪造百分比。 */
 const exportProgress = ref(0)
 const exportPhase = ref('')
@@ -75,6 +93,11 @@ function rasterExportErrorMessage(error: unknown): string {
 
 function closeExportMenu() {
   exportMenuOpen.value = false
+}
+
+/** 改一项导出剔除开关。 */
+function setExportCleanOption(key: keyof ExportCleanOptions, value: boolean) {
+  exportCleanOptions.value = { ...exportCleanOptions.value, [key]: value }
 }
 
 function onExportMenu() {
@@ -120,9 +143,18 @@ function imageGroupHtmlForDocx(html: string): string {
 }
 
 function exportBodyHtml(html: string): string {
-  const prepared = prepareExportHtml(html)
+  const prepared = prepareExportHtml(html, exportCleanOptions.value)
   const numbered = deps.headingNumbers?.() ? withHeadingNumbers(prepared) : prepared
   return imageGroupHtmlForDocx(numbered)
+}
+
+/** 只做剔除，不动其它导出整理逻辑：给「导出 HTML」这种轻量路径用。 */
+function applyCleanOnly(html: string): string {
+  if (typeof document === 'undefined') return html
+  const root = document.createElement('div')
+  root.innerHTML = html || ''
+  applyExportCleanOptions(root, exportCleanOptions.value)
+  return root.innerHTML
 }
 
 function currentExportName(): string {
@@ -190,10 +222,12 @@ async function exportAsHtml() {
   }
   const title = (deps.title.value || '').trim() || '未命名文档'
   // 图表块先换成白底快照图，避免导出成占位文案。
-  const body = await buildExportHtmlWithCharts({
-    editorHtml: ed.getHTML(),
-    root: deps.rootEl.value,
-  })
+  const body = applyCleanOnly(
+    await buildExportHtmlWithCharts({
+      editorHtml: ed.getHTML(),
+      root: deps.rootEl.value,
+    }),
+  )
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -268,12 +302,15 @@ async function exportAsPng() {
       filterNote.textContent = `（筛选未显示 ${hiddenRows} 行）`
       el.appendChild(filterNote)
     }
-    const canvas = await rasterizeElementForExport(el, {
-      scale: 2,
-      signal: controller.signal,
-      onProgress: updateExportProgress,
-      backgroundColor: exportPaperColor(!!deps.rootEl.value?.classList.contains('is-dark-editor')),
-    })
+    // 栅格化期间注入一次性剔除样式：协作光标、修订高亮、评论底色不进画面。
+    const canvas = await withExportCleanStyles(exportCleanOptions.value, () =>
+      rasterizeElementForExport(el, {
+        scale: 2,
+        signal: controller.signal,
+        onProgress: updateExportProgress,
+        backgroundColor: exportPaperColor(!!deps.rootEl.value?.classList.contains('is-dark-editor')),
+      }),
+    )
     filterNote?.remove()
     filterNote = null
     updateExportProgress({ phase: 'render', percent: 92 })
@@ -329,14 +366,18 @@ async function exportAsPdf() {
     // 保持动态导入，且把同一取消信号贯穿栅格化、分页、文字层与最终下载。
     const { buildPdfFromElement, throwIfExportAborted } = await import('../../../utils/rteExportPdf')
     throwIfExportAborted(controller.signal)
-    const blob = await buildPdfFromElement(el, {
-      title,
-      pageSize: deps.pageSize.value,
-      marginMm,
-      chrome: deps.pageChrome.value,
-      signal: controller.signal,
-      onProgress: updateExportProgress,
-    })
+    const blob = await withExportCleanStyles(exportCleanOptions.value, () =>
+      buildPdfFromElement(el, {
+        title,
+        pageSize: deps.pageSize.value,
+        marginMm,
+        chrome: deps.pageChrome.value,
+        outline: exportPdfOutline.value,
+        toc: exportPdfToc.value,
+        signal: controller.signal,
+        onProgress: updateExportProgress,
+      }),
+    )
     throwIfExportAborted(controller.signal)
     triggerDownloadBlob(blob, `${currentExportName()}.pdf`)
     updateExportProgress({ phase: 'finalize', percent: 100 })
@@ -418,17 +459,86 @@ async function exportAsMarkdown() {
   ElMessage.success('已导出 Markdown')
 }
 
+/**
+ * 导出单文件 HTML：样式和图片全部内联，一个文件带走，可直接邮件 / IM 转发。
+ */
+async function exportAsSingleFileHtml() {
+  closeExportMenu()
+  deps.closeMore()
+  if (exportBusy.value) return
+  const ed = deps.editor.value
+  if (!ed) {
+    ElMessage.warning('编辑器未就绪')
+    return
+  }
+  exportBusy.value = true
+  try {
+    const title = (deps.title.value || '').trim() || '未命名文档'
+    const { blob, stats } = await exportSingleFileHtml(ed, {
+      title,
+      root: deps.rootEl.value,
+      clean: exportCleanOptions.value,
+      onProgress: updateExportProgress,
+    })
+    triggerDownloadBlob(blob, `${currentExportName()}.html`)
+    updateExportProgress({ phase: 'finalize', percent: 100 })
+    deps.onAudit?.('单文件 HTML')
+    const failed = stats.failed ? `，${stats.failed} 张图片未能内联` : ''
+    ElMessage.success(`已导出单文件 HTML（${stats.inlined} 张图片已内联${failed}）`)
+  } catch (err) {
+    console.error(err)
+    ElMessage.error('导出单文件 HTML 失败')
+  } finally {
+    exportBusy.value = false
+  }
+}
+
+/** 导出 EPUB：带目录，适合投喂阅读器。 */
+async function exportAsEpub() {
+  closeExportMenu()
+  deps.closeMore()
+  if (exportBusy.value) return
+  const ed = deps.editor.value
+  if (!ed) {
+    ElMessage.warning('编辑器未就绪')
+    return
+  }
+  exportBusy.value = true
+  try {
+    const title = (deps.title.value || '').trim() || '未命名文档'
+    const result = await exportEpub(ed, { title, clean: exportCleanOptions.value })
+    triggerDownloadBlob(result.blob, `${currentExportName()}.epub`)
+    deps.onAudit?.('EPUB')
+    ElMessage.success(`已导出 EPUB（${result.chapters} 章）`)
+  } catch (err) {
+    console.error(err)
+    ElMessage.error('导出 EPUB 失败')
+  } finally {
+    exportBusy.value = false
+  }
+}
+
   return {
     exportMenuOpen,
     exportBusy,
     exportProgress,
     exportPhase,
     exportStatus,
+    /** 导出剔除选项（批注 / 版本标记 / 在场人），默认全剔。 */
+    exportCleanOptions,
+    /** 改一项导出剔除开关。 */
+    setExportCleanOption,
+    /** PDF 是否生成书签大纲。 */
+    exportPdfOutline,
+    /** PDF 是否插入目录页。 */
+    exportPdfToc,
     cancelExport,
     closeExportMenu,
     onExportMenu,
     copyAsFeishuHtml,
     exportAsHtml,
+    exportAsSingleFileHtml,
+    exportAsEpub,
     exportAsPlainText,
     exportAsMarkdown,
     exportAsPng,

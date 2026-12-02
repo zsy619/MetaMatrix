@@ -4,6 +4,7 @@ import { mergeAttributes } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
 import { editedRanges, formulaFollowTransaction, formulaRecalcTransaction, TABLE_FORMULA_RECALC, TABLE_STRUCTURE } from '../utils/rteTableFormulaOps'
 import { createPrintTableHeadPlugin } from '../utils/rtePrintTableHead'
+import { cellWidthStyle } from '../utils/rteTableWidth'
 import { createTableCrosshairPlugin } from './rteTableCrosshair'
 
 /** 引用格一改，已保存的公式立刻重算，不必再点「应用」。 */
@@ -126,7 +127,9 @@ function renderCellHTML(
   if (borderStyle) attrs['data-border-style'] = borderStyle
   if (verticalAlign) attrs['data-valign'] = verticalAlign
   if (formula) attrs['data-formula'] = formula
-  const mergedStyle = [prevStyle, style].filter(Boolean).join('; ')
+  // 列宽要跟着 HTML 一起走：只存 colwidth 属性的话，换个阅读器打开就丢宽度了。
+  const widthStyle = cellWidthStyle(colwidth)
+  const mergedStyle = [prevStyle, style, widthStyle].filter(Boolean).join('; ')
   if (mergedStyle) attrs.style = mergedStyle
   return [tag, mergeAttributes(optionsHTMLAttributes, attrs), 0] as const
 }

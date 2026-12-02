@@ -10,6 +10,7 @@ import RteImageLightbox from './RteImageLightbox.vue'
 import RteSelectionBubble from './RteSelectionBubble.vue'
 import RteSourceCodeEditor from './RteSourceCodeEditor.vue'
 import RteTableFormulaBar from './RteTableFormulaBar.vue'
+import RteTableEnhanceBar from './RteTableEnhanceBar.vue'
 import RteWordStatsPanel from './RteWordStatsPanel.vue'
 import { RTE_BINDINGS } from './bindings'
 import { blockHandleTitle, cropTitle, emptyGuideTitle, imagePlaceTitle, imageWidthTitle, toolbarMenuItemTitle, wordStatTitle } from '../../utils/rteToolbarOptimize'
@@ -439,6 +440,11 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
         />
         <div data-rte-own v-if="rte.screenHeader" class="rte-page-header">{{ rte.screenHeader }}</div>
         <RteTableFormulaBar
+          data-rte-own
+          :editor="rte.editor"
+          :readonly="rte.viewMode !== 'edit'"
+        />
+        <RteTableEnhanceBar
           data-rte-own
           :editor="rte.editor"
           :readonly="rte.viewMode !== 'edit'"

@@ -1,6 +1,6 @@
 import { getToken } from '../api/http'
 import { MAX_ATTACHMENT_BYTES } from './attachmentPolicy'
-import { mediaFetchUrl } from './mediaPath'
+import { mediaApiBase, mediaFetchUrl } from './mediaPath'
 import { previewDocx } from './rteOfficePreview'
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
@@ -22,7 +22,17 @@ export function attachmentInsertHref(src: string): string | null {
   return null
 }
 
-export type AttachmentKind = 'image' | 'pdf' | 'text' | 'docx' | 'doc' | 'sheet' | 'audio' | 'video' | 'file'
+export type AttachmentKind =
+  | 'image'
+  | 'pdf'
+  | 'text'
+  | 'docx'
+  | 'doc'
+  | 'sheet'
+  | 'slides'
+  | 'audio'
+  | 'video'
+  | 'file'
 
 export function attachmentKind(name: string, mime: string): AttachmentKind {
   const fileName = name.toLowerCase()
@@ -37,6 +47,14 @@ export function attachmentKind(name: string, mime: string): AttachmentKind {
     || /\.(xlsx|xlsm|xls)$/.test(fileName)
   ) {
     return 'sheet'
+  }
+  // pptx / pptm / ppt：pptx 能逐页预览，旧版 ppt 只能下载。
+  if (
+    type.includes('presentation')
+    || type.includes('powerpoint')
+    || /\.(pptx|pptm|ppt)$/.test(fileName)
+  ) {
+    return 'slides'
   }
   if (type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|flac)$/.test(fileName)) return 'audio'
   if (type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv|mkv|avi)$/.test(fileName)) return 'video'
@@ -81,6 +99,48 @@ export function attachmentKindFor(name: string, href: string, mime: string): Att
     path = href.split('?')[0] || href
   }
   return attachmentKind(path, '')
+}
+
+/**
+ * 取服务端转换好的 Office 预览（PDF）。
+ *
+ * 服务端用 LibreOffice 把 docx / xlsx / pptx 转成 PDF，版式与原文件一致，
+ * 这就是「1:1 预览」。服务器没装转换器时接口返回 501，这里返回 null，
+ * 由调用方回落到浏览器端解析（简化预览）。
+ */
+export async function fetchOfficePreviewPdf(
+  href: string,
+  deps: { fetch?: FetchLike; token?: string | null } = {},
+): Promise<Blob | null> {
+  const id = mediaIdFromPath(href)
+  if (!id) return null
+  const token = deps.token === undefined ? getToken() : deps.token
+  if (!token) return null
+  const fetchImpl = deps.fetch || fetch
+  const url = mediaPreviewUrl(id)
+  if (!url) return null
+  try {
+    const res = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok) return null
+    const type = (res.headers.get('content-type') || '').toLowerCase()
+    if (!type.includes('application/pdf')) return null
+    return await res.blob()
+  } catch {
+    return null
+  }
+}
+
+/** 从 /media/{id} 里取出素材 id。 */
+export function mediaIdFromPath(href: string): string | null {
+  const raw = (href || '').split('?')[0] || ''
+  const match = /^\/media\/([0-9a-zA-Z-]+)$/.exec(raw)
+  return match ? match[1] : null
+}
+
+/** Office 预览接口地址（预览走 /api 域，和素材取图保持一致）。 */
+export function mediaPreviewUrl(id: string): string | null {
+  if (!/^[0-9a-zA-Z-]+$/.test(id)) return null
+  return `${mediaApiBase()}/media/preview/${id}`
 }
 
 /** 预览超过这个大小就不再整文件读进内存。 */
@@ -136,7 +196,15 @@ export function isAttachmentAnchor(href: string, text: string, className = ''): 
   if (className.split(/\s+/).includes('rte-attachment-link')) return true
   if (text.replace(/^\s+/, '').startsWith('📎')) return true
   const kind = attachmentKindFor(text, href, '')
-  if (kind === 'pdf' || kind === 'docx' || kind === 'doc' || kind === 'sheet' || kind === 'audio' || kind === 'video') return true
+  if (
+    kind === 'pdf'
+    || kind === 'docx'
+    || kind === 'doc'
+    || kind === 'sheet'
+    || kind === 'slides'
+    || kind === 'audio'
+    || kind === 'video'
+  ) return true
   const path = href.split('?')[0]?.toLowerCase() || ''
   return /\.(csv|tsv|pptx?|pptm|ppsx|rtf|od[tps]|pages|numbers|key|epub|mobi|azw3?|fb2|djvu|cb[zr]|7z|rar|wps|et|dps|zip|iso|tgz|gz|bz2|xz|tar|zst|cab|lz4|lzma|dmg|apk|deb|rpm|msi|pkg|appx|ipa|aab|jar|war|ear|crx|xpi|vsix|nupkg|whl|gem|crate|egg|conda|snap|appimage|flatpak|phar|xapk|apks|msix|appxbundle|msixbundle|asar|snupkg|vhdx|vhd|ova|vmdk|qcow2|vdi|vpc|msu|msp|run|bin|sqsh|sfs)$/.test(path)
 }

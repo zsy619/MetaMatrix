@@ -16,6 +16,7 @@ import {
   remapFormulaByAxis,
   type FormulaErrorCode,
 } from './rteTableFormula'
+import { tableNameMap } from './rteTableNamedRange'
 
 /** 自动重算事务的标记，避免写回结果后再触发一轮。 */
 export const TABLE_FORMULA_RECALC = 'tableFormulaRecalc'
@@ -243,7 +244,7 @@ export type TableFormulaUpdate = {
 
 /** 按视觉列重算。合并单元格占掉的列也算进地址，公式不会读到旁边那一格。 */
 export function tableFormulaUpdates(table: PmNode): TableFormulaUpdate[] {
-  const { grid } = evaluateTableFormulas(tableGrid(table))
+  const { grid } = evaluateTableFormulas(tableGrid(table), tableNameMap(table))
   const updates: TableFormulaUpdate[] = []
   table.forEach((row, _rowOffset, rowIndex) => {
     if (row.type.name !== 'tableRow') return
@@ -287,10 +288,13 @@ export function applyCellInput(editor: Editor, loc: TableCellLocation, input: st
   const grid = tableGrid(loc.table)
   if (!grid[loc.rowIndex]) return { ok: false, display: '', error: '#REF!' }
   grid[loc.rowIndex]![loc.colIndex] = trimmed
-  const { grid: computed } = evaluateTableFormulas(grid)
+  const names = tableNameMap(loc.table)
+  const { grid: computed } = evaluateTableFormulas(grid, names)
 
   const target = computed[loc.rowIndex]?.[loc.colIndex] ?? trimmed
-  const error = isFormula ? evaluateFormula(trimmed, grid, loc.rowIndex, loc.colIndex).error : null
+  const error = isFormula
+    ? evaluateFormula(trimmed, grid, loc.rowIndex, loc.colIndex, names).error
+    : null
 
   // 逐格算出新的显示文本与公式原文。
   // 从后往前替换，避免前面的改动影响后面的位置。
@@ -387,7 +391,7 @@ export function formulaRecalcTransaction(
   state.doc.descendants((node, pos) => {
     if (node.type.name !== 'table') return
     const grid = tableGrid(node)
-    const { grid: computed } = evaluateTableFormulas(grid)
+    const { grid: computed } = evaluateTableFormulas(grid, tableNameMap(node))
     let rowIndex = 0
     node.forEach((rowNode, rowOffset) => {
       const rowPos = pos + 1 + rowOffset

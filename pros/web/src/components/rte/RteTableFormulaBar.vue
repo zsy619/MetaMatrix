@@ -16,6 +16,7 @@ import {
   type TableCellLocation,
 } from '../../utils/rteTableFormulaOps'
 import { evaluateFormula, formulaReferences, isFormulaCell } from '../../utils/rteTableFormula'
+import { tableNameMap } from '../../utils/rteTableNamedRange'
 import {
   BAR_FALLBACK_HEIGHT,
   placeFormulaBar,
@@ -92,7 +93,7 @@ const result = computed(() => {
   const formula = cellFormulaText(loc.cell)
   if (!isFormulaCell(formula)) return { value: cellDisplayText(loc.cell), error: null }
   const grid = tableGrid(loc.table)
-  const evaluated = evaluateFormula(formula, grid, loc.rowIndex, loc.colIndex)
+  const evaluated = evaluateFormula(formula, grid, loc.rowIndex, loc.colIndex, tableNameMap(loc.table))
   return evaluated.ok
     ? { value: evaluated.value, error: null }
     : { value: '', error: evaluated.error }

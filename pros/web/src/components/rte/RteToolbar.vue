@@ -1623,6 +1623,81 @@ function toggleChartGroupMenu(key: string) {
                 </span>
                 <span data-rte-own class="rte-import-pill">.docx</span>
               </button>
+              <button data-rte-own
+                type="button"
+                class="rte-import-item"
+                :title="rte.exportBusy ? '正在导出，请稍候' : '导出单文件 HTML：图片全部内联，双击即可打开'"
+                :disabled="rte.exportBusy"
+                @click.stop="rte.exportAsSingleFileHtml"
+              >
+                <span data-rte-own class="rte-import-left">
+                  <component data-rte-own :is="rte.toolIcon('exportHtml')" class="rte-ep-icon" />
+                  <span data-rte-own>{{ rte.exportBusy ? '导出中…' : '导出单文件 HTML' }}</span>
+                </span>
+                <span data-rte-own class="rte-import-pill">自包含</span>
+              </button>
+              <button data-rte-own
+                type="button"
+                class="rte-import-item"
+                :title="rte.exportBusy ? '正在导出，请稍候' : '导出 EPUB：可在 Kindle / 微信读书等阅读器打开'"
+                :disabled="rte.exportBusy"
+                @click.stop="rte.exportAsEpub"
+              >
+                <span data-rte-own class="rte-import-left">
+                  <component data-rte-own :is="rte.toolIcon('exportDocx')" class="rte-ep-icon" />
+                  <span data-rte-own>{{ rte.exportBusy ? '导出中…' : '导出 EPUB' }}</span>
+                </span>
+                <span data-rte-own class="rte-import-pill">.epub</span>
+              </button>
+
+              <div data-rte-own class="rte-export-options">
+                <div data-rte-own class="rte-export-options__title">导出设置</div>
+                <label data-rte-own class="rte-export-option">
+                  <input
+                    data-rte-own
+                    type="checkbox"
+                    :checked="rte.exportCleanOptions?.keepComments"
+                    @change="rte.setExportCleanOption?.('keepComments', ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span data-rte-own>保留批注标记</span>
+                </label>
+                <label data-rte-own class="rte-export-option">
+                  <input
+                    data-rte-own
+                    type="checkbox"
+                    :checked="rte.exportCleanOptions?.keepRevisions"
+                    @change="rte.setExportCleanOption?.('keepRevisions', ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span data-rte-own>保留版本标记</span>
+                </label>
+                <label data-rte-own class="rte-export-option">
+                  <input
+                    data-rte-own
+                    type="checkbox"
+                    :checked="rte.exportCleanOptions?.keepPresence"
+                    @change="rte.setExportCleanOption?.('keepPresence', ($event.target as HTMLInputElement).checked)"
+                  />
+                  <span data-rte-own>保留在场人</span>
+                </label>
+                <label data-rte-own class="rte-export-option">
+                  <input
+                    data-rte-own
+                    type="checkbox"
+                    :checked="rte.exportPdfOutline"
+                    @change="rte.exportPdfOutline = ($event.target as HTMLInputElement).checked"
+                  />
+                  <span data-rte-own>PDF 生成书签大纲</span>
+                </label>
+                <label data-rte-own class="rte-export-option">
+                  <input
+                    data-rte-own
+                    type="checkbox"
+                    :checked="rte.exportPdfToc"
+                    @change="rte.exportPdfToc = ($event.target as HTMLInputElement).checked"
+                  />
+                  <span data-rte-own>PDF 插入目录页</span>
+                </label>
+              </div>
             </div>
           </Teleport>
         </div>

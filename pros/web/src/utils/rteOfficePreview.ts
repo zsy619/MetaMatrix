@@ -2,6 +2,9 @@ import JSZip from 'jszip'
 
 export type SheetPreview = { name: string; html: string }
 
+/** 一页幻灯片的预览结果：页名 + 渲染好的 HTML。 */
+export type SlidePreview = { name: string; html: string }
+
 const ALLOWED = new Set([
   'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li',
   'table', 'thead', 'tbody', 'tr', 'td', 'th', 'strong', 'em', 'b', 'i', 'u',
@@ -166,8 +169,21 @@ function parseOfficeXml(xml: string): Document | null {
   return doc
 }
 
+/** 保留命名空间地解析 XML（presentation.xml 需要用命名空间取 r:id）。 */
+function parseXmlRaw(xml: string): Document | null {
+  try {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml')
+    if (doc.getElementsByTagName('parsererror').length) return null
+    return doc
+  } catch {
+    return null
+  }
+}
+
 function elementsNamed(root: Document | Element, name: string): Element[] {
-  return [...root.getElementsByTagName('*')].filter((el) => localName(el) === name)
+  // localName 会小写化，这里同样按小写比较，驼峰名（spTree / txBody …）才匹配得上。
+  const target = name.toLowerCase()
+  return [...root.getElementsByTagName('*')].filter((el) => localName(el) === target)
 }
 
 function renderDocxXml(xml: string): string {
@@ -551,4 +567,263 @@ export async function previewSheets(blob: Blob): Promise<SheetPreview[]> {
   const lines = biffText(book)
   if (!lines.length) return []
   return [{ name: 'Sheet1', html: gridHtml(lines.map((line) => [line]), false) }]
+}
+
+/* ————— pptx 预览：逐页渲染文字框 / 图片 / 表格 ————— */
+
+/** 单张图片体积上限，超过就不渲染（避免把几十 MB 的图塞进 DOM）。 */
+const SLIDE_IMAGE_MAX = 2 * 1024 * 1024
+/** 最多渲染多少页。 */
+const SLIDE_MAX = 120
+
+const IMAGE_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+}
+
+function base64FromBytes(bytes: Uint8Array): string {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
+
+/** 把关系表里的相对路径解析成 zip 内的完整路径。 */
+function resolveZipPath(baseDir: string, target: string): string {
+  const parts = baseDir.split('/').filter(Boolean)
+  for (const segment of target.replace(/^\.\//, '').split('/')) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') parts.pop()
+    else parts.push(segment)
+  }
+  return parts.join('/')
+}
+
+/** 读 .rels 文件，返回 Id → Target。 */
+async function readRelationships(zip: JSZip, relsPath: string): Promise<Map<string, string>> {
+  const map = new Map<string, string>()
+  const xml = await zip.file(relsPath)?.async('string')
+  if (!xml) return map
+  const doc = parseOfficeXml(xml)
+  if (!doc) return map
+  for (const rel of elementsNamed(doc, 'relationship')) {
+    const id = rel.getAttribute('Id') || rel.getAttribute('id') || ''
+    const target = rel.getAttribute('Target') || rel.getAttribute('target') || ''
+    const mode = (rel.getAttribute('TargetMode') || rel.getAttribute('targetmode') || '').toLowerCase()
+    if (!id || !target || mode === 'external') continue
+    map.set(id, target)
+  }
+  return map
+}
+
+/** 形状在页面上的百分比位置；没有几何信息时返回空串（改成流式排版）。 */
+function shapeBox(shape: Element, slideW: number, slideH: number): string {
+  const xfrm = elementsNamed(shape, 'xfrm')[0]
+  if (!xfrm) return ''
+  const off = elementsNamed(xfrm, 'off')[0]
+  const ext = elementsNamed(xfrm, 'ext')[0]
+  if (!off || !ext) return ''
+  const x = Number(off.getAttribute('x') || 0)
+  const y = Number(off.getAttribute('y') || 0)
+  const cx = Number(ext.getAttribute('cx') || 0)
+  const cy = Number(ext.getAttribute('cy') || 0)
+  if (!cx || !cy || !slideW || !slideH) return ''
+  const left = Math.max(0, Math.min(100, (x / slideW) * 100))
+  const top = Math.max(0, Math.min(100, (y / slideH) * 100))
+  const width = Math.max(0, Math.min(100 - left, (cx / slideW) * 100))
+  const height = Math.max(0, Math.min(100 - top, (cy / slideH) * 100))
+  return `left:${left.toFixed(2)}%;top:${top.toFixed(2)}%;width:${width.toFixed(2)}%;height:${height.toFixed(2)}%`
+}
+
+/** 文字框内容：段落 + 层级 + 项目符号。 */
+function slideShapeText(shape: Element): { html: string; isTitle: boolean } {
+  const body = elementsNamed(shape, 'txBody')[0]
+  if (!body) return { html: '', isTitle: false }
+  const isTitle = elementsNamed(shape, 'ph').some((ph) => {
+    const type = ph.getAttribute('type') || ''
+    return /^(title|ctrTitle)$/i.test(type)
+  })
+  const blocks = elementsNamed(body, 'p')
+    .map((para) => {
+      const text = elementsNamed(para, 't')
+        .map((node) => node.textContent || '')
+        .join('')
+        .trim()
+      if (!text) return ''
+      const props = elementsNamed(para, 'pPr')[0]
+      const level = Number(props?.getAttribute('lvl') || 0)
+      const indent = level ? ` style="padding-left:${level * 1.2}em"` : ''
+      const bullet = props ? elementsNamed(props, 'buChar').length > 0 : false
+      const cls = bullet ? 'kn-slide__p kn-slide__text kn-slide__bullet' : 'kn-slide__p kn-slide__text'
+      return `<p class="${cls}"${indent}>${escapeHtml(text)}</p>`
+    })
+    .filter(Boolean)
+    .join('')
+  if (!blocks) return { html: '', isTitle: false }
+  return { html: isTitle ? `<div class="kn-slide__title">${blocks}</div>` : blocks, isTitle }
+}
+
+/** 图片：按关系表找到媒体文件，转成 data URL。 */
+async function slidePicture(
+  shape: Element,
+  zip: JSZip,
+  rels: Map<string, string>,
+  baseDir: string,
+): Promise<string> {
+  const blip = elementsNamed(shape, 'blip')[0]
+  if (!blip) return ''
+  const embed = blip.getAttribute('embed') || blip.getAttribute('link') || ''
+  const target = rels.get(embed)
+  if (!target) return ''
+  const path = resolveZipPath(baseDir, target)
+  const file = zip.file(path)
+  if (!file) return ''
+  const bytes = await file.async('uint8array')
+  if (!bytes.length || bytes.length > SLIDE_IMAGE_MAX) return ''
+  const ext = (path.split('.').pop() || '').toLowerCase()
+  const mime = IMAGE_MIME[ext]
+  if (!mime) return ''
+  return `data:${mime};base64,${base64FromBytes(bytes)}`
+}
+
+/** 表格（graphicFrame 里的 a:tbl）。 */
+function slideTable(shape: Element): string {
+  const table = elementsNamed(shape, 'tbl')[0]
+  if (!table) return ''
+  const rows = elementsNamed(table, 'tr')
+    .map((row) => {
+      const cells = elementsNamed(row, 'tc')
+        .map((cell) => {
+          const text = elementsNamed(cell, 't')
+            .map((node) => node.textContent || '')
+            .join('')
+          return `<td>${escapeHtml(text)}</td>`
+        })
+        .join('')
+      return cells ? `<tr>${cells}</tr>` : ''
+    })
+    .join('')
+  return rows ? `<table class="kn-slide__table">${rows}</table>` : ''
+}
+
+async function renderSlideXml(
+  xml: string,
+  zip: JSZip,
+  slidePath: string,
+  slideW: number,
+  slideH: number,
+): Promise<string> {
+  const doc = parseOfficeXml(xml)
+  if (!doc) return ''
+  const tree = elementsNamed(doc, 'spTree')[0]
+  if (!tree) return ''
+  const relsPath = slidePath.replace(/([^/]+)$/, '_rels/$1.rels')
+  const rels = await readRelationships(zip, relsPath)
+  const baseDir = slidePath.replace(/[^/]+$/, '')
+  const parts: string[] = []
+  for (const shape of childElements(tree)) {
+    const name = localName(shape)
+    const box = shapeBox(shape, slideW, slideH)
+    if (name === 'sp') {
+      const { html } = slideShapeText(shape)
+      if (!html) continue
+      parts.push(
+        box
+          ? `<div class="kn-slide__shape" style="${box}">${html}</div>`
+          : `<div class="kn-slide__flow">${html}</div>`,
+      )
+    } else if (name === 'pic') {
+      const src = await slidePicture(shape, zip, rels, baseDir)
+      if (!src) continue
+      parts.push(
+        box
+          ? `<img class="kn-slide__img" style="${box}" src="${src}" alt="" />`
+          : `<img class="kn-slide__img kn-slide__img--flow" src="${src}" alt="" />`,
+      )
+    } else if (name === 'graphicframe') {
+      const table = slideTable(shape)
+      if (!table) continue
+      parts.push(
+        box
+          ? `<div class="kn-slide__shape" style="${box}">${table}</div>`
+          : `<div class="kn-slide__flow">${table}</div>`,
+      )
+    }
+  }
+  const ratioW = slideW || 9144000
+  const ratioH = slideH || 6858000
+  return `<div class="kn-slide" style="aspect-ratio:${ratioW}/${ratioH}">${parts.join('')}</div>`
+}
+
+/** pptx / pptm 逐页转成 HTML。旧版 .ppt（OLE）无法解析，返回空数组。 */
+export async function previewSlides(blob: Blob): Promise<SlidePreview[]> {
+  const buffer = await blob.arrayBuffer()
+  const bytes = new Uint8Array(buffer)
+  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) return []
+  const zip = await JSZip.loadAsync(buffer)
+  const presentationXml = await zip.file('ppt/presentation.xml')?.async('string')
+  if (!presentationXml) return []
+  /*
+   * presentation.xml 不能走 parseOfficeXml：它会把 r:id 改写成 id，
+   * 而 <p:sldId> 本来就有 id="256"，两个属性会撞掉一个。这里保留命名空间，
+   * 用 getAttributeNS 取真正的关系 id。
+   */
+  const presentation = parseXmlRaw(presentationXml)
+  if (!presentation) return []
+
+  const sizeEl = presentation.getElementsByTagNameNS('*', 'sldSz')[0]
+  // 部分运行环境不支持命名空间查询，退回正则取页面尺寸。
+  const sizeMatch = /<(?:\w+:)?sldSz\b[^>]*?\bcx="(\d+)"[^>]*?\bcy="(\d+)"/i.exec(presentationXml)
+  const slideW = Number(sizeEl?.getAttribute('cx') || sizeMatch?.[1] || 0) || 9144000
+  const slideH = Number(sizeEl?.getAttribute('cy') || sizeMatch?.[2] || 0) || 6858000
+
+  const rels = await readRelationships(zip, 'ppt/_rels/presentation.xml.rels')
+  const paths: string[] = []
+  const relNs = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const slideIds = Array.from(presentation.getElementsByTagNameNS('*', 'sldId'))
+  for (const sldId of slideIds) {
+    const id = sldId.getAttributeNS(relNs, 'id') || ''
+    const target = rels.get(id)
+    if (!target) continue
+    paths.push(resolveZipPath('ppt', target))
+  }
+  // 命名空间查询不可用时（部分测试运行时），退回按关系 id 的正则。
+  if (!paths.length) {
+    const ids = presentationXml.match(/<(?:\w+:)?sldId\b[^>]*?>/g) || []
+    for (const raw of ids) {
+      const id = /(?:\s|^)(?:\w+:)?id="(rId[^"]+)"/.exec(raw)?.[1] || ''
+      const target = rels.get(id)
+      if (target) paths.push(resolveZipPath('ppt', target))
+    }
+  }
+  if (!paths.length) {
+    paths.push(
+      ...Object.keys(zip.files)
+        .filter((path) => /^ppt\/slides\/slide\d+\.xml$/.test(path))
+        .sort((a, b) => {
+          const na = Number(/slide(\d+)\.xml$/.exec(a)?.[1] || 0)
+          const nb = Number(/slide(\d+)\.xml$/.exec(b)?.[1] || 0)
+          return na - nb
+        }),
+    )
+  }
+
+  const previews: SlidePreview[] = []
+  for (let index = 0; index < paths.length && index < SLIDE_MAX; index += 1) {
+    const path = paths[index]!
+    const xml = await zip.file(path)?.async('string')
+    if (!xml) continue
+    const html = await renderSlideXml(xml, zip, path, slideW, slideH)
+    if (!html) continue
+    previews.push({ name: `第 ${previews.length + 1} 页`, html })
+  }
+  return previews
 }

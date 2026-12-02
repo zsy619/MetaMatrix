@@ -3948,6 +3948,39 @@
   line-height: 1.4;
   flex-shrink: 0;
 }
+
+/* 导出设置区：批注 / 版本 / 在场人剔除开关 + PDF 大纲与目录页 */
+.rte-export-options {
+  margin: 4px 8px 8px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--tg-border, #e5e6eb);
+  border-radius: 12px;
+  background: #fff;
+}
+.rte-export-options__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tg-text-tertiary, #8f959e);
+  padding: 0 2px 6px;
+}
+.rte-export-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 2px;
+  font-size: 13px;
+  color: var(--tg-text, #1d2129);
+  cursor: pointer;
+}
+.rte-export-option:hover {
+  color: var(--tg-blue, #3390ec);
+}
+.rte-export-option input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--tg-blue, #3390ec);
+  cursor: pointer;
+}
 .rte-hidden-file {
   display: none !important;
 }

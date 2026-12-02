@@ -2,11 +2,13 @@ import { nextTick } from 'vue'
 import { shortcutBlockedByIme } from '../../../utils/rteIme'
 import { refreshLinkCard } from '../../../extensions/linkCard'
 import { ElMessage } from 'element-plus'
+import { Extension } from '@tiptap/core'
 import { useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import type { Doc as YDoc } from 'yjs'
+import type { Awareness } from 'y-protocols/awareness'
 import Placeholder from '@tiptap/extension-placeholder'
 import Underline from '@tiptap/extension-underline'
 import { TextStyle, FontSize, FontFamily, LineHeight } from '@tiptap/extension-text-style'
@@ -19,13 +21,13 @@ import TextAlign from '@tiptap/extension-text-align'
 import Link from '@tiptap/extension-link'
 import { isAttachmentAnchor } from '../../../utils/rteAttachment'
 import { handleLinkDoubleClick, linkHrefAtSelection } from './linkDblClick'
-import { Table } from '@tiptap/extension-table'
-import { RteTableView } from '../../../extensions/rteTableView'
+import { RteTableEnhance, RteTableEnhanceView } from '../../../extensions/rteTableEnhance'
 import { TocBlock } from '../../../extensions/tocBlock'
 import { moveTableColumn, moveTableRow } from '../../../utils/rteTableLayout'
 import { TableRow } from '@tiptap/extension-table-row'
 import { RteImage } from '../../../extensions/rteImage'
 import { RteTableCell, RteTableHeader } from '../../../extensions/rteTableCells'
+import { RteTable } from '../../../extensions/rteTableNamed'
 import { RteHorizontalRule } from '../../../extensions/rteHorizontalRule'
 import { Annotation } from '../../../extensions/annotation'
 import { CommentAnchor } from '../../../extensions/commentAnchor'
@@ -115,6 +117,12 @@ import { MediaHydrate } from '../../../extensions/mediaHydrate'
 import { RteInlineMarkdown } from '../../../extensions/rteInlineMarkdown'
 import { RteAutoLink } from '../../../extensions/rteAutoLink'
 import { BlockIdentity } from '../../../extensions/blockIdentity'
+import { RteImeGuard } from '../../../extensions/rteImeGuard'
+import {
+  blockIdAt,
+  collabBlockLockPlugin,
+  publishBlockLockFor,
+} from '../../knowledge/collab/collabBlockLock'
 import { BlockPermissionGuard } from '../../../extensions/blockPermissionGuard'
 
 type LateFn = (...args: any[]) => any
@@ -321,6 +329,30 @@ function notifyMarkdownParsed(html: string) {
   const collabYDoc = deps.collabDocument?.() ?? null
   const collabProvider = deps.collabProvider?.() ?? null
   const collabUser = deps.collabUser?.() ?? { name: '协作者', color: '#2563eb' }
+  // 协同 awareness：块级编辑锁用它广播「我正在编辑哪一块」。
+  const collabAwareness = (collabProvider as { awareness?: unknown } | null)?.awareness as
+    | Awareness
+    | null
+  /** 本地当前正在编辑的块 id（光标所在块），用于自锁豁免与锁广播。 */
+  let localLockedBlockId: string | null = null
+  // 块级编辑锁扩展：raw Plugin 不能直接进 extensions 数组，用 Extension 包一层。
+  const CollabBlockLockExtension = collabAwareness
+    ? Extension.create({
+        name: 'collabBlockLock',
+        addProseMirrorPlugins() {
+          return [
+            collabBlockLockPlugin({
+              awareness: collabAwareness as Awareness,
+              policy: 'first-wins',
+              getLocalBlockId: () => localLockedBlockId,
+              onBlocked: (hit) => {
+                ElMessage.warning(hit.message || '这一段正在被其他协作者编辑，稍后再试')
+              },
+            }),
+          ]
+        },
+      })
+    : null
 const editor = useEditor({
 
   content: collabYDoc ? undefined : initialEditorContent(),
@@ -362,6 +394,8 @@ const editor = useEditor({
     ParagraphAttrs,
     BlockIdentity,
     BlockPermissionGuard,
+    RteImeGuard.configure({ swallowDelete: true }),
+    RteTableEnhance,
     ...(collabYDoc ? [Collaboration.configure({ document: collabYDoc })] : []),
     ...(collabYDoc && collabProvider
       ? [
@@ -371,6 +405,8 @@ const editor = useEditor({
           }),
         ]
       : []),
+    // 块级编辑锁：别人正在编辑的块，本地输入会被整笔拦下（first-wins）。
+    ...(CollabBlockLockExtension ? [CollabBlockLockExtension] : []),
     PageBreak,
     Columns,
     Column,
@@ -472,7 +508,7 @@ const editor = useEditor({
     }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Table.configure({ resizable: true, handleWidth: 8, View: RteTableView }),
+    RteTable.configure({ resizable: true, handleWidth: 8, View: RteTableEnhanceView }),
     TocBlock,
     TableRow,
     RteTableHeader,
@@ -1143,6 +1179,14 @@ const editor = useEditor({
     syncImageBubbleCaption()
     deps.syncImageCropState?.()
     deps.bumpSuggestions()
+    // 协同块锁：把「我现在编辑哪一块」广播出去，别人就不会同时改同一块。
+    if (collabAwareness) {
+      const blockId = blockIdAt(ed.state.doc, ed.state.selection.from)
+      if (blockId !== localLockedBlockId) {
+        localLockedBlockId = blockId
+        publishBlockLockFor(collabAwareness, blockId, collabUser)
+      }
+    }
   },
   onTransaction: ({ editor: ed, transaction, appendedTransactions }) => {
     if (selectedFormPos.value != null) formSelectionTick.value += 1

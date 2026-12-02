@@ -251,6 +251,10 @@ import {
 import { useImageTools } from './rte/composables/useImageTools'
 import { useDocChrome } from './rte/composables/useDocChrome'
 import { useRteExtensions } from './rte/composables/useRteExtensions'
+import { useRteCommandLayer } from './rte/composables/useRteCommandLayer'
+import RteCommandPalette from './rte/RteCommandPalette.vue'
+import RteShortcutsPanel from './rte/RteShortcutsPanel.vue'
+import RteMultiSelectBar from './rte/RteMultiSelectBar.vue'
 import { useDirectoryPeople } from './rte/composables/useDirectoryPeople'
 import { useKnowledgeDocs } from './rte/composables/useKnowledgeDocs'
 import { useCrossDoc } from './rte/composables/useCrossDoc'
@@ -1297,6 +1301,41 @@ const editor = useRteExtensions({
   mentionDocuments: () => knowledgeDocs.mentionDocuments(),
   mentionBaseEmbed: (nodeId: string) => resolveBaseEmbed(nodeId),
   reapplyTableFilter: (ed, transaction, appended) => reapplyTableFilter(ed as never, transaction, appended),
+})
+
+// 命令层：命令面板（⌘K）、快捷键自定义、多段选择（清单 #1 / #2 / #3 / #94）
+const commandLayer = useRteCommandLayer(editor)
+
+/** 全局快捷键：⌘K 开命令面板，⌘/ 开快捷键设置。输入框内不拦截。 */
+function onCommandLayerKeydown(event: KeyboardEvent) {
+  const target = event.target as HTMLElement | null
+  const tag = target?.tagName?.toLowerCase()
+  // 只避开真正的表单输入框；正文是 contenteditable，⌘K 必须在里面也能开面板。
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+  const mod = event.metaKey || event.ctrlKey
+  if (!mod) return
+  // 先按用户键位表派发命令（命令面板里的每条命令都有键位，可自定义）。
+  if (commandLayer.handleShortcut(event)) return
+  const key = event.key.toLowerCase()
+  // ⌘J 开命令面板（⌘K 已被「插入链接」占用）。
+  if (key === 'j' && !event.shiftKey && !event.altKey) {
+    event.preventDefault()
+    commandLayer.openPalette()
+    return
+  }
+  // ⌘⇧/ 开快捷键设置（⌘/ 是只读的快捷键说明）。
+  if (event.key === '/' && event.shiftKey) {
+    event.preventDefault()
+    commandLayer.openShortcuts()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onCommandLayerKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onCommandLayerKeydown)
 })
 
 watch(
@@ -6322,11 +6361,17 @@ const {
   onExportMenu,
   copyAsFeishuHtml,
   exportAsHtml,
+  exportAsSingleFileHtml,
+  exportAsEpub,
   exportAsPlainText,
   exportAsMarkdown,
   exportAsPng,
   exportAsPdf,
   exportAsDocx,
+  exportCleanOptions,
+  setExportCleanOption,
+  exportPdfOutline,
+  exportPdfToc,
 } = useExport({
   editor,
   title: localTitle,
@@ -8448,6 +8493,12 @@ provideRteBindings({
   toggleToolbarRows,
   exportAsDocx,
   exportAsHtml,
+  exportAsSingleFileHtml,
+  exportAsEpub,
+  exportCleanOptions,
+  setExportCleanOption,
+  exportPdfOutline,
+  exportPdfToc,
   exportAsMarkdown,
   openMarkdownPreviewDialog: () => {
     const ed = editor.value
@@ -9033,6 +9084,31 @@ defineExpose({ focusEditor, editor, onDraftBackup, openRtePrompt, openRteConfirm
     <RtePortals />
     <ChartPanel :host="chartPanelBridge.host" />
     <ColumnsPanel :editor="editor" />
+
+    <!-- 命令层：命令面板 / 快捷键设置 / 多段选择操作条 -->
+    <RteCommandPalette
+      :open="commandLayer.paletteOpen.value"
+      :commands="commandLayer.commands.value"
+      :shortcuts="commandLayer.shortcutText.value"
+      @close="commandLayer.closePalette()"
+      @run="commandLayer.runCommand($event)"
+    />
+    <RteShortcutsPanel
+      :open="commandLayer.shortcutsOpen.value"
+      :entries="commandLayer.keymapEntries.value"
+      @close="commandLayer.closeShortcuts()"
+    />
+    <RteMultiSelectBar
+      :visible="commandLayer.multiSelectBar.value.visible"
+      :count="commandLayer.multiSelectBar.value.count"
+      :chars="commandLayer.multiSelectBar.value.chars"
+      :top="commandLayer.multiSelectBar.value.top"
+      :left="commandLayer.multiSelectBar.value.left"
+      @bold="commandLayer.applyToRanges((ed: any) => ed.chain().focus().toggleBold().run())"
+      @italic="commandLayer.applyToRanges((ed: any) => ed.chain().focus().toggleItalic().run())"
+      @remove="commandLayer.removeRanges()"
+      @clear="commandLayer.clearMultiSelect()"
+    />
 
     <!-- 隐藏文件选择：导入文档 -->
     <input
