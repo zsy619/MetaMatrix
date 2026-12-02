@@ -24,6 +24,8 @@ export type FieldType =
   | "doc"
   | "lookup"
   | "rollup"
+  | "button"
+  | "autonumber"
   | "created_at"
   | "updated_at"
   | "created_by"
