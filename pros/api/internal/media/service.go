@@ -30,6 +30,9 @@ type Service struct {
 	Feishu  FeishuCreds
 	Now     func() time.Time
 	SyncNow bool // tests run Feishu inline; production schedules it
+	// OfficeSoffice 指定 LibreOffice 的 soffice 可执行文件；留空则从 PATH 找。
+	// 找不到时 Office 预览返回 ErrOfficeConverterMissing，前端回落到简化预览。
+	OfficeSoffice string
 }
 
 func (s *Service) now() time.Time {

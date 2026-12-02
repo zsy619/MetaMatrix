@@ -48,17 +48,32 @@ func (s *KnowledgeService) ImportFile(ownerID, projectID uuid.UUID, parentID *uu
 		return nil, fmt.Errorf("%w: 无法解析「%s」，扫描版 PDF、加密文档或异常文件请改用「文件」方式导入",
 			ErrValidation, filepath.Base(filename))
 	}
-	return s.createImportedDoc(ownerID, projectID, parentID, title, html)
+	// Office 原件（docx / xlsx / pptx / pdf）另存一份到素材库：
+	// 在线文档是「解析后的可编辑版本」，原样预览需要原件才能 1:1 还原版式。
+	var extra []map[string]any
+	if source, err := s.saveOfficeSource(ownerID, filename, data); err == nil && source != nil {
+		extra = append(extra, map[string]any{"sourceFile": source})
+	}
+	return s.createImportedDoc(ownerID, projectID, parentID, title, html, extra...)
 }
 
 // createImportedDoc 建文档 + 目录节点的公共路径（导入与飞书同步共用）。
-func (s *KnowledgeService) createImportedDoc(ownerID, projectID uuid.UUID, parentID *uuid.UUID, title, html string) (*model.KnowledgeNode, error) {
-	return s.createImportedNode(ownerID, projectID, parentID, "doc", title, html)
+func (s *KnowledgeService) createImportedDoc(ownerID, projectID uuid.UUID, parentID *uuid.UUID, title, html string, extra ...map[string]any) (*model.KnowledgeNode, error) {
+	return s.createImportedNode(ownerID, projectID, parentID, "doc", title, html, extra...)
 }
 
 // createImportedNode 建一篇文档并挂到目录树上；nodeType 决定左侧展示类型（doc / attachment）。
-func (s *KnowledgeService) createImportedNode(ownerID, projectID uuid.UUID, parentID *uuid.UUID, nodeType, title, html string) (*model.KnowledgeNode, error) {
-	payload, err := json.Marshal(map[string]interface{}{"type": "doc", "html": html})
+//
+// extra 会并进文档 data：目前只有 sourceFile（导入原件落在素材库里的路径），
+// 用来在左侧目录树里对 docx / xlsx / pptx 提供「1:1 原样预览」。
+func (s *KnowledgeService) createImportedNode(ownerID, projectID uuid.UUID, parentID *uuid.UUID, nodeType, title, html string, extra ...map[string]any) (*model.KnowledgeNode, error) {
+	docData := map[string]any{"type": "doc", "html": html}
+	for _, item := range extra {
+		for key, value := range item {
+			docData[key] = value
+		}
+	}
+	payload, err := json.Marshal(docData)
 	if err != nil {
 		return nil, err
 	}
@@ -911,6 +926,27 @@ func (s *KnowledgeService) ImportAttachment(ownerID, projectID uuid.UUID, parent
 	html := attachmentCardHTML(name, path, in.Size, in.MimeType)
 	node, err := s.createImportedNode(ownerID, projectID, parentID, "attachment", title, html)
 	if err != nil {
+		return nil, err
+	}
+	// 附件信息同时写进节点数据：左侧目录树点开时右侧用附件面板在线预览原件，
+	// 而不是只看到一张写着文件名的附件卡片。
+	mime := strings.TrimSpace(in.MimeType)
+	if mime == "" {
+		mime = asset.MimeType
+	}
+	size := in.Size
+	if size <= 0 {
+		size = asset.SizeBytes
+	}
+	payload, err := json.Marshal(map[string]interface{}{
+		"files": []map[string]interface{}{
+			{"path": path, "name": name, "size": size, "mime": mime},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.SaveNodeData(ownerID, projectID, node.ID, "attachment", payload); err != nil {
 		return nil, err
 	}
 	if err := s.addKnowledgeMediaReference(ownerID, asset.ID, node.ID, path); err != nil {

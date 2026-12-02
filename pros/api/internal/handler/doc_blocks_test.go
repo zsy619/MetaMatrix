@@ -24,6 +24,20 @@ type stubDocBlocks struct {
 	doc   uuid.UUID
 	err   error
 	rows  []model.DocBlock
+	guard *model.BlockDeleteGuard
+}
+
+func (s stubDocBlocks) CheckBlockDeletable(actorID, docID, blockID uuid.UUID) (*model.BlockDeleteGuard, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	if _, err := s.GetBlock(actorID, docID, blockID); err != nil {
+		return nil, err
+	}
+	if s.guard != nil {
+		return s.guard, nil
+	}
+	return &model.BlockDeleteGuard{CanDelete: true, ReferencingBlocks: []string{}}, nil
 }
 
 func (s stubDocBlocks) ListBlocks(actorID, docID uuid.UUID) ([]model.DocBlock, error) {

@@ -29,12 +29,16 @@
 | [base-realtime-patch-and-query-error.md](./base-realtime-patch-and-query-error.md) | 多维表格：实时事件局部刷新 + 查询失败归因到筛选条件行 |
 | [kb-rte-optimization-tasklist.md](./kb-rte-optimization-tasklist.md) | 知识库 / 富文本 深度优化任务单（P0/P1/P2，含验收标准） |
 | [kb-rte-optimization-checklist.md](./kb-rte-optimization-checklist.md) | 知识库 / 富文本 深度优化知识点清单（100 条，含落地状态） |
+| [kb-rte-optimization-p0p1-batch.md](./kb-rte-optimization-p0p1-batch.md) | 知识库 / 富文本 P0+P1 批次落地记录：8 模块 30+ 功能点、TipTap v3 命令 API 迁移修复、活体验证数据与下一批任务单 |
+| [rte-table-enhance.md](./rte-table-enhance.md) | 表格能力增强：列宽 / 排序 / 筛选 / 校验内核 + 表格下方增强条 + 校验规则编辑面板 |
+| [rte-perf-observability.md](./rte-perf-observability.md) | 富文本编辑器性能与可观测性：帧率预算 / 打开耗时 / 保存埋点 / 强制落盘 / 崩溃恢复 / 灰度开关 / 错误上报（5 个纯工具 + 主线接线清单） |
 | [kb-rte-p1-batch.md](./kb-rte-p1-batch.md) | 知识库 / 富文本 P1 批次：导出前统计、只读态统一、模板分类筛选、检索超时降级 |
 | [base-engine-多维表格技术方案.md](./base-engine-多维表格技术方案.md) | 多维表格 Base Engine 技术方案：领域模型、字段注册表、查询/公式引擎、实时协同与富文本融合路径 |
 | [base-engine-多维表格验收报告.md](./base-engine-多维表格验收报告.md) | 多维表格 Base Engine 重构验收报告：交付清单、逐项证据、门禁结果与已知限制 |
 | [base-engine-多维表格-三方对照复盘.md](./base-engine-多维表格-三方对照复盘.md) | 多维表格三方对照复盘：ChatGPT 文档编辑器方案 ↔ 多维表格原始规范 ↔ 本项目实现，含写路径前后性能实测与后续计划 |
 | [base-engine-多维表格-优化清单.md](./base-engine-多维表格-优化清单.md) | 多维表格深度优化清单：P0 正确性缺陷（多字段排序 500 / lookup 不自动重算 / 投影 5000 行截断）、P0 性能、P1 能力与执行批次 |
 | [base-engine-MET16-P0落地报告.md](./base-engine-MET16-P0落地报告.md) | MET-16 深度分析的 P0 全部落地报告：分页追加接线、导出拉全量、表单默认可填、人员/分组选择器、OpenAPI 补齐，含活体验证与门禁取证 |
+| [office-preview-1to1.md](./office-preview-1to1.md) | Office / PDF 原件 1:1 在线预览：服务端 LibreOffice 转 PDF、缓存与回落策略、目录树入口、服务器安装要求 |
 | [db-table-naming.md](./db-table-naming.md) | 数据库表命名规范：core / kb / base / media 四域前缀、39 张表改名对照、迁移方式与对智能体的强制条款 |
 | [db-tables.json](./db-tables.json) | 全库 39 张表的机器可读清单（name / domain / purpose / model），改表前先查 |
 | [GLOBAL_RULES/db-naming.md](./GLOBAL_RULES/db-naming.md) | 表命名全局规则速查：对人类与所有智能体强制 |

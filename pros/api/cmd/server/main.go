@@ -170,6 +170,8 @@ func main() {
 		Blobs:  blobs,
 		Root:   cfg.MediaRoot,
 		Secret: cfg.MediaSignSecret,
+		// Office 1:1 预览用的转换器；没有就回落到浏览器端简化预览。
+		OfficeSoffice: cfg.OfficeSofficePath,
 		Feishu: media.FeishuCreds{
 			AppID:     cfg.FeishuAppID,
 			AppSecret: cfg.FeishuAppSecret,
@@ -316,6 +318,7 @@ func main() {
 		library.GET("/upload/chunk/:id", mediaH.ChunkStatus)
 		library.POST("/upload/chunk/:id/part", mediaH.PutChunk)
 		library.POST("/upload/chunk/:id/finish", mediaH.FinishChunk)
+		library.GET("/preview/:id", mediaH.OfficePreview)
 		library.GET("/categories", mediaH.ListCategories)
 		library.POST("/categories", mediaH.CreateCategory)
 		library.PUT("/categories/:id", mediaH.UpdateCategory)
@@ -512,6 +515,7 @@ func main() {
 		knowledge.GET("/commented", knH.ListCommented)
 		knowledge.GET("/unread", knH.ListUnread)
 		knowledge.GET("/docs/:docId/evidence", knH.Evidence)
+	knowledge.GET("/docs/:docId/related", knH.DocRelatedDocs)
 		knowledge.POST("/docs/:docId/transfer", knH.TransferDocument)
 		knowledge.POST("/docs/:docId/summary", knH.RecordEditSummary)
 		knowledge.GET("/docs/:docId/versions/compare", knH.CompareVersions)
@@ -627,6 +631,7 @@ func main() {
 		knowledgeDocs.GET("/:id/audit", auditH.ListAudit)
 		knowledgeDocs.GET("/:id/blocks", blockH.ListBlocks)
 		knowledgeDocs.GET("/:id/blocks/:blockId/refs", blockH.ListBlockRefs)
+	knowledgeDocs.GET("/:id/blocks/:blockId/guard", blockH.CheckDeletable)
 		knowledgeDocs.GET("/:id/blocks/:blockId", blockH.GetBlock)
 		knowledgeDocs.PATCH("/:id/blocks/:blockId/permission", blockH.UpdatePermission)
 		// 知识库 5.0：自定义字段、评论增强、任务块、大纲与目录、docx 导出。

@@ -17,6 +17,7 @@ type docBlockBackend interface {
 	GetBlock(actorID, docID, blockID uuid.UUID) (*model.DocBlock, error)
 	ListBlockRefs(actorID, docID, blockID uuid.UUID) ([]model.DocBlockRef, error)
 	UpdatePermission(actorID, docID, blockID uuid.UUID, permission string) (*model.DocBlock, error)
+	CheckBlockDeletable(actorID, docID, blockID uuid.UUID) (*model.BlockDeleteGuard, error)
 }
 
 // DocBlockHandler 提供派生块只读 API。本轮不做前端 UI。
@@ -119,6 +120,31 @@ type docBlockRefJSON struct {
 	AnchorKey     string  `json:"anchorKey,omitempty"`
 	TargetLabel   string  `json:"targetLabel,omitempty"`
 	Lost          bool    `json:"lost"`
+}
+
+// CheckDeletable GET /documents/:id/blocks/:blockId/guard
+//
+// 删除前的「体检」：返回该块被多少处引用、有多少条未解决评论，
+// 让前端在真正删除前先跟用户确认（清单 #91）。
+func (h *DocBlockHandler) CheckDeletable(ctx context.Context, c *app.RequestContext) {
+	uid, ok := middleware.UserIDFromCtx(c)
+	if !ok {
+		Unauthorized(c, "unauthorized")
+		return
+	}
+	docID, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	blockID, ok := parseID(c, "blockId")
+	if !ok {
+		return
+	}
+	guard, err := h.svc.CheckBlockDeletable(uid, docID, blockID)
+	if handleCollabErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, guard)
 }
 
 func toDocBlockRefJSON(row model.DocBlockRef) docBlockRefJSON {

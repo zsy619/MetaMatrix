@@ -380,7 +380,9 @@ func (h *KnowledgeHandler) SearchSpace(ctx context.Context, c *app.RequestContex
 			filter.To = &t
 		}
 	}
-	hits, err := h.svc.SearchSpace(uid, projectID, filter)
+	// 检索走 DSL：查询串里的 AND/OR/NOT 与字段限定（tag:/type:/author:/space:/from:/to:）
+	// 会被编译成一条 SQL 布尔表达式下推到数据库，结果额外带命中句与前后文。
+	hits, err := h.svc.SearchSpaceDSL(uid, projectID, filter.Query, filter)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -405,11 +407,34 @@ func (h *KnowledgeHandler) Ask(ctx context.Context, c *app.RequestContext) {
 		BadRequest(c, "invalid body")
 		return
 	}
-	answers, err := h.svc.AskSpace(uid, projectID, body.Question, 5)
+	// 问答答案带句子级引用：quote + 字符区间，前端可以据此高亮到句。
+	answers, err := h.svc.AskSpaceCited(uid, projectID, body.Question, 5)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, answers)
+}
+
+// DocRelatedDocs 推荐与某篇文档相关的其它文档（共现引用 / 同标签 / 同作者）。
+func (h *KnowledgeHandler) DocRelatedDocs(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "docId")
+	if !ok {
+		return
+	}
+	limit, _, _, _ := service.NormalizeListPage(string(c.Query("limit")), "")
+	rows, err := h.svc.RelatedDocs(uid, projectID, docID, limit)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
 }
 
 // ---------------------------------------------------------------- 在线协作状态

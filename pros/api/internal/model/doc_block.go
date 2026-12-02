@@ -33,3 +33,20 @@ type DocBlock struct {
 }
 
 func (DocBlock) TableName() string { return "kb_doc_blocks" }
+
+// BlockDeleteGuard 描述「删掉这个块会牵连到什么」。
+//
+// 放在 model 包是为了让 handler 只依赖 model + 自己定义的接口，
+// 不用反向 import service（保持 handler → service 的单向依赖）。
+type BlockDeleteGuard struct {
+	// InboundRefs 是仍在正文里、指向本块的引用条数。
+	InboundRefs int `json:"inboundRefs"`
+	// OpenComments 是挂在本块上、尚未解决的评论数。
+	OpenComments int `json:"openComments"`
+	// ReferencingBlocks 是引用来源块 ID（最多 20 个，用于提示）。
+	ReferencingBlocks []string `json:"referencingBlocks"`
+	// CanDelete 为 false 时表示「删了会留尾巴」，需要用户确认。
+	CanDelete bool `json:"canDelete"`
+	// Reason 是人类可读的提示（可为空）。
+	Reason string `json:"reason,omitempty"`
+}

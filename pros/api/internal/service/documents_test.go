@@ -124,6 +124,7 @@ func openDocumentsSQLite(t *testing.T) *gorm.DB {
 		&docBlockSQLite{},
 		&docBlockRevisionSQLite{},
 		&docBlockRefSQLite{},
+		&docCommentSQLite{},
 	); err != nil {
 		t.Fatal(err)
 	}

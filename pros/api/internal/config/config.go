@@ -23,6 +23,9 @@ type Config struct {
 	CaptchaDebugLoopback bool
 	MediaRoot            string
 	MediaSignSecret      string
+	// OfficeSofficePath 指定 LibreOffice 的 soffice 可执行文件。
+	// 留空则从 PATH 里找 soffice / libreoffice；都没有时 Office 文档只能简化预览。
+	OfficeSofficePath string
 	// MediaObject 是附件对象存储（S3 / MinIO）配置。不齐时回退本地磁盘。
 	MediaObject     MediaObjectConfig
 	FeishuAppID     string
@@ -173,6 +176,7 @@ func Load() Config {
 		CaptchaDebugLoopback:     boolEnv("CAPTCHA_DEBUG_LOOPBACK", runningInCI()),
 		MediaRoot:                mediaRoot,
 		MediaSignSecret:          signSecret,
+		OfficeSofficePath:        strings.TrimSpace(os.Getenv("OFFICE_SOFFICE_PATH")),
 		MediaObject:              loadMediaObjectConfig(),
 		FeishuAppID:              os.Getenv("FEISHU_APP_ID"),
 		FeishuAppSecret:          os.Getenv("FEISHU_APP_SECRET"),

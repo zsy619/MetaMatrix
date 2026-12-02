@@ -503,3 +503,63 @@ func parseOptionalUUID(raw *string) (*uuid.UUID, error) {
 	}
 	return &id, nil
 }
+
+// OfficePreview 把办公文档转成 PDF 返回，用于 1:1 在线预览。
+//
+// - 源文件是 PDF：直接返回原件。
+// - 源文件是 docx / xlsx / pptx 等：服务端用 LibreOffice 转成 PDF。
+// - 服务器没装转换器：501 + office_preview_unavailable，前端回落到简化预览。
+func (h *MediaHandler) OfficePreview(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	out, err := h.svc.OfficePreview(ctx, uid, id)
+	if err != nil {
+		switch {
+		case errors.Is(err, media.ErrOfficeConverterMissing):
+			c.JSON(http.StatusNotImplemented, map[string]string{
+				"code":    "office_preview_unavailable",
+				"message": "服务器未开启 Office 1:1 转换，请使用简化预览",
+			})
+		case errors.Is(err, media.ErrOfficeUnsupported):
+			c.JSON(http.StatusUnsupportedMediaType, map[string]string{
+				"code":    "office_preview_unsupported",
+				"message": "该文件类型不支持 Office 预览",
+			})
+		default:
+			h.fail(c, err)
+		}
+		return
+	}
+	defer out.Body.Close()
+	c.Header("Content-Type", "application/pdf")
+	c.Header("Content-Disposition", `inline; filename="`+sanitizeFileName(out.FileName)+`"`)
+	c.Header("Content-Length", strconv.FormatInt(out.Size, 10))
+	c.Header("Cache-Control", "private, max-age=600")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Status(http.StatusOK)
+	_, _ = io.Copy(c, out.Body)
+}
+
+// sanitizeFileName 清掉会破坏 Content-Disposition 的字符。
+func sanitizeFileName(name string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case '"', '\\', '\r', '\n':
+			return '_'
+		}
+		if r < 0x20 {
+			return -1
+		}
+		return r
+	}, name)
+	if cleaned == "" {
+		return "preview.pdf"
+	}
+	return cleaned
+}

@@ -55,6 +55,21 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	f KnowledgeSearchFilter,
 	fullText bool,
 ) ([]KnowledgeSearchHit, error) {
+	return s.searchSpaceExtendedDSLCtx(ctx, ownerID, projectID, f, fullText, nil)
+}
+
+// searchSpaceExtendedDSLCtx 是检索主实现。
+//
+// dsl 非 nil 时整棵条件树会被编译成一条 SQL 布尔表达式直接下推到数据库，
+// 不再走「先查一批再在内存里过滤」的老路（老的布尔过滤见 filterSearchHits）。
+func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	projectID *uuid.UUID,
+	f KnowledgeSearchFilter,
+	fullText bool,
+	dsl *SearchNode,
+) ([]KnowledgeSearchHit, error) {
 	if projectID != nil {
 		if err := s.assertSpaceAccess(ownerID, *projectID, SpaceRoleViewer); err != nil {
 			return nil, err
@@ -64,16 +79,34 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		f.Limit = 30
 	}
 	rawQuery := f.Query
-	syn := ParseSearchSyntax(f.Query)
-	hasSyntax := syn.Title != "" || syn.Tag != "" || syn.From != ""
-	if hasSyntax {
-		f.Query = syn.Rest
+	// DSL 模式下由条件树接管匹配，旧的 title:/tag:/from: 语法不再重复解析，
+	// 否则同一条条件会被解析两次（from 的语义还不一样）。
+	var syn SearchSyntax
+	hasSyntax := false
+	if dsl == nil {
+		syn = ParseSearchSyntax(f.Query)
+		hasSyntax = syn.Title != "" || syn.Tag != "" || syn.From != ""
+		if hasSyntax {
+			f.Query = syn.Rest
+		}
 	}
 	query := strings.TrimSpace(f.Query)
 	like := "%" + strings.ToLower(query) + "%"
+	// matchTerms 是「用于截片段的关键词」：DSL 模式取条件树里的关键词，
+	// 老模式取整串查询词。
+	var matchTerms []string
+	if dsl != nil {
+		matchTerms = searchDSLTerms(dsl)
+	} else if query != "" {
+		matchTerms = []string{query}
+	}
+	matchTerm := ""
+	if len(matchTerms) > 0 {
+		matchTerm = matchTerms[0]
+	}
 	db := s.db.WithContext(ctx)
 	var syntaxAuthors []uuid.UUID
-	if syn.From != "" {
+	if dsl == nil && syn.From != "" {
 		syntaxAuthors = s.usersByName(syn.From)
 		if len(syntaxAuthors) == 0 {
 			return []KnowledgeSearchHit{}, nil
@@ -118,14 +151,23 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		}
 		q = q.Where("created_by = ?", author)
 	}
-	if syn.Title != "" {
-		q = q.Where(titleMatch+" ?", titleLike)
-	}
-	if syn.Tag != "" {
-		q = q.Where("("+aliasMatch+" ? OR document_id IN (SELECT doc_id FROM kb_doc_properties WHERE "+s.ilike("tags")+" ?))", tagLike, tagLike)
-	}
-	if len(syntaxAuthors) > 0 {
-		q = q.Where("created_by IN ?", syntaxAuthors)
+	if dsl != nil {
+		// 整棵条件树编译成一条 SQL 布尔表达式，AND/OR/NOT 全部在数据库里求值。
+		clause, args := newSearchCompiler(s, fullText, false).compile(dsl)
+		if clause == "" {
+			return []KnowledgeSearchHit{}, nil
+		}
+		q = q.Where(clause, args...)
+	} else {
+		if syn.Title != "" {
+			q = q.Where(titleMatch+" ?", titleLike)
+		}
+		if syn.Tag != "" {
+			q = q.Where("("+aliasMatch+" ? OR document_id IN (SELECT doc_id FROM kb_doc_properties WHERE "+s.ilike("tags")+" ?))", tagLike, tagLike)
+		}
+		if len(syntaxAuthors) > 0 {
+			q = q.Where("created_by IN ?", syntaxAuthors)
+		}
 	}
 	if f.From != nil {
 		q = q.Where("updated_at >= ?", *f.From)
@@ -133,7 +175,7 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	if f.To != nil {
 		q = q.Where("updated_at <= ?", *f.To)
 	}
-	if query != "" {
+	if query != "" && dsl == nil {
 		// 拼音列由前端用 pinyin-pro 生成，中文场景可直接按拼音或首字母命中。
 		//
 		// 用 ILIKE（而不是 LOWER(x) LIKE）：ILIKE 能命中 pg_trgm 的 GIN 索引，
@@ -185,23 +227,31 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 	}
 
 	// 未挂进目录的文档也要能被搜到（跨类型检索）。
-	if query != "" || hasSyntax {
+	if query != "" || hasSyntax || dsl != nil {
 		docQ := db.Where("owner_user_id = ?", ownerID)
-		if query != "" {
-			if fullText {
-				docQ = docQ.Where(contentMatch+" ?", like)
-			} else {
-				docQ = docQ.Where(titleMatch+" ?", like)
+		if dsl != nil {
+			// 散落文档没有节点行，按 kb_documents 的列重新编译一份条件。
+			clause, args := newSearchCompiler(s, fullText, true).compile(dsl)
+			if clause != "" {
+				docQ = docQ.Where(clause, args...)
 			}
-		}
-		if syn.Title != "" {
-			docQ = docQ.Where(titleMatch+" ?", titleLike)
-		}
-		if syn.Tag != "" {
-			docQ = docQ.Where("id IN (SELECT doc_id FROM kb_doc_properties WHERE "+s.ilike("tags")+" ?)", tagLike)
-		}
-		if len(syntaxAuthors) > 0 {
-			docQ = docQ.Where("owner_user_id IN ?", syntaxAuthors)
+		} else {
+			if query != "" {
+				if fullText {
+					docQ = docQ.Where(contentMatch+" ?", like)
+				} else {
+					docQ = docQ.Where(titleMatch+" ?", like)
+				}
+			}
+			if syn.Title != "" {
+				docQ = docQ.Where(titleMatch+" ?", titleLike)
+			}
+			if syn.Tag != "" {
+				docQ = docQ.Where("id IN (SELECT doc_id FROM kb_doc_properties WHERE "+s.ilike("tags")+" ?)", tagLike)
+			}
+			if len(syntaxAuthors) > 0 {
+				docQ = docQ.Where("owner_user_id IN ?", syntaxAuthors)
+			}
 		}
 		if projectID != nil {
 			docQ = docQ.Where("project_id = ?", *projectID)
@@ -230,7 +280,7 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 				NodeType:   "loose-" + doc.CanvasType,
 				AuthorID:   doc.OwnerUserID.String(),
 				UpdatedAt:  doc.UpdatedAt,
-				Snippet:    snippetFromText(doc.ContentText, query),
+				Snippet:    snippetFromTerms(doc.ContentText, matchTerms),
 				Words:      len([]rune(strings.TrimSpace(stripHTML(doc.ContentText)))),
 			})
 		}
@@ -255,18 +305,23 @@ func (s *KnowledgeService) searchSpaceExtendedCtx(
 		if !ok {
 			continue
 		}
-		hits[i].Snippet = snippetFromText(body, query)
+		hits[i].Snippet = snippetFromTerms(body, matchTerms)
 		hits[i].Words = len([]rune(strings.TrimSpace(stripHTML(body))))
 	}
 
 	s.fillSpaceNames(hits)
-	s.attachCommentAnchors(hits, query)
+	s.attachCommentAnchors(hits, matchTerm)
 
 	switch f.Sort {
 	case "word":
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Words > hits[j].Words })
 	case "title":
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Title < hits[j].Title })
+	}
+	if dsl != nil {
+		// DSL 模式的条件已经在 SQL 里求过值，不能再套老的内存布尔过滤，
+		// 否则 OR/NOT 语义会被老的 AND 语义二次裁掉。
+		return hits, nil
 	}
 	return filterSearchHits(rawQuery, hits), nil
 }
@@ -410,6 +465,35 @@ func snippetFromText(contentText, query string) string {
 	return truncateRunes(text, 120)
 }
 
+// snippetFromTerms 从正文里截取命中任一关键词的一段文字。
+//
+// 与 snippetFromText 的区别：一次给多个词（DSL 的关键词列表），
+// 按出现顺序挑第一个真正命中的词来定位。
+func snippetFromTerms(contentText string, terms []string) string {
+	text := strings.TrimSpace(stripHTML(contentText))
+	if text == "" {
+		return ""
+	}
+	if len(terms) == 0 {
+		return truncateRunes(text, 120)
+	}
+	lower := strings.ToLower(text)
+	for _, t := range terms {
+	t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		if idx := strings.Index(lower, strings.ToLower(t)); idx >= 0 {
+			start := idx - 40
+			if start < 0 {
+				start = 0
+			}
+			return truncateRunes(text[start:], 160)
+		}
+	}
+	return truncateRunes(text, 120)
+}
+
 // searchSpaceExtendedTimeout 检索入口：超时后降级为只按标题命中。
 func (s *KnowledgeService) searchSpaceExtendedTimeout(
 	ctx context.Context,
@@ -417,9 +501,20 @@ func (s *KnowledgeService) searchSpaceExtendedTimeout(
 	projectID *uuid.UUID,
 	f KnowledgeSearchFilter,
 ) ([]KnowledgeSearchHit, error) {
+	return s.searchSpaceExtendedTimeoutDSL(ctx, ownerID, projectID, f, nil)
+}
+
+// searchSpaceExtendedTimeoutDSL 是带 DSL 的检索入口：超时后降级为只按标题类字段命中。
+func (s *KnowledgeService) searchSpaceExtendedTimeoutDSL(
+	ctx context.Context,
+	ownerID uuid.UUID,
+	projectID *uuid.UUID,
+	f KnowledgeSearchFilter,
+	dsl *SearchNode,
+) ([]KnowledgeSearchHit, error) {
 	runCtx, cancel := context.WithTimeout(ctx, knowledgeSearchTimeout)
 	defer cancel()
-	hits, err := s.searchSpaceExtendedCtx(runCtx, ownerID, projectID, f, true)
+	hits, err := s.searchSpaceExtendedDSLCtx(runCtx, ownerID, projectID, f, true, dsl)
 	if err == nil {
 		return hits, nil
 	}
@@ -429,7 +524,7 @@ func (s *KnowledgeService) searchSpaceExtendedTimeout(
 	// 全文扫正文太慢：降级为只按标题命中，宁可少召回也不让请求挂死。
 	fallbackCtx, fallbackCancel := context.WithTimeout(context.Background(), knowledgeSearchFallbackTimeout)
 	defer fallbackCancel()
-	fallbackHits, fallbackErr := s.searchSpaceExtendedCtx(fallbackCtx, ownerID, projectID, f, false)
+	fallbackHits, fallbackErr := s.searchSpaceExtendedDSLCtx(fallbackCtx, ownerID, projectID, f, false, dsl)
 	if fallbackErr != nil {
 		return nil, fallbackErr
 	}
