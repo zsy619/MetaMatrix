@@ -94,4 +94,20 @@ describe('表格行筛选在编辑后仍在', () => {
     expect(applyTableRowFilter(editor, '1，200')).toBe(1)
     expect(rowDisplays(editor)[1]).toBe('')
   })
+
+  it('搜 1200 能对上全角数字和人民币符号', () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    editor = new Editor({
+      element: host,
+      extensions: [StarterKit, Table, TableRow, TableHeader, TableCell],
+      content: `<table><tbody>
+        <tr><th><p>金额</p></th></tr>
+        <tr><td><p>￥１，２００</p></td></tr>
+        <tr><td><p>80</p></td></tr>
+      </tbody></table>`,
+    })
+    expect(applyTableRowFilter(editor, '1200')).toBe(1)
+    expect(rowDisplays(editor)).toEqual(['', '', 'none'])
+  })
 })
