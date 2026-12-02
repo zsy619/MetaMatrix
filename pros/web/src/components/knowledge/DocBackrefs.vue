@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { listBackrefs, type PageReference } from '../../api/knowledge'
 import { listDocBackrefs, type DocBackref } from '../../modules/base/api'
 
@@ -12,6 +12,7 @@ const refs = ref<PageReference[]>([])
 /** 多维表格引用：哪些表格记录通过「关联文档」字段指向本文档。 */
 const baseRefs = ref<DocBackref[]>([])
 const loading = ref(false)
+const route = useRoute()
 const router = useRouter()
 
 async function load() {
@@ -71,6 +72,7 @@ function open(ref: PageReference) {
   void router.push({
     name: 'knowledge-doc',
     params: { projectId: props.projectId, documentId: ref.sourceDocId },
+    query: route.query,
   })
 }
 

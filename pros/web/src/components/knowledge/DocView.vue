@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowLeft,
@@ -283,6 +283,7 @@ function refillPlaceholders() {
 }
 /** 阅读位置记忆作用域：同一篇文档下次打开回到上次滚动的地方。 */
 const scrollMemoryKey = computed(() => `doc:${props.documentId}`)
+const route = useRoute()
 const router = useRouter()
 const commentFocus = computed(() => String(router.currentRoute.value.query.comment || ''))
 watch(commentFocus, (id) => {
@@ -556,6 +557,7 @@ function onEditorClick(e: MouseEvent) {
       void router.push({
         name: 'knowledge-doc',
         params: { projectId: props.projectId, documentId: docId },
+        query: route.query,
       })
     }
     return

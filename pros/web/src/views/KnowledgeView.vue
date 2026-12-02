@@ -17,6 +17,7 @@ import FolderPanel from '../components/knowledge/FolderPanel.vue'
 import AttachmentPanel from '../components/knowledge/AttachmentPanel.vue'
 import type { KnowledgeNode, KnowledgeSpace } from '../api/knowledge'
 import { friendlyApiMessage } from '../utils/apiMessage'
+import { keepKnowledgeSpace } from '../utils/knowledgeRoute'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 const route = useRoute()
@@ -72,6 +73,11 @@ async function loadSpaces() {
   } catch {
     spaces.value = []
   }
+}
+
+/** 留在当前知识库里跳转：点目录、回概览都不能把 space 清掉。 */
+function spaceQuery() {
+  return keepKnowledgeSpace(route.query, currentSpaceId.value)
 }
 
 /** 切换知识库：带上 space 查询参数，目录树随之过滤。 */
@@ -133,7 +139,11 @@ function openDoc(node: KnowledgeNode, editorTemplateId?: string) {
   folderView.value = null
   attachmentNode.value = null
   pendingEditorTemplate.value = editorTemplateId ?? ''
-  void router.replace({ name: 'knowledge-doc', params: { projectId: projectId.value, documentId: node.documentId ?? '' } })
+  void router.replace({
+    name: 'knowledge-doc',
+    params: { projectId: projectId.value, documentId: node.documentId ?? '' },
+    query: spaceQuery(),
+  })
 }
 
 function openHome() {
@@ -143,7 +153,7 @@ function openHome() {
   canvasNode.value = null
   folderView.value = null
   attachmentNode.value = null
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
+  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
 }
 
 function openDocById(documentId: string) {
@@ -153,7 +163,11 @@ function openDocById(documentId: string) {
   canvasNode.value = null
   folderView.value = null
   attachmentNode.value = null
-  void router.replace({ name: 'knowledge-doc', params: { projectId: projectId.value, documentId } })
+  void router.replace({
+    name: 'knowledge-doc',
+    params: { projectId: projectId.value, documentId },
+    query: spaceQuery(),
+  })
 }
 
 /** 多维表格里的「关联文档」字段：按节点 ID 在目录树里找，再走既有打开逻辑。 */
@@ -183,7 +197,7 @@ function openKnowledgeNodeById(nodeId: string) {
 }
 
 function backToTree() {
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
+  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
 }
 
 /** 表格 / 导图节点：右侧切换到结构化编辑器。 */
@@ -197,7 +211,7 @@ function openStructuredNode(node: KnowledgeNode) {
   folderView.value = null
   mainTab.value = 'doc'
   showHome.value = false
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
+  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
 }
 
 /** 附件 / 图片节点：右侧用附件面板预览原始文件。 */
@@ -208,7 +222,7 @@ function openAttachmentNode(node: KnowledgeNode) {
   folderView.value = null
   mainTab.value = 'doc'
   showHome.value = false
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
+  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
 }
 
 /** 正文内嵌数据库块：打开知识库树上既有的独立表格，不另建一份。 */
@@ -234,7 +248,7 @@ function openCanvasNode(node: KnowledgeNode, templateId?: string) {
   attachmentNode.value = null
   showHome.value = false
   mainTab.value = 'doc'
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
+  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
 }
 
 /** 点击文件夹：右侧展示该文件夹的子节点列表。 */
@@ -245,7 +259,7 @@ function openFolder(folder: KnowledgeNode, children: KnowledgeNode[]) {
   attachmentNode.value = null
   showHome.value = false
   mainTab.value = 'doc'
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value } })
+  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
 }
 
 /** 子列表里点开一项：按节点类型分派到对应编辑器。 */
