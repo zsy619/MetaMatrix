@@ -26,12 +26,10 @@ const props = withDefaults(
     modelValue?: string
     /** 「恢复默认图标」按钮的目标值。 */
     defaultIcon?: string
-    /** 面板宽度（px）。 */
-    width?: number
     /** 嵌在固定弹层里时由外层定高，自己不再写死高度。 */
     embedded?: boolean
   }>(),
-  { modelValue: '', defaultIcon: '', width: ICON_PICKER_WIDTH, embedded: false },
+  { modelValue: '', defaultIcon: '', embedded: false },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -145,10 +143,7 @@ function clearRecents() {
 <template>
   <div
     class="icon-picker"
-    :style="{
-      width: `${props.width}px`,
-      height: props.embedded ? undefined : `${ICON_PICKER_HEIGHT}px`,
-    }"
+    :style="props.embedded ? undefined : { width: `${ICON_PICKER_WIDTH}px`, height: `${ICON_PICKER_HEIGHT}px` }"
   >
     <div class="icon-picker__head">
       <div class="icon-picker__search">

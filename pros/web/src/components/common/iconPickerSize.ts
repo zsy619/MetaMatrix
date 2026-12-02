@@ -7,3 +7,12 @@
  */
 export const ICON_PICKER_WIDTH = 420
 export const ICON_PICKER_HEIGHT = 560
+
+/** 视口放得下时恒为 420×560；放不下才收到视口内，各入口仍然同一套算法。 */
+export function iconPickerPanelSize(viewportWidth: number, viewportHeight: number): { width: number; height: number } {
+  const margin = 24
+  return {
+    width: Math.min(ICON_PICKER_WIDTH, Math.max(280, viewportWidth - margin)),
+    height: Math.min(ICON_PICKER_HEIGHT, Math.max(360, viewportHeight - margin)),
+  }
+}
