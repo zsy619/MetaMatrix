@@ -100,6 +100,7 @@ import {
   fetchTableSummary,
   transferRecord,
   recalcLookupRollup,
+  reviseTable,
   type BaseEmbedder,
 } from "./api";
 import type {
@@ -1431,6 +1432,35 @@ function onColumnSettings(payload: { fieldId: string }) {
  * 改动关联表后服务端会自动重算，但重算可能失败或还没跑完。
  * 给一个就地重算的入口，用户不用去字段管理器里找。
  */
+const revising = ref(false)
+
+/** 一键修订当前表，并列出已经处理好和仍要人处理的事。 */
+async function onReviseTable() {
+  const tableId = activeTable.value?.id
+  if (!tableId || revising.value) return
+  revising.value = true
+  try {
+    const report = await reviseTable(props.projectId, tableId)
+    if (activeTableId.value) {
+      views.value = await listViews(props.projectId, activeTableId.value)
+    }
+    await runQuery()
+    const lines = (report.lines ?? []).map((line) => `${line.done ? "已处理" : "仍待处理"}：${line.text}`)
+    try {
+      await ElMessageBox.alert(lines.join("\n") || "没有需要修订的内容", "一键修订", {
+        confirmButtonText: "知道了",
+        customClass: "be-revise-box",
+      })
+    } catch {
+      /* 关掉说明框 */
+    }
+  } catch (err) {
+    ElMessage.error((err as Error).message || "修订失败")
+  } finally {
+    revising.value = false
+  }
+}
+
 async function onColumnRecalc() {
   const tableId = activeTable.value?.id;
   if (!tableId) return;
@@ -2077,6 +2107,12 @@ onBeforeUnmount(() => {
         </div>
         <!-- 数据组 -->
         <div class="be-btngroup">
+          <el-tooltip
+            content="补上附件和成员的可搜文本，重算引用与汇总，并清掉失效的排序和分组"
+            placement="bottom"
+          >
+            <el-button size="small" :loading="revising" @click="onReviseTable">一键修订</el-button>
+          </el-tooltip>
           <el-button size="small" :icon="Download" @click="openExport"
             >导出</el-button
           >
@@ -2655,5 +2691,13 @@ onBeforeUnmount(() => {
   flex: none;
   font-size: 12px;
   color: var(--tg-text-3);
+}
+</style>
+
+<style>
+.be-revise-box .el-message-box__message {
+  white-space: pre-line;
+  text-align: left;
+  line-height: 1.6;
 }
 </style>

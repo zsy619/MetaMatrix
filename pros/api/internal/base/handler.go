@@ -116,6 +116,28 @@ func pathUUID(c *app.RequestContext, name string) (uuid.UUID, bool) {
 
 // —— Base ——
 
+// ReviseTable 一键修订当前表：补可搜文本、重算引用汇总、清理视图规则。
+func (h *Handler) ReviseTable(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := projectID(c)
+	if !ok {
+		return
+	}
+	tableID, ok := pathUUID(c, "tableId")
+	if !ok {
+		return
+	}
+	report, err := h.svc.ReviseTable(ctx, uid, projectID, tableID)
+	if err != nil {
+		handleErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, report)
+}
+
 // RetryMigration 再试一次失败的旧表迁移。
 func (h *Handler) RetryMigration(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)
