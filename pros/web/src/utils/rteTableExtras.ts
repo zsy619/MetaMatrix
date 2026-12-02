@@ -144,8 +144,8 @@ export function compareTableCellText(a: string, b: string, asc = true): number {
   const kb = tableSortKey(b)
   const rank = { num: 0, date: 1, text: 2 } as const
   if (ka.kind !== kb.kind) {
-    const diff = rank[ka.kind] - rank[kb.kind]
-    return asc ? diff : -diff
+    // 倒序只翻转同一种值。文字和空单元格始终排在数字、日期后面。
+    return rank[ka.kind] - rank[kb.kind]
   }
   if (ka.kind === 'text' && kb.kind === 'text') {
     const diff = ka.value.localeCompare(kb.value, 'zh')
