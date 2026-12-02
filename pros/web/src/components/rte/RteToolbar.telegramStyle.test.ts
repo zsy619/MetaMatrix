@@ -6,6 +6,7 @@
  * - Telegram 风格下分组拖拽手柄仍可见；
  * - 「更多」面板里有「工具栏设置」入口，可打开分组按钮的显隐 / 顺序面板。
  */
+import { readFileSync } from 'node:fs'
 import { nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -41,6 +42,17 @@ async function mountEditor(expanded: boolean) {
 describe('Telegram 风格工具栏', () => {
   beforeEach(() => {
     localStorage.clear()
+  })
+
+  it('功能区栏目是分段控件，命令图标选中才用品牌蓝', () => {
+    const ui = readFileSync('src/components/rte/styles/telegram.ui.css', 'utf8')
+    const ribbon = ui.slice(ui.indexOf('3) Ribbon'), ui.indexOf('3c)'))
+    expect(ribbon).toContain('--tg-blue')
+    expect(ribbon).toContain('999px')
+    expect(ribbon).toContain('--tg-surface-2')
+    expect(ribbon).not.toContain('--rte-icon-fg')
+    expect(ribbon).not.toContain('linear-gradient')
+    expect(ribbon).not.toContain('#f2f2f7')
   })
 
   it('最大化（功能区）始终保持原始 Ribbon 样式，不被 Telegram 风格改写', async () => {

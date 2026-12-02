@@ -115,14 +115,13 @@ describe('新功能区按钮', () => {
     document.body.innerHTML = ''
   })
 
-  it('颜色按钮用分组色块和白色字形，底下留当前文字颜色', async () => {
+  it('颜色按钮用当前色的线稿，底下留色条', async () => {
     const css = readFileSync('src/components/rte/styles/editor.scoped.css', 'utf8')
     const rule = css.slice(css.indexOf('.rte-tool-icon.rte-color-icon {'))
     expect(rule.startsWith('.rte-tool-icon.rte-color-icon {')).toBe(true)
     const block = rule.slice(0, rule.indexOf('}') + 1)
-    expect(block).toContain('var(--rte-icon-bg')
+    expect(block).toContain('var(--rte-color-bar')
     expect(block).not.toContain('background: #fff')
-    expect(css).toContain('.rte-color-icon .rte-ep-icon) {\n  color: #fff;')
     expect(css).toContain('.rte-color-icon::after')
 
     const wrapper = await mountEditor()

@@ -6855,13 +6855,9 @@ html.rte-image-preview-open .tippy-box {
 }
 
 /* ==========================================================================
-   Ribbon 功能区深度重构（对齐 Office Word 功能区观感）
-   1) 分组标题从「整行居中」改为「分组末端右对齐」——Word 把组名放在该组命令的
-      右下角，原实现里组名飘在整行正中间、与左侧命令脱节；
-   2) 栏目条（#f3f2f1）与命令区（白底）分层，命令区底部补 1px 分隔线；
-   3) 拖拽手柄 / ⚙ 保持低调（默认低透明，hover 提亮），不破坏 Office 观感。
-   说明：这里的 !important 用于压过 editor.scoped.css 中的同规则
-   （scoped 编译后带 data-v-hash，特异性更高），否则改不动已展开态的定位。
+   Ribbon 功能区分组标题：靠右贴在命令带底部，颜色走 Telegram 次级文字。
+   拖拽手柄 / ⚙ 默认低调，悬停才显形。
+   说明：!important 用于压过 editor.scoped.css 中带 data-v-hash 的定位。
    ========================================================================== */
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-tool-group > .rte-group-head {
   justify-content: flex-end !important;
@@ -6873,12 +6869,12 @@ html.rte-image-preview-open .tippy-box {
   font-size: 11.5px !important;
   font-weight: 500 !important;
   line-height: 18px;
-  color: #605e5c !important;
-  letter-spacing: 0.02em;
+  color: var(--tg-text-3, #8e8e8e) !important;
+  letter-spacing: 0;
   cursor: grab;
 }
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-group-label:hover {
-  color: #1d4ed8 !important;
+  color: var(--tg-blue, #3390ec) !important;
 }
 /* 手柄 / 个性化齿轮：常驻低调，hover 才显形（Office 观感优先，功能不丢） */
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-group-handle {
@@ -6901,10 +6897,10 @@ html.rte-image-preview-open .tippy-box {
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-group-settings:hover {
   opacity: 1;
 }
-/* 命令区白底 + 底部分隔线（Word 功能区层次） */
+/* 命令区白底 + 发丝线 */
 .rte-root.expanded .rte-toolbar:not(.is-one-row) .rte-toolbar-tools {
-  background: #fff;
-  border-bottom: 1px solid #e8e6e4;
+  background: var(--tg-surface, #fff);
+  border-bottom: 1px solid var(--tg-border, #e6e6e6);
 }
 /* ==========================================================================
    「更多」面板 · 工具栏设置入口（分组按钮显隐 / 顺序 / 恢复默认）
