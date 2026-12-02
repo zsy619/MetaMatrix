@@ -340,8 +340,10 @@ const days = computed(() =>
           <div
             v-if="!bar.unscheduled"
             class="be-gantt__bar"
-            :class="{ 'is-critical': criticalIds.has(bar.row.id) }"
-            :class="{ 'is-selected': selectedId === bar.row.id }"
+            :class="{
+              'is-critical': criticalIds.has(bar.row.id),
+              'is-selected': selectedId === bar.row.id,
+            }"
             :style="{ left: `${bar.offset}px`, width: `${bar.width}px` }"
             @pointerdown="onBarPointerDown($event, bar.row.id, 'move')"
           >
