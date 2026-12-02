@@ -14,6 +14,11 @@
  */
 const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) || '/api').replace(/\/+$/, '')
 
+/** API 基址（开发是 /api，生产是站点外的 API 域）。 */
+export function mediaApiBase(): string {
+  return API_BASE
+}
+
 export function mediaFetchUrl(path: string): string | null {
   const queryAt = path.indexOf('?')
   const base = queryAt >= 0 ? path.slice(0, queryAt) : path

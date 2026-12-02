@@ -4,8 +4,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ChatDotRound,
   Files,
+  PriceTag,
   Refresh,
   RefreshLeft,
+  Search,
   Sort,
   Stamp,
 } from '@element-plus/icons-vue'
@@ -14,6 +16,17 @@ import { listVersionComments } from '../../api/knowledge_v5'
 import type { DocComment } from '../../api/knowledge'
 import type { DocVersion } from '../../api/knowledge'
 import type { RestoredVersion } from './collab/yDocVersion'
+import {
+  VERSION_TAG_PRESETS,
+  collectTagStats,
+  filterVersions,
+  loadVersionTags,
+  normalizeTag,
+  saveVersionTags,
+  toggleVersionTag,
+  versionTagsOf,
+  type VersionTagMap,
+} from './collab/collabVersionTags'
 
 const props = defineProps<{ documentId: string }>()
 const emit = defineEmits<{ restored: [payload: RestoredVersion] }>()
@@ -40,6 +53,44 @@ const showContext = ref(false)
 const versionComments = ref<DocComment[]>([])
 const commentsOpen = ref(false)
 const commentsVersion = ref('')
+/* ---------------- 版本标签（清单 65） ---------------- */
+/** 版本 → 标签列表。本地存储（后端暂时只有一个 label 字段，撑不起多标签）。 */
+const tagMap = ref<VersionTagMap>({})
+/** 搜索关键词：命中标签 / 备注 / 标题 / 作者 / 版本号。 */
+const keyword = ref('')
+/** 当前按哪个标签筛选；空表示全部。 */
+const activeTag = ref('')
+/** 自定义标签输入框。 */
+const tagInput = ref('')
+
+/** 筛选后的版本列表。 */
+const visibleVersions = computed(() =>
+  filterVersions(versions.value, {
+    keyword: keyword.value,
+    tag: activeTag.value,
+    tagMap: tagMap.value,
+  }),
+)
+
+/** 标签筛选条：预设标签 + 本文档已用过的标签，带使用次数。 */
+const tagFilters = computed(() => {
+  const stats = collectTagStats(tagMap.value)
+  const used = new Set(stats.map((s) => s.tag))
+  const out: Array<{ tag: string; count: number }> = []
+  for (const preset of VERSION_TAG_PRESETS) {
+    if (used.has(preset)) {
+      out.push({ tag: preset, count: stats.find((s) => s.tag === preset)?.count ?? 0 })
+      used.delete(preset)
+    }
+  }
+  for (const s of stats) {
+    if (used.has(s.tag)) out.push({ tag: s.tag, count: s.count })
+  }
+  return out
+})
+
+/** 是否正在筛选（用于区分「没有版本」和「没有匹配结果」）。 */
+const filtering = computed(() => !!keyword.value.trim() || !!activeTag.value)
 
 type DiffLine = { kind: 'add' | 'del' | 'ctx'; text: string }
 
@@ -85,6 +136,7 @@ async function load() {
   try {
     versions.value = await listDocVersions(props.documentId, 30)
     authors.value = await listVersionAuthors(props.documentId).catch(() => ({}))
+    tagMap.value = loadVersionTags(props.documentId)
     if (versions.value.length >= 2) {
       toId.value = versions.value[0].id
       fromId.value = versions.value[1].id
@@ -97,6 +149,34 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+/* ---------------- 版本标签操作（清单 65） ---------------- */
+
+/** 给版本加/去一个标签，并立刻落盘。 */
+function toggleTag(version: DocVersion, tag: string) {
+  const next = toggleVersionTag(tagMap.value, version.id, tag)
+  tagMap.value = next
+  saveVersionTags(props.documentId, next)
+}
+
+/** 该版本是否已有这个标签。 */
+function hasTag(version: DocVersion, tag: string): boolean {
+  return versionTagsOf(tagMap.value, version.id).includes(tag)
+}
+
+/** 添加自定义标签。 */
+function addCustomTag(version: DocVersion) {
+  const tag = normalizeTag(tagInput.value)
+  if (!tag) return
+  if (!hasTag(version, tag)) toggleTag(version, tag)
+  tagInput.value = ''
+}
+
+/** 清除全部筛选条件。 */
+function clearFilters() {
+  keyword.value = ''
+  activeTag.value = ''
 }
 
 async function compare() {
@@ -223,6 +303,44 @@ onMounted(load)
       </el-button>
     </header>
 
+    <!-- 搜索 + 标签筛选（清单 65） -->
+    <div class="versions__filter">
+      <el-input
+        v-model="keyword"
+        size="small"
+        class="versions__search"
+        placeholder="搜索版本名 / 标签 / 作者"
+        clearable
+      >
+        <template #prefix><el-icon><Search /></el-icon></template>
+      </el-input>
+      <div v-if="tagFilters.length" class="versions__tags">
+        <button
+          type="button"
+          class="versions__tag-chip"
+          :class="{ 'is-on': !activeTag }"
+          @click="activeTag = ''"
+        >
+          全部
+        </button>
+        <button
+          v-for="t in tagFilters"
+          :key="t.tag"
+          type="button"
+          class="versions__tag-chip"
+          :class="{ 'is-on': activeTag === t.tag }"
+          @click="activeTag = activeTag === t.tag ? '' : t.tag"
+        >
+          {{ t.tag }}
+          <span class="versions__tag-count">{{ t.count }}</span>
+        </button>
+      </div>
+      <p v-if="filtering" class="versions__filter-hint">
+        匹配 {{ visibleVersions.length }} / {{ versions.length }} 个版本
+        <button type="button" class="versions__filter-clear" @click="clearFilters">清除</button>
+      </p>
+    </div>
+
     <!-- 对比条：上下两行，避免窄侧栏里下拉框被挤成「V...」 -->
     <div class="versions__compare-bar">
       <div class="versions__picks">
@@ -261,6 +379,9 @@ onMounted(load)
     </div>
 
     <p v-if="loading" class="versions__empty">加载中…</p>
+    <p v-else-if="filtering && !visibleVersions.length" class="versions__empty">
+      没有匹配的版本，换个关键词或清除筛选
+    </p>
     <p v-else-if="!versions.length" class="versions__empty">
       <el-icon class="versions__empty-icon"><Files /></el-icon>
       还没有历史版本，编辑并保存后自动生成
@@ -268,12 +389,25 @@ onMounted(load)
 
     <template v-else>
       <ul class="versions__list">
-        <li v-for="v in versions" :key="v.id" class="versions__item">
+        <li v-for="v in visibleVersions" :key="v.id" class="versions__item">
           <span class="versions__ver">v{{ v.saveVersion }}</span>
           <div class="versions__info">
             <span class="versions__title-line">
               <span class="versions__name">{{ v.label || `版本 ${v.saveVersion}` }}</span>
               <span class="versions__author">{{ authorName(v) }}</span>
+            </span>
+            <span v-if="versionTagsOf(tagMap, v.id).length" class="versions__item-tags">
+              <button
+                v-for="tag in versionTagsOf(tagMap, v.id)"
+                :key="tag"
+                type="button"
+                class="versions__item-tag"
+                :title="`移除标签「${tag}」`"
+                @click="toggleTag(v, tag)"
+              >
+                {{ tag }}
+                <span class="versions__item-tag-x">×</span>
+              </button>
             </span>
             <span class="versions__meta">
               <span class="versions__time" :title="new Date(v.createdAt).toLocaleString()">
@@ -283,6 +417,38 @@ onMounted(load)
             </span>
           </div>
           <div class="versions__ops">
+            <el-popover placement="left-end" trigger="click" :width="196" popper-class="versions__tag-popper">
+              <template #reference>
+                <button type="button" class="versions__op" title="给这个版本打标签">
+                  <el-icon><PriceTag /></el-icon>
+                </button>
+              </template>
+              <div class="versions__tag-editor">
+                <p class="versions__tag-editor-title">常用标签</p>
+                <div class="versions__tag-editor-list">
+                  <button
+                    v-for="preset in VERSION_TAG_PRESETS"
+                    :key="preset"
+                    type="button"
+                    class="versions__tag-option"
+                    :class="{ 'is-on': hasTag(v, preset) }"
+                    @click="toggleTag(v, preset)"
+                  >
+                    {{ preset }}
+                  </button>
+                </div>
+                <div class="versions__tag-custom">
+                  <el-input
+                    v-model="tagInput"
+                    size="small"
+                    placeholder="自定义标签"
+                    @keyup.enter="addCustomTag(v)"
+                  />
+                  <el-button size="small" text type="primary" @click="addCustomTag(v)">添加</el-button>
+                </div>
+                <p class="versions__tag-editor-hint">标签保存在本机浏览器，后端暂未提供多标签字段。</p>
+              </div>
+            </el-popover>
             <button
               type="button"
               class="versions__op"
@@ -413,6 +579,62 @@ onMounted(load)
 }
 
 /* 对比条 */
+.versions__filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.versions__search :deep(.el-input__wrapper) {
+  font-size: 11.5px;
+  padding: 0 8px;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+.versions__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.versions__tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--tg-text-2, #707579);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.versions__tag-chip:hover {
+  background: rgba(15, 23, 42, 0.1);
+}
+.versions__tag-chip.is-on {
+  background: var(--tg-blue, #3390ec);
+  color: #fff;
+  font-weight: 600;
+}
+.versions__tag-count {
+  font-size: 10px;
+  opacity: 0.75;
+}
+.versions__filter-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--tg-text-3, #8e8e8e);
+}
+.versions__filter-clear {
+  border: 0;
+  background: transparent;
+  color: var(--tg-blue, #3390ec);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
 .versions__compare-bar {
   display: flex;
   flex-direction: column;
@@ -563,6 +785,73 @@ onMounted(load)
   gap: 6px;
   font-size: 11px;
   color: var(--tg-text-2, #707579);
+}
+/* 版本条目上的标签胶囊 */
+.versions__item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.versions__item-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 17px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(51, 144, 236, 0.1);
+  color: var(--tg-blue, #3390ec);
+  font-size: 10px;
+  cursor: pointer;
+}
+.versions__item-tag:hover {
+  background: rgba(212, 64, 59, 0.12);
+  color: #d4403b;
+}
+.versions__item-tag-x {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+/* 标签编辑器（el-popover 内容） */
+.versions__tag-editor-title {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tg-text, #0f0f0f);
+}
+.versions__tag-editor-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.versions__tag-option {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--tg-text-2, #707579);
+  font-size: 11px;
+  cursor: pointer;
+}
+.versions__tag-option.is-on {
+  background: var(--tg-blue, #3390ec);
+  color: #fff;
+  font-weight: 600;
+}
+.versions__tag-custom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.versions__tag-editor-hint {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--tg-text-3, #8e8e8e);
 }
 .versions__time-abs {
   font-size: 10.5px;

@@ -730,6 +730,15 @@ export type KnowledgeSearchHit = {
   words: number
   /** 检索超时后降级（只按标题命中）时为 true（069）。 */
   degraded?: boolean
+  /** 命中句之前的一段上下文（DSL 检索返回）。 */
+  contextBefore?: string
+  /** 命中句之后的一段上下文（DSL 检索返回）。 */
+  contextAfter?: string
+  /** 命中句在正文纯文本里的字符区间（DSL 检索返回）。 */
+  matchStart?: number
+  matchEnd?: number
+  /** 本条结果命中的关键词，用于高亮。 */
+  terms?: string[]
 }
 
 export function searchKnowledgeSpace(
@@ -771,6 +780,33 @@ export type KnowledgeAnswer = {
   source: string
   /** 置信度 0-1。 */
   confidence: number
+  /** 句子级引用：带原文与字符区间，前端据此高亮。 */
+  citations?: KnowledgeCitation[]
+}
+
+export type KnowledgeCitation = {
+  docId: string
+  /** 被引用的原句。 */
+  quote: string
+  /** 原句在正文纯文本里的字符区间。 */
+  start: number
+  end: number
+  /** 命中块 id：对不上时为空。 */
+  blockId?: string
+}
+
+/** 相关文档推荐（共现引用 / 同标签 / 同作者）。 */
+export type RelatedDoc = {
+  docId: string
+  title: string
+  /** 相关度分值，越大越相关。 */
+  score: number
+  /** 中文理由短语，例如「被 3 篇文档引用」。 */
+  reason: string
+  nodeId?: string
+  spaceId?: string
+  spaceName?: string
+  updatedAt: string
 }
 
 export function askKnowledgeSpace(projectId: string, question: string) {
@@ -778,6 +814,14 @@ export function askKnowledgeSpace(projectId: string, question: string) {
     method: 'POST',
     body: { question },
   })
+}
+
+/** 与某篇文档相关的其它文档（共现引用 / 同标签 / 同作者）。 */
+export function listRelatedDocs(projectId: string, docId: string, limit = 6) {
+  return apiRequest<RelatedDoc[]>(
+    `/projects/${projectId}/knowledge/docs/${docId}/related?limit=${limit}`,
+    { cache: 'no-store' },
+  )
 }
 
 export type PresenceUser = {

@@ -14,6 +14,16 @@ import { importKnowledgeFiles, importKnowledgeMediaNode, previewImport } from '.
 import { importFeishuDocs, importFeishuSpace } from '../../api/knowledge'
 import { uploadMediaFile } from '../../api/mediaUpload'
 import type { FeishuImportResult, KnowledgeNode } from '../../api/knowledge'
+import {
+  analyzeImportLoss,
+  buildImportProvenance,
+  formatImportLossSummary,
+  formatImportProvenance,
+  saveImportProvenance,
+  IMPORT_PARSER_VERSION,
+  type ImportLossReport,
+  type ImportProvenance,
+} from '../../utils/rteImportReport'
 
 const props = defineProps<{
   projectId: string
@@ -44,10 +54,12 @@ type ImportItem = {
   id: string
   file: File
   mode: ImportMode
-  preview?: { headings: string[]; columns: string[] }
+  preview?: { headings: string[]; columns: string[]; loss?: ImportLossReport }
   previewing?: boolean
   status?: 'pending' | 'running' | 'done' | 'failed'
   message?: string
+  /** 导入成功后的溯源信息（来源文件 / 解析器版本 / 导入时间）。 */
+  provenance?: ImportProvenance
 }
 
 /** 与服务端 knowledge_import.go 的 ImportSupportedExt 保持一致。 */
@@ -56,6 +68,8 @@ const DOCUMENT_EXT = ['.md', '.markdown', '.txt', '.text', '.pdf', '.docx', '.xl
 const SCAN_RISK_EXT = ['.pdf']
 /** 图片：永远按图片文件处理，直接预览，不插入任何文档。 */
 const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico', '.avif']
+/** 文本类来源：浏览器端能读到原文，可以和解析结果逐项对照出缺损。 */
+const TEXT_COMPARE_EXT = ['.md', '.markdown', '.html', '.htm', '.xhtml', '.txt', '.text']
 
 const items = ref<ImportItem[]>([])
 const busy = ref(false)
@@ -136,7 +150,20 @@ async function loadPreviews() {
       let binary = ''
       for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i])
       const preview = await previewImport(props.projectId, item.file.name, btoa(binary))
-      item.preview = { headings: preview.headings.slice(0, 5), columns: preview.columns.slice(0, 8) }
+      // 文本类来源把原文也读一遍，才能算出「少了几个表格 / 图片」。
+      const sourceText = TEXT_COMPARE_EXT.includes(extOf(item.file.name))
+        ? await item.file.text().catch(() => undefined)
+        : undefined
+      const loss = analyzeImportLoss({
+        filename: item.file.name,
+        sourceText,
+        previewHtml: preview.preview,
+      })
+      item.preview = {
+        headings: preview.headings.slice(0, 5),
+        columns: preview.columns.slice(0, 8),
+        loss,
+      }
     } catch {
       item.preview = undefined
     } finally {
@@ -273,6 +300,16 @@ async function run() {
           item.message = '已转为在线文档'
           if (result.nodeId) {
             created.push(importedNode(result.nodeId, result.title || item.file.name, 'doc'))
+            // 记录导入溯源：来源文件名、解析器版本、导入时间。
+            const provenance = buildImportProvenance({
+              nodeId: result.nodeId,
+              fileName: item.file.name,
+              fileSize: item.file.size,
+              mimeType: item.file.type,
+              source: 'local-file',
+            })
+            saveImportProvenance(provenance)
+            item.provenance = provenance
           }
         }
       })
@@ -352,6 +389,7 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
         可转在线文档：{{ DOCUMENT_EXT.join(' / ') }}
       </div>
       <div class="imp-drop__hint">图片、其它格式按原文件保存成附件节点，不插入文档</div>
+      <div class="imp-drop__hint">解析器版本：{{ IMPORT_PARSER_VERSION }}（导入后可查来源与缺损）</div>
       <div class="imp-drop__hint">导入位置：{{ props.parentTitle || '根目录' }}</div>
     </div>
 
@@ -389,6 +427,19 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
           <div v-if="item.preview" class="imp-item__preview">
             <span v-if="item.preview.headings.length">章节：{{ item.preview.headings.join(' / ') }}</span>
             <span v-if="item.preview.columns.length">表格列：{{ item.preview.columns.join('、') }}</span>
+          </div>
+          <div
+            v-if="item.preview && item.preview.loss"
+            class="imp-item__loss"
+            :class="{ 'imp-item__loss--ok': !item.preview.loss.losses.length }"
+          >
+            <span>{{ formatImportLossSummary(item.preview.loss) }}</span>
+            <span v-if="item.preview.loss.notes.length" class="imp-item__loss-note">
+              {{ item.preview.loss.notes.join('；') }}
+            </span>
+          </div>
+          <div v-if="item.provenance" class="imp-item__prov">
+            导入溯源：{{ formatImportProvenance(item.provenance) }}
           </div>
         </div>
         <el-radio-group
@@ -579,6 +630,29 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
 }
 
 .imp-item__hint {
+  color: var(--tg-text-3, #64748b);
+}
+
+.imp-item__loss {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--el-color-warning);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.imp-item__loss--ok {
+  color: var(--tg-text-3, #64748b);
+}
+
+.imp-item__loss-note {
+  color: var(--tg-text-3, #64748b);
+}
+
+.imp-item__prov {
+  margin-top: 4px;
+  font-size: 12px;
   color: var(--tg-text-3, #64748b);
 }
 

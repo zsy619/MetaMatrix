@@ -3,9 +3,19 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Clock, Files, Refresh, RefreshLeft, Timer } from '@element-plus/icons-vue'
 import { diffRevisions, listRevisions, materializeRevision } from '../../api/documents'
+import { listVersionAuthors } from '../../api/knowledge'
 import type { RevisionSummary, TextDiffOp } from '../../api/documents'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { readYjsStateFromPayload, type RestoredVersion } from './collab/yDocVersion'
+import {
+  buildChangeSet,
+  changeActionLabel,
+  fetchDocAudit,
+  groupChangeSetByActor,
+  shortBlockId,
+  summarizeChangeSet,
+  type ChangeSetEntry,
+} from './collab/collabChangeSet'
 
 const props = defineProps<{ documentId: string }>()
 const emit = defineEmits<{ restored: [payload: RestoredVersion] }>()
@@ -17,6 +27,23 @@ const restoring = ref<string | null>(null)
 const expandedId = ref<string>('')
 /** 每个版本的差异摘要（懒加载，只在展开时请求） */
 const diffCache = ref<Record<string, DiffSummary>>({})
+/* ---------------- 变更集（清单 69） ---------------- */
+/** 变更集条目（谁 / 何时 / 改了哪些块）。 */
+const changeEntries = ref<ChangeSetEntry[]>([])
+/** 数据来源：audit = 文档审计事件；revision = 只有版本快照时的兜底。 */
+const changeSource = ref<'audit' | 'revision' | 'none'>('none')
+const changeLoading = ref(false)
+const changeError = ref('')
+/** 变更集折叠开关。 */
+const changeOpen = ref(true)
+/** 操作者显示名。 */
+const authorNames = ref<Record<string, string>>({})
+
+/** 变更集总览。 */
+const changeSummary = computed(() => summarizeChangeSet(changeEntries.value))
+
+/** 按操作者分组的变更集。 */
+const changeGroups = computed(() => groupChangeSetByActor(changeEntries.value))
 
 type DiffSummary = {
   loading: boolean
@@ -56,6 +83,61 @@ async function load() {
   } finally {
     loading.value = false
   }
+  void loadChangeSet()
+}
+
+/**
+ * 加载变更集：优先用文档审计事件（kb_doc_audit_events，含块 id），
+ * 没有审计数据时退回版本快照（只能给出「谁 / 何时」，块级差异需要审计表）。
+ */
+async function loadChangeSet() {
+  changeLoading.value = true
+  changeError.value = ''
+  try {
+    authorNames.value = await listVersionAuthors(props.documentId).catch(() => ({}))
+    const events = await fetchDocAudit(props.documentId, 200)
+    if (events.length) {
+      changeEntries.value = buildChangeSet(events, { actorNames: authorNames.value })
+      changeSource.value = 'audit'
+    } else {
+      changeEntries.value = revisionChangeSet()
+      changeSource.value = 'revision'
+    }
+  } catch (err) {
+    changeError.value = friendlyApiMessage(err, '变更集读取失败')
+    changeEntries.value = revisionChangeSet()
+    changeSource.value = 'revision'
+  } finally {
+    changeLoading.value = false
+  }
+}
+
+/** 兜底：用历史版本列表拼出「谁 / 何时」级别的变更记录。 */
+function revisionChangeSet(): ChangeSetEntry[] {
+  return revisionsSorted.value.map((rev) => {
+    const entry: ChangeSetEntry = {
+      id: rev.id,
+      actorId: rev.authorUserId || 'unknown',
+      at: rev.createdAt,
+      lastAt: rev.createdAt,
+      actions: ['version'],
+      blockIds: [],
+      count: 1,
+    }
+    const name = authorNames.value[rev.authorUserId || '']
+    if (name) entry.actorName = name
+    return entry
+  })
+}
+
+/** 操作者显示名。 */
+function actorName(actorId: string): string {
+  return authorNames.value[actorId] || (actorId === 'unknown' ? '未知作者' : '协作者')
+}
+
+/** 相对时间（与版本列表一致）。 */
+function changeRelative(s: string): string {
+  return relativeLabel(s)
 }
 
 watch(() => props.documentId, load, { immediate: true })
@@ -229,6 +311,88 @@ async function toggleDiff(rev: RevisionSummary) {
         <el-icon><Refresh /></el-icon>
       </el-button>
     </header>
+
+    <!-- 变更集：谁 / 何时 / 改了哪些块（清单 69） -->
+    <section class="doc-history__changes" :class="{ 'is-open': changeOpen }">
+      <button
+        type="button"
+        class="doc-history__changes-head"
+        :aria-expanded="changeOpen"
+        @click="changeOpen = !changeOpen"
+      >
+        <span class="doc-history__changes-title">
+          <el-icon class="doc-history__changes-icon"><Timer /></el-icon>变更集
+        </span>
+        <span v-if="changeEntries.length" class="doc-history__changes-stat">
+          {{ changeSummary.events }} 次改动 · {{ changeSummary.actors }} 人 ·
+          {{ changeSummary.blocks }} 块
+        </span>
+        <span class="doc-history__changes-arrow">{{ changeOpen ? '−' : '+' }}</span>
+      </button>
+
+      <div v-if="changeOpen" class="doc-history__changes-body">
+        <p v-if="changeLoading" class="doc-history__empty">加载中…</p>
+        <p v-else-if="changeError" class="doc-history__empty is-error">
+          {{ changeError }}，已退回用历史版本展示
+        </p>
+        <p v-else-if="!changeEntries.length" class="doc-history__empty">
+          还没有改动记录
+        </p>
+        <template v-else>
+          <p v-if="changeSource === 'revision'" class="doc-history__changes-note">
+            暂未开启块级审计，这里按历史版本展示「谁 / 何时」；开启审计后可看到具体块。
+          </p>
+          <ul class="doc-history__changes-list">
+            <li
+              v-for="group in changeGroups"
+              :key="group.actorId"
+              class="doc-history__changes-group"
+            >
+              <div class="doc-history__changes-group-head">
+                <span class="doc-history__changes-actor">{{ actorName(group.actorId) }}</span>
+                <span class="doc-history__changes-meta">
+                  {{ group.count }} 次 · {{ group.blockCount }} 块 ·
+                  {{ changeRelative(group.lastAt) }}
+                </span>
+              </div>
+              <ul class="doc-history__changes-events">
+                <li
+                  v-for="entry in group.entries"
+                  :key="entry.id"
+                  class="doc-history__changes-event"
+                >
+                  <span class="doc-history__changes-time" :title="new Date(entry.at).toLocaleString()">
+                    {{ changeRelative(entry.at) }}
+                  </span>
+                  <span class="doc-history__changes-actions">
+                    <span
+                      v-for="action in entry.actions"
+                      :key="action"
+                      class="doc-history__changes-action"
+                    >
+                      {{ changeActionLabel(action) }}
+                    </span>
+                  </span>
+                  <span v-if="entry.blockIds.length" class="doc-history__changes-blocks">
+                    <span
+                      v-for="blockId in entry.blockIds.slice(0, 6)"
+                      :key="blockId"
+                      class="doc-history__changes-block"
+                      :title="blockId"
+                    >
+                      {{ shortBlockId(blockId) }}
+                    </span>
+                    <span v-if="entry.blockIds.length > 6" class="doc-history__changes-block">
+                      +{{ entry.blockIds.length - 6 }}
+                    </span>
+                  </span>
+                </li>
+              </ul>
+            </li>
+          </ul>
+        </template>
+      </div>
+    </section>
 
     <p v-if="loading" class="doc-history__empty">加载中…</p>
     <p v-else-if="!revisionsSorted.length" class="doc-history__empty">
@@ -554,5 +718,131 @@ async function toggleDiff(rev: RevisionSummary) {
   font-weight: 700;
   margin-right: 4px;
   opacity: 0.7;
+}
+/* 变更集（清单 69） */
+.doc-history__changes {
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.66);
+  background: rgba(255, 255, 255, 0.46);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+.doc-history__changes-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 9px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.doc-history__changes-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tg-text, #0f0f0f);
+}
+.doc-history__changes-icon {
+  font-size: 13px;
+  color: var(--tg-blue, #3390ec);
+}
+.doc-history__changes-stat {
+  font-size: 10.5px;
+  color: var(--tg-text-2, #707579);
+}
+.doc-history__changes-arrow {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--tg-text-2, #707579);
+}
+.doc-history__changes-body {
+  padding: 0 9px 9px;
+}
+.doc-history__changes-note {
+  margin: 0 0 6px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: rgba(51, 144, 236, 0.08);
+  color: var(--tg-text-2, #707579);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.doc-history__changes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow: auto;
+}
+.doc-history__changes-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.doc-history__changes-actor {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--tg-text, #0f0f0f);
+}
+.doc-history__changes-meta {
+  font-size: 10.5px;
+  color: var(--tg-text-3, #8e8e8e);
+}
+.doc-history__changes-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.doc-history__changes-event {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.03);
+}
+.doc-history__changes-time {
+  font-size: 10.5px;
+  color: var(--tg-text-3, #8e8e8e);
+  min-width: 48px;
+}
+.doc-history__changes-actions {
+  display: inline-flex;
+  gap: 3px;
+}
+.doc-history__changes-action {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(51, 144, 236, 0.12);
+  color: var(--tg-blue, #3390ec);
+}
+.doc-history__changes-blocks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.doc-history__changes-block {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--tg-text-2, #707579);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.doc-history__empty.is-error {
+  color: #d4403b;
 }
 </style>

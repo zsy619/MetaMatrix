@@ -21,6 +21,7 @@ import {
   Setting,
   Share,
   Tickets,
+  View,
 } from '@element-plus/icons-vue'
 // 富文本编辑器（~260KB 源码 + TipTap 全家桶）按需加载：
 // 文档页挂载时先渲染骨架，编辑器 chunk 到达后再挂载。
@@ -38,6 +39,7 @@ import ShareDialog from './ShareDialog.vue'
 // 图标库按需加载。
 const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 import IconGlyph from '../common/IconGlyph.vue'
+import OfficePreviewDialog from '../common/OfficePreviewDialog.vue'
 import {
   getDocument,
   getDocumentBlock,
@@ -72,6 +74,9 @@ import { friendlyApiMessage } from '../../utils/apiMessage'
 import { htmlToMarkdown } from '../../utils/rteExportMd'
 import { addHighlight, getDocPolicy, getNeighbors, getReadingState, listDocPresence, putReadingState, type DocPerson } from '../../api/knowledgeExpand'
 import { plainSensitiveKinds } from '../../utils/sensitivePlain'
+import { recordSave } from '../../utils/rtePerfMetrics'
+import { createAutoFlush } from '../../utils/rteAutoFlush'
+import { clearUnsaved, stashUnsaved, takeUnsaved } from '../../utils/rteCrashRecovery'
 import { claimDocTab } from '../../utils/rteExpand'
 import { createDraftKeeper, defaultDraftAdapter, evaluateDraft, type RteDraft } from '../../utils/rteDraftStore'
 import AppLoading from '../common/AppLoading.vue'
@@ -131,6 +136,9 @@ const permSaving = ref(false)
 /** 已自动切到「权限」页的块 id，避免同一块反复切页。 */
 const lastPermissionTabBlockId = ref('')
 const exporting = ref(false)
+/** 导入原件（docx / xlsx / pptx / pdf）：文档正文是解析后的可编辑版本，原样预览看原件。 */
+const sourceFile = ref<{ path: string; name: string; mime: string; size: number } | null>(null)
+const sourcePreviewOpen = ref(false)
 const sidebarTab = ref<'outline' | 'permission' | 'tasks' | 'properties' | 'comments' | 'backrefs' | 'history' | 'versions' | 'audit' | 'ai'>('outline')
 const shareVisible = ref(false)
 const minutesVisible = ref(false)
@@ -380,12 +388,25 @@ function dismissReadingNote() {
   }).catch(() => undefined)
 }
 
+/** 读导入原件信息：只有 docx / xlsx / pptx / pdf 需要原样预览。 */
+function readSourceFile(raw: unknown) {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as Record<string, unknown>
+  const path = typeof item.path === 'string' ? item.path : ''
+  if (!/^\/media\/[0-9a-zA-Z-]+$/.test(path)) return null
+  const name = typeof item.name === 'string' ? item.name : ''
+  const mime = typeof item.mime === 'string' ? item.mime : ''
+  const size = typeof item.size === 'number' ? item.size : 0
+  return { path, name, mime, size }
+}
+
 async function load() {
   loading.value = true
   try {
     doc.value = await getDocument(props.documentId)
-    const data = doc.value.currentData as { html?: string }
+    const data = doc.value.currentData as { html?: string; sourceFile?: unknown }
     html.value = data.html ?? ''
+    sourceFile.value = readSourceFile(data.sourceFile)
     title.value = doc.value.title
     dirty.value = false
     void loadExpandState()
@@ -1019,6 +1040,59 @@ function onRestored(payload: RestoredVersion | string) {
   scheduleSave()
 }
 
+/**
+ * 长时编辑强制落盘（清单 87）。
+ *
+ * 编辑器自身是 1.2s 防抖保存；这里额外加一道「每 5 分钟检查一次」，
+ * 防止用户长时间挂着标签页、断网、切后台导致改动一直悬着。
+ * 复用同一个 save() 入口，避免并发写。
+ */
+const autoFlush = createAutoFlush({
+  intervalMs: 5 * 60 * 1000,
+  hasUnsaved: () => dirty.value,
+  flush: () => {
+    void save()
+  },
+  onError: () => {
+    /* 落盘失败不打断编辑：下一轮继续 */
+  },
+})
+
+/** 崩溃残留：未保存时把正文暂存本机，刷新 / 崩溃后可提示恢复（清单 88）。 */
+watch(dirty, (isDirty) => {
+  if (!props.documentId) return
+  if (isDirty) stashUnsaved(props.documentId, html.value)
+  else clearUnsaved(props.documentId)
+})
+
+/** 打开文档时检查有没有上次没存下来的草稿。 */
+async function offerUnsavedRecovery() {
+  const draft = takeUnsaved(props.documentId)
+  if (!draft?.html) return
+  const current = html.value
+  if (!current || draft.html === current) {
+    clearUnsaved(props.documentId)
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      '检测到这份文档上次有未保存的内容，要恢复吗？',
+      '未保存内容',
+      {
+        confirmButtonText: '恢复',
+        cancelButtonText: '丢弃',
+        type: 'warning',
+      },
+    )
+    html.value = draft.html
+    dirty.value = true
+    clearUnsaved(props.documentId)
+    ElMessage.info('已恢复上次未保存的内容，记得点保存')
+  } catch {
+    clearUnsaved(props.documentId)
+  }
+}
+
 function scheduleSave() {
   if (saveTimer.value) clearTimeout(saveTimer.value)
   saveTimer.value = setTimeout(save, 1200)
@@ -1052,6 +1126,7 @@ async function save() {
     saveTimer.value = null
   }
   saving.value = true
+  const startedAt = performance.now()
   try {
     // 正文仍然以 HTML 为事实源，同时把 Markdown 源码一起存进库（content_markdown 列）
     const payload = attachRestoredYjsState(
@@ -1067,15 +1142,20 @@ async function save() {
     doc.value = updated
     dirty.value = false
     void draftKeeper.clear(draftKey())
+    // 保存成功后清掉崩溃残留草稿（恢复流程会提示用户，不留脏数据）。
+    clearUnsaved(props.documentId)
     restoredSnapshot.value = null
     void refreshBlockPermissionGuard()
+    recordSave('success', performance.now() - startedAt)
     return true
   } catch (err: unknown) {
     const status = (err as { status?: number }).status
     if (status === 409) {
       // 冲突不当成静默覆盖：给出可操作的三选一（086）。
+      recordSave('conflict', performance.now() - startedAt)
       await resolveConflict()
     } else {
+      recordSave('failure', performance.now() - startedAt)
       ElMessage.error(friendlyApiMessage(err, '保存失败'))
     }
     return false
@@ -1235,6 +1315,8 @@ onMounted(() => {
   void syncPresence()
   presenceTimer = setInterval(() => void syncPresence(), 12000)
   ensureLiveSheetSync()
+  autoFlush.start()
+  void offerUnsavedRecovery()
 })
 
 onUnmounted(() => {
@@ -1262,6 +1344,7 @@ onUnmounted(() => {
   window.removeEventListener('rte:open-base-node', onOpenBaseNode)
   window.removeEventListener('focus', onWindowFocusProbe)
   if (presenceTimer) clearInterval(presenceTimer)
+  autoFlush.stop()
   liveSheetSync?.disarm()
   liveSheetSync = null
   unbindLiveSheetEditor()
@@ -1350,6 +1433,14 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         placeholder="无标题文档"
         maxlength="200"
       />
+      <el-button
+        v-if="sourceFile"
+        class="doc-view__source-btn"
+        size="small"
+        :icon="View"
+        title="按原文件版式 1:1 预览"
+        @click="sourcePreviewOpen = true"
+      >原样预览</el-button>
       <span
         class="mm-bar__status"
         :class="{ 'is-saving': saving, 'is-dirty': dirty && !saving, 'is-saved': !dirty && !saving }"
@@ -1670,6 +1761,12 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         </el-tabs>
       </aside>
     </div>
+    <OfficePreviewDialog
+      v-model="sourcePreviewOpen"
+      :path="sourceFile?.path ?? ''"
+      :name="sourceFile?.name ?? ''"
+      :mime="sourceFile?.mime ?? ''"
+    />
     <MeetingMinutesDialog
       v-model="minutesVisible"
       :project-id="props.projectId"

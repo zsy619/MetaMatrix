@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowDown, ArrowLeft, Collection, Document, FolderOpened, Odometer, Plus, Share } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, Collection, Document, FolderOpened, Odometer, Plus, Search, Share } from '@element-plus/icons-vue'
 import * as projectsApi from '../api/projects'
 import * as knowledgeApi from '../api/knowledge'
 import * as documentsApi from '../api/documents'
@@ -11,6 +11,7 @@ import DocView from '../components/knowledge/DocView.vue'
 import CanvasPanel from '../components/knowledge/CanvasPanel.vue'
 import SpaceHome from '../components/knowledge/SpaceHome.vue'
 import KnowledgeGraph from '../components/knowledge/KnowledgeGraph.vue'
+import KbSearchPanel from '../components/knowledge/KbSearchPanel.vue'
 import BaseEngineView from '../modules/base/BaseEngineView.vue'
 import MindmapEditor from '../components/knowledge/MindmapEditor.vue'
 import FolderPanel from '../components/knowledge/FolderPanel.vue'
@@ -27,6 +28,8 @@ const projectId = computed(() => String(route.params.projectId ?? ''))
 const project = ref<Project | null>(null)
 // 知识库（知识空间）：一个项目可以有多个，目录树按它分组。
 const spaces = ref<KnowledgeSpace[]>([])
+// 高级检索面板（DSL 检索）：目录树里的搜索框是快速检索，这里是完整语法入口。
+const advancedSearchOpen = ref(false)
 // 当前聚焦的知识库；空 = 全部知识库（保持历史行为）。
 const currentSpaceId = computed(() => {
   const raw = route.query.space
@@ -154,6 +157,13 @@ function openHome() {
   folderView.value = null
   attachmentNode.value = null
   void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
+}
+
+// 高级检索结果 → 打开对应文档（命中的是节点就走节点，落到文档就走文档）。
+function onAdvancedSearchSelect(hit: knowledgeApi.KnowledgeSearchHit) {
+  if (!hit?.documentId) return
+  advancedSearchOpen.value = false
+  openDocById(hit.documentId)
 }
 
 function openDocById(documentId: string) {
@@ -428,6 +438,11 @@ loadSpaces()
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+
+      <button type="button" class="kn-advanced-search" @click="advancedSearchOpen = true">
+        <el-icon><Search /></el-icon>
+        <span>高级检索</span>
+      </button>
     </nav>
 
     <el-splitter class="kn-layout">
@@ -538,6 +553,20 @@ loadSpaces()
       </el-splitter-panel>
     </el-splitter>
   </div>
+
+    <el-dialog
+      v-model="advancedSearchOpen"
+      title="高级检索"
+      width="720px"
+      top="8vh"
+      :close-on-click-modal="false"
+    >
+      <KbSearchPanel
+        :project-id="projectId"
+        :space-id="currentSpaceId || null"
+        @select="onAdvancedSearchSelect"
+      />
+    </el-dialog>
 </template>
 
 <style scoped>

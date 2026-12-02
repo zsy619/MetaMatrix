@@ -24,7 +24,14 @@ import { ElMessage } from 'element-plus'
 import { getNodeData } from '../../api/knowledge'
 import type { KnowledgeNode } from '../../api/knowledge'
 import IconGlyph from '../common/IconGlyph.vue'
-import { attachmentKindFor, downloadAttachment, loadAttachment } from '../../utils/rteAttachment'
+import OfficeFilePreview from '../common/OfficeFilePreview.vue'
+import {
+  attachmentKindFor,
+  attachmentPreviewTooLarge,
+  downloadAttachment,
+  fetchOfficePreviewPdf,
+  loadAttachment,
+} from '../../utils/rteAttachment'
 import { ensureMediaThumb, mediaThumbState, retryMediaThumb } from '../../utils/mediaThumb'
 import { mediaFetchUrl } from '../../utils/mediaPath'
 import type { MediaThumbState } from '../../utils/mediaThumb'
@@ -54,12 +61,25 @@ const blobUrl = ref('')
 const blobLoading = ref(false)
 const blobError = ref('')
 const textContent = ref('')
+/** Office 文档（docx/doc/xlsx/pptx）的原始字节：交给 OfficeFilePreview 解析。 */
+const officeBlob = ref<Blob | null>(null)
+/**
+ * Office 预览模式：
+ *  - exact     服务端 LibreOffice 转 PDF，版式与原文件 1:1 一致
+ *  - simplified 服务端没装转换器时，回落到浏览器端解析（简化版式）
+ */
+const officeMode = ref<'exact' | 'simplified' | ''>('')
 
 const activeFile = computed(() => files.value[activeIndex.value] ?? null)
 const kind = computed(() => {
   const file = activeFile.value
   if (!file) return 'file'
   return attachmentKindFor(file.name, file.path, file.mime || '')
+})
+/** 需要用 OfficeFilePreview 渲染的格式。 */
+const officeKind = computed<'docx' | 'doc' | 'sheet' | 'slides' | ''>(() => {
+  const value = kind.value
+  return value === 'docx' || value === 'doc' || value === 'sheet' || value === 'slides' ? value : ''
 })
 const imageState = computed<MediaThumbState>(() =>
   activeFile.value
@@ -111,15 +131,36 @@ async function load() {
   }
 }
 
-/** PDF / 文本：取字节后本地渲染，图片走 mediaThumb 的鉴权取图。 */
+/** PDF / 文本 / Office 文档：取字节后本地渲染，图片走 mediaThumb 的鉴权取图。 */
 async function loadBlob() {
   releaseBlob()
   const file = activeFile.value
   if (!file) return
-  if (kind.value !== 'pdf' && kind.value !== 'text') return
   blobLoading.value = true
   blobError.value = ''
   try {
+    if (officeKind.value) {
+      // 先走服务端 1:1 预览：Office 转 PDF，版式与原文件一致。
+      const pdf = await fetchOfficePreviewPdf(file.path)
+      if (pdf && pdf.size > 0) {
+        blobUrl.value = URL.createObjectURL(pdf)
+        officeMode.value = 'exact'
+        return
+      }
+      // 服务器没开 Office 转换 → 回落到浏览器端解析（简化预览）。
+      if (file.size !== undefined && attachmentPreviewTooLarge(file.size)) {
+        throw new Error('文件超过 8MB，在线预览会拖慢页面，请下载后查看')
+      }
+      const loaded = await loadAttachment(file.path, file.name)
+      officeBlob.value = loaded.blob
+      officeMode.value = 'simplified'
+      return
+    }
+    const needsBlob = kind.value === 'pdf' || kind.value === 'text'
+    if (!needsBlob) return
+    if (file.size !== undefined && attachmentPreviewTooLarge(file.size)) {
+      throw new Error('文件超过 8MB，在线预览会拖慢页面，请下载后查看')
+    }
     const loaded = await loadAttachment(file.path, file.name)
     blobUrl.value = URL.createObjectURL(loaded.blob)
     if (kind.value === 'text') textContent.value = await loaded.blob.text()
@@ -136,6 +177,8 @@ function releaseBlob() {
     blobUrl.value = ''
   }
   textContent.value = ''
+  officeBlob.value = null
+  officeMode.value = ''
 }
 
 async function download() {
@@ -254,6 +297,17 @@ onBeforeUnmount(releaseBlob)
             :src="imageState.url"
             :alt="activeFile ? activeFile.name : '图片'"
           />
+          <div v-else-if="officeKind" class="kn-att__thumb-office">
+            <p v-if="blobLoading" class="kn-att__hint">文档加载中…</p>
+            <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
+            <iframe
+              v-else-if="officeMode === 'exact' && blobUrl"
+              class="kn-att__frame kn-att__frame--thumb"
+              :src="blobUrl"
+              :title="activeFile ? activeFile.name : '文档预览'"
+            ></iframe>
+            <OfficeFilePreview v-else :kind="officeKind" :blob="officeBlob" />
+          </div>
           <div v-else class="kn-att__fallback">
             <el-icon class="kn-att__fallback-icon"><Picture /></el-icon>
             <p class="kn-att__fallback-name">{{ activeFile ? activeFile.name : '' }}</p>
@@ -271,6 +325,9 @@ onBeforeUnmount(releaseBlob)
         <span class="kn-att__overlay-meta">
           <span v-if="activeFile && activeFile.size !== undefined">{{ formatSize(activeFile.size) }}</span>
           <span v-if="activeFile && activeFile.mime">{{ activeFile.mime }}</span>
+          <span v-if="officeKind && officeMode" class="kn-att__badge" :class="officeMode === 'exact' ? 'is-exact' : 'is-simple'">
+            {{ officeMode === 'exact' ? '1:1 原样预览' : '简化预览' }}
+          </span>
         </span>
         <div class="kn-att__overlay-actions">
           <template v-if="kind === 'image'">
@@ -324,6 +381,20 @@ onBeforeUnmount(releaseBlob)
           <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
           <pre v-else class="kn-att__text">{{ textContent }}</pre>
         </template>
+
+        <div v-else-if="officeKind" class="kn-att__office">
+          <p v-if="blobLoading" class="kn-att__hint">
+            <el-icon class="is-loading"><Loading /></el-icon> 文档加载中…
+          </p>
+          <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
+          <iframe
+            v-else-if="officeMode === 'exact' && blobUrl"
+            class="kn-att__frame"
+            :src="blobUrl"
+            :title="activeFile ? activeFile.name : '文档预览'"
+          ></iframe>
+          <OfficeFilePreview v-else :kind="officeKind" :blob="officeBlob" />
+        </div>
 
         <div v-else class="kn-att__fallback">
           <el-icon class="kn-att__fallback-icon"><Picture /></el-icon>
@@ -477,6 +548,25 @@ onBeforeUnmount(releaseBlob)
   object-fit: contain;
 }
 
+.kn-att__thumb-office {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+}
+
+.kn-att__office {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  align-self: stretch;
+  max-height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
 .kn-att__hint {
   font-size: 13px;
   color: var(--tg-text-3, #64748b);
@@ -540,9 +630,32 @@ onBeforeUnmount(releaseBlob)
 
 .kn-att__overlay-meta {
   display: flex;
+  align-items: center;
   gap: 8px;
   font-size: 12px;
   color: var(--tg-text-3, #64748b);
+}
+
+.kn-att__badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.kn-att__badge.is-exact {
+  color: var(--tg-blue, #3390ec);
+  background: rgba(51, 144, 236, 0.12);
+}
+
+.kn-att__badge.is-simple {
+  color: var(--tg-text-3, #64748b);
+  background: rgba(15, 23, 42, 0.06);
 }
 
 .kn-att__overlay-actions {
@@ -585,6 +698,11 @@ onBeforeUnmount(releaseBlob)
   border: 0;
   border-radius: 12px;
   background: #fff;
+}
+
+.kn-att__frame--thumb {
+  min-height: 180px;
+  height: 100%;
 }
 
 .kn-att__text {

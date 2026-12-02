@@ -34,6 +34,27 @@ import { SHEET_PRESETS, type SheetPreset } from './sheetModel'
 import { mindmapFromHeadings } from './mindmapModel'
 import IconGlyph from '../common/IconGlyph.vue'
 import { fillTemplatePlaceholders } from '../../utils/templateFill'
+import {
+  TREE_TYPE_FILTERS,
+  filterTreeByType,
+  splitHighlight,
+  type KnowledgeTreeTypeFilter,
+} from '../../utils/knowledgeTreeFilter'
+import {
+  flattenTreeIds,
+  resolveSelectionMode,
+  selectRange,
+  selectionCountLabel,
+  toggleId,
+} from '../../utils/knowledgeTreeSelection'
+import {
+  formatRecentOpened,
+  getRecentOpenedAt,
+  readRecentOpened,
+  recordOpened,
+  type RecentOpenedMap,
+  type StorageLike,
+} from '../../utils/knowledgeTreeRecent'
 // 图标库按需加载：右键菜单里点「改图标」时才下载。
 const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 
@@ -137,6 +158,24 @@ const createOpen = ref(false)
 const createAnchor = ref<MenuAnchor | null>(null)
 const createBtn = ref<unknown>(null)
 const selectedIds = ref<string[]>([])
+/**
+ * 多选锚点（清单 #41）：Shift 范围选从这个节点起算。
+ */
+const selectionAnchorId = ref<string | null>(null)
+/**
+ * 目录树类型过滤器（清单 #42）：只影响显示，不改数据。
+ */
+const typeFilter = ref<KnowledgeTreeTypeFilter>('all')
+/**
+ * 节点「最近打开」记录（清单 #43）：本地存储，只存 id + 时间戳。
+ */
+const recentOpened = ref<RecentOpenedMap>({})
+/**
+ * 就地重命名的目标节点（清单 #45）。
+ */
+const editingNodeId = ref<string | null>(null)
+const editingTitle = ref('')
+const renameInputRef = ref<HTMLInputElement | null>(null)
 /** 左侧目录树当前选中的节点：新建 / 导入挂到它下面；没有选中则挂到根。 */
 const selectedTreeId = ref<string | null>(null)
 /** el-tree 实例：折叠状态回放时需要直接操作节点。 */
@@ -219,12 +258,16 @@ const visibleNodes = computed(() => {
 })
 /** 按最近更新排序时目录拉平成一列。 */
 const treeData = computed<TreeNode[]>(() => {
+  let base: TreeNode[]
   if (sortMode.value === 'updated') {
-    return [...visibleNodes.value]
+    base = [...visibleNodes.value]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((n) => ({ id: n.id, node: n }))
+  } else {
+    base = buildTree(visibleNodes.value)
   }
-  return buildTree(visibleNodes.value)
+  // 类型过滤只裁剪显示，不动数据；命中节点为空时父级也会一起消失。
+  return filterTreeByType(base, typeFilter.value)
 })
 /** 需要默认展开的节点 id：折叠集合的补集。 */
 const expandedKeys = computed(() => computeExpandedKeys(treeData.value, collapsedIds.value))
@@ -267,6 +310,18 @@ watch(
     if (id) selectedTreeId.value = id
   },
   { immediate: true },
+)
+
+// 切换知识库时重置类型过滤与多选：不同知识库的节点集合完全不同，
+// 沿用旧过滤条件会出现「树上什么都没有」的错觉。
+watch(
+  () => props.spaceId,
+  () => {
+    typeFilter.value = 'all'
+    selectedIds.value = []
+    selectionAnchorId.value = null
+    editingNodeId.value = null
+  },
 )
 
 function buildTree(list: KnowledgeNode[]): TreeNode[] {
@@ -799,7 +854,30 @@ function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, even
   // 点「⋯」这类操作按钮时不打开文档，只让菜单自己处理。
   const target = event?.target as HTMLElement | undefined
   if (target?.closest?.('.kn-tree__node-tools')) return
+  // 正在就地改名：这一轮点击不要打开文档，否则右侧会跳走、输入框也会失焦。
+  if (editingNodeId.value) return
+
+  // 多选（清单 #41）：⌘/Ctrl 点选、Shift 范围选；普通点击仍然打开节点。
+  const mode = resolveSelectionMode(event)
+  if (mode === 'toggle') {
+    selectedIds.value = toggleId(selectedIds.value, data.node.id)
+    selectionAnchorId.value = data.node.id
+    return
+  }
+  if (mode === 'range') {
+    const anchor = selectionAnchorId.value
+    if (anchor && anchor !== data.node.id) {
+      selectedIds.value = selectRange(flattenTreeIds(treeData.value), anchor, data.node.id)
+    } else {
+      selectedIds.value = [data.node.id]
+    }
+    selectionAnchorId.value = anchor ?? data.node.id
+    return
+  }
+
   selectedTreeId.value = data.node.id
+  selectionAnchorId.value = data.node.id
+  markNodeOpened(data.node)
   if (data.node.nodeType === 'folder') {
     emit('open-folder', data.node, childrenOf(data.node.id))
     return
@@ -808,17 +886,133 @@ function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, even
     emit('open-canvas', data.node)
     return
   }
+  // 附件节点（docx / xlsx / pptx / pdf 等）：走附件面板在线预览原件，
+  // 而不是打开那张只写着文件名的附件卡片。
+  if (data.node.nodeType === 'attachment') {
+    emit('open-node', data.node)
+    return
+  }
   if (data.node.documentId) {
     emit('open-doc', data.node)
     return
   }
   if (
     data.node.nodeType === 'sheet' ||
-    data.node.nodeType === 'mindmap' ||
-    data.node.nodeType === 'attachment'
+    data.node.nodeType === 'mindmap'
   ) {
     emit('open-node', data.node)
   }
+}
+
+/** 清空多选并收起批量操作条。 */
+function clearSelection() {
+  selectedIds.value = []
+  selectionAnchorId.value = null
+}
+
+/**
+ * 批量改权限：后端还没有「批量设置可见范围 / 白名单」的接口，
+ * 先留一个入口占位，等接口到位后把下面的 TODO 换成真实调用。
+ *
+ * TODO(api): 需要后端提供
+ *   POST /projects/:projectId/knowledge/batch-permission
+ *   body: { ids: string[]; visibility: 'space' | 'private'; allowedUsers?: string[] }
+ */
+function openBatchPermission() {
+  ElMessage.info('批量改权限待后端接口支持，先按单个节点设置')
+}
+
+// ---------------------------------------------------------------- 最近打开（清单 #43）
+
+/** localStorage 只放「非鉴权」数据：节点 id + 打开时间戳。 */
+function recentStore(): StorageLike | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage
+  } catch {
+    // 隐私模式 / 被禁用：降级为「没有最近打开记录」。
+    return null
+  }
+}
+
+function loadRecentOpened() {
+  recentOpened.value = readRecentOpened(recentStore())
+}
+
+/** 节点被打开时记录时间。 */
+function markNodeOpened(node: KnowledgeNode) {
+  recentOpened.value = recordOpened(recentStore(), node.id)
+}
+
+/** 悬浮信息里的「最近查看」文案。 */
+function recentText(nodeId: string): string {
+  const at = getRecentOpenedAt(recentOpened.value, nodeId)
+  if (!at) return ''
+  return formatRecentOpened(at)
+}
+
+// ---------------------------------------------------------------- 搜索命中行内高亮（清单 #43）
+
+/** 把节点标题按搜索词切成片段，命中片段单独标出。 */
+function titleSegments(node: KnowledgeNode) {
+  return splitHighlight(node.title, searchQuery.value)
+}
+
+// ---------------------------------------------------------------- 就地改名（清单 #45）
+
+function startInlineRename(node: KnowledgeNode) {
+  editingNodeId.value = node.id
+  editingTitle.value = node.title
+  void nextTick(() => {
+    renameInputRef.value?.focus()
+    renameInputRef.value?.select()
+  })
+}
+
+function cancelInlineRename() {
+  editingNodeId.value = null
+  editingTitle.value = ''
+}
+
+async function commitInlineRename() {
+  const id = editingNodeId.value
+  if (!id) return
+  const node = nodes.value.find((item) => item.id === id)
+  const title = editingTitle.value.trim()
+  editingNodeId.value = null
+  editingTitle.value = ''
+  if (!node || !title || title === node.title) return
+  try {
+    // 改名时同步写拼音列：中文按拼音检索靠它（055）。拼音库按需加载，先等它就绪。
+    await loadPinyin()
+    await knowledgeApi.updateKnowledgeNode(props.projectId, id, {
+      title,
+      pinyin: pinyinOf(title),
+    })
+    if (node.documentId) emit('renamed', node.documentId, title)
+    emit('node-meta', id, { title })
+    await load()
+    ElMessage.success('已重命名')
+  } catch {
+    ElMessage.error('重命名失败')
+  }
+}
+
+/**
+ * 拖拽落点校验（清单 #46）：不能把节点拖进自己的子孙里，
+ * 否则目录树会形成环，后端 parent_id 也无法还原出层级。
+ */
+function allowDrop(
+  draggingNode: { data: TreeNode; parent: unknown },
+  dropNode: { data: TreeNode; parent: unknown },
+  type: 'before' | 'after' | 'inner',
+): boolean {
+  if (type !== 'inner') return true
+  let cursor: { data: TreeNode; parent: unknown } | null = dropNode
+  while (cursor) {
+    if (cursor.data.id === draggingNode.data.id) return false
+    cursor = cursor.parent as { data: TreeNode; parent: unknown } | null
+  }
+  return true
 }
 
 /** 把画布模板复制一份到本项目，并作为节点挂进目录树。 */
@@ -1102,10 +1296,6 @@ async function purgeNode(node: KnowledgeNode) {
   await knowledgeApi.purgeNode(props.projectId, node.id)
   ElMessage.success('已彻底删除')
   await load()
-}
-
-function onSelectionChange(selection: TreeNode[]) {
-  selectedIds.value = selection.map((item) => item.id)
 }
 
 async function batch(op: string, value = '') {
@@ -1712,6 +1902,8 @@ onMounted(() => {
   // 后台预热拼音库（拼音检索要用），不阻塞首屏渲染。
   void loadPinyin()
   loadViews()
+  // 读本地「最近打开」记录（只含 id + 时间戳，非鉴权数据）。
+  loadRecentOpened()
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('mousedown', onDocMouseDown)
   document.addEventListener('keydown', onDocKeydown)
@@ -1866,7 +2058,8 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="selectedIds.length" class="kn-tree__batch">
-      <span>已选 {{ selectedIds.length }} 项</span>
+      <span class="kn-tree__batch-count">{{ selectionCountLabel(selectedIds.length) }}</span>
+      <el-button size="small" text @click="clearSelection">取消选择</el-button>
       <el-button size="small" text @click="batch('favorite', 'on')">收藏</el-button>
       <IconPickerPopover title="批量改图标" @update:model-value="(icon: string) => batch('icon', icon)">
         <template #default>
@@ -1875,6 +2068,8 @@ onBeforeUnmount(() => {
       </IconPickerPopover>
       <el-button size="small" text @click="batch('archive', 'on')">归档</el-button>
       <el-button size="small" text @click="batchMoveOpen = true">移动</el-button>
+      <!-- TODO(api): 等后端提供批量权限接口后接上真实逻辑 -->
+      <el-button size="small" text @click="openBatchPermission">改权限</el-button>
       <el-select v-model="batchTypeValue" size="small" class="kn-tree__batch-type">
         <el-option label="文档" value="doc" />
         <el-option label="文件夹" value="folder" />
@@ -1926,18 +2121,32 @@ onBeforeUnmount(() => {
       @dragover.prevent
       @drop="onTemplateDrop"
     >
+    <!-- 类型过滤（清单 #42）：只裁剪显示，不改数据；切换知识库时自动重置 -->
+    <div class="kn-tree__type-filter" role="group" aria-label="按类型过滤目录树">
+      <el-radio-group v-model="typeFilter" size="small">
+        <el-radio-button
+          v-for="option in TREE_TYPE_FILTERS"
+          :key="option.value"
+          :value="option.value"
+        >
+          {{ option.label }}
+        </el-radio-button>
+      </el-radio-group>
+      <el-tooltip content="⌘/Ctrl 点选多个节点，Shift 连选" placement="top">
+        <span class="kn-tree__type-filter-hint">多选</span>
+      </el-tooltip>
+    </div>
     <el-tree
       ref="treeRef"
       :data="treeData"
       node-key="id"
       draggable
-      multiple
       highlight-current
       :current-node-key="currentKey"
       tabindex="0"
+      :allow-drop="allowDrop"
       @node-drop="onDrop"
       @node-click="onNodeClick"
-      @selection-change="onSelectionChange"
       :expand-on-click-node="false"
       :auto-expand-parent="false"
       :default-expanded-keys="expandedKeys"
@@ -1948,6 +2157,7 @@ onBeforeUnmount(() => {
       <template #default="{ data }">
         <div
           class="kn-tree__node"
+          :class="{ 'is-selected': selectedIds.includes(data.node.id) }"
           :data-node-id="data.node.id"
           @mouseenter="onNodeHover(data.node)"
           @mouseleave="hoveredNodeId = ''"
@@ -1963,22 +2173,55 @@ onBeforeUnmount(() => {
                 <span class="kn-tree__node-icon" title="更换图标"><IconGlyph :char="data.node.icon" :size="17" /></span>
               </template>
             </IconPickerPopover>
+            <!--
+              悬浮信息（清单 #43）：统计 + 「最近查看」合并成一个浮层，
+              绝对定位覆盖在标题右侧，不参与行内 flex，
+              否则 280px 的侧栏里标题会被压到只剩 35px。
+            -->
             <span
-              v-if="hoveredNodeId === data.node.id && hoveredStats"
-              class="kn-tree__node-stats"
+              v-if="hoveredNodeId === data.node.id && (hoveredStats || recentText(data.node.id))"
+              class="kn-tree__hover-info"
             >
-              {{ hoveredStats.children }} 子 · {{ hoveredStats.words }} 字 ·
-              {{ hoveredStats.comments }} 评
+              <span v-if="hoveredStats" class="kn-tree__node-stats">
+                {{ hoveredStats.children }} 子 · {{ hoveredStats.words }} 字 ·
+                {{ hoveredStats.comments }} 评
+              </span>
+              <span v-if="recentText(data.node.id)" class="kn-tree__node-recent">
+                {{ recentText(data.node.id) }}
+              </span>
+            </span>
+            <!-- 就地改名（清单 #45）：标题双击进入编辑 -->
+            <span v-if="editingNodeId === data.node.id" class="kn-tree__node-label is-editing">
+              <input
+                ref="renameInputRef"
+                v-model="editingTitle"
+                class="kn-tree__rename-input"
+                aria-label="重命名节点"
+                @click.stop
+                @keydown.enter.prevent="commitInlineRename"
+                @keydown.esc.prevent="cancelInlineRename"
+                @blur="commitInlineRename"
+              />
             </span>
             <span
+              v-else
               class="kn-tree__node-label"
               :class="{
                 'is-stale': data.node.nodeType === 'doc' && !data.node.documentId,
                 'is-link': data.node.nodeType === 'attachment',
               }"
               :title="data.node.summary || data.node.title"
+              @dblclick.stop.prevent="startInlineRename(data.node)"
             >
-              {{ data.node.title }}
+              <!-- 搜索命中行内高亮（清单 #43）：标题按关键词切段 -->
+              <template v-if="searchQuery.trim()">
+                <span
+                  v-for="(segment, index) in titleSegments(data.node)"
+                  :key="index"
+                  :class="{ 'is-hit': segment.hit }"
+                >{{ segment.text }}</span>
+              </template>
+              <template v-else>{{ data.node.title }}</template>
               <span v-if="data.node.alias" class="kn-tree__alias">@{{ data.node.alias }}</span>
             </span>
             <span class="kn-tree__node-tools">
@@ -2617,6 +2860,56 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--ent-border, #e6e9ef);
   border-bottom: 1px solid var(--ent-border, #e6e9ef);
 }
+/* 选中计数胶囊：Telegram 药丸，深色文字 + 浅蓝底 */
+.kn-tree__batch-count {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--tg-radius-pill, 999px);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--tg-blue, #3390ec);
+  background: var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
+}
+
+/* 类型过滤段控（清单 #42）：灰底圆角容器 + 白色药丸选中块 */
+.kn-tree__type-filter {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px 4px;
+}
+.kn-tree__type-filter :deep(.el-radio-group) {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--tg-radius-sm, 8px);
+  background: var(--tg-surface-2, #f4f4f5);
+}
+.kn-tree__type-filter :deep(.el-radio-button__inner) {
+  padding: 0 10px;
+  height: 26px;
+  line-height: 26px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--tg-text-2, #707579);
+  background: transparent;
+  border: none;
+  border-radius: var(--tg-radius-xs, 6px);
+  box-shadow: none;
+  transition:
+    background-color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1)),
+    color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1));
+}
+.kn-tree__type-filter :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
+  color: var(--tg-text, #0f0f0f);
+  background: var(--tg-surface, #ffffff);
+  box-shadow: var(--tg-shadow-1, 0 1px 2px rgba(15, 23, 42, 0.06));
+}
+.kn-tree__type-filter-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--tg-text-3, #8e8e8e);
+  cursor: default;
+}
 
 .kn-tree__error, .kn-tree__empty {
   padding: 16px 14px; font-size: 13px; color: var(--ent-text-3, #8a94a3);
@@ -2644,11 +2937,65 @@ onBeforeUnmount(() => {
 .kn-tree__node {
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
   height: 100%;
+  position: relative;
+}
+/* 悬浮信息浮层：绝对定位，右侧让开工具按钮，不挤压标题 */
+.kn-tree__hover-info {
+  position: absolute;
+  right: 76px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex; align-items: center; gap: 4px;
+  max-width: calc(100% - 84px);
+  z-index: 1;
+  pointer-events: none;
+}
+/* 多选选中态（清单 #41）：浅蓝底 + 品牌蓝描边，和「当前打开」的浅蓝底区分开 */
+.kn-tree__node.is-selected {
+  border-radius: 10px;
+  background: var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
+  box-shadow: inset 0 0 0 1px var(--tg-blue, #3390ec);
+}
+/* 搜索命中片段（清单 #43） */
+.kn-tree__node-label .is-hit {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: #fff3a3;
+  color: inherit;
+}
+/* 最近打开提示（清单 #43） */
+.kn-tree__node-recent {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--ent-text-2, #5a6472);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  border-radius: 999px;
+  padding: 1px 4px;
+  white-space: nowrap;
+}
+/* 就地改名输入框（清单 #45） */
+.kn-tree__node-label.is-editing {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.kn-tree__rename-input {
+  width: 100%;
+  min-width: 40px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 14px;
+  color: var(--ent-text, #1f2733);
+  background: var(--tg-surface, #ffffff);
+  border: 1px solid var(--tg-blue, #3390ec);
+  border-radius: var(--tg-radius-xs, 6px);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
 }
 /* 悬停统计挪到右侧（图标 → 标题 → 统计 → 操作），标题不再被挤成省略号 */
 .kn-tree__node-icon { order: 1; }
 .kn-tree__node-label { order: 2; }
-.kn-tree__node-stats { order: 3; }
 .kn-tree__node-tools { order: 4; }
 /* 节点图标磁贴：圆角方块 + 细描边，像 Telegram 的 App 图标 */
 .kn-tree__node-icon {
@@ -2674,7 +3021,8 @@ onBeforeUnmount(() => {
   flex: none;
   font-size: 10.5px;
   color: var(--ent-text-2, #5a6472);
-  background: rgba(15, 23, 42, 0.06);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
   border-radius: 999px;
   padding: 1px 4px;
   white-space: nowrap;
@@ -2864,4 +3212,11 @@ onBeforeUnmount(() => {
 .kn-preview__file { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .kn-preview__columns { font-size: 12px; color: var(--ent-text-2, #5a6472); margin-top: 4px; }
 .kn-preview__headings { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--ent-text-2, #5a6472); }
+
+/* 减少动效：类型过滤段控的选中态切换不再过渡（AGENTS §2 动效规范）。 */
+@media (prefers-reduced-motion: reduce) {
+  .kn-tree__type-filter :deep(.el-radio-button__inner) {
+    transition: none;
+  }
+}
 </style>

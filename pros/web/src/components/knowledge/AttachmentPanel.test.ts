@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import JSZip from 'jszip'
 import AttachmentPanel from './AttachmentPanel.vue'
 
 vi.mock('../../api/knowledge', () => ({
@@ -15,7 +16,16 @@ vi.mock('../../utils/mediaThumb', () => ({
   retryMediaThumb: vi.fn(),
 }))
 vi.mock('../../utils/rteAttachment', () => ({
-  attachmentKindFor: vi.fn((name: string) => (name.endsWith('.png') ? 'image' : 'file')),
+  attachmentKindFor: vi.fn((name: string) => {
+    if (name.endsWith('.png')) return 'image'
+    if (name.endsWith('.docx')) return 'docx'
+    if (name.endsWith('.xlsx')) return 'sheet'
+    if (name.endsWith('.pptx')) return 'slides'
+    return 'file'
+  }),
+  attachmentPreviewTooLarge: vi.fn(() => false),
+  // 服务端没有 Office 转换器时返回 null，组件会回落到浏览器端解析。
+  fetchOfficePreviewPdf: vi.fn(async () => null),
   loadAttachment: vi.fn(),
   downloadAttachment: vi.fn(),
 }))
@@ -83,5 +93,119 @@ describe('附件面板', () => {
     await wrapper.vm.$nextTick()
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(wrapper.text()).toContain('这个文件节点里没有文件')
+  })
+
+  it('docx / xlsx / pptx 文件节点能在线预览', async () => {
+    const { getNodeData } = await import('../../api/knowledge')
+    const { loadAttachment } = await import('../../utils/rteAttachment')
+    const docx = await new JSZip()
+      .file(
+        'word/document.xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body><w:p><w:r><w:t>在线预览正文</w:t></w:r></w:p></w:body>
+        </w:document>`,
+      )
+      .generateAsync({ type: 'blob' })
+    const xlsx = await new JSZip()
+      .file(
+        'xl/workbook.xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <sheets>
+            <sheet name="明细" sheetId="1" r:id="rId1"/>
+            <sheet name="汇总" sheetId="2" r:id="rId2"/>
+          </sheets>
+        </workbook>`,
+      )
+      .file(
+        'xl/_rels/workbook.xml.rels',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>
+          <Relationship Id="rId2" Type="worksheet" Target="worksheets/sheet2.xml"/>
+        </Relationships>`,
+      )
+      .file(
+        'xl/worksheets/sheet1.xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>单元格</t></is></c></row></sheetData>
+        </worksheet>`,
+      )
+      .file(
+        'xl/worksheets/sheet2.xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>合计</t></is></c></row></sheetData>
+        </worksheet>`,
+      )
+      .generateAsync({ type: 'blob' })
+    const pptx = await new JSZip()
+      .file(
+        'ppt/presentation.xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+          <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+        </p:presentation>`,
+      )
+      .file(
+        'ppt/_rels/presentation.xml.rels',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="slide" Target="slides/slide1.xml"/>
+        </Relationships>`,
+      )
+      .file(
+        'ppt/slides/slide1.xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>幻灯片标题</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>
+        </p:sld>`,
+      )
+      .generateAsync({ type: 'blob' })
+
+    vi.mocked(getNodeData).mockResolvedValue({
+      nodeId: 'n1',
+      kind: 'attachment',
+      data: {
+        files: [
+          { path: '/media/a.docx', name: 'a.docx', size: 1024, mime: '' },
+          { path: '/media/b.xlsx', name: 'b.xlsx', size: 1024, mime: '' },
+          { path: '/media/c.pptx', name: 'c.pptx', size: 1024, mime: '' },
+        ],
+      },
+    })
+    vi.mocked(loadAttachment).mockImplementation(async (_href: string, nameHint = '') => {
+      const blob = nameHint.endsWith('.xlsx') ? xlsx : nameHint.endsWith('.pptx') ? pptx : docx
+      return { name: nameHint, mime: '', href: '', blob, kind: 'docx' } as never
+    })
+
+    const wrapper = mount(AttachmentPanel, {
+      props: { projectId: 'p1', node },
+      global: { stubs },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+
+    // 默认选中第一个文件：docx
+    expect(wrapper.find('.kn-office__html').html()).toContain('在线预览正文')
+
+    // 切到 xlsx：出现工作表页签
+    await wrapper.findAll('.kn-att__list-item')[1]!.trigger('click')
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.kn-office__tab').text()).toBe('明细')
+    expect(wrapper.find('.kn-office__html').html()).toContain('单元格')
+
+    // 切到 pptx：出现幻灯片
+    await wrapper.findAll('.kn-att__list-item')[2]!.trigger('click')
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.kn-office__slide').exists()).toBe(true)
+    expect(wrapper.find('.kn-office__slide-canvas').html()).toContain('幻灯片标题')
   })
 })
