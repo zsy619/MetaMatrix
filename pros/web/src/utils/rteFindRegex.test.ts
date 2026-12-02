@@ -21,6 +21,11 @@ afterEach(() => {
 })
 
 describe('查找替换支持正则', () => {
+  it('代码块和表格里的字也能被找到', () => {
+    const ed = mount('<pre><code>密钥在代码里</code></pre><p>正文没有</p>')
+    expect(collectFindMatches(ed.state.doc, '密钥')).toHaveLength(1)
+  })
+
   it('按正则匹配字面量', () => {
     const ed = mount('<p>alpha beta alpha</p>')
     const matches = collectFindMatches(ed.state.doc, 'al.ha', { regex: true })

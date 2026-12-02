@@ -16,7 +16,6 @@ import RevisionHistory from '../components/canvas/RevisionHistory.vue'
 import PageSettingsPanel from '../components/PageSettingsPanel.vue'
 import { batchDocuments, listDocumentsPage, renameDocument, type DocumentSummary } from '../api/documents'
 import LineSkeleton from '../components/ui/LineSkeleton.vue'
-import HundredPanels from '../components/knowledge/HundredPanels.vue'
 import {
   getAIContext,
   listRevisions,
@@ -790,7 +789,6 @@ async function manualCheckpoint() {
     />
 
     <el-drawer v-model="docsOpen" title="我的文档" size="360px">
-      <HundredPanels mode="kb" :docs="myDocs" :doc-id="document_id || ''" />
       <div class="doc-tools">
         <button type="button" class="mm-btn mm-btn--ghost" @click="toggleDocsArchived">
           {{ docsArchived ? '查看在用画布' : '查看已归档' }}

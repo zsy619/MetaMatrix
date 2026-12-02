@@ -168,6 +168,7 @@ import {
   applyCaseToSelection,
   copySelectionOrDocAsMarkdown,
   speakText,
+  readSpeakResume,
   stopSpeak,
   collectFootnotes,
   renumberFootnotes,
@@ -767,6 +768,7 @@ const editorZoom = ref(1)
 const focusMode = ref(false)
 const darkEditor = ref(false)
 const paperGuide = ref(false)
+const immersiveFullscreen = ref(false)
 const writingPaper = ref<WritingPaperId>(readWritingPaper(props.panelId))
 
 function setWritingPaper(id: string) {
@@ -783,18 +785,24 @@ function applyStoredViewPref(panelId: string | undefined) {
   tableColSticky.value = pref.stickyCol
   darkEditor.value = pref.dark
   editorZoom.value = pref.zoom
+  focusMode.value = pref.focus
+  paperGuide.value = pref.guide
+  immersiveFullscreen.value = pref.immersive
   applyingViewPref = false
 }
 
 watch(() => props.panelId, (id) => applyStoredViewPref(id), { immediate: true })
 
-watch([tableHeaderSticky, tableColSticky, darkEditor, editorZoom], () => {
+watch([tableHeaderSticky, tableColSticky, darkEditor, editorZoom, focusMode, paperGuide, immersiveFullscreen], () => {
   if (applyingViewPref || !props.panelId) return
   writeRteViewPref(typeof localStorage === 'undefined' ? null : localStorage, props.panelId, {
     sticky: tableHeaderSticky.value,
     stickyCol: tableColSticky.value,
     dark: darkEditor.value,
     zoom: editorZoom.value,
+    focus: focusMode.value,
+    guide: paperGuide.value,
+    immersive: immersiveFullscreen.value,
   })
 })
 const sensitiveOn = ref(false)
@@ -805,7 +813,6 @@ const zoomMenuOpen = ref(false)
 const viewExtrasOpen = ref(false)
 /** Wave21 */
 const headingAutoNumber = ref(false)
-const immersiveFullscreen = ref(false)
 const paraStyleOpen = ref(false)
 const listStyleOpen = ref(false)
 const wave21ReportOpen = ref(false)
@@ -2555,8 +2562,9 @@ function speakSelection() {
     })
     text = bits.join('。')
   }
-  if (!speakText(text.slice(0, 2000))) ElMessage.warning('当前环境不支持朗读')
-  else ElMessage.success('开始朗读（再次可点停止）')
+  const resume = readSpeakResume(text)
+  if (!speakText(text.slice(0, 4000), 'zh-CN', resume)) ElMessage.warning('当前环境不支持朗读')
+  else ElMessage.success(resume > 0 ? '从上次停下的地方继续朗读' : '开始朗读（再次可点停止）')
   moreOpen.value = false
 }
 
