@@ -19,10 +19,12 @@ type InlineMark = {
 
 type Run = { text: string; marks: InlineMark }
 
+type DocxCell = { runs: Run[]; colspan: number; rowspan: number }
+
 type Block =
   | { kind: 'p'; style?: string; runs: Run[]; indent?: number }
   | { kind: 'listItem'; ordered: boolean; level: number; runs: Run[] }
-  | { kind: 'table'; rows: Run[][][]; header?: boolean }
+  | { kind: 'table'; rows: DocxCell[][]; header?: boolean }
   | { kind: 'columnTable'; widths: number[]; cells: Run[][][] }
   | { kind: 'image'; src: string; alt: string; width: number; height: number }
   | { kind: 'imageRow'; images: Array<{ src: string; alt: string; width: number; height: number }> }
@@ -216,11 +218,13 @@ function parseBlocks(root: HTMLElement): Block[] {
   }
 
   const walkTable = (table: HTMLElement) => {
-    const rows: Run[][][] = []
+    const rows: DocxCell[][] = []
     let header = false
-    const rowEls = Array.from(table.querySelectorAll(':scope > thead > tr, :scope > tbody > tr, :scope > tr'))
+    const rowEls = Array.from(table.querySelectorAll(':scope > thead > tr, :scope > tbody > tr, :scope > tr')).filter(
+      (tr) => !tr.closest('.rte-print-head'),
+    )
     rowEls.forEach((tr, index) => {
-      const cells: Run[][] = []
+      const cells: DocxCell[] = []
       const kids = Array.from(tr.children).filter((cell) => {
         const ct = cell.tagName.toLowerCase()
         return ct === 'td' || ct === 'th'
@@ -231,11 +235,12 @@ function parseBlocks(root: HTMLElement): Block[] {
       for (const cell of kids) {
         const ct = cell.tagName.toLowerCase()
         const runs = collectRuns(cell)
-        if (ct === 'th') {
-          cells.push(runs.map((r) => ({ ...r, marks: { ...r.marks, bold: true } })))
-        } else {
-          cells.push(runs.length ? runs : [{ text: '', marks: {} }])
-        }
+        const shown = ct === 'th' ? runs.map((r) => ({ ...r, marks: { ...r.marks, bold: true } })) : runs
+        cells.push({
+          runs: shown.length ? shown : [{ text: '', marks: {} }],
+          colspan: spanCount(cell, 'colspan'),
+          rowspan: spanCount(cell, 'rowspan'),
+        })
       }
       if (cells.length) rows.push(cells)
     })
@@ -385,28 +390,78 @@ function columnTableToXml(widths: number[], cells: Run[][][]): string {
   )
 }
 
-function tableToXml(rows: Run[][][], header = false): string {
-  const gridCols = Math.max(...rows.map((r) => r.length), 1)
-  const colW = Math.floor(9000 / gridCols)
-  const tblGrid = `<w:tblGrid>${Array.from({ length: gridCols }, () => `<w:gridCol w:w="${colW}"/>`).join('')}</w:tblGrid>`
-  const rowXml = rows
-    .map((row, index) => {
-      const cells = []
-      for (let i = 0; i < gridCols; i++) {
-        const runs = row[i] || [{ text: '', marks: {} }]
-        cells.push(
-          `<w:tc><w:tcPr><w:tcW w:w="${colW}" w:type="dxa"/><w:tcBorders>` +
-            `<w:top w:val="single" w:sz="4" w:color="auto"/>` +
-            `<w:left w:val="single" w:sz="4" w:color="auto"/>` +
-            `<w:bottom w:val="single" w:sz="4" w:color="auto"/>` +
-            `<w:right w:val="single" w:sz="4" w:color="auto"/>` +
-            `</w:tcBorders></w:tcPr><w:p>${runsToXml(runs)}</w:p></w:tc>`,
-        )
+function spanCount(el: Element, name: 'colspan' | 'rowspan'): number {
+  const n = Number(el.getAttribute(name) || 1)
+  if (!Number.isFinite(n) || n < 1) return 1
+  return Math.floor(n)
+}
+
+function bordersXml(): string {
+  return (
+    `<w:tcBorders>` +
+    `<w:top w:val="single" w:sz="4" w:color="auto"/>` +
+    `<w:left w:val="single" w:sz="4" w:color="auto"/>` +
+    `<w:bottom w:val="single" w:sz="4" w:color="auto"/>` +
+    `<w:right w:val="single" w:sz="4" w:color="auto"/>` +
+    `</w:tcBorders>`
+  )
+}
+
+function tcXml(cell: DocxCell, width: number, vMerge?: 'restart' | 'continue'): string {
+  const span = cell.colspan > 1 ? `<w:gridSpan w:val="${cell.colspan}"/>` : ''
+  const merge = vMerge ? `<w:vMerge w:val="${vMerge}"/>` : ''
+  const runs = vMerge === 'continue' ? [] : cell.runs
+  return (
+    `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${span}${merge}${bordersXml()}</w:tcPr>` +
+    `<w:p>${runsToXml(runs)}</w:p></w:tc>`
+  )
+}
+
+function tableToXml(rows: DocxCell[][], header = false): string {
+  const placed: Array<Array<{ cell: DocxCell; origin: boolean } | undefined>> = []
+  const occupied: boolean[][] = []
+  let width = 1
+  rows.forEach((row, rowIndex) => {
+    let col = 0
+    row.forEach((cell) => {
+      while (occupied[rowIndex]?.[col]) col += 1
+      const colspan = cell.colspan
+      const rowspan = cell.rowspan
+      for (let down = 0; down < rowspan; down += 1) {
+        if (!occupied[rowIndex + down]) occupied[rowIndex + down] = []
+        if (!placed[rowIndex + down]) placed[rowIndex + down] = []
+        for (let span = 0; span < colspan; span += 1) occupied[rowIndex + down]![col + span] = true
+        placed[rowIndex + down]![col] = { cell, origin: down === 0 }
       }
-      const repeat = header && index === 0 ? '<w:trPr><w:tblHeader/></w:trPr>' : ''
-      return `<w:tr>${repeat}${cells.join('')}</w:tr>`
+      width = Math.max(width, col + colspan)
+      col += colspan
     })
-    .join('')
+  })
+  const colW = Math.floor(9000 / width)
+  const tblGrid = `<w:tblGrid>${Array.from({ length: width }, () => `<w:gridCol w:w="${colW}"/>`).join('')}</w:tblGrid>`
+  const rowCount = Math.max(rows.length, placed.length)
+  const rowXml = Array.from({ length: rowCount }, (_, index) => {
+    const cells: string[] = []
+    let col = 0
+    while (col < width) {
+      const slot = placed[index]?.[col]
+      if (slot) {
+        const span = slot.cell.colspan
+        const merge = slot.cell.rowspan > 1 ? (slot.origin ? 'restart' : 'continue') : undefined
+        cells.push(tcXml(slot.cell, colW * span, merge))
+        col += span
+        continue
+      }
+      if (occupied[index]?.[col]) {
+        col += 1
+        continue
+      }
+      cells.push(tcXml({ runs: [{ text: '', marks: {} }], colspan: 1, rowspan: 1 }, colW))
+      col += 1
+    }
+    const repeat = header && index === 0 ? '<w:trPr><w:tblHeader/></w:trPr>' : ''
+    return `<w:tr>${repeat}${cells.join('')}</w:tr>`
+  }).join('')
   return (
     `<w:tbl>` +
     `<w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>` +
