@@ -5,6 +5,7 @@
  * 富文本表情搜索共用，避免两处各维护一份。
  */
 import { CN_REGIONS } from '../components/common/iconData'
+import { FLAG_ALIAS } from '../components/common/flagContinents'
 
 /**
  * 文字徽标的中文别名：搜「上线」「金额」能命中 上 / 元 这类单字图标。
@@ -146,4 +147,5 @@ export const CN_ALIAS: Record<string, string[]> = mergeAliases(
   ),
   TEXT_MARK_ALIAS,
   BASE_ALIAS,
+  FLAG_ALIAS,
 )

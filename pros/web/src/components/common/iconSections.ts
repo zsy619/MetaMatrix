@@ -8,6 +8,8 @@
  * 规则按顺序匹配，命中第一条即算；都没命中的落到「其它」。
  */
 
+import { FLAG_CONTINENT, FLAG_CONTINENT_LABELS } from './flagContinents'
+
 export type SectionRule = {
   /** 小节标题。 */
   label: string
@@ -17,7 +19,7 @@ export type SectionRule = {
 
 /** 分组 key → 有序小节规则。 */
 export const GROUP_SECTIONS: Record<string, SectionRule[]> = {
-  // 旗帜不走关键词规则，按国家代码归属大洲（见下方 FLAG_REGIONS）
+  // 旗帜不走关键词规则，按国家 / 地区代码归属大洲（见 flagContinents.ts）
   flags: [],
   favorites: [
     { label: '项目与工作', keywords: ['folder', 'dart', 'rocket', 'jigsaw', 'test tube', 'memo', 'clipboard', 'inbox', 'outbox', 'card file'] },
@@ -237,16 +239,8 @@ for (const [groupKey, rules] of Object.entries(GROUP_SECTIONS)) {
   }))
 }
 
-/**
- * 旗帜分组按地区细分：国家旗帜的名称形如 flag-cn，用两位国家代码归属大洲。
- */
-const FLAG_REGIONS: { label: string; codes: string[] }[] = [
-  { label: '亚洲旗帜', codes: ['cn', 'jp', 'kr', 'kp', 'mn', 'tw', 'hk', 'mo', 'in', 'id', 'sg', 'my', 'th', 'vn', 'ph', 'kh', 'la', 'mm', 'bd', 'lk', 'np', 'pk', 'af', 'kz', 'kg', 'tj', 'tm', 'uz', 'az', 'ge', 'am', 'il', 'sa', 'qa', 'kw', 'bh', 'om', 'ye', 'jo', 'lb', 'sy', 'iq', 'ir'] },
-  { label: '欧洲旗帜', codes: ['gb', 'uk', 'fr', 'de', 'es', 'pt', 'it', 'nl', 'be', 'ch', 'at', 'se', 'no', 'fi', 'dk', 'is', 'ie', 'pl', 'cz', 'sk', 'hu', 'ro', 'bg', 'gr', 'hr', 'si', 'rs', 'ba', 'me', 'mk', 'al', 'lt', 'lv', 'ee', 'by', 'ua', 'md', 'ru', 'tr', 'cy', 'mt', 'lu', 'va', 'sm', 'ad', 'mc', 'li', 'va'] },
-  { label: '非洲旗帜', codes: ['za', 'eg', 'ng', 'ke', 'gh', 'ma', 'dz', 'tn', 'ly', 'sd', 'ss', 'et', 'tz', 'ug', 'rw', 'bi', 'cd', 'cg', 'ga', 'cm', 'ci', 'sn', 'ml', 'bf', 'ne', 'td', 'mali', 'gn', 'gw', 'sl', 'lr', 'tg', 'bj', 'mr', 'cv', 'gm', 'gw', 'mg', 'mu', 'km', 'sc', 'za'] },
-  { label: '美洲旗帜', codes: ['us', 'ca', 'mx', 'br', 'ar', 'cl', 'co', 'pe', 've', 'ec', 'bo', 'py', 'uy', 'cu', 'do', 'gt', 'hn', 'sv', 'ni', 'cr', 'pa', 'jm', 'ht', 'bs', 'bb', 'bz', 'tt', 'ag', 'kn', 'dm', 'gd', 'vc', 'lc', 'mq', 'gf', 'gy', 'sr'] },
-  { label: '大洋洲旗帜', codes: ['au', 'nz', 'fj', 'pg', 'sb', 'vu', 'ws', 'to', 'ki', 'nr', 'tv', 'mh', 'fm', 'pw', 'nc', 'pf'] },
-]
+/** 旗帜分组按五大洲细分，顺序与 label 由 flagContinents 统一定义。 */
+const FLAG_REGION_LABELS = FLAG_CONTINENT_LABELS
 
 /** 名称归一：小写、非字母数字统一成空格，便于关键词匹配。 */
 function normalizeName(name: string): string {
@@ -283,18 +277,21 @@ function matchRule(words: string[], rule: SectionRule): boolean {
   })
 }
 
-/** 旗帜分组的小节：按国家代码归属大洲（非旗帜条目排到最后）。 */
+/**
+ * 旗帜分组的小节：按国家 / 地区代码归属大洲。
+ *
+ * 命名有两种：`flag-cn` 与裸代码 `cn`，另有英国三地旗 `flag-england` 等。
+ */
 function flagSection(name: string): { label: string; rank: number } | null {
-  // 国旗有两种命名：flag-cn（ISO 前缀式）与 cn（裸代码式）
-  const match = /^(?:flag )?([a-z]{2})$/.exec(normalizeName(name))
+  const match = /^(?:flag )?([a-z]{2,8})$/.exec(normalizeName(name))
   if (!match) return null
   const code = match[1]
-  for (let i = 0; i < FLAG_REGIONS.length; i += 1) {
-    if (FLAG_REGIONS[i].codes.includes(code)) {
-      return { label: FLAG_REGIONS[i].label, rank: i }
-    }
+  const continent = FLAG_CONTINENT[code]
+  if (continent) {
+    const index = FLAG_REGION_LABELS.findIndex((item) => item.key === continent)
+    return { label: FLAG_REGION_LABELS[index].label, rank: index }
   }
-  return { label: '其它旗帜', rank: FLAG_REGIONS.length }
+  return null
 }
 
 /**
@@ -317,11 +314,12 @@ export function applySections<T extends { name: string; section?: string }>(
       const flag = flagSection(item.name)
       if (flag) return { item, index, rank: flag.rank, label: flag.label }
       const isFlag = normalizeName(item.name).includes('flag')
+      const otherRank = FLAG_REGION_LABELS.length - 1
       return {
         item,
         index,
-        rank: FLAG_REGIONS.length + 1,
-        label: isFlag ? '旗帜样式' : '标识与旗帜',
+        rank: isFlag ? otherRank : otherRank + 1,
+        label: isFlag ? FLAG_REGION_LABELS[otherRank].label : '标识与旗帜',
       }
     }
     for (let i = 0; i < rules.length; i += 1) {

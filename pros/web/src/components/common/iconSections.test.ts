@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GROUP_SECTIONS } from './iconSections'
 import { ICON_GROUPS } from './iconData'
+import { FLAG_CONTINENT, FLAG_CONTINENT_LABELS } from './flagContinents'
 
 describe('iconSections 图标小节细分', () => {
   it('每个主分组都配置了小节规则，且小节名不重复', () => {
@@ -43,9 +44,35 @@ describe('iconSections 图标小节细分', () => {
     const cn = flags.items.find((item) => item.name === 'cn')
     const us = flags.items.find((item) => item.name === 'us')
     const tw = flags.items.find((item) => item.name === 'flag-tw')
-    expect(cn?.section).toBe('亚洲旗帜')
-    expect(us?.section).toBe('美洲旗帜')
-    expect(tw?.section).toBe('亚洲旗帜')
+    expect(cn?.section).toBe('亚洲')
+    expect(us?.section).toBe('美洲')
+    expect(tw?.section).toBe('亚洲')
+  })
+
+  it('旗帜分组覆盖全部国家与地区，不留「其它旗帜」', () => {
+    const flags = ICON_GROUPS.find((group) => group.key === 'flags')!
+    const codeOf = (name: string) => name.replace(/^flag-/, '')
+    // 国家 / 地区必须落到某个大洲；非国家的旗帜（海盗旗、彩虹旗等）落到「国际组织与其他旗帜」
+    const missing = flags.items.filter((item) => {
+      const code = codeOf(item.name)
+      return !FLAG_CONTINENT[code] && code !== 'rainbow-flag'
+        && !['crossed flags', 'transgender flag', 'waving white flag', 'pirate flag',
+          'waving black flag', 'triangular flag on post'].includes(code)
+    })
+    expect(missing.map((item) => item.name), '有国家 / 地区没有归入大洲').toEqual([])
+    const orphan = flags.items.filter((item) => item.section === '其它旗帜')
+    expect(orphan.map((item) => item.name)).toEqual([])
+  })
+
+  it('五大洲小节顺序固定，每个小节都非空', () => {
+    const flags = ICON_GROUPS.find((group) => group.key === 'flags')!
+    const labels = flags.items.map((item) => item.section!)
+    const order = FLAG_CONTINENT_LABELS.map((item) => item.label)
+    const seen = labels.filter((label, index) => label !== labels[index - 1])
+    expect(seen).toEqual(seen.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b)))
+    for (const label of order) {
+      expect(labels.filter((item) => item === label).length, `小节 ${label} 是空的`).toBeGreaterThan(0)
+    }
   })
 })
 
