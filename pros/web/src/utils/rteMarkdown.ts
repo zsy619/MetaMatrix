@@ -344,6 +344,45 @@ function splitTableRow(line: string): string[] {
   return cells
 }
 
+function spanAttr(raw: string, name: 'colspan' | 'rowspan'): string {
+  const match = new RegExp(`\\b${name}\\s*=\\s*"?(\\d+)"?`, 'i').exec(raw)
+  const value = match ? Number(match[1]) : 1
+  return value > 1 ? ` ${name}="${Math.floor(value)}"` : ''
+}
+
+function decodeBasicEntities(text: string): string {
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+}
+
+/** 只留下表格结构。脚本和其他标签丢掉，跨列跨行保留。 */
+function readSafeTableHtml(source: string): string | null {
+  if (/<(script|style|iframe|object|embed|link|meta)\b/i.test(source)) return null
+  const rows: string[] = []
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi
+  let rowMatch: RegExpExecArray | null
+  while ((rowMatch = rowRe.exec(source))) {
+    const cells: string[] = []
+    const cellRe = /<(th|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi
+    let cellMatch: RegExpExecArray | null
+    while ((cellMatch = cellRe.exec(rowMatch[1] ?? ''))) {
+      const tag = cellMatch[1]!.toLowerCase()
+      const attrs = `${spanAttr(cellMatch[2] ?? '', 'colspan')}${spanAttr(cellMatch[2] ?? '', 'rowspan')}`
+      const text = escapeText(decodeBasicEntities((cellMatch[3] ?? '').replace(/<[^>]*>/g, '')))
+      cells.push(`<${tag}${attrs}>${text}</${tag}>`)
+    }
+    if (cells.length) rows.push(`<tr>${cells.join('')}</tr>`)
+  }
+  if (!rows.length) return null
+  const [head, ...body] = rows
+  const headIsHeader = /<th\b/i.test(head ?? '')
+  if (headIsHeader) return `<table><thead>${head}</thead><tbody>${body.join('')}</tbody></table>`
+  return `<table><tbody>${rows.join('')}</tbody></table>`
+}
+
 function isTableDelimiter(line: string): boolean {
   const cells = splitTableRow(line)
   if (!cells.length) return false
@@ -487,14 +526,11 @@ function parseBlocks(lines: string[], ctx: Ctx): string[] {
         rows.push(splitTableRow(current))
         i += 1
       }
-      const head = header
-        .map((cell) => `<th>${renderInlineMarkdown(cell, ctx)}</th>`)
-        .join('')
+      const width = Math.max(header.length, ...rows.map((row) => row.length), 1)
+      const head = Array.from({ length: width }, (_, index) => `<th>${renderInlineMarkdown(header[index] ?? '', ctx)}</th>`).join('')
       const body = rows
         .map((row) => {
-          const cells = header
-            .map((_, index) => `<td>${renderInlineMarkdown(row[index] ?? '', ctx)}</td>`)
-            .join('')
+          const cells = Array.from({ length: width }, (_, index) => `<td>${renderInlineMarkdown(row[index] ?? '', ctx)}</td>`).join('')
           return `<tr>${cells}</tr>`
         })
         .join('')
@@ -530,6 +566,20 @@ function parseBlocks(lines: string[], ctx: Ctx): string[] {
         i += 1
       }
       out.push(`<pre><code>${escapeText(body.join('\n'))}</code></pre>`)
+      continue
+    }
+
+    if (/^ {0,3}<table\b/i.test(line)) {
+      const body: string[] = []
+      while (i < lines.length) {
+        const current = lines[i] ?? ''
+        body.push(current)
+        i += 1
+        if (/<\/table>/i.test(current)) break
+        if (!current.trim()) break
+      }
+      const table = readSafeTableHtml(body.join('\n'))
+      out.push(table ?? `<p>${escapeText(body.join('\n'))}</p>`)
       continue
     }
 

@@ -3,6 +3,16 @@ import { describe, expect, it } from 'vitest'
 import { htmlToMarkdown, withExternalLinkRel } from './rteExportMd'
 
 describe('导出 Markdown 和 HTML 链接', () => {
+  it('合并单元格导出成 HTML 表格，普通表仍是管道表', () => {
+    const plain = htmlToMarkdown('<table><tr><td>甲</td><td>乙</td></tr></table>')
+    expect(plain).toContain('| 甲 | 乙 |')
+    expect(plain).not.toContain('<table>')
+    const merged = htmlToMarkdown('<table><tr><td colspan="2">合</td></tr><tr><td rowspan="2">左</td><td>右</td></tr></table>')
+    expect(merged).toContain('<td colspan="2">合</td>')
+    expect(merged).toContain('<td rowspan="2">左</td>')
+    expect(merged).not.toContain('| 合 |')
+  })
+
   it('代码块带上语言，公式使用美元符', () => {
     const md = htmlToMarkdown(
       '<pre><code class="hljs language-ts">const n = 1</code></pre>' +
