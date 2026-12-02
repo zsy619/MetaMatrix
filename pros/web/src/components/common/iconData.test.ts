@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { ICON_GROUP_ORDER, ICON_GROUPS, ICON_SEARCH, ICON_TOTAL } from './iconData'
+import {
+  CN_MUNICIPALITIES,
+  ICON_GROUP_ORDER,
+  ICON_GROUPS,
+  ICON_SEARCH,
+  ICON_TOTAL,
+} from './iconData'
 
 /** 归一化：忽略 VS16 / ZWJ 变体，🏳 与 🏳️ 视为同一个图标。 */
 const normalize = (char: string) => char.replace(/[\uFE0E\uFE0F\u200D]/g, '')
@@ -153,16 +159,30 @@ describe('iconData', () => {
     expect([...letterSections]).toEqual(['A–Z'])
   })
 
-  it('中国直辖市简称：京/沪/津/渝 在「旅行与地点」分组，格式为城市徽标', () => {
+  it('中国直辖市简称：京/沪/津/渝 一个不缺，在「旅行与地点」分组，格式为城市徽标', () => {
     const travel = ICON_GROUPS.find((group) => group.key === 'travel')!
     const cities = travel.items.filter((item) => item.badge === 'city')
     expect(cities.map((item) => item.char).join('')).toBe('京沪津渝')
+    // 权威清单：4 个直辖市，一个都不能漏
+    expect(CN_MUNICIPALITIES.map((item) => item.char).join('')).toBe('京沪津渝')
+    expect(CN_MUNICIPALITIES.map((item) => item.city)).toEqual([
+      '北京',
+      '上海',
+      '天津',
+      '重庆',
+    ])
     expect(cities.map((item) => item.section)).toEqual([
       '中国直辖市简称',
       '中国直辖市简称',
       '中国直辖市简称',
       '中国直辖市简称',
     ])
+    // 每条都有全称、拼音、英文和别称，检索不会漏
+    for (const item of CN_MUNICIPALITIES) {
+      expect(item.pinyin).toMatch(/^[a-z]+$/)
+      expect(item.en).toMatch(/^[a-z]+$/)
+      expect(item.aka.length).toBeGreaterThan(0)
+    }
     // 名称带城市全称，便于按「北京」等关键词检索
     expect(cities.map((item) => item.name)).toEqual([
       '北京 京',

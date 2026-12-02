@@ -4,11 +4,15 @@
  * 搜「文件」能命中 📄，搜「脑图」能命中 🧠；供 IconPicker 的搜索排序与
  * 富文本表情搜索共用，避免两处各维护一份。
  */
+import { CN_MUNICIPALITIES } from '../components/common/iconData'
+
 export const CN_ALIAS: Record<string, string[]> = {
-  '京': ['北京', 'beijing', '首都'],
-  '沪': ['上海', 'shanghai'],
-  '津': ['天津', 'tianjin'],
-  '渝': ['重庆', 'chongqing'],
+  ...Object.fromEntries(
+    CN_MUNICIPALITIES.map((item) => [
+      item.char,
+      [item.city, ...item.aka, item.pinyin, item.en],
+    ]),
+  ),
   '📁': ['文件夹', '目录', 'folder'],
   '📄': ['文档', '文件', 'doc'],
   '📃': ['文档', '文件', 'doc'],

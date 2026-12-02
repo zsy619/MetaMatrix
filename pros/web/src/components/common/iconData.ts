@@ -27,6 +27,48 @@ export type IconItem = {
 
 export type IconGroup = { key: string; label: string; items: IconItem[] }
 
+/**
+ * 中国直辖市简称（车牌 / 行政区通用简称）。
+ *
+ * 全库唯一数据源：图标条目、搜索别名、中文拼音都从这里派生，
+ * 避免「图标里加了、别名里漏了」这类遗漏。
+ *
+ *   京 = 北京（首都）　沪 = 上海（申城 / 魔都）
+ *   津 = 天津（海河）　　渝 = 重庆（山城 / 渝都）
+ */
+export type CityAbbr = {
+  /** 简称字符（徽标里显示的字）。 */
+  char: string
+  /** 城市全称。 */
+  city: string
+  /** 拼音。 */
+  pinyin: string
+  /** 英文名。 */
+  en: string
+  /** 其它别称 / 俗称。 */
+  aka: string[]
+}
+
+export const CN_MUNICIPALITIES: CityAbbr[] = [
+  { char: '京', city: '北京', pinyin: 'beijing', en: 'beijing', aka: ['首都', '京城'] },
+  { char: '沪', city: '上海', pinyin: 'shanghai', en: 'shanghai', aka: ['申城', '魔都'] },
+  { char: '津', city: '天津', pinyin: 'tianjin', en: 'tianjin', aka: ['海河', '九河下梢'] },
+  { char: '渝', city: '重庆', pinyin: 'chongqing', en: 'chongqing', aka: ['山城', '渝都'] },
+]
+
+/** 直辖市简称在图标库里的分组小节标题。 */
+export const CN_MUNICIPALITY_SECTION = '中国直辖市简称'
+
+/** 由直辖市数据派生图标条目（名称里带城市全称，搜「北京」能直接命中）。 */
+export function cityAbbrItems(): IconItem[] {
+  return CN_MUNICIPALITIES.map((item) => ({
+    char: item.char,
+    name: `${item.city} ${item.char}`,
+    badge: 'city' as const,
+    section: CN_MUNICIPALITY_SECTION,
+  }))
+}
+
 const RAW_GROUPS: IconGroup[] = [
   { key: "favorites", label: "常用", items: [
     { char: "📁", name: "file folder" },
@@ -1116,10 +1158,7 @@ const RAW_GROUPS: IconGroup[] = [
     { char: "⛽", name: "fuelpump" },
     { char: "✈️", name: "airplane" },
     { char: "❄️", name: "snowflake" },
-    { char: "京", name: "北京 京", badge: "city", section: "中国直辖市简称" },
-    { char: "沪", name: "上海 沪", badge: "city", section: "中国直辖市简称" },
-    { char: "津", name: "天津 津", badge: "city", section: "中国直辖市简称" },
-    { char: "渝", name: "重庆 渝", badge: "city", section: "中国直辖市简称" },
+    ...cityAbbrItems(),
   ] },
   { key: "activities", label: "活动与娱乐", items: [
     { char: "🀄", name: "mahjong" },
