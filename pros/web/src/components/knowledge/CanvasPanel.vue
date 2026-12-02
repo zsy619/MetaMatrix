@@ -96,7 +96,6 @@ defineExpose({ applyTitle, refreshSaveVersion })
       <div class="kn-canvas-panel__identity">
         <IconPickerPopover
           :model-value="props.icon || '🎨'"
-          :width="320"
           placement="bottom-start"
           title="更换图标"
           @update:model-value="(icon: string) => emit('icon-change', icon)"

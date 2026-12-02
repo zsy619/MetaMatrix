@@ -65,7 +65,7 @@ function submit() {
       </section>
       <section class="pc-edit__main">
         <span class="field__label">项目表情</span>
-        <IconPicker v-model="emoji" :width="520" />
+        <IconPicker v-model="emoji" />
       </section>
     </div>
     <template #footer>

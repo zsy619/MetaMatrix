@@ -12,6 +12,7 @@
  *   - 表面按 telegram.css 规范：纯白底、12px 圆角、中性投影。
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { iconPickerPanelSize } from './iconPickerSize'
 
 const IconPicker = defineAsyncComponent(() => import('./IconPicker.vue'))
 
@@ -19,10 +20,6 @@ const props = withDefaults(
   defineProps<{
     /** 当前图标值。 */
     modelValue?: string
-    /** 面板宽度（px）。 */
-    width?: number
-    /** 面板固定高度（px）；超出视口时自动收敛到视口内。 */
-    height?: number
     /** 相对触发器的展开方向。 */
     placement?: 'bottom-start' | 'right-start'
     /** 面板标题。 */
@@ -30,8 +27,6 @@ const props = withDefaults(
   }>(),
   {
     modelValue: '',
-    width: 320,
-    height: 560,
     placement: 'bottom-start',
     title: '选择图标',
   },
@@ -43,8 +38,8 @@ const open = ref(false)
 const triggerEl = ref<HTMLElement | null>(null)
 const pos = ref({ top: 12, left: 12 })
 
-/** 面板尺寸固定；高度超出视口时收敛，其余情况恒定。 */
-const panelSize = ref({ width: props.width, height: props.height })
+/** 面板尺寸固定为 420×560；视口放不下时才收敛。 */
+const panelSize = ref(iconPickerPanelSize(420, 560))
 
 function toggle() {
   open.value ? close() : show()
@@ -63,10 +58,7 @@ function close() {
 }
 
 function measure() {
-  panelSize.value = {
-    width: props.width,
-    height: Math.min(props.height, window.innerHeight - 24),
-  }
+  panelSize.value = iconPickerPanelSize(window.innerWidth, window.innerHeight)
 }
 
 /** 贴着触发器摆位，越界时收敛到视口内（留 12px 边距）。 */
@@ -76,8 +68,8 @@ function place() {
   const rect = trigger.getBoundingClientRect()
   const gap = 8
   const margin = 12
-  const width = panelSize.value.width || props.width
-  const height = panelSize.value.height || 480
+  const width = panelSize.value.width
+  const height = panelSize.value.height
 
   let left = props.placement === 'right-start' ? rect.right + gap : rect.left
   let top = props.placement === 'right-start' ? rect.top : rect.bottom + gap
@@ -124,7 +116,7 @@ onBeforeUnmount(() => {
 const panelStyle = computed(() => ({
   top: `${pos.value.top}px`,
   left: `${pos.value.left}px`,
-  width: `${props.width}px`,
+  width: `${panelSize.value.width}px`,
   height: `${panelSize.value.height}px`,
 }))
 </script>
@@ -149,8 +141,8 @@ const panelStyle = computed(() => ({
             >✕</button>
           </header>
           <IconPicker
+            embedded
             :model-value="props.modelValue"
-            :width="props.width"
             @update:model-value="(value: string) => emit('update:modelValue', value)"
           />
         </div>
@@ -188,6 +180,8 @@ const panelStyle = computed(() => ({
 .icon-picker-pop__panel :deep(.icon-picker) {
   flex: 1;
   min-height: 0;
+  height: auto;
+  width: 100% !important;
   border: none;
   border-radius: 0;
   background: transparent;
