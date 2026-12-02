@@ -247,7 +247,11 @@ function rowStaysVisible(row: HTMLElement, index: number, headerEnd: number): bo
 
 /** 筛选时忽略千分位逗号，让 1200 能对上 1,200。 */
 export function tableFilterHaystack(text: string): string {
-  return text.toLowerCase().replace(/[,，]/g, '')
+  return text
+    .toLowerCase()
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/[¥￥$€£]/g, '')
+    .replace(/[,，]/g, '')
 }
 
 function paintTableRows(tableDom: HTMLElement, query: string): number {

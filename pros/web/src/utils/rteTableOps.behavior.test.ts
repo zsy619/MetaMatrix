@@ -194,6 +194,8 @@ describe('表格排序和合计', () => {
     expect(compareTableCellText('2024-03-01', '2024-01-15', true)).toBeGreaterThan(0)
     expect(compareTableCellText('2024年1月2日', '2023年12月1日', true)).toBeGreaterThan(0)
     expect(compareTableCellText('10%', '2', true)).toBeLessThan(0)
+    expect(compareTableCellText('￥20', '￥3', true)).toBeGreaterThan(0)
+    expect(compareTableCellText('１，２００', '80', true)).toBeGreaterThan(0)
     expect(compareTableCellText('12月', '3', true)).toBeGreaterThan(0)
     expect(compareTableCellText('甲', '10', false)).toBeGreaterThan(0)
     expect(compareTableCellText('2', '10', false)).toBeGreaterThan(0)

@@ -231,10 +231,11 @@ export function isFormulaCell(text: string): boolean {
 
 /** 解析数值：忽略千分位逗号，百分号按小数处理。非数字返回 null。 */
 export function parseCellNumber(text: string): number | null {
-  const raw = String(text ?? '').trim()
+  let raw = String(text ?? '').trim()
   if (!raw) return null
-  const isPercent = raw.endsWith('%')
-  const body = (isPercent ? raw.slice(0, -1) : raw).replace(/,/g, '').trim()
+  raw = raw.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0)).replace(/．/g, '.')
+  const isPercent = /[%％]$/.test(raw)
+  const body = (isPercent ? raw.slice(0, -1) : raw).replace(/[，,\s]/g, '').replace(/[¥￥$€£]/g, '')
   if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(body)) return null
   const value = Number(body)
   if (!Number.isFinite(value)) return null
