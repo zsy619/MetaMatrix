@@ -31,7 +31,7 @@ import {
   attachmentPreviewTooLarge,
   attachmentText,
   downloadAttachment,
-  fetchOfficePreviewPdf,
+  fetchOfficePreview,
   isMarkdownAttachment,
   loadAttachment,
 } from '../../utils/rteAttachment'
@@ -72,6 +72,9 @@ const officeBlob = ref<Blob | null>(null)
  *  - simplified 服务端没装转换器时，回落到浏览器端解析（简化版式）
  */
 const officeMode = ref<'exact' | 'simplified' | ''>('')
+/** 原样预览不可用的原因：决定提示文案与是否提供重试。 */
+const officeReason = ref<'' | 'unsupported' | 'converter-missing' | 'convert-failed' | 'error'>('')
+const officeHint = ref('')
 /** Markdown 文件：在预览层里渲染，不当纯文本显示。 */
 const isMarkdown = computed(() => {
   const file = activeFile.value
@@ -150,12 +153,16 @@ async function loadBlob() {
   try {
     if (officeKind.value) {
       // 先走服务端 1:1 预览：Office 转 PDF，版式与原文件一致。
-      const pdf = await fetchOfficePreviewPdf(file.path)
-      if (pdf && pdf.size > 0) {
-        blobUrl.value = URL.createObjectURL(pdf)
+      const exact = await fetchOfficePreview(file.path)
+      if (exact.blob && exact.blob.size > 0) {
+        blobUrl.value = URL.createObjectURL(exact.blob)
         officeMode.value = 'exact'
+        officeReason.value = ''
+        officeHint.value = ''
         return
       }
+      officeReason.value = exact.reason === 'ok' ? 'convert-failed' : exact.reason
+      officeHint.value = exact.message
       // 服务器没开 Office 转换 → 回落到浏览器端解析（简化预览）。
       if (file.size !== undefined && attachmentPreviewTooLarge(file.size)) {
         throw new Error('文件超过 8MB，在线预览会拖慢页面，请下载后查看')
@@ -190,6 +197,33 @@ function releaseBlob() {
   textContent.value = ''
   officeBlob.value = null
   officeMode.value = ''
+  officeReason.value = ''
+  officeHint.value = ''
+}
+
+/** 重试服务端 1:1 原样预览：服务器补装转换器后，文档损坏之外的情况都能恢复。 */
+async function retryExactPreview() {
+  const file = activeFile.value
+  if (!file) return
+  blobLoading.value = true
+  blobError.value = ''
+  try {
+    const exact = await fetchOfficePreview(file.path)
+    if (exact.blob && exact.blob.size > 0) {
+      releaseBlob()
+      blobUrl.value = URL.createObjectURL(exact.blob)
+      officeMode.value = 'exact'
+      officeReason.value = ''
+      officeHint.value = ''
+      return
+    }
+    officeReason.value = exact.reason === 'ok' ? 'convert-failed' : exact.reason
+    officeHint.value = exact.message
+  } catch (err) {
+    blobError.value = (err as Error).message || '原样预览加载失败'
+  } finally {
+    blobLoading.value = false
+  }
 }
 
 async function download() {
@@ -317,7 +351,10 @@ onBeforeUnmount(releaseBlob)
               :src="blobUrl"
               :title="activeFile ? activeFile.name : '文档预览'"
             ></iframe>
-            <OfficeFilePreview v-else :kind="officeKind" :blob="officeBlob" />
+            <div v-else class="kn-att__office-fallback">
+              <p v-if="officeHint" class="kn-att__hint">{{ officeHint }}</p>
+              <OfficeFilePreview :kind="officeKind" :blob="officeBlob" />
+            </div>
           </div>
           <div v-else-if="kind === 'text' && isMarkdown" class="kn-att__thumb-md">
             <p v-if="blobLoading" class="kn-att__hint">Markdown 加载中…</p>
@@ -349,6 +386,15 @@ onBeforeUnmount(releaseBlob)
           <span v-if="officeKind && officeMode" class="kn-att__badge" :class="officeMode === 'exact' ? 'is-exact' : 'is-simple'">
             {{ officeMode === 'exact' ? '1:1 原样预览' : '简化预览' }}
           </span>
+          <el-button
+            v-if="officeKind && officeMode === 'simplified' && officeReason !== 'unsupported'"
+            size="small"
+            text
+            :loading="blobLoading"
+            @click="retryExactPreview"
+          >
+            原样预览
+          </el-button>
         </span>
         <div class="kn-att__overlay-actions">
           <template v-if="kind === 'image'">
@@ -419,7 +465,10 @@ onBeforeUnmount(releaseBlob)
             :src="blobUrl"
             :title="activeFile ? activeFile.name : '文档预览'"
           ></iframe>
-          <OfficeFilePreview v-else :kind="officeKind" :blob="officeBlob" />
+          <div v-else class="kn-att__office-fallback">
+            <p v-if="officeHint" class="kn-att__hint">{{ officeHint }}</p>
+            <OfficeFilePreview :kind="officeKind" :blob="officeBlob" />
+          </div>
         </div>
 
         <div v-else class="kn-att__fallback">
@@ -581,6 +630,14 @@ onBeforeUnmount(releaseBlob)
   min-height: 0;
   max-height: 100%;
   overflow: auto;
+}
+
+.kn-att__office-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-height: 0;
 }
 
 .kn-att__office {

@@ -8,7 +8,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Loading } from '@element-plus/icons-vue'
 import OfficeFilePreview from './OfficeFilePreview.vue'
-import { fetchOfficePreviewPdf, loadAttachment } from '../../utils/rteAttachment'
+import { fetchOfficePreview, loadAttachment } from '../../utils/rteAttachment'
 
 const props = defineProps<{
   modelValue: boolean
@@ -25,6 +25,9 @@ const error = ref('')
 const pdfUrl = ref('')
 const blob = ref<Blob | null>(null)
 const mode = ref<'exact' | 'simple' | ''>('')
+/** 原样预览不可用的原因，用于给出准确提示并提供重试。 */
+const reason = ref<'' | 'unsupported' | 'converter-missing' | 'convert-failed' | 'error'>('')
+const hint = ref('')
 
 const visible = computed({
   get: () => props.modelValue,
@@ -49,6 +52,8 @@ function release() {
   }
   blob.value = null
   mode.value = ''
+  reason.value = ''
+  hint.value = ''
 }
 
 async function load() {
@@ -57,12 +62,16 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const pdf = await fetchOfficePreviewPdf(props.path)
-    if (pdf && pdf.size > 0) {
-      pdfUrl.value = URL.createObjectURL(pdf)
+    const exact = await fetchOfficePreview(props.path)
+    if (exact.blob && exact.blob.size > 0) {
+      pdfUrl.value = URL.createObjectURL(exact.blob)
       mode.value = 'exact'
+      reason.value = ''
+      hint.value = ''
       return
     }
+    reason.value = exact.reason === 'ok' ? 'convert-failed' : exact.reason
+    hint.value = exact.message
     const loaded = await loadAttachment(props.path, props.name || 'file')
     blob.value = loaded.blob
     mode.value = 'simple'
@@ -101,8 +110,17 @@ onBeforeUnmount(release)
           {{ mode === 'exact' ? '1:1 原样预览' : '简化预览' }}
         </span>
         <span v-if="mode === 'simple'" class="opd__hint">
-          服务器未开启 Office 转换，当前为浏览器解析的简化版式
+          {{ hint || '服务器未开启 Office 转换，当前为浏览器解析的简化版式' }}
         </span>
+        <el-button
+          v-if="mode === 'simple' && reason !== 'unsupported'"
+          size="small"
+          text
+          :loading="loading"
+          @click="load"
+        >
+          原样预览
+        </el-button>
       </div>
       <div class="opd__body">
         <p v-if="loading" class="opd__hint">

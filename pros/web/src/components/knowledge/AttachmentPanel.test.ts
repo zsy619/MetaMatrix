@@ -26,7 +26,7 @@ vi.mock('../../utils/rteAttachment', () => ({
   }),
   attachmentPreviewTooLarge: vi.fn(() => false),
   // 服务端没有 Office 转换器时返回 null，组件会回落到浏览器端解析。
-  fetchOfficePreviewPdf: vi.fn(async () => null),
+  fetchOfficePreview: vi.fn(async () => ({ blob: null, reason: 'converter-missing', message: '服务器未开启 Office 1:1 转换' })),
   attachmentText: vi.fn(async (blob: Blob) => blob.text()),
   isMarkdownAttachment: vi.fn((name: string) => /\.(md|markdown)$/i.test(name)),
   loadAttachment: vi.fn(),

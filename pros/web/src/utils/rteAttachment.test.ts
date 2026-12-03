@@ -3,6 +3,7 @@ import JSZip from 'jszip'
 import { describe, expect, it, vi } from 'vitest'
 import {
   attachmentDownloadName,
+  fetchOfficePreview,
   fetchOfficePreviewPdf,
   mediaIdFromPath,
   mediaPreviewUrl,
@@ -233,6 +234,29 @@ describe('Office 1:1 预览', () => {
       headers: { 'Content-Type': 'application/json' },
     }))
     expect(await fetchOfficePreviewPdf('/media/asset-1', { fetch: notPdf, token: 'token' })).toBeNull()
+
+    // 原样预览失败原因要区分开：服务器没转换器 / 文档转换失败 / 格式不支持
+    const failed = vi.fn(async () => new Response('{"code":"office_preview_failed","message":"文档转换失败，已回落到浏览器解析"}', {
+      status: 501,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    const failedResult = await fetchOfficePreview('/media/asset-1', { fetch: failed, token: 'token' })
+    expect(failedResult.blob).toBeNull()
+    expect(failedResult.reason).toBe('convert-failed')
+
+    const unsupported = vi.fn(async () => new Response('{"code":"office_preview_unsupported"}', {
+      status: 415,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    const unsupportedResult = await fetchOfficePreview('/media/asset-1', { fetch: unsupported, token: 'token' })
+    expect(unsupportedResult.reason).toBe('unsupported')
+
+    const ok = await fetchOfficePreview('/media/asset-1', {
+      fetch: vi.fn(async () => new Response('pdf', { status: 200, headers: { 'Content-Type': 'application/pdf' } })),
+      token: 'token',
+    })
+    expect(ok.reason).toBe('ok')
+    expect(ok.blob).not.toBeNull()
 
     // 非素材路径：不去请求预览接口
     const unused = vi.fn()

@@ -120,21 +120,70 @@ export async function fetchOfficePreviewPdf(
   href: string,
   deps: { fetch?: FetchLike; token?: string | null } = {},
 ): Promise<Blob | null> {
+  const result = await fetchOfficePreview(href, deps)
+  return result.blob
+}
+
+/** 原样预览不可用的原因。前端据此给出准确提示，而不是一律「简化预览」。 */
+export type OfficePreviewReason =
+  | 'ok'
+  | 'unsupported'
+  | 'converter-missing'
+  | 'convert-failed'
+  | 'error'
+
+export interface OfficePreviewResult {
+  blob: Blob | null
+  reason: OfficePreviewReason
+  message: string
+}
+
+/**
+ * 取服务端转换好的 Office 预览（PDF），并说明失败原因。
+ *
+ * - ok：拿到 PDF，版式与原文件一致（1:1 原样预览）。
+ * - converter-missing：服务器没装转换器（501 office_preview_unavailable）。
+ * - convert-failed：文档本身转换失败（501 office_preview_failed）。
+ * - unsupported：该格式不支持 Office 预览（415）。
+ */
+export async function fetchOfficePreview(
+  href: string,
+  deps: { fetch?: FetchLike; token?: string | null } = {},
+): Promise<OfficePreviewResult> {
   const id = mediaIdFromPath(href)
-  if (!id) return null
+  if (!id) return { blob: null, reason: 'unsupported', message: '不是素材库附件' }
   const token = deps.token === undefined ? getToken() : deps.token
-  if (!token) return null
+  if (!token) return { blob: null, reason: 'error', message: '未登录，无法请求原样预览' }
   const fetchImpl = deps.fetch || fetch
   const url = mediaPreviewUrl(id)
-  if (!url) return null
+  if (!url) return { blob: null, reason: 'unsupported', message: '不是素材库附件' }
   try {
     const res = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` } })
-    if (!res.ok) return null
+    if (!res.ok) {
+      const code = await res
+        .clone()
+        .json()
+        .then((data: { code?: string; message?: string }) => data)
+        .catch(() => ({}) as { code?: string; message?: string })
+      if (res.status === 415) {
+        return { blob: null, reason: 'unsupported', message: code.message || '该格式不支持原样预览' }
+      }
+      if (code.code === 'office_preview_failed') {
+        return { blob: null, reason: 'convert-failed', message: code.message || '文档转换失败' }
+      }
+      return {
+        blob: null,
+        reason: 'converter-missing',
+        message: code.message || '服务器未开启 Office 1:1 转换',
+      }
+    }
     const type = (res.headers.get('content-type') || '').toLowerCase()
-    if (!type.includes('application/pdf')) return null
-    return await res.blob()
+    if (!type.includes('application/pdf')) {
+      return { blob: null, reason: 'convert-failed', message: '预览接口没有返回 PDF' }
+    }
+    return { blob: await res.blob(), reason: 'ok', message: '' }
   } catch {
-    return null
+    return { blob: null, reason: 'error', message: '请求原样预览失败' }
   }
 }
 
