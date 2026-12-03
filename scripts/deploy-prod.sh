@@ -36,9 +36,9 @@ log() { printf '\033[1;34m[deploy]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[deploy] 错误：%s\033[0m\n' "$*" >&2; exit 1; }
 
 # ---------- 1) 预检 ----------
-log "预检 SSH：$HOST"
-if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'echo ssh-ok' >/dev/null 2>&1; then
-  die "SSH 不可达（$HOST）。请先在服务器侧放行 22 端口 / 解封本机出口 IP，再重跑本脚本。"
+log "预检 SSH：${HOST}"
+if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "${HOST}" 'echo ssh-ok' >/dev/null 2>&1; then
+  die "SSH 不可达（${HOST}）。请先在服务器侧放行 22 端口 / 解封本机出口 IP，再重跑本脚本。"
 fi
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
@@ -56,16 +56,16 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 
 # ---------- 2) 前端：整目录原子替换 ----------
 log "上传前端到 ${WEB_DIR}.new …"
-ssh "$HOST" "rm -rf '${WEB_DIR}.new' && mkdir -p '${WEB_DIR}.new'"
-rsync -az --delete "$OUT/web/" "$HOST:${WEB_DIR}.new/"
+ssh "${HOST}" "rm -rf '${WEB_DIR}.new' && mkdir -p '${WEB_DIR}.new'"
+rsync -az --delete "$OUT/web/" "${HOST}:${WEB_DIR}.new/"
 log "原子切换前端目录（旧目录备份为 web.bak.${STAMP}）"
-ssh "$HOST" "if [ -d '${WEB_DIR}' ]; then mv '${WEB_DIR}' '${WEB_DIR}.bak.${STAMP}'; fi && mv '${WEB_DIR}.new' '${WEB_DIR}'"
+ssh "${HOST}" "if [ -d '${WEB_DIR}' ]; then mv '${WEB_DIR}' '${WEB_DIR}.bak.${STAMP}'; fi && mv '${WEB_DIR}.new' '${WEB_DIR}'"
 
 # ---------- 3) 后端：备份 + 替换 + 重启 ----------
 log "上传后端二进制…"
-scp "$OUT/api/linux-amd64/metamatrix-api" "$HOST:${API_DIR}/linux-amd64/metamatrix-api.new"
+scp "$OUT/api/linux-amd64/metamatrix-api" "${HOST}:${API_DIR}/linux-amd64/metamatrix-api.new"
 log "替换并重启后端（备份 metamatrix-api.bak.${STAMP}）"
-ssh "$HOST" "cd '${API_DIR}' && cp linux-amd64/metamatrix-api linux-amd64/metamatrix-api.bak.${STAMP} \
+ssh "${HOST}" "cd '${API_DIR}' && cp linux-amd64/metamatrix-api linux-amd64/metamatrix-api.bak.${STAMP} \
   && mv linux-amd64/metamatrix-api.new linux-amd64/metamatrix-api \
   && chmod +x linux-amd64/metamatrix-api \
   && ./api.sh restart"
