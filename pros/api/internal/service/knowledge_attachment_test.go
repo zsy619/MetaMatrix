@@ -46,7 +46,7 @@ func insertTestMediaAsset(t *testing.T, svc *KnowledgeService, owner uuid.UUID, 
 
 func TestImportAttachmentRequiresPersonalLibrary(t *testing.T) {
 	svc, owner, project := openKnowledgeAttachmentSQLite(t)
-	_, err := svc.ImportAttachment(owner, project.ID, nil, AttachmentInput{
+	_, err := svc.ImportAttachment(owner, project.ID, nil, nil, AttachmentInput{
 		Title:    "scan.pdf",
 		Path:     "/media/" + uuid.NewString(),
 		Filename: "scan.pdf",
@@ -66,7 +66,7 @@ func TestImportAttachmentCreatesFileNodeUnderSelectedParent(t *testing.T) {
 	}
 	asset := insertTestMediaAsset(t, svc, owner, "scan.pdf")
 	path := "/media/" + asset.ID.String()
-	node, err := svc.ImportAttachment(owner, project.ID, &parent.ID, AttachmentInput{
+	node, err := svc.ImportAttachment(owner, project.ID, &parent.ID, nil, AttachmentInput{
 		Title:    "扫描件",
 		Path:     path,
 		Filename: "scan.pdf",
@@ -96,7 +96,7 @@ func TestImportAttachmentCreatesFileNodeUnderSelectedParent(t *testing.T) {
 func TestDeleteFileDisplayNodeKeepsPersonalLibraryAsset(t *testing.T) {
 	svc, owner, project := openKnowledgeAttachmentSQLite(t)
 	asset := insertTestMediaAsset(t, svc, owner, "keep.pdf")
-	node, err := svc.ImportAttachment(owner, project.ID, nil, AttachmentInput{
+	node, err := svc.ImportAttachment(owner, project.ID, nil, nil, AttachmentInput{
 		Title:    "keep.pdf",
 		Path:     "/media/" + asset.ID.String(),
 		Filename: "keep.pdf",
@@ -129,7 +129,7 @@ func TestDeleteFileDisplayNodeKeepsPersonalLibraryAsset(t *testing.T) {
 func TestPurgeFileDisplayNodeKeepsPersonalLibraryAsset(t *testing.T) {
 	svc, owner, project := openKnowledgeAttachmentSQLite(t)
 	asset := insertTestMediaAsset(t, svc, owner, "purge.pdf")
-	node, err := svc.ImportAttachment(owner, project.ID, nil, AttachmentInput{
+	node, err := svc.ImportAttachment(owner, project.ID, nil, nil, AttachmentInput{
 		Title:    "purge.pdf",
 		Path:     "/media/" + asset.ID.String(),
 		Filename: "purge.pdf",
@@ -158,7 +158,7 @@ func TestPurgeFileDisplayNodeKeepsPersonalLibraryAsset(t *testing.T) {
 func TestImportAttachmentWithoutSelectionGoesToRoot(t *testing.T) {
 	svc, owner, project := openKnowledgeAttachmentSQLite(t)
 	asset := insertTestMediaAsset(t, svc, owner, "root.pdf")
-	node, err := svc.ImportAttachment(owner, project.ID, nil, AttachmentInput{
+	node, err := svc.ImportAttachment(owner, project.ID, nil, nil, AttachmentInput{
 		Title:    "root.pdf",
 		Path:     "/media/" + asset.ID.String(),
 		Filename: "root.pdf",

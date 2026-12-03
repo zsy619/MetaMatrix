@@ -13,7 +13,7 @@ import (
 // 文件链接节点：文件必须已在个人附件库；节点不建文档，文件信息写进节点数据。
 func TestImportMediaNodeRequiresPersonalLibrary(t *testing.T) {
 	svc, owner, project := openKnowledgeAttachmentSQLite(t)
-	_, err := svc.ImportMediaNode(owner, project.ID, MediaNodeInput{
+	_, err := svc.ImportMediaNode(owner, project.ID, nil, MediaNodeInput{
 		Title:    "shot.png",
 		Path:     "/media/" + uuid.NewString(),
 		Filename: "shot.png",
@@ -37,7 +37,7 @@ func TestImportMediaNodeCreatesLinkNodeWithoutDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/media/" + asset.ID.String()
-	node, err := svc.ImportMediaNode(owner, project.ID, MediaNodeInput{
+	node, err := svc.ImportMediaNode(owner, project.ID, nil, MediaNodeInput{
 		ParentID: &parent.ID,
 		Title:    "截图",
 		Path:     path,
@@ -99,7 +99,7 @@ func TestImportMediaNodeKeepsAssetAfterNodeDeleted(t *testing.T) {
 	svc, owner, project := openKnowledgeAttachmentSQLite(t)
 	asset := insertTestMediaAsset(t, svc, owner, "scan.pdf")
 	path := "/media/" + asset.ID.String()
-	node, err := svc.ImportMediaNode(owner, project.ID, MediaNodeInput{
+	node, err := svc.ImportMediaNode(owner, project.ID, nil, MediaNodeInput{
 		Title:    "扫描件",
 		Path:     path,
 		Filename: "scan.pdf",

@@ -84,7 +84,7 @@ func openKnowledgeV3SQLite(t *testing.T) (*gorm.DB, uuid.UUID, *model.Project, *
 func TestKnowledgeV3MarkdownImportCreatesDocAndNode(t *testing.T) {
 	_, owner, project, svc := openKnowledgeV3SQLite(t)
 	md := "# 导入标题\n\n- 第一条\n- 第二条\n"
-	node, err := svc.ImportFile(owner, project.ID, nil, "导入.md", []byte(md))
+	node, err := svc.ImportFile(owner, project.ID, nil, nil, "导入.md", []byte(md))
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}

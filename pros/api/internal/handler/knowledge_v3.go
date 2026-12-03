@@ -243,10 +243,25 @@ func (h *KnowledgeHandler) SharedDoc(ctx context.Context, c *app.RequestContext)
 	c.JSON(http.StatusOK, doc)
 }
 
+// parseSpaceQuery 解析导入类接口上的 spaceId（目标知识库）。
+// 空值表示不指定：服务端会落到父节点所在知识库或项目默认知识库。
+func parseSpaceQuery(c *app.RequestContext) (*uuid.UUID, error) {
+	raw := strings.TrimSpace(c.Query("spaceId"))
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
 // ImportFeishuDocBody 是单篇飞书文档导入的入参。
 type ImportFeishuDocBody struct {
 	DocToken string  `json:"docToken"`
 	ParentID *string `json:"parentId"`
+	SpaceID  *string `json:"spaceId"`
 }
 
 // ImportFeishuDoc 导入单篇飞书文档（粘贴链接即可）。
@@ -269,7 +284,12 @@ func (h *KnowledgeHandler) ImportFeishuDoc(ctx context.Context, c *app.RequestCo
 		BadRequest(c, "invalid parentId")
 		return
 	}
-	node, err := h.svc.ImportFeishuDoc(ctx, uid, projectID, body.DocToken, parentID)
+	spaceID, err := parseOptionalUUIDField(body.SpaceID)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	node, err := h.svc.ImportFeishuDoc(ctx, uid, projectID, body.DocToken, parentID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -546,7 +566,12 @@ func (h *KnowledgeHandler) ImportFile(ctx context.Context, c *app.RequestContext
 		BadRequest(c, "invalid parentId")
 		return
 	}
-	node, err := h.svc.ImportFile(uid, projectID, parentID, fh.Filename, data)
+	spaceID, err := parseSpaceQuery(c)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	node, err := h.svc.ImportFile(uid, projectID, parentID, spaceID, fh.Filename, data)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -556,6 +581,7 @@ func (h *KnowledgeHandler) ImportFile(ctx context.Context, c *app.RequestContext
 type feishuImportBody struct {
 	SpaceToken string  `json:"spaceToken"`
 	ParentID   *string `json:"parentId"`
+	SpaceID    *string `json:"spaceId"`
 }
 
 func (h *KnowledgeHandler) ImportFeishuSpace(ctx context.Context, c *app.RequestContext) {
@@ -577,7 +603,12 @@ func (h *KnowledgeHandler) ImportFeishuSpace(ctx context.Context, c *app.Request
 		BadRequest(c, "invalid parentId")
 		return
 	}
-	results, err := h.svc.ImportFeishuSpace(ctx, uid, projectID, body.SpaceToken, parentID)
+	spaceID, err := parseOptionalUUIDField(body.SpaceID)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	results, err := h.svc.ImportFeishuSpace(ctx, uid, projectID, body.SpaceToken, parentID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -594,6 +625,7 @@ func (h *KnowledgeHandler) ImportFeishuSpace(ctx context.Context, c *app.Request
 type feishuImportDocsBody struct {
 	Links    []string `json:"links"`
 	ParentID *string  `json:"parentId"`
+	SpaceID  *string  `json:"spaceId"`
 }
 
 // ImportFeishuDocs 批量导入飞书在线文档（可一次粘贴多个链接）。
@@ -616,7 +648,12 @@ func (h *KnowledgeHandler) ImportFeishuDocs(ctx context.Context, c *app.RequestC
 		BadRequest(c, "invalid parentId")
 		return
 	}
-	results, err := h.svc.ImportFeishuDocs(ctx, uid, projectID, body.Links, parentID)
+	spaceID, err := parseOptionalUUIDField(body.SpaceID)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	results, err := h.svc.ImportFeishuDocs(ctx, uid, projectID, body.Links, parentID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}

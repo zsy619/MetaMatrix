@@ -32,7 +32,7 @@ const (
 )
 
 // ImportFile 把上传的文件转成一篇文档，并在目录下建对应节点。
-func (s *KnowledgeService) ImportFile(ownerID, projectID uuid.UUID, parentID *uuid.UUID, filename string, data []byte) (*model.KnowledgeNode, error) {
+func (s *KnowledgeService) ImportFile(ownerID, projectID uuid.UUID, parentID *uuid.UUID, spaceID *uuid.UUID, filename string, data []byte) (*model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -54,19 +54,19 @@ func (s *KnowledgeService) ImportFile(ownerID, projectID uuid.UUID, parentID *uu
 	if source, err := s.saveOfficeSource(ownerID, filename, data); err == nil && source != nil {
 		extra = append(extra, map[string]any{"sourceFile": source})
 	}
-	return s.createImportedDoc(ownerID, projectID, parentID, title, html, extra...)
+	return s.createImportedDoc(ownerID, projectID, parentID, spaceID, title, html, extra...)
 }
 
 // createImportedDoc 建文档 + 目录节点的公共路径（导入与飞书同步共用）。
-func (s *KnowledgeService) createImportedDoc(ownerID, projectID uuid.UUID, parentID *uuid.UUID, title, html string, extra ...map[string]any) (*model.KnowledgeNode, error) {
-	return s.createImportedNode(ownerID, projectID, parentID, "doc", title, html, extra...)
+func (s *KnowledgeService) createImportedDoc(ownerID, projectID uuid.UUID, parentID *uuid.UUID, spaceID *uuid.UUID, title, html string, extra ...map[string]any) (*model.KnowledgeNode, error) {
+	return s.createImportedNode(ownerID, projectID, parentID, spaceID, "doc", title, html, extra...)
 }
 
 // createImportedNode 建一篇文档并挂到目录树上；nodeType 决定左侧展示类型（doc / attachment）。
 //
 // extra 会并进文档 data：目前只有 sourceFile（导入原件落在素材库里的路径），
 // 用来在左侧目录树里对 docx / xlsx / pptx 提供「1:1 原样预览」。
-func (s *KnowledgeService) createImportedNode(ownerID, projectID uuid.UUID, parentID *uuid.UUID, nodeType, title, html string, extra ...map[string]any) (*model.KnowledgeNode, error) {
+func (s *KnowledgeService) createImportedNode(ownerID, projectID uuid.UUID, parentID *uuid.UUID, spaceID *uuid.UUID, nodeType, title, html string, extra ...map[string]any) (*model.KnowledgeNode, error) {
 	docData := map[string]any{"type": "doc", "html": html}
 	for _, item := range extra {
 		for key, value := range item {
@@ -92,6 +92,7 @@ func (s *KnowledgeService) createImportedNode(ownerID, projectID uuid.UUID, pare
 	}
 	node, err := s.Create(ownerID, projectID, KnowledgeNodeInput{
 		ParentID:   parentID,
+		SpaceID:    spaceID,
 		NodeType:   nodeType,
 		Title:      title,
 		DocumentID: &doc.ID,
@@ -520,7 +521,7 @@ type FeishuImportResult struct {
 //
 // 目录节点建成文件夹；docx/doc 取正文转成在线文档；file 下载后进入个人附件库并挂独立附件节点；
 // sheet / bitable 经开放平台导出为 xlsx 后走同一附件通道；其余类型明确记为失败。
-func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, projectID uuid.UUID, spaceToken string, parentID *uuid.UUID) ([]FeishuImportResult, error) {
+func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, projectID uuid.UUID, spaceToken string, parentID *uuid.UUID, spaceID *uuid.UUID) ([]FeishuImportResult, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -553,6 +554,7 @@ func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, proje
 				// 目录：在知识库里建成文件夹，子文档挂进去。
 				folder, err := s.Create(ownerID, projectID, KnowledgeNodeInput{
 					ParentID: parent,
+					SpaceID:  spaceID,
 					NodeType: "folder",
 					Title:    title,
 				})
@@ -581,7 +583,7 @@ func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, proje
 					}
 					html = markdownToHTML(content)
 				}
-				created, err := s.createImportedDoc(ownerID, projectID, parent, title, html)
+				created, err := s.createImportedDoc(ownerID, projectID, parent, spaceID, title, html)
 				if err != nil {
 					result.Error = err.Error()
 					results = append(results, result)
@@ -596,7 +598,7 @@ func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, proje
 					results = append(results, result)
 					continue
 				}
-				created, err := s.importFeishuLibraryFile(ctx, ownerID, projectID, parent, title, file)
+				created, err := s.importFeishuLibraryFile(ctx, ownerID, projectID, parent, spaceID, title, file)
 				if err != nil {
 					result.Error = err.Error()
 					results = append(results, result)
@@ -620,7 +622,7 @@ func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, proje
 }
 
 // ImportFeishuDocs 批量导入飞书在线文档：一次可给多个链接或 token。
-func (s *KnowledgeService) ImportFeishuDocs(ctx context.Context, ownerID, projectID uuid.UUID, links []string, parentID *uuid.UUID) ([]FeishuImportResult, error) {
+func (s *KnowledgeService) ImportFeishuDocs(ctx context.Context, ownerID, projectID uuid.UUID, links []string, parentID *uuid.UUID, spaceID *uuid.UUID) ([]FeishuImportResult, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -651,7 +653,7 @@ func (s *KnowledgeService) ImportFeishuDocs(ctx context.Context, ownerID, projec
 			title = "飞书文档 " + token
 		}
 		result.Title = title
-		created, err := s.createImportedDoc(ownerID, projectID, parentID, title, markdownToHTML(content))
+		created, err := s.createImportedDoc(ownerID, projectID, parentID, spaceID, title, markdownToHTML(content))
 		if err != nil {
 			result.Error = err.Error()
 			results = append(results, result)
@@ -678,7 +680,7 @@ func feishuDocTitle(content string) string {
 // ImportFeishuDoc 导入单篇飞书文档：粘贴飞书文档链接即可（087）。
 //
 // docToken 可以是 obj_token，也可以是完整的飞书文档链接（会从中解析 token）。
-func (s *KnowledgeService) ImportFeishuDoc(ctx context.Context, ownerID, projectID uuid.UUID, docToken string, parentID *uuid.UUID) (*model.KnowledgeNode, error) {
+func (s *KnowledgeService) ImportFeishuDoc(ctx context.Context, ownerID, projectID uuid.UUID, docToken string, parentID *uuid.UUID, spaceID *uuid.UUID) (*model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -695,7 +697,7 @@ func (s *KnowledgeService) ImportFeishuDoc(ctx context.Context, ownerID, project
 		return nil, err
 	}
 	title := "飞书文档 " + token
-	return s.createImportedDoc(ownerID, projectID, parentID, title, markdownToHTML(content))
+	return s.createImportedDoc(ownerID, projectID, parentID, spaceID, title, markdownToHTML(content))
 }
 
 // ParseFeishuSpaceToken 从粘贴的知识空间链接里取出 space token。
@@ -767,7 +769,7 @@ func (s *KnowledgeService) downloadFeishuLibraryFile(ctx context.Context, client
 
 // importFeishuLibraryFile 把飞书下载/导出的文件写入个人附件库，并挂独立附件节点。
 // 创建路径与本地「保存为文件」一致：素材库 Save → Create(attachment) → SaveNodeData(files) → 引用。
-func (s *KnowledgeService) importFeishuLibraryFile(ctx context.Context, ownerID, projectID uuid.UUID, parentID *uuid.UUID, title string, file *feishu.DownloadedFile) (*model.KnowledgeNode, error) {
+func (s *KnowledgeService) importFeishuLibraryFile(ctx context.Context, ownerID, projectID uuid.UUID, parentID *uuid.UUID, spaceID *uuid.UUID, title string, file *feishu.DownloadedFile) (*model.KnowledgeNode, error) {
 	if s.mediaLib == nil {
 		return nil, fmt.Errorf("个人附件库尚未就绪")
 	}
@@ -903,7 +905,7 @@ const kbNodeMediaRefType = "kb_node"
 // ImportAttachment 把个人附件库里的原始文件挂成左侧「文件展示」节点：
 // 正文是一张附件卡片，点开即可在应用内预览，不再做格式转换。
 // 附件本身已在个人附件库中；删除左侧节点时不得删除库里的原件。
-func (s *KnowledgeService) ImportAttachment(ownerID, projectID uuid.UUID, parentID *uuid.UUID, in AttachmentInput) (*model.KnowledgeNode, error) {
+func (s *KnowledgeService) ImportAttachment(ownerID, projectID uuid.UUID, parentID *uuid.UUID, spaceID *uuid.UUID, in AttachmentInput) (*model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -924,7 +926,7 @@ func (s *KnowledgeService) ImportAttachment(ownerID, projectID uuid.UUID, parent
 		title = name
 	}
 	html := attachmentCardHTML(name, path, in.Size, in.MimeType)
-	node, err := s.createImportedNode(ownerID, projectID, parentID, "attachment", title, html)
+	node, err := s.createImportedNode(ownerID, projectID, parentID, spaceID, "attachment", title, html)
 	if err != nil {
 		return nil, err
 	}
@@ -988,7 +990,7 @@ type MediaNodeInput struct {
 // ImportMediaNode 把个人附件库里的文件挂成左侧「文件链接节点」：
 // 不建文档、正文里也没有附件卡片，文件信息写在节点数据里，点开右侧直接预览。
 // 附件原件始终留在个人附件库，删除左侧节点只拆引用关系，不删原件。
-func (s *KnowledgeService) ImportMediaNode(ownerID, projectID uuid.UUID, in MediaNodeInput) (*model.KnowledgeNode, error) {
+func (s *KnowledgeService) ImportMediaNode(ownerID, projectID uuid.UUID, spaceID *uuid.UUID, in MediaNodeInput) (*model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -1017,6 +1019,7 @@ func (s *KnowledgeService) ImportMediaNode(ownerID, projectID uuid.UUID, in Medi
 	}
 	node, err := s.Create(ownerID, projectID, KnowledgeNodeInput{
 		ParentID: in.ParentID,
+		SpaceID:  spaceID,
 		NodeType: "attachment",
 		Title:    title,
 		Icon:     icon,

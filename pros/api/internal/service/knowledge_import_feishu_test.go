@@ -57,7 +57,7 @@ func TestImportFeishuSpaceKeepsHierarchy(t *testing.T) {
 	srv := fakeFeishu(t)
 	svc.ConfigureFeishu("app-id", "app-secret", "", srv.URL)
 
-	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil)
+	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil, nil)
 	if err != nil {
 		t.Fatalf("import space failed: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestImportFeishuDocsBatch(t *testing.T) {
 	svc.ConfigureFeishu("app-id", "app-secret", "", srv.URL)
 
 	results, err := svc.ImportFeishuDocs(context.Background(), owner, project.ID,
-		[]string{"https://x.feishu.cn/docx/d1", "https://x.feishu.cn/docx/d2"}, nil)
+		[]string{"https://x.feishu.cn/docx/d1", "https://x.feishu.cn/docx/d2"}, nil, nil)
 	if err != nil {
 		t.Fatalf("import docs failed: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestImportFileAndFeishuDocsShareParentAndCreatePath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	local, err := svc.ImportFile(owner, project.ID, &parent.ID, "本地.md", []byte("# 本地标题\n\n一段正文\n"))
+	local, err := svc.ImportFile(owner, project.ID, &parent.ID, nil, "本地.md", []byte("# 本地标题\n\n一段正文\n"))
 	if err != nil {
 		t.Fatalf("import file: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestImportFileAndFeishuDocsShareParentAndCreatePath(t *testing.T) {
 	}
 
 	results, err := svc.ImportFeishuDocs(context.Background(), owner, project.ID,
-		[]string{"https://x.feishu.cn/docx/d1"}, &parent.ID)
+		[]string{"https://x.feishu.cn/docx/d1"}, &parent.ID, nil)
 	if err != nil {
 		t.Fatalf("import feishu: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestImportFeishuSpaceFileNodesEnterPersonalLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", &parent.ID)
+	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", &parent.ID, nil)
 	if err != nil {
 		t.Fatalf("import space: %v", err)
 	}
@@ -363,7 +363,7 @@ func TestImportFeishuSpaceFileNodeDeleteKeepsPersonalLibraryAsset(t *testing.T) 
 	})
 	attachTestFeishuLibrary(t, svc, srv)
 
-	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil)
+	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil, nil)
 	if err != nil || len(results) != 1 || results[0].Error != "" {
 		t.Fatalf("import = %+v err=%v", results, err)
 	}
@@ -406,7 +406,7 @@ func TestImportFeishuSpaceDownloadFailureAndUnsupportedAreErrors(t *testing.T) {
 	})
 	attachTestFeishuLibrary(t, svc, srv)
 
-	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil)
+	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -444,7 +444,7 @@ func TestImportFeishuSpaceFileWithoutMediaLibraryFailsExplicitly(t *testing.T) {
 	})
 	svc.ConfigureFeishu("app-id", "app-secret", "", srv.URL)
 
-	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil)
+	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestImportFeishuSpaceFileWithoutSelectionGoesToRoot(t *testing.T) {
 	})
 	attachTestFeishuLibrary(t, svc, srv)
 
-	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil)
+	results, err := svc.ImportFeishuSpace(context.Background(), owner, project.ID, "spc123", nil, nil)
 	if err != nil || len(results) != 1 || results[0].NodeID == "" {
 		t.Fatalf("import = %+v err=%v", results, err)
 	}

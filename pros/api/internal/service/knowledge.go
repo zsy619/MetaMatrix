@@ -353,6 +353,16 @@ func (s *KnowledgeService) Create(ownerID, projectID uuid.UUID, in KnowledgeNode
 	// 免得新节点在项目页的知识库列表里「无处可见」。
 	spaceID := in.SpaceID
 	if spaceID == nil {
+		// 挂了父节点就跟着父节点所在的知识库，避免子节点掉进「默认知识库」。
+		if in.ParentID != nil {
+			var parent model.KnowledgeNode
+			if err := s.db.Where("id = ? AND project_id = ?", *in.ParentID, projectID).
+				First(&parent).Error; err == nil && parent.SpaceID != nil {
+				spaceID = parent.SpaceID
+			}
+		}
+	}
+	if spaceID == nil {
 		spaceID = s.DefaultSpaceID(projectID)
 	} else if _, err := s.loadSpace(ownerID, projectID, *spaceID); err != nil {
 		return nil, err

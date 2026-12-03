@@ -21,6 +21,7 @@ import (
 
 type createFromTemplateBody struct {
 	ParentID *string `json:"parentId"`
+	SpaceID  *string `json:"spaceId"`
 	Title    string  `json:"title"`
 }
 
@@ -45,7 +46,12 @@ func (h *KnowledgeHandler) CreateDocFromTemplate(ctx context.Context, c *app.Req
 		BadRequest(c, "invalid parentId")
 		return
 	}
-	node, err := h.svc.CreateDocFromTemplate(uid, projectID, parentID, templateID, body.Title)
+	spaceID, err := parseOptionalUUIDField(body.SpaceID)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	node, err := h.svc.CreateDocFromTemplate(uid, projectID, parentID, spaceID, templateID, body.Title)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -514,7 +520,12 @@ func (h *KnowledgeHandler) ImportFiles(ctx context.Context, c *app.RequestContex
 		}
 		inputs = append(inputs, service.ImportFileInput{Filename: fh.Filename, Data: data})
 	}
-	results, err := h.svc.ImportFiles(uid, projectID, parentID, inputs)
+	spaceID, err := parseSpaceQuery(c)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	results, err := h.svc.ImportFiles(uid, projectID, parentID, spaceID, inputs)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -543,6 +554,7 @@ func (h *KnowledgeHandler) ExportDocx(ctx context.Context, c *app.RequestContext
 // ImportAttachmentBody 是「按文件导入」的入参：文件已上传到素材库。
 type ImportAttachmentBody struct {
 	ParentID string `json:"parentId"`
+	SpaceID  string `json:"spaceId"`
 	Title    string `json:"title"`
 	Path     string `json:"path"`
 	Filename string `json:"filename"`
@@ -571,7 +583,13 @@ func (h *KnowledgeHandler) ImportAttachment(ctx context.Context, c *app.RequestC
 		BadRequest(c, "invalid parentId")
 		return
 	}
-	node, err := h.svc.ImportAttachment(uid, projectID, parentID, service.AttachmentInput{
+	rawSpace := body.SpaceID
+	spaceID, err := parseOptionalUUIDField(&rawSpace)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	node, err := h.svc.ImportAttachment(uid, projectID, parentID, spaceID, service.AttachmentInput{
 		Title:    body.Title,
 		Path:     body.Path,
 		Filename: body.Filename,
@@ -587,6 +605,7 @@ func (h *KnowledgeHandler) ImportAttachment(ctx context.Context, c *app.RequestC
 // ImportMediaNodeBody 是「文件链接节点」的入参：文件已上传到个人附件库。
 type ImportMediaNodeBody struct {
 	ParentID string `json:"parentId"`
+	SpaceID  string `json:"spaceId"`
 	Title    string `json:"title"`
 	Path     string `json:"path"`
 	Filename string `json:"filename"`
@@ -615,7 +634,13 @@ func (h *KnowledgeHandler) ImportMediaNode(ctx context.Context, c *app.RequestCo
 		BadRequest(c, "invalid parentId")
 		return
 	}
-	node, err := h.svc.ImportMediaNode(uid, projectID, service.MediaNodeInput{
+	rawSpace := body.SpaceID
+	spaceID, err := parseOptionalUUIDField(&rawSpace)
+	if err != nil {
+		BadRequest(c, "invalid spaceId")
+		return
+	}
+	node, err := h.svc.ImportMediaNode(uid, projectID, spaceID, service.MediaNodeInput{
 		ParentID: parentID,
 		Title:    body.Title,
 		Path:     body.Path,

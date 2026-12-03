@@ -398,7 +398,7 @@ func (s *KnowledgeService) loadTemplateForOwner(ownerID, templateID uuid.UUID) (
 }
 
 // CreateDocFromTemplate 用模板创建节点 + 文档：注入占位符并写入属性默认值。
-func (s *KnowledgeService) CreateDocFromTemplate(ownerID, projectID uuid.UUID, parentID *uuid.UUID, templateID uuid.UUID, title string) (*model.KnowledgeNode, error) {
+func (s *KnowledgeService) CreateDocFromTemplate(ownerID, projectID uuid.UUID, parentID *uuid.UUID, spaceID *uuid.UUID, templateID uuid.UUID, title string) (*model.KnowledgeNode, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func (s *KnowledgeService) CreateDocFromTemplate(ownerID, projectID uuid.UUID, p
 		title = tpl.Label
 	}
 	html := s.renderTemplateHTML(tpl, title, ownerID)
-	node, err := s.createImportedDoc(ownerID, projectID, parentID, title, html)
+	node, err := s.createImportedDoc(ownerID, projectID, parentID, spaceID, title, html)
 	if err != nil {
 		return nil, err
 	}

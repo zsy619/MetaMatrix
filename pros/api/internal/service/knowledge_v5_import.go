@@ -386,7 +386,7 @@ type ImportResult struct {
 }
 
 // ImportFiles 批量导入：逐个文件处理，单个失败不影响其余文件。
-func (s *KnowledgeService) ImportFiles(ownerID, projectID uuid.UUID, parentID *uuid.UUID, files []ImportFileInput) ([]ImportResult, error) {
+func (s *KnowledgeService) ImportFiles(ownerID, projectID uuid.UUID, parentID *uuid.UUID, spaceID *uuid.UUID, files []ImportFileInput) ([]ImportResult, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func (s *KnowledgeService) ImportFiles(ownerID, projectID uuid.UUID, parentID *u
 	results := make([]ImportResult, 0, len(files))
 	for _, f := range files {
 		res := ImportResult{Filename: f.Filename}
-		node, err := s.ImportFile(ownerID, projectID, parentID, f.Filename, f.Data)
+		node, err := s.ImportFile(ownerID, projectID, parentID, spaceID, f.Filename, f.Data)
 		if err != nil {
 			res.Error = err.Error()
 		} else {
