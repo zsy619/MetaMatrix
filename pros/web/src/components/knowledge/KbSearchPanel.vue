@@ -361,6 +361,13 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
   color: var(--tg-text);
 }
 
+/* 隐藏浏览器自带的 search 清除按钮，避免与右侧自定义清空按钮重复 */
+.kb-search__input::-webkit-search-cancel-button,
+.kb-search__input::-webkit-search-decoration {
+  appearance: none;
+  display: none;
+}
+
 .kb-search__clear,
 .kb-search__help {
   height: 26px;
