@@ -32,6 +32,8 @@ var (
 	ErrOfficeUnsupported = errors.New("unsupported office file")
 	// ErrOfficeConverterMissing：服务器没有可用的转换器。
 	ErrOfficeConverterMissing = errors.New("office converter missing")
+	// ErrOfficeConvertFailed：转换器在，但这份文档转换失败（文件损坏、包结构异常等）。
+	ErrOfficeConvertFailed = errors.New("office convert failed")
 )
 
 const (
@@ -148,6 +150,19 @@ func (s *Service) OfficePreview(ctx context.Context, userID, id uuid.UUID) (Offi
 	if err := writeLimited(srcPath, source, officeMaxSourceBytes); err != nil {
 		return OfficePreviewResult{}, err
 	}
+	// Windows 生成的 docx 常见包内条目名带反斜杠，LibreOffice 会拒绝加载。
+	// 转换前先修正包结构，修不了就按原样交给转换器。
+	convertPath := srcPath
+	normalizedDir := filepath.Join(workDir, "normalized")
+	if err := os.MkdirAll(normalizedDir, 0o750); err == nil {
+		normalized, err := normalizeOfficePackage(srcPath, filepath.Join(normalizedDir, filepath.Base(srcPath)))
+		if err == nil && normalized != "" {
+			convertPath = normalized
+		}
+	}
+	if convertPath != srcPath {
+		defer os.RemoveAll(filepath.Dir(convertPath))
+	}
 
 	outDir := filepath.Join(workDir, "out")
 	if err := os.MkdirAll(outDir, 0o750); err != nil {
@@ -155,7 +170,7 @@ func (s *Service) OfficePreview(ctx context.Context, userID, id uuid.UUID) (Offi
 	}
 	// 独立用户配置目录：避免和桌面版 / 其它进程抢 profile，也允许并发实例。
 	profileDir := filepath.Join(workDir, "profile")
-	if err := runSoffice(ctx, soffice, profileDir, srcPath, outDir); err != nil {
+	if err := runSoffice(ctx, soffice, profileDir, convertPath, outDir); err != nil {
 		return OfficePreviewResult{}, err
 	}
 
@@ -233,9 +248,9 @@ func runSoffice(ctx context.Context, soffice, profileDir, srcPath, outDir string
 			msg = msg[:400]
 		}
 		if msg != "" {
-			return fmt.Errorf("Office 转换失败：%s", msg)
+			return fmt.Errorf("%w：%s", ErrOfficeConvertFailed, msg)
 		}
-		return fmt.Errorf("Office 转换失败：%w", err)
+		return fmt.Errorf("%w：%v", ErrOfficeConvertFailed, err)
 	}
 	return nil
 }

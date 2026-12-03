@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -472,6 +473,8 @@ func (h *MediaHandler) fail(c *app.RequestContext, err error) {
 	case errors.Is(err, media.ErrBadMediaType), errors.Is(err, media.ErrTooLarge), errors.Is(err, media.ErrPathEscape), errors.Is(err, media.ErrCategoryCycle), errors.Is(err, media.ErrExtensionBlocked):
 		BadRequest(c, err.Error())
 	default:
+		// 对外只给统一结构，内部留日志，方便定位素材 / 预览类失败原因。
+		log.Printf("media request failed: %v", err)
 		Internal(c, "media request failed")
 	}
 }
@@ -530,6 +533,13 @@ func (h *MediaHandler) OfficePreview(ctx context.Context, c *app.RequestContext)
 			c.JSON(http.StatusUnsupportedMediaType, map[string]string{
 				"code":    "office_preview_unsupported",
 				"message": "该文件类型不支持 Office 预览",
+			})
+		case errors.Is(err, media.ErrOfficeConvertFailed):
+			// 文档本身有问题（损坏、包结构异常）：前端回落到浏览器解析，
+			// 不要让前端看到一个 500 错误页。
+			c.JSON(http.StatusNotImplemented, map[string]string{
+				"code":    "office_preview_failed",
+				"message": "文档转换失败，已回落到浏览器解析",
 			})
 		default:
 			h.fail(c, err)
