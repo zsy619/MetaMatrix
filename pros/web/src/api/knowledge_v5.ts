@@ -226,10 +226,14 @@ export async function importKnowledgeFiles(
   projectId: string,
   files: File[],
   parentId?: string | null,
+  spaceId?: string | null,
 ): Promise<ImportResult[]> {
   const body = new FormData()
   files.forEach((file) => body.append('files', file))
-  const query = parentId ? `?parentId=${encodeURIComponent(parentId)}` : ''
+  const params = new URLSearchParams()
+  if (parentId) params.set('parentId', parentId)
+  if (spaceId) params.set('spaceId', spaceId)
+  const query = params.toString() ? `?${params.toString()}` : ''
   const data = await formRequest<{ results: ImportResult[] }>(
     `/projects/${projectId}/knowledge/import/batch${query}`,
     body,
@@ -246,6 +250,7 @@ export async function importKnowledgeAttachment(
   projectId: string,
   payload: {
     parentId?: string | null
+    spaceId?: string | null
     title: string
     path: string
     filename: string
@@ -268,6 +273,7 @@ export async function importKnowledgeMediaNode(
   projectId: string,
   payload: {
     parentId?: string | null
+    spaceId?: string | null
     title: string
     path: string
     filename: string

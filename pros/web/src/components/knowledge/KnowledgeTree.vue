@@ -134,21 +134,42 @@ const moveTargets = computed(() => {
   const make = (parentId: string | null): unknown[] =>
     (byParent.get(parentId) || []).map((node) => ({
       id: node.id,
+      value: node.id,
       label: node.title,
       children: make(node.id),
     }))
   return make(null)
 })
+/** 目标知识库里的文件夹树：作为「移动到」的落点。 */
+const moveSpaceTargets = computed(() => {
+  const byParent = new Map<string | null, KnowledgeNode[]>()
+  for (const node of moveTargetNodes.value) {
+    if (node.nodeType !== 'folder') continue
+    const key = node.parentId
+    if (!byParent.has(key)) byParent.set(key, [])
+    byParent.get(key)!.push(node)
+  }
+  const make = (parentId: string | null): unknown[] =>
+    (byParent.get(parentId) || []).map((node) => ({
+      id: node.id,
+      value: node.id,
+      label: node.title,
+      children: make(node.id),
+    }))
+  return make(null)
+})
+
 /** 批量移动到指定父节点。 */
 const batchMoveOpen = ref(false)
 const batchMoveParent = ref<string | null>(null)
 /** 单节点「移动到…」：右键菜单直接可达，不用先去批量栏。 */
 const moveDialogOpen = ref(false)
 const moveTargetParent = ref<string | null>(null)
-const spaceMoveOpen = ref(false)
-const spaceMoveTarget = ref<KnowledgeNode | null>(null)
-const spaceMoveId = ref('')
-const otherSpaces = ref<{ id: string; name: string }[]>([])
+/** 移动到的目标知识库 + 该库里的可选文件夹。 */
+const moveTargetSpaceId = ref('')
+const moveTargetNodes = ref<KnowledgeNode[]>([])
+const moveSpaceOptions = ref<{ id: string; name: string }[]>([])
+const moveTreeLoading = ref(false)
 const moveTargetNode = ref<KnowledgeNode | null>(null)
 /** 批量改节点类型。 */
 const batchTypeValue = ref<KnowledgeNode['nodeType']>('doc')
@@ -1679,69 +1700,60 @@ async function onContext(cmd: string, node: KnowledgeNode) {
   if (cmd === 'access') return openAccess(node)
   if (cmd === 'mindmap') return convertToMindmap(node)
   if (cmd === 'move') return openMoveDialog(node)
-  if (cmd === 'space') return openSpaceMove(node)
 }
 
-/** 打开单节点移动对话框：可选目标文件夹，不选则移到根。 */
-function openMoveDialog(node: KnowledgeNode) {
+/** 打开单节点移动对话框：先选目标知识库，再选目标文件夹；不选则移到该库根目录。 */
+async function openMoveDialog(node: KnowledgeNode) {
   moveTargetNode.value = node
   moveTargetParent.value = node.parentId
+  moveTargetSpaceId.value = node.spaceId || props.spaceId || ''
+  await loadMoveTargets()
   moveDialogOpen.value = true
 }
 
-async function openSpaceMove(node: KnowledgeNode) {
+/** 读取目标知识库的节点与项目下的知识库清单。 */
+async function loadMoveTargets() {
+  const spaceId = moveTargetSpaceId.value
+  moveTreeLoading.value = true
   try {
+    moveTargetNodes.value = await knowledgeApi.getKnowledgeTree(props.projectId, spaceId || undefined)
     const spaces = await knowledgeApi.listKnowledgeSpaces(props.projectId)
-    otherSpaces.value = spaces
-      .filter((space) => space.id !== (node.spaceId || props.spaceId))
-      .map((space) => ({ id: space.id, name: space.name }))
+    moveSpaceOptions.value = spaces.map((space) => ({ id: space.id, name: space.name }))
   } catch {
-    ElMessage.error('读取知识库失败')
-    return
-  }
-  if (!otherSpaces.value.length) {
-    ElMessage.info('这个项目没有其他知识库')
-    return
-  }
-  spaceMoveTarget.value = node
-  spaceMoveId.value = otherSpaces.value[0]!.id
-  spaceMoveOpen.value = true
-}
-
-async function applySpaceMove() {
-  const node = spaceMoveTarget.value
-  const space = otherSpaces.value.find((item) => item.id === spaceMoveId.value)
-  if (!node || !space) return
-  try {
-    await ElMessageBox.confirm(`把「${node.title}」搬到「${space.name}」？`, '搬到其他知识库', {
-      confirmButtonText: '搬走',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  spaceMoveOpen.value = false
-  try {
-    await knowledgeApi.moveNodeToSpace(props.projectId, node.id, { spaceId: space.id, parentId: null })
-    ElMessage.success('已搬到其他知识库')
-    await load()
-  } catch {
-    ElMessage.error('搬走失败')
+    ElMessage.error('读取目标知识库失败')
+  } finally {
+    moveTreeLoading.value = false
   }
 }
 
-/** 执行单节点移动。 */
+/** 换目标知识库：原来的父节点多半不在新库里，落点重置为该库根目录。 */
+function onMoveSpaceChange() {
+  moveTargetParent.value = null
+  void loadMoveTargets()
+}
+
+/** 执行单节点移动：同库内改父节点，跨库则搬到目标知识库。 */
 async function applyMove() {
   const node = moveTargetNode.value
   if (!node) return
+  const targetSpace = moveTargetSpaceId.value
+  const currentSpace = node.spaceId || props.spaceId || ''
   moveDialogOpen.value = false
   try {
-    await knowledgeApi.moveKnowledgeNode(props.projectId, node.id, {
-      parentId: moveTargetParent.value,
-    })
-    ElMessage.success('已移动')
+    if (targetSpace && targetSpace !== currentSpace) {
+      await knowledgeApi.moveNodeToSpace(props.projectId, node.id, {
+        spaceId: targetSpace,
+        parentId: moveTargetParent.value ?? null,
+      })
+      ElMessage.success('已移动到目标知识库')
+    } else {
+      await knowledgeApi.moveKnowledgeNode(props.projectId, node.id, {
+        parentId: moveTargetParent.value,
+      })
+      ElMessage.success('已移动')
+    }
     await load()
+    emit('tree-updated')
   } catch (err) {
     ElMessage.error((err as Error).message || '移动失败')
   }
@@ -2294,29 +2306,39 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="spaceMoveOpen" title="搬到其他知识库" width="380px" append-to-body>
-      <p class="kn-move__hint">选择目标知识库。确认后才会搬走。</p>
-      <el-select v-model="spaceMoveId" style="width: 100%">
-        <el-option v-for="space in otherSpaces" :key="space.id" :label="space.name" :value="space.id" />
-      </el-select>
-      <template #footer>
-        <el-button size="small" @click="spaceMoveOpen = false">取消</el-button>
-        <el-button size="small" type="primary" @click="applySpaceMove">搬走</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="moveDialogOpen" title="移动到" width="380px" append-to-body>
+    <el-dialog v-model="moveDialogOpen" title="移动到" width="420px" append-to-body>
       <p class="kn-move__hint">
-        选择「{{ moveTargetNode?.title || '' }}」的新位置，不选则移动到根目录。
+        选择「{{ moveTargetNode?.title || '' }}」的新位置，可移动到本项目的任意知识库。
       </p>
-      <el-tree-select
-        v-model="moveTargetParent"
-        :data="moveTargets"
-        check-strictly
-        clearable
-        placeholder="不选则移动到根目录"
-        :props="{ label: 'label', children: 'children' }"
-      />
+      <el-form label-width="84px" size="small" class="kn-move__form">
+        <el-form-item label="目标知识库">
+          <el-select
+            v-model="moveTargetSpaceId"
+            class="kn-move__select"
+            placeholder="选择目标知识库"
+            @change="onMoveSpaceChange"
+          >
+            <el-option
+              v-for="space in moveSpaceOptions"
+              :key="space.id"
+              :label="space.name"
+              :value="space.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="目标位置">
+          <el-tree-select
+            v-model="moveTargetParent"
+            :data="moveSpaceTargets"
+            :loading="moveTreeLoading"
+            check-strictly
+            clearable
+            node-key="id"
+            placeholder="不选则移动到该知识库根目录"
+            :props="{ label: 'label', children: 'children', value: 'value' }"
+          />
+        </el-form-item>
+      </el-form>
       <template #footer>
         <el-button size="small" @click="moveDialogOpen = false">取消</el-button>
         <el-button size="small" type="primary" @click="applyMove">移动</el-button>
@@ -2341,6 +2363,7 @@ onBeforeUnmount(() => {
     <ImportDialog
       v-if="importOpen"
       :project-id="props.projectId"
+      :space-id="props.spaceId || null"
       :parent-id="createParentId()"
       :parent-title="createParentTitle()"
       :initial-files="importFiles"
@@ -3053,6 +3076,14 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: var(--tg-text-3, #64748b);
 }
+.kn-move__form { margin: 0; }
+.kn-move__form :deep(.el-form-item) { margin-bottom: 12px; }
+.kn-move__form :deep(.el-form-item__label) {
+  color: var(--tg-text-2, #5a6472);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.kn-move__select { width: 100%; }
 .kn-tree__node-label.is-link { color: var(--tg-blue, #3390ec); }
 .kn-tree__node-label.is-link:hover { text-decoration: underline; }
 .kn-tree__alias { color: var(--ent-text-3, #8a94a3); font-size: 11px; margin-left: 4px; }

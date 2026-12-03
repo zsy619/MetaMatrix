@@ -28,6 +28,8 @@ import {
 const props = defineProps<{
   projectId: string
   parentId?: string | null
+  /** 当前所在知识库：导入的节点要落在这里，而不是项目的默认知识库。 */
+  spaceId?: string | null
   initialFiles?: File[]
   /** 打开时默认选中的来源。 */
   initialSource?: ImportSource
@@ -197,7 +199,7 @@ async function runFeishuDocs() {
   }
   busy.value = true
   try {
-    const res = await importFeishuDocs(props.projectId, links, props.parentId ?? null)
+    const res = await importFeishuDocs(props.projectId, links, props.parentId ?? null, props.spaceId ?? null)
     feishuResults.value = res.results || []
     finishImport(nodesFromFeishuResults(feishuResults.value), '已导入飞书文档')
   } catch (err) {
@@ -216,7 +218,7 @@ async function runFeishuSpace() {
   }
   busy.value = true
   try {
-    const res = await importFeishuSpace(props.projectId, value, props.parentId ?? null)
+    const res = await importFeishuSpace(props.projectId, value, props.parentId ?? null, props.spaceId ?? null)
     feishuResults.value = res.results || []
     finishImport(nodesFromFeishuResults(feishuResults.value), '已导入飞书文档')
   } catch (err) {
@@ -288,6 +290,7 @@ async function run() {
         props.projectId,
         docItems.map((item) => item.file),
         props.parentId ?? null,
+        props.spaceId ?? null,
       )
       results.forEach((result, index) => {
         const item = docItems[index]
@@ -345,6 +348,7 @@ async function importAsAttachment(file: File): Promise<KnowledgeNode> {
   const stored = await uploadMediaFile(file)
   return importKnowledgeMediaNode(props.projectId, {
     parentId: props.parentId ?? null,
+    spaceId: props.spaceId ?? null,
     title: file.name,
     path: stored.insertedPath,
     filename: file.name,

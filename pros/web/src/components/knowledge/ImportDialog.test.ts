@@ -82,7 +82,7 @@ describe('文件导入面板', () => {
     expect(uploadMediaFile).toHaveBeenCalled()
     expect(importKnowledgeMediaNode).toHaveBeenCalledWith(
       'p1',
-      expect.objectContaining({ title: 'b.zip', path: '/media/m1', filename: 'b.zip' }),
+      expect.objectContaining({ title: 'b.zip', path: '/media/m1', filename: 'b.zip', spaceId: null }),
     )
   })
 
@@ -106,8 +106,23 @@ describe('文件导入面板', () => {
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
     expect(importKnowledgeMediaNode).toHaveBeenCalledWith(
       'p1',
-      expect.objectContaining({ title: 'shot.png', path: '/media/m2', mimeType: 'image/png' }),
+      expect.objectContaining({ title: 'shot.png', path: '/media/m2', mimeType: 'image/png', spaceId: null }),
     )
+  })
+
+  it('导入时带上当前知识库：文件与在线文档都落到选中的知识库', async () => {
+    const { importKnowledgeFiles } = await import('../../api/knowledge_v5')
+    const { importKnowledgeMediaNode } = await import('../../api/knowledge_v5')
+    vi.mocked(importKnowledgeFiles).mockResolvedValue([
+      { filename: 'a.md', nodeId: 'n1', title: 'a', error: '' },
+    ])
+    vi.mocked(importKnowledgeMediaNode).mockResolvedValue({ id: 'n9' } as never)
+    const wrapper = mount(ImportDialog, {
+      props: { projectId: 'p1', spaceId: 'space-9', initialFiles: [makeFile('a.md')] },
+      global: { stubs },
+    })
+    await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    expect(importKnowledgeFiles).toHaveBeenCalledWith('p1', expect.any(Array), null, 'space-9')
   })
 
   it('飞书文档来源：一次提交多个链接', async () => {
@@ -129,6 +144,7 @@ describe('文件导入面板', () => {
       'p1',
       ['https://a.feishu.cn/docx/aaa', 'https://a.feishu.cn/docx/bbb'],
       null,
+      null,
     )
   })
 
@@ -145,7 +161,7 @@ describe('文件导入面板', () => {
     })
     const button = wrapper.findAll('button').filter((b) => b.text() === '导入知识空间')[0]
     await button.trigger('click')
-    expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', null)
+    expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', null, null)
   })
 
   it('在线文档模式与飞书导入一样传入父节点，并回传新建节点', async () => {
@@ -158,7 +174,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
-    expect(importKnowledgeFiles).toHaveBeenCalledWith('p1', expect.any(Array), 'folder-1')
+    expect(importKnowledgeFiles).toHaveBeenCalledWith('p1', expect.any(Array), 'folder-1', null)
     expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
       expect.objectContaining({ id: 'n1', nodeType: 'doc' }),
     ])
@@ -184,6 +200,7 @@ describe('文件导入面板', () => {
       'p1',
       ['https://a.feishu.cn/docx/aaa'],
       'folder-1',
+      null,
     )
     expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
       expect.objectContaining({ id: 'n1', nodeType: 'doc', title: '飞书文档 A' }),
@@ -233,7 +250,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '导入知识空间')[0].trigger('click')
-    expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', 'folder-1')
+    expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', 'folder-1', null)
     expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
       expect.objectContaining({ id: 'att-1', title: '合同.pdf', nodeType: 'attachment' }),
     ])

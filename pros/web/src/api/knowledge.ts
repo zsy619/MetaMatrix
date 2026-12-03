@@ -860,10 +860,14 @@ export async function importKnowledgeFile(
   projectId: string,
   file: File,
   parentId?: string | null,
+  spaceId?: string | null,
 ): Promise<KnowledgeNode> {
   const body = new FormData()
   body.append('file', file)
-  const query = parentId ? `?parentId=${encodeURIComponent(parentId)}` : ''
+  const params = new URLSearchParams()
+  if (parentId) params.set('parentId', parentId)
+  if (spaceId) params.set('spaceId', spaceId)
+  const query = params.toString() ? `?${params.toString()}` : ''
   const token = getToken()
   const res = await fetch(`/api/projects/${projectId}/knowledge/import${query}`, {
     method: 'POST',
@@ -886,32 +890,47 @@ export type FeishuImportResult = {
   note: string
 }
 
-export function importFeishuSpace(projectId: string, spaceToken: string, parentId?: string | null) {
+export function importFeishuSpace(
+  projectId: string,
+  spaceToken: string,
+  parentId?: string | null,
+  spaceId?: string | null,
+) {
   return apiRequest<{ imported: number; results: FeishuImportResult[] }>(
     `/projects/${projectId}/knowledge/feishu/import`,
     {
       method: 'POST',
-      body: { spaceToken, parentId: parentId ?? null },
+      body: { spaceToken, parentId: parentId ?? null, spaceId: spaceId ?? null },
     },
   )
 }
 
 /** 批量导入飞书在线文档：一次可粘贴多个文档链接（每行一个）。 */
-export function importFeishuDocs(projectId: string, links: string[], parentId?: string | null) {
+export function importFeishuDocs(
+  projectId: string,
+  links: string[],
+  parentId?: string | null,
+  spaceId?: string | null,
+) {
   return apiRequest<{ results: FeishuImportResult[] }>(
     `/projects/${projectId}/knowledge/feishu/import-docs`,
     {
       method: 'POST',
-      body: { links, parentId: parentId ?? null },
+      body: { links, parentId: parentId ?? null, spaceId: spaceId ?? null },
     },
   )
 }
 
 /** 导入单篇飞书文档：粘贴飞书文档链接即可（087）。 */
-export function importFeishuDoc(projectId: string, docToken: string, parentId?: string | null) {
+export function importFeishuDoc(
+  projectId: string,
+  docToken: string,
+  parentId?: string | null,
+  spaceId?: string | null,
+) {
   return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/feishu/import-doc`, {
     method: 'POST',
-    body: { docToken, parentId: parentId ?? null },
+    body: { docToken, parentId: parentId ?? null, spaceId: spaceId ?? null },
   })
 }
 
