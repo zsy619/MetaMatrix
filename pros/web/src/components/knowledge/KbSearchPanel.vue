@@ -4,6 +4,7 @@
 // 独立组件：搜索框 + 语法提示 + 条件胶囊 + 结果（含上下文段落）+ 相关文档。
 // 不改动 KnowledgeTree.vue，由宿主按需引入（接线位置见 docs/kb-search-dsl.md）。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { InfoFilled, Search } from '@element-plus/icons-vue'
 import * as knowledgeApi from '../../api/knowledge'
 import {
   KB_DSL_FIELDS,
@@ -89,6 +90,18 @@ function clearQuery() {
   emit('update:modelValue', '')
   hits.value = []
   errorMsg.value = ''
+}
+
+/** 语法面板里点字段 / 运算符：直接拼到检索串后面并立刻检索。 */
+function applySnippet(snippet: string) {
+  const value = snippet.trim()
+  if (!value) return
+  const prefix = input.value.trim() ? `${input.value.trim()} ` : ''
+  input.value = `${prefix}${value}`
+  caret.value = input.value.length
+  emit('update:modelValue', input.value)
+  if (timer) clearTimeout(timer)
+  timer = setTimeout(runSearch, 120)
 }
 
 async function runSearch() {
@@ -186,12 +199,12 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
   <section class="kb-search">
     <header class="kb-search__head">
       <div class="kb-search__box">
-        <span class="kb-search__icon" aria-hidden="true">🔍</span>
+        <el-icon class="kb-search__icon"><Search /></el-icon>
         <input
           v-model="input"
           class="kb-search__input"
           type="search"
-          placeholder="搜索文档、标签、作者…（支持 tag: type: author: space: from: to:）"
+          placeholder="搜索文档、标签、作者，或用 tag: type: author: 精确过滤"
           @input="onInput"
           @click="onCaret"
           @keyup="onCaret"
@@ -199,8 +212,15 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
           @blur="focused = false"
         />
         <button v-if="input" class="kb-search__clear" type="button" title="清空" @click="clearQuery">✕</button>
-        <button class="kb-search__help" type="button" @click="showHelp = !showHelp">
-          {{ showHelp ? '收起语法' : '语法' }}
+        <button
+          class="kb-search__help"
+          :class="{ 'is-on': showHelp }"
+          type="button"
+          :aria-expanded="showHelp"
+          @click="showHelp = !showHelp"
+        >
+          <el-icon><InfoFilled /></el-icon>
+          <span>{{ showHelp ? '收起' : '语法' }}</span>
         </button>
       </div>
 
@@ -214,25 +234,29 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
       </ul>
     </header>
 
-    <div v-if="showHelp" class="kb-search__help">
-      <div class="kb-search__help-col">
+    <div v-if="showHelp" class="kb-search__guide">
+      <div class="kb-search__guide-col">
         <h4>字段</h4>
         <ul>
           <li v-for="doc in KB_DSL_FIELDS" :key="doc.field">
-            <code>{{ doc.example }}</code>
+            <button type="button" class="kb-search__guide-code" @click="applySnippet(doc.example)">
+              <code>{{ doc.example }}</code>
+            </button>
             <span>{{ doc.label }} · {{ doc.hint }}</span>
           </li>
         </ul>
       </div>
-      <div class="kb-search__help-col">
+      <div class="kb-search__guide-col">
         <h4>组合</h4>
         <ul>
           <li v-for="op in KB_DSL_OPERATORS" :key="op.token">
-            <code>{{ op.token }}</code>
+            <button type="button" class="kb-search__guide-code" @click="applySnippet(op.token)">
+              <code>{{ op.token }}</code>
+            </button>
             <span>{{ op.label }} · {{ op.hint }}</span>
           </li>
         </ul>
-        <p class="kb-search__help-tip">
+        <p class="kb-search__guide-tip">
           示例：<code>tag:财务 type:doc NOT 草稿</code>
         </p>
       </div>
@@ -248,6 +272,11 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
 
     <p v-if="errorMsg" class="kb-search__error">{{ errorMsg }}</p>
     <p v-else-if="degraded" class="kb-search__tip">本次检索超时降级：只按标题类字段命中，正文未参与匹配。</p>
+
+    <div v-if="hits.length" class="kb-search__count">
+      共 <b>{{ hits.length }}</b> 条结果
+      <span v-if="degraded">· 已降级为标题匹配</span>
+    </div>
 
     <ul v-if="hits.length" class="kb-search__results">
       <li v-for="hit in hits" :key="hit.nodeId || hit.documentId" @click="emit('select', hit)">
@@ -267,7 +296,8 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
         </div>
       </li>
     </ul>
-    <p v-else-if="!searching && input.trim()" class="kb-search__empty">没有命中的内容，换个词或调整条件试试。</p>
+    <p v-else-if="searching" class="kb-search__empty">检索中…</p>
+    <p v-else-if="input.trim()" class="kb-search__empty">没有命中的内容，换个词或调整条件试试。</p>
 
     <div v-if="related.length" class="kb-search__related">
       <h4>相关文档</h4>
@@ -303,8 +333,8 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: var(--tg-input-h);
-  padding: 0 8px 0 12px;
+  height: 42px;
+  padding: 0 6px 0 12px;
   background: var(--tg-surface-2);
   border: 1px solid var(--tg-border);
   border-radius: var(--tg-input-radius);
@@ -317,8 +347,8 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
 }
 
 .kb-search__icon {
-  font-size: 14px;
-  opacity: 0.6;
+  font-size: 15px;
+  color: var(--tg-text-3, #8a94a3);
 }
 
 .kb-search__input {
@@ -334,11 +364,15 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
 .kb-search__clear,
 .kb-search__help {
   height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--tg-border);
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: none;
   border-radius: var(--tg-radius-xs);
-  background: var(--tg-surface);
-  color: var(--tg-text-2);
+  background: transparent;
+  color: var(--tg-text-2, #6b7280);
   font-size: 12px;
   cursor: pointer;
   transition: background var(--tg-dur) var(--tg-ease), color var(--tg-dur) var(--tg-ease);
@@ -346,14 +380,19 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
 
 .kb-search__clear:hover,
 .kb-search__help:hover {
-  background: var(--tg-surface-3);
-  color: var(--tg-text);
+  background: var(--tg-blue-soft);
+  color: var(--tg-blue);
+}
+
+.kb-search__help.is-on {
+  background: var(--tg-blue-soft);
+  color: var(--tg-blue);
 }
 
 .kb-search__suggest {
   position: absolute;
   z-index: 20;
-  top: calc(var(--tg-input-h) + 6px);
+  top: 48px;
   left: 0;
   right: 0;
   margin: 0;
@@ -392,29 +431,29 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
   color: var(--tg-text-2);
 }
 
-.kb-search__help {
+.kb-search__guide {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 16px;
+  gap: 12px;
   padding: 14px 16px;
   background: var(--tg-surface-2);
   border-radius: var(--tg-radius-sm);
 }
 
-.kb-search__help h4 {
+.kb-search__guide h4 {
   margin: 0 0 8px;
   font-size: 13px;
   font-weight: 600;
   color: var(--tg-text);
 }
 
-.kb-search__help ul {
+.kb-search__guide ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.kb-search__help li {
+.kb-search__guide li {
   display: flex;
   gap: 8px;
   align-items: baseline;
@@ -423,16 +462,39 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
   color: var(--tg-text-2);
 }
 
-.kb-search__help code {
+.kb-search__guide code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   color: var(--tg-text);
 }
 
-.kb-search__help-tip {
+.kb-search__guide-code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.kb-search__guide-code:hover code {
+  color: var(--tg-blue);
+  text-decoration: underline;
+}
+
+.kb-search__guide-tip {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--tg-text-2);
+}
+
+.kb-search__count {
+  font-size: 12px;
+  color: var(--tg-text-2);
+}
+
+.kb-search__count b {
+  color: var(--tg-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .kb-search__chips {
