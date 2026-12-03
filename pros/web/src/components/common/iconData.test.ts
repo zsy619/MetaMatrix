@@ -19,7 +19,7 @@ describe('iconData', () => {
     expect(ICON_TOTAL).toBeLessThanOrEqual(
       ICON_GROUPS.reduce((sum, g) => sum + g.items.length, 0),
     )
-    expect(ICON_TOTAL).toBe(3791)
+    expect(ICON_TOTAL).toBe(3900)
   })
 
   it('不存在重复字符（跨分组、组内都不重复）', () => {
@@ -217,6 +217,15 @@ describe('iconData', () => {
     const labels = group.items.map((item) => item.section)
     const compact = labels.filter((label, index) => label !== labels[index - 1])
     expect(new Set(compact).size).toBe(labels.length ? new Set(labels).size : 0)
+  })
+
+  it('补充图标（Unicode 新增 emoji）已并入对应分组与小节', () => {
+    const smileys = ICON_GROUPS.find((group) => group.key === 'smileys')!
+    const melting = smileys.items.find((item) => item.name === 'melting face')
+    expect(melting, '补充条目没进分组').toBeTruthy()
+    expect(melting!.section).toBe('面部表情')
+    const flags = ICON_GROUPS.find((group) => group.key === 'flags')!
+    expect(flags.items.find((item) => item.name === 'flag-cq')?.section).toBe('欧洲')
   })
 
   it('每个分组内部都做了小节细分（不再是一整屏平铺）', () => {

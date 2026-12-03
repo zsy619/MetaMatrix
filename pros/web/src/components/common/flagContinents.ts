@@ -81,6 +81,7 @@ cm|喀麦隆|africa
 cn|中国|asia
 co|哥伦比亚|america
 cp|克利伯顿岛|other
+cq|萨克|europe
 cr|哥斯达黎加|america
 cu|古巴|america
 cv|佛得角|africa

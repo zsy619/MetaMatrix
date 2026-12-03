@@ -307,9 +307,7 @@ export function applySections<T extends { name: string; section?: string }>(
   if (!rules) return items
 
   const scored = items.map((item, index) => {
-    if (item.section) return { item, index, rank: -1, label: item.section }
-    const name = normalizeName(item.name)
-    const words = name.split(' ').filter(Boolean)
+    // 旗帜分组一律按国家代码归属大洲，忽略预设小节，保证五大洲顺序稳定
     if (groupKey === 'flags') {
       const flag = flagSection(item.name)
       if (flag) return { item, index, rank: flag.rank, label: flag.label }
@@ -322,6 +320,13 @@ export function applySections<T extends { name: string; section?: string }>(
         label: isFlag ? FLAG_REGION_LABELS[otherRank].label : '标识与旗帜',
       }
     }
+    if (item.section) {
+      // 已有小节标签：能对上规则表就并入对应小节（同小节连续），否则保持独立小节排在前面
+      const idx = rules.findIndex((rule) => rule.label === item.section)
+      return { item, index, rank: idx >= 0 ? idx : -1, label: item.section }
+    }
+    const name = normalizeName(item.name)
+    const words = name.split(' ').filter(Boolean)
     for (let i = 0; i < rules.length; i += 1) {
       if (matchRule(words, rules[i])) return { item, index, rank: i, label: rules[i].label }
     }

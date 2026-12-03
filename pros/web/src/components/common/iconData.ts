@@ -11,6 +11,7 @@
  */
 
 import { applySections } from './iconSections'
+import { EXTRA_ICONS } from './iconDataExtra'
 
 export type IconItem = {
   char: string
@@ -3826,7 +3827,9 @@ function buildGroups(): IconGroup[] {
   )
   for (const group of allGroups) {
     const items: IconItem[] = []
-    for (const item of group.items) {
+    // 补充条目（Unicode 新增 emoji）与手工主表合并，共用同一套去重
+    const extra = (EXTRA_ICONS[group.key] ?? []).map((item) => ({ ...item }))
+    for (const item of [...group.items, ...extra]) {
       const key = normalize(item.char)
       if (!key || taken.has(key)) continue
       // 同名图标（如 ⬤ 与 ●）视觉上等价，只保留先出现的一个
