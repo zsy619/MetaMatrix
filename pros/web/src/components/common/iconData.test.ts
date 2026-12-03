@@ -219,6 +219,18 @@ describe('iconData', () => {
     expect(new Set(compact).size).toBe(labels.length ? new Set(labels).size : 0)
   })
 
+  it('「键帽与字母」小节 A~Z 排满一整排 26 个', () => {
+    const symbols = ICON_GROUPS.find((group) => group.key === 'symbols')!
+    const letters = symbols.items.filter((item) => {
+      if (item.section !== '键帽与字母') return false
+      const code = item.char.codePointAt(0) ?? 0
+      return code >= 0x1f170 && code <= 0x1f189
+    })
+    expect(letters.length).toBe(26)
+    const codes = letters.map((item) => item.char.codePointAt(0)!).sort((a, b) => a - b)
+    expect(codes).toEqual(Array.from({ length: 26 }, (_, i) => 0x1f170 + i))
+  })
+
   it('补充图标（Unicode 新增 emoji）已并入对应分组与小节', () => {
     const smileys = ICON_GROUPS.find((group) => group.key === 'smileys')!
     const melting = smileys.items.find((item) => item.name === 'melting face')

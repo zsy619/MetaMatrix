@@ -3777,11 +3777,39 @@ function buildSquareLetters(borrowed: IconItem[]): IconItem[] {
     const hit = byChar.get(normalize(char))
     items.push(
       hit
-        ? { ...hit, section: '方块字母 A–Z' }
+        ? {
+            ...hit,
+            // 「符号与标记」里补齐的键帽字母在数字与字母这一排沿用「方块字母 X」命名
+            name: hit.name.startsWith('keycap letter ')
+              ? `方块字母 ${letter}`
+              : hit.name,
+            section: '方块字母 A–Z',
+          }
         : { char, name: `方块字母 ${letter}`, section: '方块字母 A–Z' },
     )
   }
   return items
+}
+
+/**
+ * 「符号与标记 → 键帽与字母」补齐 C~Z。
+ *
+ * 原生方块字母家族（U+1F170~U+1F189）里，库中原本只有 A/B/O/P 四个；
+ * 这里把 C~N、Q~Z 补进同一个分组，让「键帽与字母」小节 A~Z 排满一整排，
+ * 渲染统一走 CSS 方块徽标（与 A/B/O/P 完全同款）。
+ *
+ * 「数字与字母 → 方块字母 A–Z」那一排复用这里的条目（引用而非复制），
+ * 因此全库字符不重复、图标总数不变。
+ */
+function pushMissingSquareLetters(items: IconItem[]): void {
+  const existing = new Set(items.map((item) => normalize(item.char)))
+  for (let index = 0; index < 26; index += 1) {
+    const letter = String.fromCharCode(65 + index)
+    const char = String.fromCodePoint(NATIVE_SQUARE_START + index) + '\uFE0F'
+    if (existing.has(normalize(char))) continue
+    existing.add(normalize(char))
+    items.push({ char, name: `keycap letter ${letter.toLowerCase()}`, section: '键帽与字母' })
+  }
 }
 
 /**
@@ -3841,6 +3869,7 @@ function buildGroups(): IconGroup[] {
     }
     // 「数字与字母」先占位，稍后由原有图标 + 徽标图标填充
     if (items.length || group.key === 'digits') {
+      if (group.key === 'symbols') pushMissingSquareLetters(items)
       result.push({ key: group.key, label: group.label, items: applySections(items, group.key) })
     }
   }
