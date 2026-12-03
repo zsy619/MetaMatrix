@@ -2872,42 +2872,52 @@ onBeforeUnmount(() => {
   background: var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
 }
 
-/* 类型过滤段控（清单 #42）：灰底圆角容器 + 白色药丸选中块 */
+/* 类型过滤段控（清单 #42）：与「目录/收藏/归档」「树结构/最近更新」同一套
+   Telegram 分段按钮组 —— 灰底胶囊容器 + 白色药丸选中块，整组是一个按钮组。 */
 .kn-tree__type-filter {
   display: flex; align-items: center; gap: 8px;
   padding: 8px 12px 4px;
 }
 .kn-tree__type-filter :deep(.el-radio-group) {
   display: inline-flex;
-  padding: 2px;
+  flex-wrap: nowrap;
+  max-width: 100%;
   gap: 2px;
-  border-radius: var(--tg-radius-sm, 8px);
-  background: var(--tg-surface-2, #f4f4f5);
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.07);
 }
 .kn-tree__type-filter :deep(.el-radio-button__inner) {
-  padding: 0 10px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
   height: 26px;
   line-height: 26px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--tg-text-2, #707579);
+  color: var(--ent-text-2, #5a6472);
   background: transparent;
-  border: none;
-  border-radius: var(--tg-radius-xs, 6px);
-  box-shadow: none;
-  transition:
-    background-color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1)),
-    color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1));
+  border: 0 !important;
+  border-radius: 999px !important;
+  outline: none !important;
+  box-shadow: none !important;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 .kn-tree__type-filter :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
-  color: var(--tg-text, #0f0f0f);
-  background: var(--tg-surface, #ffffff);
-  box-shadow: var(--tg-shadow-1, 0 1px 2px rgba(15, 23, 42, 0.06));
+  color: var(--tg-blue, #3390ec);
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16) !important;
+}
+.kn-tree__type-filter :deep(.el-radio-button__original-radio:focus-visible + .el-radio-button__inner) {
+  outline: 2px solid var(--tg-blue, #3390ec) !important;
+  outline-offset: 1px;
 }
 .kn-tree__type-filter-hint {
   margin-left: auto;
   font-size: 11px;
-  color: var(--tg-text-3, #8e8e8e);
+  color: var(--ent-text-2, #5a6472);
   cursor: default;
 }
 
