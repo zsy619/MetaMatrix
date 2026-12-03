@@ -18,6 +18,7 @@ import FolderPanel from '../components/knowledge/FolderPanel.vue'
 import AttachmentPanel from '../components/knowledge/AttachmentPanel.vue'
 import type { KnowledgeNode, KnowledgeSpace } from '../api/knowledge'
 import { friendlyApiMessage } from '../utils/apiMessage'
+import { readKbPanelWidth, writeKbPanelWidth } from '../utils/kbPanelWidth'
 import { keepKnowledgeSpace } from '../utils/knowledgeRoute'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -43,6 +44,17 @@ const currentSpace = computed(
 const activeDocumentId = computed(() =>
   route.name === 'knowledge-doc' ? String(route.params.documentId ?? '') : '',
 )
+// 左侧面板宽度：记住用户拖动的位置，刷新 / 下次进入恢复到同一宽度。
+const leftPanelSize = ref(readKbPanelWidth())
+
+// 只在拖动结束（resize-end）时落盘，避免拖动过程中高频写 localStorage。
+function onLayoutResizeEnd(_index: number, sizes: number[]) {
+  const width = sizes?.[0]
+  if (typeof width !== 'number') return
+  leftPanelSize.value = width
+  writeKbPanelWidth(width)
+}
+
 const treeRef = ref<InstanceType<typeof KnowledgeTree>>()
 const docViewRef = ref<InstanceType<typeof DocView>>()
 const canvasPanelRef = ref<InstanceType<typeof CanvasPanel>>()
@@ -445,8 +457,8 @@ loadSpaces()
       </button>
     </nav>
 
-    <el-splitter class="kn-layout">
-      <el-splitter-panel :size="280" :min="200" :max="520">
+    <el-splitter class="kn-layout" @resize-end="onLayoutResizeEnd">
+      <el-splitter-panel :size="leftPanelSize" :min="200" :max="520">
         <KnowledgeTree
           ref="treeRef"
           :project-id="projectId"
