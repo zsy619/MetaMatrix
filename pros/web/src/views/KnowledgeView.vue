@@ -557,8 +557,9 @@ loadSpaces()
     <el-dialog
       v-model="advancedSearchOpen"
       title="高级检索"
-      width="720px"
-      top="8vh"
+      width="780px"
+      top="6vh"
+      class="kn-search-dialog"
       :close-on-click-modal="false"
     >
       <KbSearchPanel
@@ -642,6 +643,52 @@ loadSpaces()
   color: var(--ent-text-3, #8a94a3);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 高级检索入口：与知识库切换器同一套药丸语言，hover 走品牌蓝描边。 */
+.kn-advanced-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--tg-sep, var(--glass-ring, rgba(15, 23, 42, 0.09)));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ent-text-1, #1d2129);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.kn-advanced-search .el-icon {
+  font-size: 14px;
+  color: var(--ent-text-3, #8a94a3);
+  transition: color 140ms ease;
+}
+.kn-advanced-search:hover {
+  background: #fff;
+  border-color: rgba(51, 144, 236, 0.45);
+  color: var(--tg-blue, #3390ec);
+}
+.kn-advanced-search:hover .el-icon {
+  color: var(--tg-blue, #3390ec);
+}
+.kn-advanced-search:active {
+  background: rgba(51, 144, 236, 0.08);
+}
+
+/* 高级检索弹窗：内容可滚动，搜索面板不再自带外框。 */
+:deep(.kn-search-dialog .el-dialog__body) {
+  max-height: 72vh;
+  padding: 4px 0 0;
+  overflow-y: auto;
+}
+:deep(.kn-search-dialog .kb-search) {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
 }
 .kn-crumb :deep(.el-button) {
   height: 32px;
