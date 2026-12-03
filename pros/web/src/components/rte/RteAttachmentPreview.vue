@@ -9,12 +9,14 @@ import {
   attachmentKindFor,
   attachmentPreviewTooLarge,
   fetchOfficePreviewPdf,
+  isMarkdownAttachment,
   loadAttachment,
   type LoadedAttachment,
 } from '../../utils/rteAttachment'
 import { previewDoc, previewDocx, previewSheets, type SheetPreview } from '../../utils/rteOfficePreview'
 import { applyMediaPlaceholder, placeholderKind } from '../../utils/mediaPlaceholder'
 import OfficeFilePreview from '../common/OfficeFilePreview.vue'
+import MarkdownPreview from '../common/MarkdownPreview.vue'
 
 const rte = inject(RTE_BINDINGS)
 if (!rte) throw new Error('RteAttachmentPreview 必须放在 RichTextEditor 里')
@@ -35,6 +37,10 @@ const open = computed(() => !!target.value)
 const kind = computed(() => loaded.value?.kind || 'file')
 const fileName = computed(() => attachmentDisplayName(loaded.value?.name || target.value?.name || ''))
 const textRows = computed(() => (kind.value === 'text' ? attachmentTable(text.value, fileName.value) : []))
+/** Markdown 附件：渲染成排版后的 HTML，而不是纯文本源码。 */
+const isMarkdown = computed(() =>
+  kind.value === 'text' && isMarkdownAttachment(fileName.value, loaded.value?.mime || ''),
+)
 
 let objectOwned = ''
 
@@ -233,6 +239,11 @@ onBeforeUnmount(() => {
               </tbody>
             </table>
           </div>
+          <MarkdownPreview
+            v-else-if="isMarkdown"
+            class="rte-attach-md"
+            :source="text"
+          />
           <pre v-else-if="kind === 'text'">{{ text || '这份文档里没有可预览的文字，可以下载原文件。' }}</pre>
           <p v-else-if="kind === 'docx' || kind === 'doc'" class="rte-attach-preview-status">
             这份文档里没有可预览的文字，可以下载原文件。
@@ -361,6 +372,14 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   color: #1d2129;
   font: 15px/1.75 ui-sans-serif, system-ui, sans-serif;
+  box-sizing: border-box;
+}
+.rte-attach-md {
+  min-height: 100%;
+  padding: 20px 24px;
+  background: #fff;
+  border-radius: 8px;
+  color: #1d2129;
   box-sizing: border-box;
 }
 .rte-attach-doc :deep(h1),

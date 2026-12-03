@@ -25,11 +25,14 @@ import { getNodeData } from '../../api/knowledge'
 import type { KnowledgeNode } from '../../api/knowledge'
 import IconGlyph from '../common/IconGlyph.vue'
 import OfficeFilePreview from '../common/OfficeFilePreview.vue'
+import MarkdownPreview from '../common/MarkdownPreview.vue'
 import {
   attachmentKindFor,
   attachmentPreviewTooLarge,
+  attachmentText,
   downloadAttachment,
   fetchOfficePreviewPdf,
+  isMarkdownAttachment,
   loadAttachment,
 } from '../../utils/rteAttachment'
 import { ensureMediaThumb, mediaThumbState, retryMediaThumb } from '../../utils/mediaThumb'
@@ -69,6 +72,12 @@ const officeBlob = ref<Blob | null>(null)
  *  - simplified 服务端没装转换器时，回落到浏览器端解析（简化版式）
  */
 const officeMode = ref<'exact' | 'simplified' | ''>('')
+/** Markdown 文件：在预览层里渲染，不当纯文本显示。 */
+const isMarkdown = computed(() => {
+  const file = activeFile.value
+  if (!file) return false
+  return isMarkdownAttachment(file.name, file.mime || '')
+})
 
 const activeFile = computed(() => files.value[activeIndex.value] ?? null)
 const kind = computed(() => {
@@ -163,7 +172,9 @@ async function loadBlob() {
     }
     const loaded = await loadAttachment(file.path, file.name)
     blobUrl.value = URL.createObjectURL(loaded.blob)
-    if (kind.value === 'text') textContent.value = await loaded.blob.text()
+    if (kind.value === 'text') textContent.value = isMarkdown.value
+      ? await attachmentText(loaded.blob)
+      : await loaded.blob.text()
   } catch (err) {
     blobError.value = (err as Error).message || '预览读取失败'
   } finally {
@@ -308,6 +319,16 @@ onBeforeUnmount(releaseBlob)
             ></iframe>
             <OfficeFilePreview v-else :kind="officeKind" :blob="officeBlob" />
           </div>
+          <div v-else-if="kind === 'text' && isMarkdown" class="kn-att__thumb-md">
+            <p v-if="blobLoading" class="kn-att__hint">Markdown 加载中…</p>
+            <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
+            <MarkdownPreview
+              v-else
+              class="kn-att__thumb-md-body"
+              :source="textContent"
+              :show-toggle="false"
+            />
+          </div>
           <div v-else class="kn-att__fallback">
             <el-icon class="kn-att__fallback-icon"><Picture /></el-icon>
             <p class="kn-att__fallback-name">{{ activeFile ? activeFile.name : '' }}</p>
@@ -379,6 +400,11 @@ onBeforeUnmount(releaseBlob)
         <template v-else-if="kind === 'text'">
           <p v-if="blobLoading" class="kn-att__hint">文本加载中…</p>
           <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
+          <MarkdownPreview
+            v-else-if="isMarkdown"
+            class="kn-att__markdown"
+            :source="textContent"
+          />
           <pre v-else class="kn-att__text">{{ textContent }}</pre>
         </template>
 
@@ -567,6 +593,25 @@ onBeforeUnmount(releaseBlob)
   overflow: auto;
 }
 
+.kn-att__thumb-md {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 12px;
+  background: #fff;
+  border-radius: 12px;
+  text-align: left;
+  overflow: hidden;
+}
+
+.kn-att__thumb-md-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
 .kn-att__hint {
   font-size: 13px;
   color: var(--tg-text-3, #64748b);
@@ -719,5 +764,15 @@ onBeforeUnmount(releaseBlob)
   color: var(--tg-text-1, #0f172a);
   background: #fff;
   border-radius: 12px;
+}
+
+.kn-att__markdown {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  padding: 16px 20px;
+  background: #fff;
+  border-radius: 12px;
+  text-align: left;
 }
 </style>

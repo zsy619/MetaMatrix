@@ -101,6 +101,14 @@ export function attachmentKindFor(name: string, href: string, mime: string): Att
   return attachmentKind(path, '')
 }
 
+/** Markdown 文件：文本类附件里要单独渲染，不能只当纯文本显示。 */
+export function isMarkdownAttachment(name: string, mime = ''): boolean {
+  const fileName = (name || '').toLowerCase()
+  const type = (mime || '').toLowerCase()
+  if (type === 'text/markdown' || type === 'text/x-markdown') return true
+  return /\.(md|markdown|mdown|mkd)$/.test(fileName)
+}
+
 /**
  * 取服务端转换好的 Office 预览（PDF）。
  *

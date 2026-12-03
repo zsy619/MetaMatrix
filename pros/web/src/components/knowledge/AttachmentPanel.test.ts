@@ -21,11 +21,14 @@ vi.mock('../../utils/rteAttachment', () => ({
     if (name.endsWith('.docx')) return 'docx'
     if (name.endsWith('.xlsx')) return 'sheet'
     if (name.endsWith('.pptx')) return 'slides'
+    if (name.endsWith('.md')) return 'text'
     return 'file'
   }),
   attachmentPreviewTooLarge: vi.fn(() => false),
   // 服务端没有 Office 转换器时返回 null，组件会回落到浏览器端解析。
   fetchOfficePreviewPdf: vi.fn(async () => null),
+  attachmentText: vi.fn(async (blob: Blob) => blob.text()),
+  isMarkdownAttachment: vi.fn((name: string) => /\.(md|markdown)$/i.test(name)),
   loadAttachment: vi.fn(),
   downloadAttachment: vi.fn(),
 }))
@@ -207,5 +210,42 @@ describe('附件面板', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.kn-office__slide').exists()).toBe(true)
     expect(wrapper.find('.kn-office__slide-canvas').html()).toContain('幻灯片标题')
+  })
+
+  it('Markdown 文件节点渲染成排版后的 HTML，并可切回源码', async () => {
+    const { getNodeData } = await import('../../api/knowledge')
+    const { loadAttachment } = await import('../../utils/rteAttachment')
+    const source = '# 标题一\n\n正文一段 **加粗**。\n'
+    vi.mocked(getNodeData).mockResolvedValue({
+      nodeId: 'n1',
+      kind: 'attachment',
+      data: { files: [{ path: '/media/a.md', name: 'a.md', size: 64, mime: 'text/markdown' }] },
+    })
+    vi.mocked(loadAttachment).mockImplementation(async () => ({
+      name: 'a.md',
+      mime: 'text/markdown',
+      href: '/media/a.md',
+      blob: new Blob([source], { type: 'text/markdown' }),
+      kind: 'text',
+    }) as never)
+
+    const wrapper = mount(AttachmentPanel, {
+      props: { projectId: 'p1', node },
+      global: { stubs },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+
+    // 预览层里是渲染后的 HTML，不是纯文本源码
+    expect(wrapper.find('.kn-att__markdown').exists()).toBe(true)
+    const preview = wrapper.find('.mmd-preview__body').html()
+    expect(preview).toContain('<h1>标题一</h1>')
+    expect(preview).toContain('<strong>加粗</strong>')
+    // 切到源码视图能看到原始 Markdown
+    const sourceTab = wrapper.findAll('.mmd-preview__seg button')[1]
+    expect(sourceTab?.exists()).toBe(true)
+    await sourceTab!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.mmd-preview__source').text()).toContain('# 标题一')
   })
 })
