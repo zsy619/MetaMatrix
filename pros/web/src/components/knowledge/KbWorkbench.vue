@@ -36,7 +36,12 @@ import {
 import { loadKbState } from '../../utils/kbHundred'
 import { dropSearchHistory } from '../../utils/kbRound'
 
-const props = defineProps<{ projectId: string; docs: DocumentSummary[] }>()
+const props = defineProps<{
+  projectId: string
+  docs: DocumentSummary[]
+  /** 当前聚焦的知识库（知识空间）id。为空表示全部知识库视图。 */
+  spaceId?: string | null
+}>()
 const router = useRouter()
 
 const HISTORY_KEY = 'mm.kb.search-history.v1'
@@ -236,7 +241,12 @@ async function importFolder(ev: Event) {
       const key = names.slice(0, i).join('/')
       let id = folderIds.get(key)
       if (!id) {
-        const node = await createKnowledgeNode(props.projectId, { parentId: parent, nodeType: 'folder', title: names[i - 1]! })
+        const node = await createKnowledgeNode(props.projectId, {
+          spaceId: props.spaceId ?? null,
+          parentId: parent,
+          nodeType: 'folder',
+          title: names[i - 1]!,
+        })
         id = node.id
         folderIds.set(key, id)
       }
@@ -248,7 +258,7 @@ async function importFolder(ev: Event) {
     try {
       const parentId = await ensureFolder(node.folders)
       const file = new File([node.body], `${node.title}.md`, { type: 'text/markdown' })
-      const [result] = await importKnowledgeFiles(props.projectId, [file], parentId)
+      const [result] = await importKnowledgeFiles(props.projectId, [file], parentId, props.spaceId ?? null)
       p = advanceImport(p, node.path, result?.error || undefined)
     } catch (err) {
       p = advanceImport(p, node.path, err instanceof Error ? err.message : '导入失败')

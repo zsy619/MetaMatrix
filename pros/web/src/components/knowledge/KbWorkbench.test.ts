@@ -38,8 +38,8 @@ const docs = [
   { id: 'd2', title: '较新', updatedAt: '2026-02-01' },
 ] as never[]
 
-function mountIt() {
-  return mount(KbWorkbench, { props: { projectId: 'p1', docs } })
+function mountIt(extra: Record<string, unknown> = {}) {
+  return mount(KbWorkbench, { props: { projectId: 'p1', docs, ...extra } })
 }
 
 beforeEach(() => {
@@ -126,5 +126,17 @@ describe('KbWorkbench', () => {
     expect(w.find('[role="status"]').text()).toContain('已导入 1 / 2')
     expect(w.text()).toContain('库/产品/b.md：格式不支持')
     expect(w.text()).toContain('已跳过 1 个')
+  })
+
+  it('导入文件夹时带上当前知识库，不再落到默认知识库', async () => {
+    const w = mountIt({ spaceId: 'sp-9' })
+    const f = new File(['# A'], 'a.md', { type: 'text/markdown' })
+    Object.defineProperty(f, 'webkitRelativePath', { value: '库/a.md' })
+    const input = w.find('input[type="file"]')
+    Object.defineProperty(input.element, 'files', { value: [f], configurable: true })
+    await input.trigger('change')
+    await flushPromises()
+    expect((createKnowledgeNode.mock.calls[0]![1] as { spaceId?: string }).spaceId).toBe('sp-9')
+    expect(importKnowledgeFiles.mock.calls[0]![3]).toBe('sp-9')
   })
 })

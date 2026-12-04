@@ -1,4 +1,4 @@
-import { apiRequest, getToken } from './http'
+import { apiRequest } from './http'
 import type { FieldDef } from './knowledge_v5'
 
 export type KnowledgeNodeType =
@@ -853,32 +853,6 @@ export function getDocSummary(documentId: string) {
 
 export function getDocTags(documentId: string) {
   return apiRequest<string[]>(`/documents/${documentId}/tags`, { cache: 'no-store' })
-}
-
-/** 导入 Word / Excel / Markdown / 纯文本：multipart 直传。 */
-export async function importKnowledgeFile(
-  projectId: string,
-  file: File,
-  parentId?: string | null,
-  spaceId?: string | null,
-): Promise<KnowledgeNode> {
-  const body = new FormData()
-  body.append('file', file)
-  const params = new URLSearchParams()
-  if (parentId) params.set('parentId', parentId)
-  if (spaceId) params.set('spaceId', spaceId)
-  const query = params.toString() ? `?${params.toString()}` : ''
-  const token = getToken()
-  const res = await fetch(`/api/projects/${projectId}/knowledge/import${query}`, {
-    method: 'POST',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    body,
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(text || '导入失败')
-  }
-  return (await res.json()) as KnowledgeNode
 }
 
 /** 飞书导入的逐条结果：成功给出 nodeId，失败给出原因，非文档节点给出说明。 */
