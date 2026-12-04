@@ -328,16 +328,45 @@ export type KnowledgeSummary = {
 }
 
 /**
+ * 概览首屏真正用到的字段。
+ *
+ * 完整汇总里还有 contributors（贡献人榜单），概览页并不渲染它，
+ * 在 api 层裁掉可以少占一份内存，也避免组件误用。
+ */
+export type KnowledgeSummaryLite = Omit<KnowledgeSummary, 'contributors'>
+
+/**
  * 知识库概览汇总。
  *
  * spaceId 决定统计口径：传了只统计该知识库；
  * 不传（全部知识库）则统计项目下所有知识库。
  */
-export function getKnowledgeSummary(projectId: string, spaceId?: string | null) {
+export function getKnowledgeSummary(
+  projectId: string,
+  spaceId?: string | null,
+  opts?: { signal?: AbortSignal },
+) {
   const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
   return apiRequest<KnowledgeSummary>(`/projects/${projectId}/knowledge/summary${query}`, {
     cache: 'no-store',
+    signal: opts?.signal,
   })
+}
+
+/**
+ * 概览的轻量变体：只返回首屏要画的字段。
+ *
+ * 后端目前没有「精简汇总」模式，网络体量与完整汇总一致；
+ * 裁剪发生在 api 层，组件不必知道 contributors 的存在。
+ */
+export async function getKnowledgeSummaryLite(
+  projectId: string,
+  spaceId?: string | null,
+  opts?: { signal?: AbortSignal },
+): Promise<KnowledgeSummaryLite> {
+  const summary = await getKnowledgeSummary(projectId, spaceId, opts)
+  const { contributors: _contributors, ...lite } = summary
+  return lite
 }
 
 export type KnowledgeEvent = {
@@ -351,11 +380,17 @@ export type KnowledgeEvent = {
   createdAt: string
 }
 
-export function listKnowledgeEvents(projectId: string, limit = 30, spaceId?: string | null) {
+export function listKnowledgeEvents(
+  projectId: string,
+  limit = 30,
+  spaceId?: string | null,
+  opts?: { signal?: AbortSignal },
+) {
   const query = new URLSearchParams({ limit: String(limit) })
   if (spaceId) query.set('spaceId', spaceId)
   return apiRequest<KnowledgeEvent[]>(`/projects/${projectId}/knowledge/events?${query.toString()}`, {
     cache: 'no-store',
+    signal: opts?.signal,
   })
 }
 
@@ -1016,10 +1051,15 @@ export async function exportKnowledgeSpaceZip(projectId: string, spaceId?: strin
 }
 
 /** 疑似重复文档分组。 */
-export function listSimilarDocs(projectId: string, spaceId?: string | null) {
+export function listSimilarDocs(
+  projectId: string,
+  spaceId?: string | null,
+  opts?: { signal?: AbortSignal },
+) {
   const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
   return apiRequest<KnowledgeSearchHit[][]>(`/projects/${projectId}/knowledge/similar${query}`, {
     cache: 'no-store',
+    signal: opts?.signal,
   })
 }
 
@@ -1032,12 +1072,17 @@ export type KnowledgeQualityItem = {
 }
 
 /** 文档质量体检。 */
-export function listQualityIssues(projectId: string, limit = 50, spaceId?: string | null) {
+export function listQualityIssues(
+  projectId: string,
+  limit = 50,
+  spaceId?: string | null,
+  opts?: { signal?: AbortSignal },
+) {
   const query = new URLSearchParams({ limit: String(limit) })
   if (spaceId) query.set('spaceId', spaceId)
   return apiRequest<KnowledgeQualityItem[]>(
     `/projects/${projectId}/knowledge/quality?${query.toString()}`,
-    { cache: 'no-store' },
+    { cache: 'no-store', signal: opts?.signal },
   )
 }
 

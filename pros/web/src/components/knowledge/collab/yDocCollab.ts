@@ -13,6 +13,18 @@ import {
   presenceUserIds,
   pruneAwarenessByPresence,
 } from './collabAwareness'
+import {
+  buildBackpressureTelemetry,
+  CollabBackpressureMonitor,
+  degradeNoticeText,
+  formatBackpressureTelemetry,
+  mergeYUpdatesInChunks,
+  recoverNoticeText,
+  type CollabBackpressureMetrics,
+  type CollabBackpressureThresholds,
+  type CollabLinkState,
+} from './collabBackpressure'
+import type { SessionRecorder } from './collabSessionRecorder'
 
 const AWARENESS_REMOTE = 'remote'
 
@@ -21,6 +33,8 @@ const DEFAULT_HEARTBEAT_MS = 20_000
 const DEFAULT_RECONNECT_BASE_MS = 500
 const MAX_RECONNECT_MS = 10_000
 const DEFAULT_SNAPSHOT_EVERY = 50
+/** 背压评估节拍：多久判一次积压 / 超时 / 心跳过期。 */
+const DEFAULT_BACKPRESSURE_TICK_MS = 2_000
 
 export function createCollabYDoc(): Y.Doc {
   return new Y.Doc()
@@ -119,6 +133,41 @@ export type LiveCollabOptions = {
    * 默认 50；0 表示不自动发快照。这不是完整文档历史 GC。
    */
   snapshotEvery?: number
+  /**
+   * 背压阈值覆盖（清单 40）。不给则用 DEFAULT_BACKPRESSURE_THRESHOLDS。
+   */
+  backpressureThresholds?: Partial<CollabBackpressureThresholds>
+  /** 背压评估节拍（毫秒）；0 关闭。默认 2000。 */
+  backpressureTickMs?: number
+  /**
+   * 背压状态变化回调（降级 / 恢复）。宿主据此在协同状态条上给非阻塞提示。
+   */
+  onBackpressure?: (info: CollabBackpressureNotice) => void
+  /**
+   * 降级 / 恢复埋点上报。默认写 console（结构化字段）。
+   */
+  onTelemetry?: (payload: ReturnType<typeof buildBackpressureTelemetry>) => void
+  /**
+   * 会话录制器（清单 32）：记录「谁在何时改了哪个块」的元数据。
+   * 录制器只落操作元数据与长度摘要，不落正文原文。
+   */
+  recorder?: SessionRecorder
+  /** 取当前操作者与当前块 id（用于录制）。取不到就留空。 */
+  recorderContext?: () => { actorId?: string | null; blockId?: string | null } | null
+  /** 时间源，测试可注入。 */
+  now?: () => number
+}
+
+/** 背压提示载荷。 */
+export type CollabBackpressureNotice = {
+  /** 是否处于降级模式。 */
+  degraded: boolean
+  /** 降级原因（中文短句）；恢复时为空串。 */
+  reason: string
+  /** 给用户看的中文提示文案。 */
+  text: string
+  /** 当时的度量快照。 */
+  metrics: CollabBackpressureMetrics
 }
 
 /**
@@ -143,6 +192,12 @@ export class LiveCollabSession {
   private connectWait: ((err?: Error) => void) | null = null
   private sentSinceSnapshot = 0
   private unbindAwareness: (() => void) | null = null
+  private readonly bp: CollabBackpressureMonitor
+  private readonly now: () => number
+  private bpTimer: ReturnType<typeof setInterval> | null = null
+  private batchBuffer: Uint8Array[] = []
+  private batchTimer: ReturnType<typeof setTimeout> | null = null
+  private degraded = false
   readonly awareness: Awareness
   readonly provider: CollabCaretProvider
   canWrite = true
@@ -151,6 +206,12 @@ export class LiveCollabSession {
   constructor(opts: LiveCollabOptions) {
     this.opts = opts
     this.offline = opts.offlineStore ?? defaultOfflineQueueStore()
+    this.now = opts.now ?? (() => Date.now())
+    this.bp = new CollabBackpressureMonitor({
+      thresholds: opts.backpressureThresholds,
+      now: this.now,
+      heartbeatEnabled: (opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_MS) > 0,
+    })
     this.awareness = new Awareness(opts.ydoc)
     this.provider = { awareness: this.awareness }
     if (opts.user) this.awareness.setLocalStateField('user', opts.user)
@@ -171,6 +232,7 @@ export class LiveCollabSession {
       })
     }
     this.bindAwareness()
+    this.startBackpressureWatch()
     try {
       await this.connect()
     } finally {
@@ -190,6 +252,10 @@ export class LiveCollabSession {
     this.connectWait = null
     this.clearReconnect()
     this.clearHeartbeat()
+    this.clearBackpressureWatch()
+    this.clearBatchTimer()
+    // 攒着的增量交给离线队列持久化，退出后还能补发。
+    this.parkBatchBuffer()
     try {
       this.awareness.setLocalState(null)
       this.flushAwareness()
@@ -245,6 +311,7 @@ export class LiveCollabSession {
         this.opened = true
         this.attempts = 0
         this.connectWait = null
+        this.bp.noteLink('online')
         resolve()
       }
       const onError = () => {
@@ -255,6 +322,9 @@ export class LiveCollabSession {
       const onClose = () => {
         this.opened = false
         this.clearHeartbeat()
+        this.bp.noteLink('offline')
+        // 降级模式里攒着的增量不能丢：放回离线队列，等重连后一起发。
+        this.parkBatchBuffer()
         if (!this.stopped) this.scheduleReconnect()
       }
       socket.addEventListener('open', onOpen)
@@ -284,6 +354,7 @@ export class LiveCollabSession {
 
   private enqueue(update: Uint8Array): void {
     this.pending.push(update)
+    this.bp.setPendingMessages(this.pending.length)
     void this.persistQueue()
   }
 
@@ -293,6 +364,7 @@ export class LiveCollabSession {
       if (!payloads.length) return
       const restored = payloads.map((p) => decodeYUpdate(p))
       this.pending = [...restored, ...this.pending]
+      this.bp.setPendingMessages(this.pending.length)
     } catch {
       /* 本地队列损坏时忽略，避免挡住进房 */
     }
@@ -312,6 +384,7 @@ export class LiveCollabSession {
     if (!this.writable()) return
     const queued = this.pending
     this.pending = []
+    this.bp.setPendingMessages(0)
     for (const update of queued) this.sendUpdate(update)
     void this.persistQueue()
   }
@@ -320,6 +393,13 @@ export class LiveCollabSession {
     if (!this.writable()) return
     if (!this.socket || !this.opened) {
       this.enqueue(update)
+      return
+    }
+    // 降级模式：把增量攒起来，按批合并成一条消息发出去，降低请求频率。
+    if (this.degraded) {
+      this.batchBuffer.push(update)
+      this.ensureBatchTimer()
+      this.recordSession('batch', update)
       return
     }
     try {
@@ -333,9 +413,70 @@ export class LiveCollabSession {
       )
       this.sentSinceSnapshot += 1
       this.maybeSendSnapshot()
+      this.bp.noteSent()
+      this.recordSession('update', update)
     } catch {
       this.enqueue(update)
     }
+  }
+
+  /** 降级模式下的批量缓冲：到点合并成一条 update 发出。 */
+  private ensureBatchTimer(): void {
+    if (this.batchTimer != null) return
+    const interval = this.bp.thresholds.batchIntervalMs
+    const schedule = this.opts.schedule ?? setTimeout
+    this.batchTimer = schedule(() => {
+      this.batchTimer = null
+      this.flushBatch()
+    }, interval)
+  }
+
+  private clearBatchTimer(): void {
+    if (this.batchTimer == null) return
+    const clear = this.opts.clearSchedule ?? clearTimeout
+    clear(this.batchTimer)
+    this.batchTimer = null
+  }
+
+  /**
+   * 把批量缓冲里的增量放回离线队列。
+   * 断线 / 退出时调用，保证降级模式下攒下的内容不会丢。
+   */
+  private parkBatchBuffer(): void {
+    if (!this.batchBuffer.length) return
+    const buffered = this.batchBuffer
+    this.batchBuffer = []
+    for (const update of buffered) this.enqueue(update)
+  }
+
+  /** 把缓冲区里的增量分批合并后发出（合并后仍是合法 Yjs 更新，服务端照常 apply）。 */
+  private flushBatch(): void {
+    if (!this.batchBuffer.length) return
+    if (!this.socket || !this.opened || !this.writable()) return
+    const buffered = this.batchBuffer
+    this.batchBuffer = []
+    const chunks = mergeYUpdatesInChunks(buffered, this.bp.thresholds.batchMaxSize)
+    for (const chunk of chunks) {
+      try {
+        this.socket.send(
+          JSON.stringify({
+            type: 'update',
+            kind: 'update',
+            payload: encodeYUpdate(chunk),
+            html: this.opts.htmlProvider?.() ?? '',
+            batched: true,
+          }),
+        )
+        this.sentSinceSnapshot += 1
+        this.bp.noteSent()
+      } catch {
+        // 发送失败就把这一批放回离线队列，交给重连后重试。
+        this.enqueue(chunk)
+      }
+    }
+    this.maybeSendSnapshot()
+    const bytes = buffered.reduce((sum, u) => sum + u.byteLength, 0)
+    this.recordSession('flush', { count: buffered.length, bytes })
   }
 
   /** 用当前 Y.Doc 的整包状态发 snapshot，供服务端压缩更早的增量。失败不影响后续增量。 */
@@ -419,6 +560,7 @@ export class LiveCollabSession {
       return
     }
     if (msg.type === 'hello') {
+      this.bp.noteInbound()
       this.applyAccess({ canWrite: msg.canWrite, role: msg.role })
       return
     }
@@ -426,12 +568,16 @@ export class LiveCollabSession {
       this.applyAccess({ canWrite: false, role: msg.role }, msg.message || 'collab room is read-only')
       return
     }
-    if (msg.type === 'pong') return
+    if (msg.type === 'pong') {
+      this.bp.noteHeartbeat()
+      return
+    }
     if (msg.type === 'ops' && Array.isArray(msg.ops)) {
       for (const op of msg.ops) {
         if (op.payload) applyRemoteUpdate(this.opts.ydoc, decodeYUpdate(op.payload))
         if (typeof op.seq === 'number' && op.seq > this.lastSeq) this.lastSeq = op.seq
       }
+      this.bp.noteInbound()
       return
     }
     if (msg.type === 'update') {
@@ -439,11 +585,13 @@ export class LiveCollabSession {
       if (payload) applyRemoteUpdate(this.opts.ydoc, decodeYUpdate(payload))
       const seq = msg.op?.seq ?? msg.seq
       if (typeof seq === 'number' && seq > this.lastSeq) this.lastSeq = seq
+      this.bp.noteInbound()
       return
     }
     if (msg.type === 'presence' && msg.users) {
       pruneAwarenessByPresence(this.awareness, presenceUserIds(msg.users))
       this.opts.onPresence?.(msg.users)
+      this.bp.noteInbound()
       return
     }
     if (msg.type === 'awareness-leave' && msg.userId) {
@@ -485,12 +633,121 @@ export class LiveCollabSession {
     if (typeof info.role === 'string') this.role = info.role
     if (!this.writable()) {
       this.pending = []
+      this.bp.setPendingMessages(0)
       void this.persistQueue()
     }
     this.opts.onHello?.({ canWrite: this.canWrite, role: this.role })
     if (revokedMessage) {
       this.opts.onRevoked?.({ canWrite: this.canWrite, role: this.role, message: revokedMessage })
     }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * 背压与降级（清单 40）
+   * ------------------------------------------------------------------ */
+
+  /** 启动背压评估节拍：定期看积压 / 超时 / 心跳是否异常。 */
+  private startBackpressureWatch(): void {
+    this.clearBackpressureWatch()
+    const interval = this.opts.backpressureTickMs ?? DEFAULT_BACKPRESSURE_TICK_MS
+    if (interval <= 0) return
+    this.bpTimer = setInterval(() => {
+      this.evaluateBackpressure()
+    }, interval)
+  }
+
+  private clearBackpressureWatch(): void {
+    if (this.bpTimer != null) {
+      clearInterval(this.bpTimer)
+      this.bpTimer = null
+    }
+  }
+
+  /**
+   * 评估一次背压状态，并在降级 / 恢复时切换发送模式 + 给宿主发提示。
+   * 降级动作：把增量攒起来按批合并发送（低频批量推送）。
+   * 恢复动作：立刻把攒下的批次冲掉，回到实时逐条发送。
+   */
+  private evaluateBackpressure(): void {
+    // 积压 = 离线队列里的 + 降级缓冲里还没发出的。
+    this.bp.setPendingMessages(this.pending.length + this.batchBuffer.length)
+    const event = this.bp.evaluate(this.now())
+    if (!event) return
+    if (event.type === 'degraded') {
+      this.degraded = true
+      this.emitBackpressureNotice({
+        degraded: true,
+        reason: event.reason,
+        text: degradeNoticeText(event.reason),
+        metrics: event.metrics,
+      })
+      this.emitTelemetry('degrade', event.metrics)
+      this.recordSession('degrade', { reason: event.reason })
+      return
+    }
+    if (event.type === 'recovered') {
+      this.degraded = false
+      this.clearBatchTimer()
+      this.flushBatch()
+      this.emitBackpressureNotice({
+        degraded: false,
+        reason: '',
+        text: recoverNoticeText(),
+        metrics: event.metrics,
+      })
+      this.emitTelemetry('recover', event.metrics)
+      this.recordSession('recover', { reason: '' })
+    }
+  }
+
+  private emitBackpressureNotice(notice: CollabBackpressureNotice): void {
+    this.opts.onBackpressure?.(notice)
+  }
+
+  /** 埋点：默认写 console（结构化字段），宿主可换成自己的上报通道。 */
+  private emitTelemetry(
+    event: 'degrade' | 'recover',
+    metrics: CollabBackpressureMetrics,
+  ): void {
+    const payload = buildBackpressureTelemetry(event, metrics, this.now())
+    if (this.opts.onTelemetry) {
+      this.opts.onTelemetry(payload)
+      return
+    }
+    // eslint-disable-next-line no-console
+    console.info(formatBackpressureTelemetry(payload))
+  }
+
+  /**
+   * 往会话录制器里写一条元数据（清单 32）。
+   * 只写操作类型、块 id、操作者与长度摘要，绝不写正文原文。
+   */
+  private recordSession(type: string, payload: unknown): void {
+    const recorder = this.opts.recorder
+    if (!recorder) return
+    const ctx = this.opts.recorderContext?.() ?? null
+    recorder.record({
+      type,
+      blockId: ctx?.blockId ?? null,
+      actorId: ctx?.actorId ?? this.opts.user?.id ?? null,
+      payload,
+      ts: this.now(),
+    })
+  }
+
+  /** 当前背压度量快照（宿主可放进状态条或调试面板）。 */
+  backpressureMetrics(): CollabBackpressureMetrics {
+    return this.bp.snapshot(this.now())
+  }
+
+  /** 是否处于低频批量（降级）模式。 */
+  isDegraded(): boolean {
+    return this.degraded
+  }
+
+  /** 当前链路状态。 */
+  linkState(): CollabLinkState {
+    return this.bp.snapshot(this.now()).link
   }
 
   private bindAwareness(): void {

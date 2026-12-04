@@ -16,56 +16,39 @@ import {
   tableRows,
 } from './rteTableCore'
 
-export type TableFilterOp = 'eq' | 'contains' | 'gt' | 'lt' | 'empty' | 'notEmpty'
+import {
+  FILTER_OP_LABELS,
+  FILTER_OP_LIST,
+  matchCell,
+  parseFilterValue,
+  type FilterOp,
+} from './rteTableFilterOps'
+
+/** 筛选运算符（语义与取值解析都在 rteTableFilterOps 里）。 */
+export type TableFilterOp = FilterOp
 
 export interface TableFilterCondition {
   col: number
   op: TableFilterOp
+  /** 主值文本：单值运算符的值；集合运算符是逗号分隔的原文；区间是起点。 */
   value?: string
+  /** 区间的结束值（只有 between 用）。 */
+  value2?: string
 }
 
 export const TABLE_FILTER_OPS: Array<{ value: TableFilterOp; label: string }> = [
-  { value: 'eq', label: '等于' },
-  { value: 'contains', label: '包含' },
-  { value: 'gt', label: '大于' },
-  { value: 'lt', label: '小于' },
-  { value: 'empty', label: '为空' },
-  { value: 'notEmpty', label: '不为空' },
+  ...FILTER_OP_LIST.map((op) => ({ value: op, label: FILTER_OP_LABELS[op] })),
 ]
 
-function numericValue(text: string): number | null {
-  const cleaned = text.replace(/[,\s¥￥$]/g, '')
-  if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) return null
-  const value = Number(cleaned)
-  return Number.isFinite(value) ? value : null
-}
-
-/** 单个条件是否命中。两边都是数字时按数值比，否则按文字比。 */
+/**
+ * 单个条件是否命中。
+ *
+ * 运算符语义、数值 / 日期解析都在 rteTableFilterOps 里，这里只做接线：
+ * 条件 → 解析取值 → 交给 matchCell 判定。
+ */
 export function matchFilterCondition(text: string, condition: TableFilterCondition): boolean {
-  const raw = (text || '').trim()
-  const target = (condition.value ?? '').trim()
-  switch (condition.op) {
-    case 'eq':
-      return raw === target
-    case 'contains':
-      return target !== '' && raw.includes(target)
-    case 'gt':
-    case 'lt': {
-      const left = numericValue(raw)
-      const right = numericValue(target)
-      if (left != null && right != null) {
-        return condition.op === 'gt' ? left > right : left < right
-      }
-      const compared = raw.localeCompare(target, 'zh')
-      return condition.op === 'gt' ? compared > 0 : compared < 0
-    }
-    case 'empty':
-      return raw === ''
-    case 'notEmpty':
-      return raw !== ''
-    default:
-      return true
-  }
+  const value = parseFilterValue(condition.op, condition.value ?? '', condition.value2 ?? '')
+  return matchCell(condition.op, text, value)
 }
 
 /** 一行是否满足全部条件（AND）。 */

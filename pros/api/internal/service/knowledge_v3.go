@@ -194,6 +194,10 @@ type SharedDoc struct {
 	AllowCopy bool `json:"allowCopy"`
 	// RequiresPassword=true 表示需要口令才能读取正文。
 	RequiresPassword bool `json:"requiresPassword"`
+	// AllowedExports 是访客可用的导出格式白名单；为空表示不额外限制。
+	AllowedExports []string `json:"allowedExports,omitempty"`
+	// ExportsBlocked=true 表示这份分享一个格式都不允许导出（只允许在线查看）。
+	ExportsBlocked bool `json:"exportsBlocked,omitempty"`
 }
 
 // SharedCanvas 是画布分享的内容。
@@ -283,6 +287,8 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 			ExpiresAt:        share.ExpiresAt,
 			AllowCopy:        share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
 			RequiresPassword: true,
+			AllowedExports:   ParseAllowedExports(share.AllowedExports),
+			ExportsBlocked:   ShareExportBlocked(share.AllowedExports),
 		}, nil
 	}
 	// 画布不是富文本文档：正文是模板 JSON，分享页要按模板渲染。
@@ -295,6 +301,8 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 			Title:     doc.Title,
 			ExpiresAt: share.ExpiresAt,
 			AllowCopy: share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
+			AllowedExports: ParseAllowedExports(share.AllowedExports),
+			ExportsBlocked: ShareExportBlocked(share.AllowedExports),
 			Canvas: &SharedCanvas{
 				TemplateID: canvasTemplateID(&doc),
 				Data:       json.RawMessage(doc.CurrentData),
@@ -312,6 +320,8 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 		HTML:      html,
 		ExpiresAt: share.ExpiresAt,
 		AllowCopy: share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
+		AllowedExports: ParseAllowedExports(share.AllowedExports),
+		ExportsBlocked: ShareExportBlocked(share.AllowedExports),
 	}, nil
 }
 

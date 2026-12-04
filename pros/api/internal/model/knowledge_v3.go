@@ -49,6 +49,9 @@ type KnowledgeShare struct {
 	AllowCopy bool `gorm:"not null;default:true" json:"allowCopy"`
 	// AllowUsers 是分享白名单（逗号分隔的用户 ID）：非空时仅名单内成员可访问。
 	AllowUsers string `gorm:"type:varchar(512);not null;default:''" json:"allowUsers"`
+	// AllowedExports 是允许访客导出的格式白名单（逗号分隔：pdf,md,html,docx,epub）。
+	// 空串表示不额外限制（保持存量分享的行为）；非空时只有名单内的格式可导出。
+	AllowedExports string `gorm:"type:varchar(64);not null;default:''" json:"allowedExports"`
 	// OneTime 为真时，正文被成功打开一次后链接即失效。
 	OneTime  bool `gorm:"not null;default:false" json:"oneTime"`
 	Consumed bool `gorm:"not null;default:false" json:"consumed"`

@@ -4,7 +4,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Clock, CopyDocument, Delete, Link, QuestionFilled } from '@element-plus/icons-vue'
 import {
   createNodeShare,
-  createShare,
   listNodeShares,
   listShares,
   revokeNodeShare,
@@ -14,6 +13,12 @@ import { setShareAllowList } from '../../api/knowledge_v5'
 import { setNodeShareAllowList } from '../../api/knowledge'
 import { listSpaceMembers, type SpaceMember } from '../../api/knowledge_v6'
 import type { KnowledgeShare } from '../../api/knowledge'
+import {
+  SHARE_EXPORT_FORMATS,
+  createShareWithExportPolicy,
+  updateShareExportPolicy,
+} from '../../api/shareExportPolicy'
+import type { ShareExportFormat } from '../../api/shareExportPolicy'
 
 const props = defineProps<{
   visible: boolean
@@ -38,6 +43,91 @@ const expiresAt = ref('')
 const password = ref('')
 /** 是否允许复制正文（分享页禁用复制与导出）。 */
 const allowCopy = ref(true)
+/**
+ * 访客可用的导出格式白名单。
+ *
+ * 空数组 = 不额外限制（存量分享保持原行为）；
+ * 「禁止导出」勾上后一个格式都不给，只允许在线查看。
+ */
+const allowedExports = ref<ShareExportFormat[]>([])
+const forbidExport = ref(false)
+/** 导出格式多选框的可选项。 */
+const exportOptions = computed(() =>
+  SHARE_EXPORT_FORMATS.map((item) => ({ ...item, disabled: forbidExport.value })),
+)
+
+/** 分享记录上的导出策略（服务端字段 allowed_exports，空串 = 不限制）。 */
+function exportPolicyOf(share: KnowledgeShare): string {
+  const raw = (share as KnowledgeShare & { allowedExports?: string }).allowedExports ?? ''
+  return raw.trim()
+}
+
+/** 分享记录上已勾选的导出格式（none 视为空数组）。 */
+function exportFormatsOf(share: KnowledgeShare): string[] {
+  const raw = exportPolicyOf(share)
+  if (!raw || raw === 'none') return []
+  return raw.split(',').map((item) => item.trim()).filter(Boolean)
+}
+
+/**
+ * 勾选 / 取消一个导出格式。
+ *
+ * 不使用 el-checkbox-group：element-plus 2.14 里 CheckboxGroup 已并入 checkbox 模块，
+ * 自动导入解析出来的 element-plus/es/components/checkbox-group/index 路径不存在，
+ * 会直接把整页编译打挂。这里用单个 el-checkbox + 受控 model-value 自己管勾选状态。
+ */
+function toggleExportFormat(formats: string[], value: string, checked: boolean): string[] {
+  const next = new Set(formats)
+  if (checked) next.add(value)
+  else next.delete(value)
+  return [...next]
+}
+
+/** 创建表单里的勾选。 */
+function toggleCreateExport(value: string, checked: boolean) {
+  allowedExports.value = toggleExportFormat(
+    allowedExports.value as string[],
+    value,
+    checked,
+  ) as ShareExportFormat[]
+}
+
+/** 已有分享的勾选。 */
+function toggleShareExport(share: KnowledgeShare, value: string, checked: boolean) {
+  const next = toggleExportFormat(exportFormatsOf(share), value, checked)
+  void saveExportPolicy(share, next)
+}
+
+/** 把导出策略显示成中文标签。 */
+function exportLabelOf(raw: string): string {
+  const wanted = raw.split(',').map((item) => item.trim()).filter(Boolean)
+  return SHARE_EXPORT_FORMATS.filter((item) => wanted.includes(item.value))
+    .map((item) => item.label)
+    .join(' / ')
+}
+
+/**
+ * 保存某条分享的导出策略。
+ *
+ * forbid=true 时下发 none（一个格式都不允许）；否则下发勾选的格式，
+ * 空数组表示不额外限制。
+ */
+async function saveExportPolicy(share: KnowledgeShare, formats: string[], forbid = false) {
+  if (!props.documentId) {
+    ElMessage.info('节点分享暂不支持导出策略')
+    return
+  }
+  const payload = forbid
+    ? (['none'] as unknown as ShareExportFormat[])
+    : (formats as ShareExportFormat[])
+  try {
+    await updateShareExportPolicy(props.documentId, share.id, payload)
+    ElMessage.success(forbid ? '已禁止该链接导出' : '导出策略已保存')
+    await load()
+  } catch {
+    ElMessage.error('导出策略保存失败')
+  }
+}
 const loading = ref(false)
 const members = ref<SpaceMember[]>([])
 const busy = ref(false)
@@ -156,7 +246,11 @@ async function create() {
     if (isNodeShare.value) {
       await createNodeShare(props.projectId!, props.nodeId!, input)
     } else {
-      await createShare(props.documentId!, input)
+      await createShareWithExportPolicy(props.documentId!, {
+        ...input,
+        // 「禁止导出」时下发 none；否则下发勾选的格式（空数组 = 不额外限制）。
+        allowedExports: forbidExport.value ? (['none'] as unknown as ShareExportFormat[]) : allowedExports.value,
+      })
     }
     password.value = ''
     ElMessage.success('分享链接已创建')
@@ -251,6 +345,23 @@ onMounted(load)
               允许评论
             </el-checkbox>
           </div>
+          <div class="share__exports">
+            <el-checkbox v-model="forbidExport">禁止访客导出（仅在线查看）</el-checkbox>
+            <div v-if="!forbidExport" class="share__export-group">
+              <el-checkbox
+                v-for="item in exportOptions"
+                :key="item.value"
+                size="small"
+                :model-value="allowedExports.includes(item.value)"
+                @update:model-value="(v: boolean) => toggleCreateExport(item.value, v)"
+              >
+                {{ item.label }}
+              </el-checkbox>
+            </div>
+            <p class="share__hint share__hint--inline">
+              不勾选表示不额外限制；勾选后访客只能导出这些格式，其余入口会被隐藏并留痕。
+            </p>
+          </div>
           <el-button type="primary" :loading="busy" @click="create">创建链接</el-button>
         </div>
         <p class="share__hint">
@@ -286,6 +397,10 @@ onMounted(load)
               <el-tag size="small" type="info">{{ roleLabel[share.role] }}</el-tag>
               <el-tag v-if="share.hasPassword" size="small" type="warning">有口令</el-tag>
               <el-tag v-if="!share.allowCopy" size="small" type="danger">禁止复制</el-tag>
+              <el-tag v-if="exportPolicyOf(share) === 'none'" size="small" type="danger">仅在线查看</el-tag>
+              <el-tag v-else-if="exportPolicyOf(share)" size="small" type="info">
+                可导出 {{ exportLabelOf(exportPolicyOf(share)) }}
+              </el-tag>
               <el-tag v-if="share.allowUsers" size="small" type="success">白名单</el-tag>
               <span class="share__time">{{ expiryText(share) }}</span>
               <span class="share__time">创建于 {{ new Date(share.createdAt).toLocaleString() }}</span>
@@ -320,6 +435,40 @@ onMounted(load)
                 <el-button size="small" text type="primary" @click="saveAllowList(share)">保存</el-button>
               </div>
               <div class="share__ops">
+                <el-popover placement="bottom" :width="220" trigger="click">
+                  <template #reference>
+                    <el-button size="small" text type="primary">导出策略</el-button>
+                  </template>
+                  <div class="share__export">
+                    <p class="share__export-title">访客可用的导出格式</p>
+                    <div class="share__export-group">
+                      <el-checkbox
+                        v-for="item in SHARE_EXPORT_FORMATS"
+                        :key="item.value"
+                        size="small"
+                        :model-value="exportFormatsOf(share).includes(item.value)"
+                        @update:model-value="(v: boolean) => toggleShareExport(share, item.value, v)"
+                      >
+                        {{ item.label }}
+                      </el-checkbox>
+                    </div>
+                    <el-button
+                      size="small"
+                      text
+                      type="danger"
+                      @click="saveExportPolicy(share, [], true)"
+                    >
+                      禁止一切导出
+                    </el-button>
+                    <el-button
+                      size="small"
+                      text
+                      @click="saveExportPolicy(share, [], false)"
+                    >
+                      恢复不限
+                    </el-button>
+                  </div>
+                </el-popover>
                 <el-popover placement="bottom" :width="180" trigger="hover">
                   <template #reference>
                     <el-button link type="primary">二维码</el-button>
@@ -415,6 +564,36 @@ onMounted(load)
 /* Element Plus 给复选框留了 30px 右间距，这里按组内间距重排。 */
 .share__switches :deep(.el-checkbox) {
   margin-right: 0;
+}
+
+/* 导出策略区：与上面的开关区同层级，靠一条发丝线分区。 */
+.share__exports {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--tg-border, #e5e6eb);
+  border-radius: 12px;
+}
+.share__export-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.share__hint--inline {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.share__export {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.share__export-title {
+  margin: 0 0 2px;
+  font-size: 12px;
+  color: var(--tg-text-secondary, #86909c);
 }
 .share__role {
   width: 104px;

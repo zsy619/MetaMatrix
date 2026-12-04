@@ -25,6 +25,11 @@ import {
 import { normalizeWatermark, writeWatermark, type PanelWatermark } from '../utils/rteWatermark'
 import { normalizeOutboundPolicy, writeOutboundPolicy, type OutboundPolicy } from '../utils/rteOutbound'
 import { writeAuditLog, type AuditEvent } from '../utils/rteAudit'
+import {
+  NonRetryableSaveError,
+  createIsolatedSaveQueue,
+  type SaveQueue,
+} from '../utils/rteSaveQueue'
 import { getToken } from '../api/http'
 import { NODE_GRAPH_TYPE } from '../types/nodeGraph'
 import type {
@@ -1248,6 +1253,20 @@ export const useDocumentStore = defineStore('document', () => {
   const loading = ref(false)
   const saving = ref(false)
   /**
+   * 正在等待落库的保存笔数（清单 v2 #84 在途合并）。
+   *
+   * 队列把同一文档的多次保存合并成「一笔在途 + 一笔尾巴」，
+   * 所以不能用布尔量表达保存状态，必须计数。
+   */
+  let pendingSaveCount = 0
+  /**
+   * 本 store 的保存队列：文档 id → 队列。
+   *
+   * 队列实例挂在 store 上而不是全局注册表：多标签页 / 多 store 实例
+   * 不能共用同一个发送函数，否则会把响应写进别的实例的状态。
+   */
+  const saveQueues = new Map<string, SaveQueue<SaveRequest>>()
+  /**
    * 最近一次本地内容/元数据持久化失败原因。
    * 它与云端保存状态分开：云端成功不能掩盖 localStorage 配额或隐私模式失败。
    */
@@ -1272,6 +1291,11 @@ export const useDocumentStore = defineStore('document', () => {
     remoteSaveNotice.value = notice
   })
   onScopeDispose(unsubscribeRemoteSaves)
+  // store 销毁时释放保存队列：挂起的内容不再补发，等待中的调用方收到失败。
+  onScopeDispose(() => {
+    for (const queue of saveQueues.values()) queue.dispose()
+    saveQueues.clear()
+  })
 
   function rememberConflict(id: string, draft: CanvasDocumentJSON) {
     const savedAt = new Date().toISOString()
@@ -2724,7 +2748,8 @@ export const useDocumentStore = defineStore('document', () => {
       clearTemplateDraft(tid)
       return doc.id
     } finally {
-      saving.value = false
+      // 队列里还有挂起的保存时不能把「保存中」提前关掉。
+      if (pendingSaveCount === 0) saving.value = false
     }
   }
 
@@ -2817,6 +2842,168 @@ export const useDocumentStore = defineStore('document', () => {
     throw new Error('内容已在其他地方更新，已载入云端版本。')
   }
 
+  /**
+   * 一次保存请求的描述。
+   *
+   * 队列里流转的是它而不是响应：在途合并后，真正发请求的时刻才决定
+   * 乐观锁版本与幂等键，合并出来的那一笔才能拿到最新版本号。
+   */
+  type SaveRequest = {
+    id: string
+    title: string
+    notes: string | undefined
+    currentData: CanvasDocumentJSON
+    checkpoint: boolean
+    /** 调用方显式指定的 head 修订；不传就用当前值。 */
+    expectedHeadRevisionId?: string | null
+    seqAtStart: number
+    epochAtStart: number
+  }
+
+  /** 冲突类错误不可重试：重试只会重复冲突。 */
+  async function conflictFailure(id: string): Promise<NonRetryableSaveError> {
+    try {
+      await handleSaveConflict(id)
+    } catch (err) {
+      return new NonRetryableSaveError(err)
+    }
+    return new NonRetryableSaveError(new Error('内容已在其他地方更新，已载入云端版本。'))
+  }
+
+  /**
+   * 幂等键：同一文档、同一代次、同一编辑序号、同一版本号时复用上一次的操作 id。
+   * 网络结果未知时靠它让服务端把重试识别成同一次写入。
+   */
+  function resolveOperationId(
+    request: SaveRequest,
+    expectedSaveVersion: number | undefined,
+  ): string {
+    const reusable = pendingUpdateOperation
+    const operationId =
+      reusable &&
+      reusable.documentId === request.id &&
+      reusable.epoch === request.epochAtStart &&
+      reusable.editSeq === request.seqAtStart &&
+      reusable.expectedSaveVersion === expectedSaveVersion &&
+      reusable.checkpoint === request.checkpoint
+        ? reusable.operationId
+        : newOperationId()
+    pendingUpdateOperation = {
+      operationId,
+      documentId: request.id,
+      epoch: request.epochAtStart,
+      editSeq: request.seqAtStart,
+      expectedSaveVersion,
+      checkpoint: request.checkpoint,
+    }
+    return operationId
+  }
+
+  /**
+   * 真正发一次写请求。同一时刻同一文档只会有一笔在途（由保存队列保证）。
+   */
+  async function performSave(request: SaveRequest): Promise<void> {
+    const id = request.id
+    const expected =
+      request.expectedHeadRevisionId !== undefined
+        ? request.expectedHeadRevisionId
+        : head_revision_id.value
+    const expectedSaveVersion = save_version.value || undefined
+    const checkpoint = request.checkpoint
+    const operationId = resolveOperationId(request, expectedSaveVersion)
+    try {
+      const doc = await documentTabs.withDocumentWriteLock(id, async () => {
+        // 等锁期间切到别的文档时不再发送旧请求；返回 null 让外层按迟到结果丢弃。
+        if (request.epochAtStart !== docEpoch) return null
+        const remote = remoteSaveNotice.value
+        if (
+          remote &&
+          remote.documentId === id &&
+          remote.saveVersion > (expectedSaveVersion ?? 0)
+        ) {
+          // 已经明确知道另一标签页推进了版本，不必再拿旧草稿发一次必然冲突的 PUT。
+          clearPendingOperation(operationId)
+          throw await conflictFailure(id)
+        }
+        return documentsApi.updateDocument(id, {
+          title: request.title || undefined,
+          notes: request.notes,
+          currentData: request.currentData,
+          expectedHeadRevisionId: expected,
+          expectedSaveVersion,
+          checkpoint,
+          operationId,
+        })
+      })
+      // 迟到的响应：期间已经打开了别的文档，这次结果必须整体丢弃。
+      if (!doc || request.epochAtStart !== docEpoch) return
+      clearPendingOperation(operationId)
+      document_id.value = doc.id
+      head_revision_id.value = doc.headRevisionId
+      save_version.value = doc.saveVersion ?? save_version.value
+      applyMeta({
+        title: doc.title,
+        notes: doc.notes ?? '',
+        createdAt: doc.createdAt,
+        updatedAt: doc.updatedAt,
+      })
+      if (
+        remoteSaveNotice.value?.documentId === doc.id &&
+        remoteSaveNotice.value.saveVersion <= save_version.value
+      ) {
+        remoteSaveNotice.value = null
+      }
+      if (editSeq.value === request.seqAtStart) {
+        // 云端已成功，所以即使本地缓存再次失败也可清 dirty；
+        // localPersistError 会独立保留并提示，不会被这次成功掩盖。
+        dirty.value = false
+        persistLocal(activeTemplateId.value)
+      } else {
+        // 请求飞行期间用户继续编辑了。内容还没进云端，
+        // 必须保持 dirty 并把最新版本重新写进本地草稿。
+        dirty.value = true
+        persistLocal(activeTemplateId.value)
+      }
+      documentTabs.publishSaved(doc.id, save_version.value, doc.updatedAt)
+    } catch (e) {
+      if (e instanceof ApiError) {
+        // 收到明确 HTTP 响应后结束这次幂等意图；只有网络结果未知才保留待确认 id。
+        clearPendingOperation(operationId)
+      }
+      if (e instanceof ApiError && e.status === 409) {
+        throw await conflictFailure(id)
+      }
+      if (e instanceof ApiError && e.status === 404) {
+        // 记住的文档已经不在当前账号名下（换号、归属调整、旧种子数据）：
+        // 丢掉旧 id，按当前内容新建一份属于自己的副本，别把 404 直接甩给用户。
+        document_id.value = null
+        head_revision_id.value = null
+        save_version.value = 0
+        await createOnServer({
+          templateId: activeTemplateId.value || undefined,
+          title: request.title,
+          notes: request.notes,
+        })
+        return
+      }
+      throw e
+    }
+  }
+
+  /** 取（必要时建）某篇文档的保存队列：同一文档共用一个队列。 */
+  function queueFor(docId: string): SaveQueue<SaveRequest> {
+    const existing = saveQueues.get(docId)
+    if (existing) return existing
+    const queue = createIsolatedSaveQueue<SaveRequest>({
+      key: docId,
+      // 幂等键复用由 store 自己控制（pendingUpdateOperation），队列不重复重试。
+      send: performSave,
+      retry: 0,
+    })
+    saveQueues.set(docId, queue)
+    return queue
+  }
+
   /** Save current_data to API (falls back to localStorage when logged out). */
   async function save(opts?: {
     expected_head_revision_id?: string | null
@@ -2845,126 +3032,60 @@ export const useDocumentStore = defineStore('document', () => {
     const seqAtStart = editSeq.value
     const epochAtStart = docEpoch
 
-    saving.value = true
-    try {
-      let id = document_id.value
-      if (!id) {
-        if (!effectiveTitle) {
-          throw new Error('请先填写任务名称后再创建云端文档')
-        }
-        id = await createOnServer({
+    let id = document_id.value
+    if (!id) {
+      if (!effectiveTitle) {
+        throw new Error('请先填写任务名称后再创建云端文档')
+      }
+      saving.value = true
+      try {
+        await createOnServer({
           templateId: activeTemplateId.value || undefined,
           title: effectiveTitle,
           notes: effectiveNotes,
         })
-        return
+      } finally {
+        if (pendingSaveCount === 0) saving.value = false
       }
-
-      const expected =
-        opts?.expected_head_revision_id !== undefined
-          ? opts.expected_head_revision_id
-          : head_revision_id.value
-      const expectedSaveVersion = save_version.value || undefined
-      const checkpoint = opts?.checkpoint ?? false
-      const reusable = pendingUpdateOperation
-      const operationId =
-        reusable &&
-        reusable.documentId === id &&
-        reusable.epoch === epochAtStart &&
-        reusable.editSeq === seqAtStart &&
-        reusable.expectedSaveVersion === expectedSaveVersion &&
-        reusable.checkpoint === checkpoint
-          ? reusable.operationId
-          : newOperationId()
-      pendingUpdateOperation = {
-        operationId,
-        documentId: id,
-        epoch: epochAtStart,
-        editSeq: seqAtStart,
-        expectedSaveVersion,
-        checkpoint,
-      }
-
-      try {
-        const doc = await documentTabs.withDocumentWriteLock(id, async () => {
-          // 等锁期间切到别的文档时不再发送旧请求；返回 null 让外层按迟到结果丢弃。
-          if (epochAtStart !== docEpoch) return null
-          const remote = remoteSaveNotice.value
-          if (
-            remote &&
-            remote.documentId === id &&
-            remote.saveVersion > (expectedSaveVersion ?? 0)
-          ) {
-            // 已经明确知道另一标签页推进了版本，不必再拿旧草稿发一次必然冲突的 PUT。
-            clearPendingOperation(operationId)
-            return handleSaveConflict(id)
-          }
-          return documentsApi.updateDocument(id, {
-            title: effectiveTitle || undefined,
-            notes: effectiveNotes,
-            currentData: dataAtStart,
-            expectedHeadRevisionId: expected,
-            expectedSaveVersion,
-            checkpoint,
-            operationId,
-          })
-        })
-        // 迟到的响应：期间已经打开了别的文档，这次结果必须整体丢弃。
-        if (!doc || epochAtStart !== docEpoch) return
-        clearPendingOperation(operationId)
-        document_id.value = doc.id
-        head_revision_id.value = doc.headRevisionId
-        save_version.value = doc.saveVersion ?? save_version.value
-        applyMeta({
-          title: doc.title,
-          notes: doc.notes ?? '',
-          createdAt: doc.createdAt,
-          updatedAt: doc.updatedAt,
-        })
-        if (
-          remoteSaveNotice.value?.documentId === doc.id &&
-          remoteSaveNotice.value.saveVersion <= save_version.value
-        ) {
-          remoteSaveNotice.value = null
-        }
-        if (editSeq.value === seqAtStart) {
-          // 云端已成功，所以即使本地缓存再次失败也可清 dirty；
-          // localPersistError 会独立保留并提示，不会被这次成功掩盖。
-          dirty.value = false
-          persistLocal(activeTemplateId.value)
-        } else {
-          // 请求飞行期间用户继续编辑了。内容还没进云端，
-          // 必须保持 dirty 并把最新版本重新写进本地草稿。
-          dirty.value = true
-          persistLocal(activeTemplateId.value)
-        }
-        documentTabs.publishSaved(doc.id, save_version.value, doc.updatedAt)
-      } catch (e) {
-        if (e instanceof ApiError) {
-          // 收到明确 HTTP 响应后结束这次幂等意图；只有网络结果未知才保留待确认 id。
-          clearPendingOperation(operationId)
-        }
-        if (e instanceof ApiError && e.status === 409) {
-          await handleSaveConflict(id)
-        }
-        if (e instanceof ApiError && e.status === 404) {
-          // 记住的文档已经不在当前账号名下（换号、归属调整、旧种子数据）：
-          // 丢掉旧 id，按当前内容新建一份属于自己的副本，别把 404 直接甩给用户。
-          document_id.value = null
-          head_revision_id.value = null
-          save_version.value = 0
-          await createOnServer({
-            templateId: activeTemplateId.value || undefined,
-            title: effectiveTitle,
-            notes: effectiveNotes,
-          })
-          return
-        }
-        throw e
-      }
-    } finally {
-      saving.value = false
+      return
     }
+
+    const request: SaveRequest = {
+      id,
+      title: effectiveTitle,
+      notes: effectiveNotes,
+      currentData: dataAtStart,
+      checkpoint: opts?.checkpoint ?? false,
+      expectedHeadRevisionId: opts?.expected_head_revision_id,
+      seqAtStart,
+      epochAtStart,
+    }
+
+    // 在途合并（清单 v2 #84）：同一文档同一时刻最多一笔在途写；
+    // 飞行期间的新内容挂在尾巴上，等上一笔回来后合并成一次发出。
+    const queue = queueFor(id)
+    pendingSaveCount += 1
+    saving.value = true
+    try {
+      await queue.schedule(request)
+    } finally {
+      pendingSaveCount = Math.max(0, pendingSaveCount - 1)
+      if (pendingSaveCount === 0 && !queue.isInFlight() && queue.pendingCount() === 0) {
+        saving.value = false
+      }
+    }
+  }
+
+  /**
+   * 离开页面前强制落盘：把队列里挂着的最新内容立刻发出去并等待落库。
+   * 没有挂起内容时直接返回。
+   */
+  async function flushPendingSave(): Promise<void> {
+    const id = document_id.value
+    if (!id) return
+    const queue = saveQueues.get(id)
+    if (!queue) return
+    await queue.flush()
   }
 
   async function checkpoint(label?: string): Promise<void> {
@@ -4805,6 +4926,7 @@ export const useDocumentStore = defineStore('document', () => {
     resetToTemplate,
     load,
     save,
+    flushPendingSave,
     createOnServer,
     cloneCurrent,
     ensureServerDocument,

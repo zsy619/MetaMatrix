@@ -29,7 +29,9 @@
 | [base-realtime-patch-and-query-error.md](./base-realtime-patch-and-query-error.md) | 多维表格：实时事件局部刷新 + 查询失败归因到筛选条件行 |
 | [kb-rte-optimization-tasklist.md](./kb-rte-optimization-tasklist.md) | 知识库 / 富文本 深度优化任务单（P0/P1/P2，含验收标准） |
 | [kb-rte-optimization-checklist.md](./kb-rte-optimization-checklist.md) | 知识库 / 富文本 深度优化知识点清单（100 条，含落地状态） |
+| [kb-rte-optimization-checklist-v2.md](./kb-rte-optimization-checklist-v2.md) | 知识库 / 富文本 深度优化知识点清单 v2（100 条，只列未做项，与上一版不重复） |
 | [kb-rte-optimization-p0p1-batch.md](./kb-rte-optimization-p0p1-batch.md) | 知识库 / 富文本 P0+P1 批次落地记录：8 模块 30+ 功能点、TipTap v3 命令 API 迁移修复、活体验证数据与下一批任务单 |
+| [kb-rte-optimization-p0p1-batch-2.md](./kb-rte-optimization-p0p1-batch-2.md) | 知识库 / 富文本 第二批落地：清单 v2 的 9 条 P0（8 条完成 + 1 条分阶段）、块级增量保存新接口、引用重映射、检索与分享权限二次校验、迁移演练与体积门禁进 CI |
 | [rte-table-enhance.md](./rte-table-enhance.md) | 表格能力增强：列宽 / 排序 / 筛选 / 校验内核 + 表格下方增强条 + 校验规则编辑面板 |
 | [rte-perf-observability.md](./rte-perf-observability.md) | 富文本编辑器性能与可观测性：帧率预算 / 打开耗时 / 保存埋点 / 强制落盘 / 崩溃恢复 / 灰度开关 / 错误上报（5 个纯工具 + 主线接线清单） |
 | [kb-rte-p1-batch.md](./kb-rte-p1-batch.md) | 知识库 / 富文本 P1 批次：导出前统计、只读态统一、模板分类筛选、检索超时降级 |

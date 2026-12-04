@@ -162,6 +162,10 @@ describe('同步块渲染', () => {
       '没有访问权限',
     )
     expect(forbidden.querySelector('.rte-sync-block-btn.is-refresh')?.textContent).toBe('重试')
+    // 权限被撤销：快照里是别人文档的正文，必须隐藏（跨空间引用权限降级）
+    expect(forbidden.textContent).not.toContain('旧快照内容')
+    expect(forbidden.textContent).toContain('内容已隐藏')
+    expect(forbidden.getAttribute('data-sync-text')).toBe('')
 
     const failed = buildSyncBlockElement(
       document,

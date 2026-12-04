@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Box,
@@ -21,11 +21,16 @@ import * as knowledgeApi from '../../api/knowledge'
 import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import SpaceMembers from './SpaceMembers.vue'
 import IconGlyph from '../common/IconGlyph.vue'
+import {
+  COLD_START_DEFERRED,
+  planColdStart,
+  shouldLoadNow,
+  type ColdStartResource,
+} from '../../utils/knowledgeColdStart'
 import type {
   KnowledgeEvent,
   KnowledgeQualityItem,
   KnowledgeSearchHit,
-  KnowledgeSummary,
 } from '../../api/knowledge'
 
 const props = defineProps<{
@@ -39,7 +44,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'open-doc': [documentId: string] }>()
 
-const summary = ref<KnowledgeSummary | null>(null)
+const summary = ref<Awaited<ReturnType<typeof knowledgeApi.getKnowledgeSummaryLite>> | null>(null)
 const loading = ref(false)
 /** 最近活动（107）。 */
 const events = ref<KnowledgeEvent[]>([])
@@ -57,6 +62,26 @@ const dictCategory = ref('')
 const dictAliases = ref('')
 /** 空间成员与角色（069）。 */
 const membersVisible = ref(false)
+/**
+ * 冷启动裁剪（清单 v2 #85）：首屏只拉概览，其余面板可见时才拉。
+ */
+const gridRef = ref<HTMLElement | null>(null)
+const loadedResources = ref<ColdStartResource[]>([])
+/** 已经滚进视口的延后面板：进入视口才允许发请求。 */
+const visibleResources = ref<ColdStartResource[]>([])
+/** 空间代次：切换知识库时自增，迟到的响应直接丢弃。 */
+let spaceEpoch = 0
+let abortController: AbortController | null = null
+let panelObserver: IntersectionObserver | null = null
+/** 概览页关心的资源：概览先行，其余延后。 */
+const OVERVIEW_SCOPE: readonly ColdStartResource[] = [
+  'summary',
+  'events',
+  'quality',
+  'similar',
+  'board',
+  'dict',
+]
 
 const healthLabels: Record<string, string> = {
   no_title: '缺标题',
@@ -95,26 +120,130 @@ const cards = computed(() => {
   ]
 })
 
-async function load() {
+/**
+ * 首屏只加载概览汇总。
+ *
+ * 之前这里一次并发 6 个请求（概览 / 活动 / 体检 / 重复 / 看板 / 词库），
+ * 首屏被最慢的那个拖住；现在概览先落地，其余面板等可见了再补。
+ */
+async function loadSummary() {
+  const epoch = spaceEpoch
+  abortController?.abort()
+  abortController = new AbortController()
   loading.value = true
   try {
-    const spaceId = props.spaceId || undefined
-    summary.value = await knowledgeApi.getKnowledgeSummary(props.projectId, spaceId)
-    const [eventRows, qualityRows, similarRows] = await Promise.all([
-      knowledgeApi.listKnowledgeEvents(props.projectId, 20, spaceId).catch(() => []),
-      knowledgeApi.listQualityIssues(props.projectId, 50, spaceId).catch(() => []),
-      knowledgeApi.listSimilarDocs(props.projectId, spaceId).catch(() => []),
-    ])
-    events.value = eventRows
-    quality.value = qualityRows
-    similar.value = similarRows
-    board.value = await knowledgeApiV5.getDocPropsBoard(props.projectId, spaceId).catch(() => [])
-    dict.value = await knowledgeApiV5.listTagDict(props.projectId).catch(() => [])
-  } catch {
-    summary.value = null
-  } finally {
+    const lite = await knowledgeApi.getKnowledgeSummaryLite(
+      props.projectId,
+      props.spaceId || undefined,
+      { signal: abortController.signal },
+    )
+    if (epoch !== spaceEpoch) return
+    summary.value = lite
+    // 必须先收掉 loading：网格挂在 v-else-if="summary" 分支上，
+    // loading 还是 true 时 gridRef 还没挂上，observer 建不起来，
+    // 延后资源就永远不会被加载。
     loading.value = false
+    await nextTick()
+    observeDeferredPanels()
+  } catch {
+    if (epoch === spaceEpoch) summary.value = null
+  } finally {
+    if (epoch === spaceEpoch) loading.value = false
   }
+}
+
+/** 延后资源：面板进入视口（或用户点开）时才发请求。 */
+async function loadResource(resource: ColdStartResource) {
+  if (
+    !shouldLoadNow(resource, {
+      loaded: loadedResources.value,
+      visible: visibleResources.value,
+    })
+  ) {
+    return
+  }
+  const epoch = spaceEpoch
+  const spaceId = props.spaceId || undefined
+  try {
+    if (resource === 'events') {
+      const rows = await knowledgeApi.listKnowledgeEvents(props.projectId, 20, spaceId)
+      if (epoch !== spaceEpoch) return
+      events.value = rows
+    } else if (resource === 'quality') {
+      const rows = await knowledgeApi.listQualityIssues(props.projectId, 50, spaceId)
+      if (epoch !== spaceEpoch) return
+      quality.value = rows
+    } else if (resource === 'similar') {
+      const rows = await knowledgeApi.listSimilarDocs(props.projectId, spaceId)
+      if (epoch !== spaceEpoch) return
+      similar.value = rows
+    } else if (resource === 'board') {
+      const rows = await knowledgeApiV5.getDocPropsBoard(props.projectId, spaceId)
+      if (epoch !== spaceEpoch) return
+      board.value = rows
+    } else if (resource === 'dict') {
+      const rows = await knowledgeApiV5.listTagDict(props.projectId)
+      if (epoch !== spaceEpoch) return
+      dict.value = rows
+    } else {
+      return
+    }
+    if (epoch !== spaceEpoch) return
+    loadedResources.value = [...loadedResources.value, resource]
+  } catch {
+    // 延后资源失败不阻塞概览：面板保持空态，下次可见时还能再试。
+  }
+}
+
+/** 观察延后面板，进入视口前 240px 就开始预取。 */
+function observeDeferredPanels() {
+  panelObserver?.disconnect()
+  panelObserver = null
+  if (!gridRef.value) return
+  if (typeof IntersectionObserver === 'undefined') {
+    // 环境不支持观察：首屏之后补齐延后资源，避免面板永远空着。
+    for (const resource of COLD_START_DEFERRED) void loadResource(resource)
+    return
+  }
+  panelObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const resource = (entry.target as HTMLElement).dataset
+          .coldResource as ColdStartResource | undefined
+        if (!resource) continue
+        if (!visibleResources.value.includes(resource)) {
+          visibleResources.value = [...visibleResources.value, resource]
+        }
+        void loadResource(resource).then(() => {
+          if (loadedResources.value.includes(resource)) {
+            panelObserver?.unobserve(entry.target)
+          }
+        })
+      }
+    },
+    { rootMargin: '240px 0px' },
+  )
+  for (const element of gridRef.value.querySelectorAll('[data-cold-resource]')) {
+    panelObserver.observe(element)
+  }
+}
+
+async function load() {
+  // 切空间：作废旧请求、清空已加载标记，避免把上一个库的数据留在面板里。
+  spaceEpoch += 1
+  abortController?.abort()
+  panelObserver?.disconnect()
+  loadedResources.value = []
+  visibleResources.value = []
+  events.value = []
+  quality.value = []
+  similar.value = []
+  board.value = []
+  dict.value = []
+  // 冷启动计划：概览立刻拉，其余面板等可见了再拉。
+  const plan = planColdStart({ loaded: loadedResources.value, scope: OVERVIEW_SCOPE })
+  if (plan.immediate.includes('summary')) await loadSummary()
 }
 
 /** 整空间打包导出（092/095）。 */
@@ -208,6 +337,11 @@ async function exportTree() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => {
+  abortController?.abort()
+  panelObserver?.disconnect()
+  panelObserver = null
+})
 // 切换知识库要重算：概览统计的是「当前知识库」的汇总。
 watch(() => props.spaceId, load)
 </script>
@@ -252,7 +386,7 @@ watch(() => props.spaceId, load)
         </div>
       </div>
 
-      <div class="kn-home__grid">
+      <div ref="gridRef" class="kn-home__grid">
         <!-- 健康度检查 -->
         <section class="ent-card ent-card--tg-red">
           <div class="ent-card__head">
@@ -286,7 +420,7 @@ watch(() => props.spaceId, load)
         </section>
 
         <!-- 质量体检 -->
-        <section class="ent-card ent-card--tg-purple">
+        <section class="ent-card ent-card--tg-purple" data-cold-resource="quality">
           <div class="ent-card__head">
             <span class="ent-card__icon"><el-icon><Tickets /></el-icon></span>
             <span class="ent-card__title">质量体检</span>
@@ -318,7 +452,7 @@ watch(() => props.spaceId, load)
         </section>
 
         <!-- 最近活动 -->
-        <section class="ent-card ent-card--tg-blue">
+        <section class="ent-card ent-card--tg-blue" data-cold-resource="events">
           <div class="ent-card__head">
             <span class="ent-card__icon"><el-icon><Promotion /></el-icon></span>
             <span class="ent-card__title">最近活动</span>
@@ -343,7 +477,7 @@ watch(() => props.spaceId, load)
         </section>
 
         <!-- 疑似重复文档 -->
-        <section class="ent-card ent-card--tg-cyan kn-home__panel--similar">
+        <section class="ent-card ent-card--tg-cyan kn-home__panel--similar" data-cold-resource="similar">
           <div class="ent-card__head">
             <span class="ent-card__icon"><el-icon><CopyDocument /></el-icon></span>
             <span class="ent-card__title">疑似重复文档</span>
@@ -374,7 +508,7 @@ watch(() => props.spaceId, load)
         </section>
 
         <!-- 业务标签词库 -->
-        <section class="ent-card ent-card--tg-green">
+        <section class="ent-card ent-card--tg-green" data-cold-resource="dict">
           <div class="ent-card__head">
             <span class="ent-card__icon"><el-icon><Collection /></el-icon></span>
             <span class="ent-card__title">业务标签词库</span>
@@ -436,7 +570,7 @@ watch(() => props.spaceId, load)
         </section>
 
         <!-- 属性看板 -->
-        <section class="ent-card ent-card--tg-amber kn-home__panel--board">
+        <section class="ent-card ent-card--tg-amber kn-home__panel--board" data-cold-resource="board">
           <div class="ent-card__head">
             <span class="ent-card__icon"><el-icon><Grid /></el-icon></span>
             <span class="ent-card__title">属性看板</span>

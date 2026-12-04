@@ -51,6 +51,17 @@ const canComment = computed(() => doc.value?.role === 'comment' || doc.value?.ro
 /** 只有富文本文档能在分享页回写正文。 */
 const canEdit = computed(() => doc.value?.role === 'edit' && (doc.value?.kind ?? 'doc') === 'doc')
 const allowCopy = computed(() => doc.value?.allowCopy !== false)
+/**
+ * 导出策略：服务端下发 allowedExports / exportsBlocked。
+ *
+ * 完全禁止导出时，页面要拦住「打印 / 另存为」这两条最常见的导出路径，
+ * 并在打印样式里把正文藏掉——否则访客截图或另存就能拿到内容。
+ */
+const sharePolicy = computed(
+  () => (doc.value as (SharedDoc & { exportsBlocked?: boolean; allowedExports?: string[] }) | null),
+)
+const exportsBlocked = computed(() => sharePolicy.value?.exportsBlocked === true)
+const allowedExports = computed(() => sharePolicy.value?.allowedExports ?? [])
 /** 内容类型：doc | canvas | mindmap | sheet。 */
 const kind = computed(() => doc.value?.kind ?? 'doc')
 /** 正文是否已解锁（导图 / 表格没有 HTML 正文）。 */
@@ -137,11 +148,22 @@ function onCopy(event: ClipboardEvent) {
   ElMessage.warning('该分享已关闭复制功能')
 }
 
+/** 禁止导出时拦掉打印 / 另存。 */
+function onKeyDown(event: KeyboardEvent) {
+  if (!exportsBlocked.value) return
+  const key = event.key.toLowerCase()
+  if ((event.metaKey || event.ctrlKey) && (key === 'p' || key === 's')) {
+    event.preventDefault()
+    ElMessage.warning('该分享仅允许在线查看，不能打印或另存')
+  }
+}
+
 onMounted(() => {
   visitorId.value = localStorage.getItem('metamatrix:visitor') ?? ''
   visitor.value = visitorId.value || `访客 ${Math.random().toString(36).slice(2, 6).toUpperCase()}`
   localStorage.setItem('metamatrix:visitor', visitor.value)
   document.addEventListener('copy', onCopy)
+  document.addEventListener('keydown', onKeyDown)
   void load()
 })
 </script>
@@ -166,11 +188,15 @@ onMounted(() => {
 
     <div v-else-if="error" class="share-view__state share-view__state--error">{{ error }}</div>
 
-    <article v-else class="share-view__doc">
+    <article v-else class="share-view__doc" :class="{ 'share-view__doc--no-export': exportsBlocked }">
       <header class="share-view__head">
         <h1>{{ doc?.title || '未命名文档' }}</h1>
         <el-tag size="small" type="info">{{ role }}</el-tag>
         <el-tag v-if="!allowCopy" size="small" type="warning">禁止复制</el-tag>
+        <el-tag v-if="exportsBlocked" size="small" type="danger">仅在线查看</el-tag>
+        <el-tag v-else-if="allowedExports.length" size="small" type="info">
+          可导出 {{ allowedExports.join(' / ') }}
+        </el-tag>
         <el-button v-if="canEdit" size="small" @click="editing = !editing">
           {{ editing ? '预览' : '编辑' }}
         </el-button>
@@ -315,5 +341,19 @@ onMounted(() => {
   color: rgb(0 0 0 / 6%);
   transform: rotate(-20deg);
   white-space: nowrap;
+}
+
+/**
+ * 禁止导出的分享：打印时把正文藏掉。
+ *
+ * 打印 / 另存是访客拿到内容最直接的两条路径，
+ * 只在页面上提示没有意义，样式层必须真的不输出正文。
+ */
+@media print {
+  .share-view__doc--no-export .share-view__content,
+  .share-view__doc--no-export .share-view__canvas,
+  .share-view__doc--no-export .share-view__structured {
+    display: none !important;
+  }
 }
 </style>

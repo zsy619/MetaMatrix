@@ -147,6 +147,8 @@ func (s *KnowledgeService) resolveNodeShare(share *model.KnowledgeShare, unlocke
 		Data:      data,
 		ExpiresAt: share.ExpiresAt,
 		AllowCopy: share.AllowCopy,
+		AllowedExports: ParseAllowedExports(share.AllowedExports),
+		ExportsBlocked: ShareExportBlocked(share.AllowedExports),
 	}, nil
 }
 

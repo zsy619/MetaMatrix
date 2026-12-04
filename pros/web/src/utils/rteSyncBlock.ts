@@ -251,7 +251,15 @@ export type SyncBlockRenderOptions = {
 export function renderSyncBlockInto(el: HTMLElement, opts: SyncBlockRenderOptions): HTMLElement {
   const view = syncBlockView(opts.status, opts.message)
   const title = (opts.documentTitle || '').trim() || '来源文档'
-  const snapshot = String(opts.text || '')
+  /**
+   * 失效态不展示快照。
+   *
+   * 权限被撤销（forbidden）时，快照里还留着别人文档的正文，
+   * 直接显示等于绕过权限泄露内容——所以这里把快照清掉。
+   * 来源被删除（missing）时快照是本文仅存的副本，保留不丢内容。
+   */
+  const hidden = opts.status === 'forbidden'
+  const snapshot = hidden ? '' : String(opts.text || '')
   const href = syncBlockSourceHref({ documentId: opts.documentId, panelId: opts.panelId })
 
   el.className = `rte-sync-block is-${opts.status}`
@@ -314,7 +322,7 @@ export function renderSyncBlockInto(el: HTMLElement, opts: SyncBlockRenderOption
 
   const body = el.ownerDocument.createElement('div')
   body.className = snapshot ? 'rte-sync-block-text' : 'rte-sync-block-text is-empty'
-  body.textContent = snapshot || '还没有同步内容'
+  body.textContent = snapshot || (hidden ? '内容已隐藏（来源不可访问）' : '还没有同步内容')
   el.appendChild(body)
 
   if (view.loading) {

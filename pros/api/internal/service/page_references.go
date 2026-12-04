@@ -202,12 +202,53 @@ func (s *KnowledgeService) Backrefs(ownerID, targetDocID uuid.UUID) ([]model.Pag
 // ListPageRefsByTargetBlock 反查指向某块的文档级引用。
 func (s *KnowledgeService) ListPageRefsByTargetBlock(ownerID, targetBlockID uuid.UUID) ([]model.PageReference, error) {
 	var refs []model.PageReference
-	err := s.db.Joins("JOIN canvas_documents ON canvas_documents.id = page_references.source_doc_id").
-		Where("page_references.target_block_id = ? AND canvas_documents.owner_user_id = ?", targetBlockID, ownerID).
-		Order("page_references.created_at DESC").
+	err := s.db.Joins("JOIN kb_documents ON kb_documents.id = core_page_references.source_doc_id").
+		Where("core_page_references.target_block_id = ?", targetBlockID).
+		Order("core_page_references.created_at DESC").
 		Find(&refs).Error
 	if err != nil {
 		return nil, err
 	}
-	return refs, nil
+	// 跨空间引用时，来源文档的成员资格可能已经被撤销：
+	// 反查列表不能继续把「已经无权访问」的文档标题带出去。
+	return s.filterRefsBySourcePermission(ownerID, refs), nil
+}
+
+// filterRefsBySourcePermission 按「当前用户还能不能读来源文档」过滤引用。
+func (s *KnowledgeService) filterRefsBySourcePermission(ownerID uuid.UUID, refs []model.PageReference) []model.PageReference {
+	if len(refs) == 0 {
+		return refs
+	}
+	ids := make([]uuid.UUID, 0, len(refs))
+	seen := map[uuid.UUID]bool{}
+	for _, ref := range refs {
+		if seen[ref.SourceDocID] {
+			continue
+		}
+		seen[ref.SourceDocID] = true
+		ids = append(ids, ref.SourceDocID)
+	}
+	var docs []model.CanvasDocument
+	if err := s.db.Select("id", "owner_user_id", "project_id").Where("id IN ?", ids).Find(&docs).Error; err != nil {
+		// 查不到来源文档信息时不过滤，避免一次读失败把反查清空。
+		return refs
+	}
+	docByID := make(map[uuid.UUID]model.CanvasDocument, len(docs))
+	for _, doc := range docs {
+		docByID[doc.ID] = doc
+	}
+	filter := s.newSearchPermissionFilter(ownerID)
+	out := make([]model.PageReference, 0, len(refs))
+	for _, ref := range refs {
+		doc, ok := docByID[ref.SourceDocID]
+		if !ok {
+			// 来源文档已被删除：引用没有意义，直接剔除。
+			continue
+		}
+		if !filter.allow(doc, false).readable {
+			continue
+		}
+		out = append(out, ref)
+	}
+	return out
 }

@@ -79,6 +79,9 @@ type shareBody struct {
 	// AllowCopy=false 时分享页禁止复制与导出。
 	AllowCopy *bool `json:"allowCopy"`
 	OneTime   bool  `json:"oneTime"`
+	// AllowedExports 是访客可用的导出格式白名单（pdf/md/html/docx/epub）。
+	// 空数组表示不额外限制；["none"] 表示一个格式都不允许导出。
+	AllowedExports []string `json:"allowedExports"`
 }
 
 func (h *KnowledgeHandler) ListShares(ctx context.Context, c *app.RequestContext) {
@@ -127,6 +130,7 @@ func (h *KnowledgeHandler) CreateShare(ctx context.Context, c *app.RequestContex
 		Password:  body.Password,
 		AllowCopy: allowCopy,
 		OneTime:   body.OneTime,
+		AllowedExports: body.AllowedExports,
 	})
 	if handleKnowledgeErr(c, err) {
 		return
@@ -149,6 +153,83 @@ func (h *KnowledgeHandler) RevokeShare(ctx context.Context, c *app.RequestContex
 		return
 	}
 	c.JSON(http.StatusOK, map[string]bool{"revoked": true})
+}
+
+// UpdateShareExportPolicy 修改分享的导出格式白名单。
+func (h *KnowledgeHandler) UpdateShareExportPolicy(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	shareID, ok := parseID(c, "shareId")
+	if !ok {
+		return
+	}
+	var body struct {
+		AllowedExports []string `json:"allowedExports"`
+	}
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	share, err := h.svc.UpdateShareExportPolicy(uid, shareID, body.AllowedExports)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, share)
+}
+
+// ShareExportAttempt 记录访客在分享页上触发的导出动作。
+//
+// 分享页的导出在前端完成，服务端拿不到文件本身，
+// 但「谁在什么时候想导出什么格式」必须留痕：
+// 命中白名单的记 share.export，被拒绝的记 share.export.blocked。
+func (h *KnowledgeHandler) ShareExportAttempt(ctx context.Context, c *app.RequestContext) {
+	token := string(c.Param("token"))
+	var body struct {
+		Format string `json:"format"`
+	}
+	_ = c.BindAndValidate(&body)
+	allowed, err := h.svc.RecordShareExportAttempt(token, body.Format)
+	if err != nil {
+		// 审计写失败不阻断访客操作，但要让调用方知道这次导出不被允许。
+		if allowed {
+			c.JSON(http.StatusOK, map[string]any{"allowed": true})
+			return
+		}
+		Forbidden(c, "导出不被允许")
+		return
+	}
+	c.JSON(http.StatusOK, map[string]any{"allowed": allowed})
+}
+
+// CheckReferencePermissions 批量判断当前用户对被引用文档是否仍有读权限。
+//
+// 跨空间引用（同步块 / @提及 / 嵌入）拿不到权限时，
+// 前端把引用降级成「无权查看」，不显示标题与快照。
+func (h *KnowledgeHandler) CheckReferencePermissions(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	raw := strings.TrimSpace(string(c.Query("documentIds")))
+	if raw == "" {
+		c.JSON(http.StatusOK, []service.ReferencePermission{})
+		return
+	}
+	parts := strings.Split(raw, ",")
+	ids := make([]uuid.UUID, 0, len(parts))
+	for _, part := range parts {
+		id, err := uuid.Parse(strings.TrimSpace(part))
+		if err != nil {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) > 100 {
+		ids = ids[:100]
+	}
+	c.JSON(http.StatusOK, h.svc.CheckReferencePermissions(uid, ids))
 }
 
 // ListNodeShares 列出知识库节点的分享链接（思维导图 / 多维表格）。

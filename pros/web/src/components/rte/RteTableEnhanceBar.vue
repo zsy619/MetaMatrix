@@ -10,13 +10,13 @@
  * 语义与排序 / 筛选内核一致：
  *  - 排序列 = **光标所在的那一列**（合并单元格按展开后的视觉列号算）；
  *  - 排序 / 筛选都是**视图态**，不写文档：导出、协同、版本对比看到的仍是作者排好的顺序；
- *  - 筛选默认是「包含」，多列之间是 AND。
+ *  - 筛选支持完整运算符（等于 / 不等于 / 大于 / 区间 / 属于 / 为空 …），多列之间是 AND。
  */
 import { computed, onBeforeUnmount, ref, toRaw, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { findSelectedCell } from '../../utils/rteTableFormulaOps'
 import { BAR_GAP, resolveTableElement } from '../../utils/rteFormulaBarPosition'
-import { findTable } from '../../utils/rteTableCore'
+import { cellAtColumn, cellText, findTable, headerRowCount, tableRows } from '../../utils/rteTableCore'
 import {
   clearTableFilter,
   filterTable,
@@ -29,9 +29,19 @@ import {
 } from '../../utils/rteTableSort'
 import {
   conditionFromInput,
-  filterValueOf,
+  filterConditionOf,
   tableColumnLabel,
 } from '../../utils/rteTableEnhanceBar'
+import {
+  describeFilter,
+  FILTER_OP_LABELS,
+  FILTER_OP_LIST,
+  filterOpNeedsValue,
+  inferColumnType,
+  parseFilterValue,
+  type FilterColumnType,
+  type FilterOp,
+} from '../../utils/rteTableFilterOps'
 import {
   setTableValidationRules,
   tableValidationRules,
@@ -138,27 +148,137 @@ const conditions = computed(() => {
   return tableFilterConditions(ed) ?? []
 })
 
-const filterText = computed(() => filterValueOf(conditions.value, colIndex.value))
-
-/** 输入框草稿：光标换列时换成那一列的筛选值。 */
+/** 运算符与取值草稿。 */
+const filterOp = ref<FilterOp>('contains')
 const draft = ref('')
+const draftTo = ref('')
+
+/**
+ * 条件签名：只有条件真的变了才回填输入框。
+ *
+ * 直接 watch 条件数组会被「光标一动就重算」打脸——用户正在打字时草稿会被冲掉。
+ * 用签名兜住：签名没变 = 条件没变 = 不动草稿。
+ */
+const filterSignature = computed(() => {
+  const cond = filterConditionOf(conditions.value, colIndex.value)
+  return `${colIndex.value}|${cond?.op ?? ''}|${cond?.value ?? ''}|${cond?.value2 ?? ''}`
+})
+
+let lastSignature: string | null = null
+let lastColumn = -1
+
 watch(
-  [filterText, colIndex],
-  ([value]) => {
-    draft.value = value
+  filterSignature,
+  (signature) => {
+    if (signature === lastSignature) return
+    const columnChanged = lastColumn !== colIndex.value
+    lastSignature = signature
+    lastColumn = colIndex.value
+    const cond = filterConditionOf(conditions.value, colIndex.value)
+    // 条件被清空时保留面板上选的运算符，别弹回「包含」。
+    if (!cond && !columnChanged) return
+    filterOp.value = cond?.op ?? 'contains'
+    draft.value = cond?.value ?? ''
+    draftTo.value = cond?.value2 ?? ''
   },
   { immediate: true },
 )
 
+/** 当前列的数据类型：决定输入框用数字 / 日期 / 文本，也决定描述文案。 */
+const columnType = computed<FilterColumnType>(() => {
+  version.value
+  const ed = rawEditor.value
+  if (!ed) return 'text'
+  const found = findTable(ed)
+  if (!found) return 'text'
+  const rows = tableRows(found.table)
+  const headerCount = headerRowCount(rows)
+  const samples = rows.slice(headerCount).map((row) => {
+    const cell = cellAtColumn(row, colIndex.value)
+    return cell ? cellText(cell) : ''
+  })
+  return inferColumnType(samples)
+})
+
+/** 输入框类型：包含 / 集合类运算符永远是文本，其余跟着列类型走。 */
+const valueInputType = computed(() => {
+  const op = filterOp.value
+  if (op === 'contains' || op === 'notContains' || op === 'in' || op === 'notIn') return 'text'
+  if (columnType.value === 'number') return 'number'
+  if (columnType.value === 'date') return 'date'
+  return 'text'
+})
+
+const filterNeedsValue = computed(() => filterOpNeedsValue(filterOp.value))
+
+const valuePlaceholder = computed(() => {
+  switch (filterOp.value) {
+    case 'in':
+    case 'notIn':
+      return '多个值用逗号分隔'
+    case 'between':
+      return '从'
+    case 'empty':
+    case 'notEmpty':
+      return '无需输入'
+    default:
+      return '筛选值'
+  }
+})
+
+/** 草稿的中文描述：面板上直接给用户看「数值 > 50」。 */
+const draftDescription = computed(() =>
+  describeFilter(
+    filterOp.value,
+    parseFilterValue(filterOp.value, draft.value, draftTo.value),
+    columnType.value,
+  ),
+)
+
+/** 已生效条件的中文描述。 */
+const activeDescription = computed(() => {
+  const cond = filterConditionOf(conditions.value, colIndex.value)
+  if (!cond) return ''
+  return describeFilter(
+    cond.op,
+    parseFilterValue(cond.op, cond.value ?? '', cond.value2 ?? ''),
+    columnType.value,
+  )
+})
+
 function applyFilter() {
   const ed = rawEditor.value
   if (!ed) return
-  const next = conditionFromInput(conditions.value, colIndex.value, 'contains', draft.value)
+  const next = conditionFromInput(
+    conditions.value,
+    colIndex.value,
+    filterOp.value,
+    draft.value,
+    draftTo.value,
+  )
   filterTable(ed, next)
+  bump()
 }
 
-function onFilterEnter() {
-  applyFilter()
+/**
+ * 切换运算符。
+ *
+ * 值够（区间两端都填了）就立刻生效；值不够就先切模式，
+ * 等用户填完按回车——否则一次误点就能把半截条件筛成空表。
+ */
+function onFilterOpChange() {
+  const ed = rawEditor.value
+  if (!ed) return
+  const next = conditionFromInput(
+    conditions.value,
+    colIndex.value,
+    filterOp.value,
+    draft.value,
+    draftTo.value,
+  )
+  if (!next.some((item) => item.col === colIndex.value)) return
+  filterTable(ed, next)
+  bump()
 }
 
 function clearAll() {
@@ -167,6 +287,7 @@ function clearAll() {
   clearTableSort(ed)
   clearTableFilter(ed)
   draft.value = ''
+  draftTo.value = ''
 }
 
 /* ---------- 校验规则（清单 24） ---------- */
@@ -326,15 +447,48 @@ onBeforeUnmount(() => {
         降序
       </button>
       <span class="rte-enhance-bar__col">{{ tableColumnLabel(colIndex) }}</span>
-      <input
-        v-model="draft"
-        class="rte-enhance-bar__input"
-        type="text"
-        placeholder="筛选：包含…"
-        title="按当前列筛选（包含），回车生效"
-        aria-label="按当前列筛选"
-        @keydown.enter.prevent="onFilterEnter"
-      />
+      <span class="rte-enhance-bar__filter" role="group" aria-label="按当前列筛选">
+        <select
+          v-model="filterOp"
+          class="rte-enhance-bar__select"
+          aria-label="筛选运算符"
+          @change="onFilterOpChange"
+        >
+          <option v-for="op in FILTER_OP_LIST" :key="op" :value="op">{{ FILTER_OP_LABELS[op] }}</option>
+        </select>
+        <template v-if="filterNeedsValue">
+          <input
+            v-model="draft"
+            class="rte-enhance-bar__input"
+            :type="valueInputType"
+            :placeholder="valuePlaceholder"
+            :title="draftDescription"
+            aria-label="筛选值"
+            @keydown.enter.prevent="applyFilter"
+          />
+          <input
+            v-if="filterOp === 'between'"
+            v-model="draftTo"
+            class="rte-enhance-bar__input"
+            :type="valueInputType"
+            placeholder="至"
+            title="区间结束值"
+            aria-label="筛选结束值"
+            @keydown.enter.prevent="applyFilter"
+          />
+        </template>
+        <span v-else class="rte-enhance-bar__hint">无需输入</span>
+        <button
+          class="rte-enhance-bar__btn rte-enhance-bar__btn--apply"
+          type="button"
+          :title="draftDescription"
+          @mousedown.prevent
+          @click="applyFilter"
+        >
+          筛选
+        </button>
+      </span>
+      <span v-if="activeDescription" class="rte-enhance-bar__desc">{{ activeDescription }}</span>
       <button
         class="rte-enhance-bar__btn"
         :class="{ 'is-active': validateOpen || issues > 0 }"
@@ -397,6 +551,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  row-gap: 4px;
+  flex-wrap: wrap;
   max-width: calc(100vw - 32px);
   overflow-x: auto;
   padding: 4px 8px;
@@ -406,7 +562,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--tg-border, #e6e6e6);
   border-radius: var(--tg-radius-md, 12px);
   box-shadow: var(--tg-shadow-2, 0 8px 24px rgba(15, 23, 42, 0.1));
-  white-space: nowrap;
 }
 
 .rte-enhance-panel {
@@ -424,6 +579,48 @@ onBeforeUnmount(() => {
 .rte-enhance-bar__col {
   color: var(--tg-text-2, #707579);
   font-size: 11px;
+}
+
+.rte-enhance-bar__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  background: var(--tg-surface-2, #f4f4f5);
+  border-radius: var(--tg-radius-sm, 8px);
+}
+
+.rte-enhance-bar__select {
+  height: 24px;
+  max-width: 108px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--tg-text, #0f0f0f);
+  background: var(--tg-surface, #fff);
+  border: 1px solid var(--tg-border, #e6e6e6);
+  border-radius: var(--tg-radius-sm, 8px);
+  outline: none;
+  cursor: pointer;
+  transition: border-color var(--tg-dur, 160ms) var(--tg-ease, ease),
+    box-shadow var(--tg-dur, 160ms) var(--tg-ease, ease);
+}
+
+.rte-enhance-bar__select:focus {
+  border-color: var(--tg-blue, #3390ec);
+  box-shadow: 0 0 0 3px var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
+}
+
+.rte-enhance-bar__hint {
+  padding: 0 6px;
+  color: var(--tg-text-3, #8e8e8e);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.rte-enhance-bar__desc {
+  color: var(--tg-text-2, #707579);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .rte-enhance-bar__btn {
@@ -449,6 +646,10 @@ onBeforeUnmount(() => {
 
 .rte-enhance-bar__btn--clear:hover {
   color: var(--tg-red, #e53935);
+}
+
+.rte-enhance-bar__btn--apply {
+  color: var(--tg-blue, #3390ec);
 }
 
 .rte-enhance-bar__input {

@@ -17,6 +17,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -311,6 +312,13 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 
 	s.fillSpaceNames(hits)
 	s.attachCommentAnchors(hits, matchTerm)
+
+	// 权限二次过滤：SQL 跑完到结果返回之间，成员资格 / 密级可能刚变。
+	// 命中里带着标题与正文片段，越权就是实质泄露，所以返回前再判一次。
+	hits, droppedByPermission := s.filterSearchHitsByPermission(ownerID, hits)
+	if droppedByPermission > 0 {
+		log.Printf("knowledge search dropped %d hit(s) by permission for user %s", droppedByPermission, ownerID)
+	}
 
 	switch f.Sort {
 	case "word":

@@ -1,0 +1,291 @@
+{
+  "_说明": "构建体积门禁配置。阈值 = 基线 × (1 + tolerance)；基线用 node scripts/check-bundle-size.mjs --write-baseline 生成（含基线日期）。baselineMinBytes 以下的小 chunk 不逐个记基线，由 newChunkLimit 兜底。",
+  "baselineDate": "2026-12-04",
+  "tolerance": 0.1,
+  "baselineMinBytes": 20480,
+  "failOnNewChunk": false,
+  "newChunkLimit": {
+    "raw": 262144,
+    "gzip": 90112
+  },
+  "baseline": {
+    "total": {
+      "raw": 12756210,
+      "gzip": 3940416
+    },
+    "chunks": {
+      "RichTextEditor": {
+        "raw": 2108017,
+        "gzip": 627298
+      },
+      "KnowledgeView": {
+        "raw": 1126059,
+        "gzip": 345866
+      },
+      "BaseFieldCell": {
+        "raw": 727190,
+        "gzip": 223147
+      },
+      "echartsRuntime": {
+        "raw": 680825,
+        "gzip": 222909
+      },
+      "chunk-FOHPRMQF": {
+        "raw": 662081,
+        "gzip": 142188
+      },
+      "install": {
+        "raw": 439981,
+        "gzip": 122696
+      },
+      "cytoscape.esm": {
+        "raw": 434711,
+        "gzip": 136741
+      },
+      "textCoord": {
+        "raw": 399518,
+        "gzip": 135311
+      },
+      "jspdf.es.min": {
+        "raw": 393491,
+        "gzip": 127181
+      },
+      "esm": {
+        "raw": 287427,
+        "gzip": 141519
+      },
+      "document": {
+        "raw": 274344,
+        "gzip": 78171
+      },
+      "dist": {
+        "raw": 271153,
+        "gzip": 81649
+      },
+      "katex": {
+        "raw": 258595,
+        "gzip": 76714
+      },
+      "chunk-DU6HZSFF": {
+        "raw": 208571,
+        "gzip": 24850
+      },
+      "iconData": {
+        "raw": 199978,
+        "gzip": 51293
+      },
+      "html2canvas": {
+        "raw": 199409,
+        "gzip": 46524
+      },
+      "htmlEditor": {
+        "raw": 192770,
+        "gzip": 72680
+      },
+      "index.es": {
+        "raw": 150771,
+        "gzip": 48085
+      },
+      "architectureDiagram-5GKGNRK7": {
+        "raw": 148875,
+        "gzip": 40865
+      },
+      "GuideThumb": {
+        "raw": 138340,
+        "gzip": 18159
+      },
+      "charts": {
+        "raw": 137679,
+        "gzip": 39112
+      },
+      "avatar": {
+        "raw": 131855,
+        "gzip": 43310
+      },
+      "NodeGraphView": {
+        "raw": 124145,
+        "gzip": 38579
+      },
+      "sequenceDiagram-WJ2MYXX4": {
+        "raw": 115740,
+        "gzip": 30388
+      },
+      "swimlanes-42K2YHIH": {
+        "raw": 111079,
+        "gzip": 37570
+      },
+      "chunk-4HAMMTFA": {
+        "raw": 104855,
+        "gzip": 25560
+      },
+      "sheetModel": {
+        "raw": 102964,
+        "gzip": 31215
+      },
+      "mermaid.core": {
+        "raw": 99766,
+        "gzip": 33248
+      },
+      "BusinessFormulaCanvas": {
+        "raw": 91930,
+        "gzip": 29283
+      },
+      "index": {
+        "raw": 85850,
+        "gzip": 32932
+      },
+      "cose-bilkent-JH36ORCC": {
+        "raw": 81225,
+        "gzip": 21371
+      },
+      "_plugin-vue_export-helper": {
+        "raw": 69774,
+        "gzip": 26945
+      },
+      "c4Diagram-7LVT6UL2": {
+        "raw": 64740,
+        "gzip": 18382
+      },
+      "ganttDiagram-EL5Y4UJY": {
+        "raw": 64552,
+        "gzip": 20796
+      },
+      "chunk-SHT3W25Y": {
+        "raw": 61232,
+        "gzip": 19514
+      },
+      "components": {
+        "raw": 51236,
+        "gzip": 14836
+      },
+      "chunk-GMAD6QVW": {
+        "raw": 50625,
+        "gzip": 16417
+      },
+      "chunk-TICWLB2K": {
+        "raw": 48812,
+        "gzip": 15510
+      },
+      "scrollbar": {
+        "raw": 46661,
+        "gzip": 16347
+      },
+      "xychartDiagram-S5SC5T6Z": {
+        "raw": 44147,
+        "gzip": 12164
+      },
+      "HomeView": {
+        "raw": 43426,
+        "gzip": 13849
+      },
+      "WorkspaceView": {
+        "raw": 42458,
+        "gzip": 15084
+      },
+      "blockDiagram-I7D4REHJ": {
+        "raw": 41407,
+        "gzip": 13328
+      },
+      "vennDiagram-4TSXK5OY": {
+        "raw": 41157,
+        "gzip": 15002
+      },
+      "src": {
+        "raw": 38567,
+        "gzip": 13037
+      },
+      "button": {
+        "raw": 38202,
+        "gzip": 13876
+      },
+      "chunk-IMKFNOWR": {
+        "raw": 37672,
+        "gzip": 12240
+      },
+      "CanvasViewport": {
+        "raw": 36737,
+        "gzip": 7624
+      },
+      "chunk-OSK3NFVY": {
+        "raw": 36470,
+        "gzip": 7958
+      },
+      "quadrantDiagram-AXDQQJYC": {
+        "raw": 33515,
+        "gzip": 9702
+      },
+      "ProjectGanttCanvas": {
+        "raw": 32921,
+        "gzip": 11384
+      },
+      "requirementDiagram-BXWQKSXE": {
+        "raw": 31000,
+        "gzip": 9707
+      },
+      "select": {
+        "raw": 30945,
+        "gzip": 10626
+      },
+      "erDiagram-RLTQ6QDP": {
+        "raw": 30690,
+        "gzip": 10501
+      },
+      "chunk-75Z2AOVW": {
+        "raw": 30373,
+        "gzip": 8409
+      },
+      "timeline-definition-24CTP7MA": {
+        "raw": 30373,
+        "gzip": 9926
+      },
+      "dagre": {
+        "raw": 29453,
+        "gzip": 10388
+      },
+      "purify.es": {
+        "raw": 29023,
+        "gzip": 11389
+      },
+      "gitGraphDiagram-WWUBYQGX": {
+        "raw": 29008,
+        "gzip": 8516
+      },
+      "GuideView": {
+        "raw": 28889,
+        "gzip": 10502
+      },
+      "rough.esm": {
+        "raw": 27109,
+        "gzip": 8785
+      },
+      "wardleyDiagram-VM6X3IG4": {
+        "raw": 25207,
+        "gzip": 6538
+      },
+      "colors": {
+        "raw": 23940,
+        "gzip": 7695
+      },
+      "browser": {
+        "raw": 23463,
+        "gzip": 8804
+      },
+      "mindmap-definition-YA3MSWOX": {
+        "raw": 23440,
+        "gzip": 7966
+      },
+      "journeyDiagram-3NMN7TZE": {
+        "raw": 23158,
+        "gzip": 8136
+      },
+      "sankeyDiagram-P5KCCOFB": {
+        "raw": 22792,
+        "gzip": 8217
+      },
+      "icon": {
+        "raw": 22507,
+        "gzip": 7697
+      }
+    }
+  }
+}

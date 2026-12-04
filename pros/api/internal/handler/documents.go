@@ -101,6 +101,10 @@ func handleDocErr(c *app.RequestContext, err error, doc interface{}) bool {
 		Conflict(c, err.Error(), nil)
 	case errors.Is(err, service.ErrOperationConflict):
 		Fail(c, http.StatusConflict, "operationId was reused with a different payload", "operation_conflict")
+	case errors.Is(err, service.ErrBlockPatchTargetNotFound):
+		// 补丁指向的块在服务端原文里找不到（客户端与服务端已经分叉）：
+		// 让客户端退回整篇保存，不要静默丢内容。
+		Fail(c, http.StatusConflict, "block patch target not found", "block_patch_conflict")
 	case errors.Is(err, service.ErrBackupImportConflict):
 		// 批次号唯一标识一次导入意图；相同号码对应另一份文件时绝不能继续写入，
 		// 否则客户端拿错批次号重试会把两份备份混在同一幂等结果里。
@@ -474,6 +478,42 @@ func (h *DocumentsHandler) Update(ctx context.Context, c *app.RequestContext) {
 	if handleDocErr(c, err, doc) {
 		return
 	}
+	c.JSON(http.StatusOK, doc)
+}
+
+// PatchBlocks 是块级增量保存入口（清单 v2 #2）。
+//
+// 请求体只带变更块；服务端在已存原文上做区间替换，再走与整篇保存完全相同的
+// 乐观锁 / 权限守卫 / 抽取 / 审计管线。
+func (h *DocumentsHandler) PatchBlocks(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	id, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	var body struct {
+		Patches             []service.BlockPatchOp `json:"patches"`
+		Title               *string                `json:"title"`
+		ExpectedSaveVersion *int64                 `json:"expectedSaveVersion"`
+		OperationID         string                 `json:"operationId"`
+	}
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	doc, err := h.svc.PatchBlocks(uid, id, service.PatchDocumentBlocksInput{
+		Patches:             body.Patches,
+		Title:               body.Title,
+		ExpectedSaveVersion: body.ExpectedSaveVersion,
+		OperationID:         body.OperationID,
+	})
+	if handleDocErr(c, err, doc) {
+		return
+	}
+	middleware.Audit(c, "patch-blocks", uid.String(), "patches="+strconv.Itoa(len(body.Patches)))
 	c.JSON(http.StatusOK, doc)
 }
 

@@ -1,5 +1,6 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { fetchDocumentTextSnapshot } from '../api/documents'
+import { checkReferencePermission } from '../api/referencePermission'
 import { syncBlockAttrs, syncBlockSummary, type SyncBlockSource } from '../utils/rteCrossDoc'
 import {
   normalizeSyncBlockStatus,
@@ -99,8 +100,11 @@ export const SyncBlock = Node.create({
       syncedAt: attrs.syncedAt || undefined,
     }
     const title = attrs.documentTitle || '来源文档'
-    const snapshot = attrs.text || ''
     const status = normalizeSyncBlockStatus(attrs.status)
+    // 权限被撤销时不导出快照：导出文件同样不该带着别人的正文。
+    // 来源被删除时快照是仅存副本，保留。
+    const hidden = status === 'forbidden'
+    const snapshot = hidden ? '' : attrs.text || ''
     const view = syncBlockView(status, attrs.errorMessage)
     const href = syncBlockSourceHref({
       documentId: source.documentId,
@@ -139,7 +143,7 @@ export const SyncBlock = Node.create({
     return [
       'div',
       mergeAttributes({ class: `rte-sync-block is-${status}` }, data, {
-        'data-sync-text': attrs.text || '',
+        'data-sync-text': snapshot,
         'data-sync-status': status,
       }),
       ...(children as never[]),
@@ -230,7 +234,8 @@ export const SyncBlock = Node.create({
       const paint = () => {
         const attrs = readAttrs()
         renderSyncBlockInto(dom, {
-          status: normalizeSyncBlockStatus(attrs.status),
+          // 跨空间引用：来源文档已经不可读时，标题与快照都不该再出现。
+          status: locked ? 'forbidden' : normalizeSyncBlockStatus(attrs.status),
           documentId: attrs.documentId,
           documentTitle: attrs.documentTitle,
           panelId: attrs.panelId,
@@ -245,7 +250,25 @@ export const SyncBlock = Node.create({
         })
       }
 
+      /**
+       * 打开文档时复核一次来源文档的读权限。
+       *
+       * 快照是「当时有权限时拷下来的正文」，
+       * 对方被移除成员之后这份快照还在，
+       * 不复核就等于绕过权限泄露内容。
+       */
+      let locked = false
+      const verifyPermission = async () => {
+        const attrs = readAttrs()
+        if (!attrs.documentId) return
+        const readable = await checkReferencePermission(attrs.documentId)
+        if (locked === !readable) return
+        locked = !readable
+        paint()
+      }
+
       paint()
+      void verifyPermission()
 
       return {
         dom,

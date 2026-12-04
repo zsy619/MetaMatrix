@@ -252,6 +252,8 @@ type CreateShareInput struct {
 	Password  string
 	AllowCopy bool
 	OneTime   bool
+	// AllowedExports 是访客可导出的格式白名单，空表示不限制。
+	AllowedExports []string
 }
 
 // CreateShareWith 按新参数创建分享链接。
@@ -286,6 +288,7 @@ func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateSh
 		OneTime:    in.OneTime,
 		CreatedAt:  time.Now().UTC(),
 	}
+	share.AllowedExports = NormalizeAllowedExports(in.AllowedExports)
 	if doc.ProjectID != nil {
 		share.ProjectID = *doc.ProjectID
 	}

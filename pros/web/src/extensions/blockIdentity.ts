@@ -3,6 +3,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
 import { nodeAtSafe, resolveSafe } from '../utils/rtePmSafe'
+import { remapAttrs, type IdMap } from '../utils/rteBlockRefRemap'
 
 /**
  * 最小块身份（路线图 A1）。
@@ -188,30 +189,73 @@ export function applyBlockIdentities(tr: Transaction, oldDoc?: PmNode | null): b
   return tr.docChanged
 }
 
-function regenerateNodeIdentities(node: PmNode, parentTypeName: string): PmNode {
-  const nextContent = regenerateFragmentIdentities(node.content, node.type.name)
+function regenerateNodeIdentities(
+  node: PmNode,
+  parentTypeName: string,
+  idMap?: IdMap,
+): PmNode {
+  const nextContent = regenerateFragmentIdentities(node.content, node.type.name, idMap)
   let attrs = node.attrs
   if (isIdentityBlock(node, parentTypeName)) {
-    attrs = { ...node.attrs, [BLOCK_IDENTITY_ATTR]: newBlockId() }
+    const oldId = readBlockId(node)
+    const nextId = newBlockId()
+    if (oldId && idMap) idMap.set(oldId, nextId)
+    attrs = { ...node.attrs, [BLOCK_IDENTITY_ATTR]: nextId }
   }
   if (attrs === node.attrs && nextContent === node.content) return node
   return node.type.create(attrs, nextContent, node.marks)
 }
 
-function regenerateFragmentIdentities(fragment: Fragment, parentTypeName: string): Fragment {
+function regenerateFragmentIdentities(
+  fragment: Fragment,
+  parentTypeName: string,
+  idMap?: IdMap,
+): Fragment {
   const nodes: PmNode[] = []
   let changed = false
   fragment.forEach((child) => {
-    const next = regenerateNodeIdentities(child, parentTypeName)
+    const next = regenerateNodeIdentities(child, parentTypeName, idMap)
     if (next !== child) changed = true
     nodes.push(next)
   })
   return changed ? Fragment.from(nodes) : fragment
 }
 
+/**
+ * 切片里的引用（交叉引用 / 书签 / 图表 xref）如果指向切片内部的块，
+ * 块 id 换新之后引用必须跟着换，否则粘贴出来的引用点不动。
+ */
+function remapFragmentReferences(fragment: Fragment, idMap: IdMap): Fragment {
+  if (!idMap.size) return fragment
+  const nodes: PmNode[] = []
+  let changed = false
+  fragment.forEach((child) => {
+    const next = remapNodeReferences(child, idMap)
+    if (next !== child) changed = true
+    nodes.push(next)
+  })
+  return changed ? Fragment.from(nodes) : fragment
+}
+
+function remapNodeReferences(node: PmNode, idMap: IdMap): PmNode {
+  const content = remapFragmentReferences(node.content, idMap)
+  const attrs = remapAttrs(node.attrs, idMap)
+  const marks = node.marks.length
+    ? node.marks.map((mark) => {
+        const nextAttrs = remapAttrs(mark.attrs, idMap)
+        return nextAttrs ? mark.type.create(nextAttrs) : mark
+      })
+    : node.marks
+  const markChanged = marks.some((mark, index) => mark !== node.marks[index])
+  if (!attrs && !markChanged && content === node.content) return node
+  return node.type.create(attrs ?? node.attrs, content, marks)
+}
+
 /** 粘贴切片内的身份块一律换新 ID（复制不得沿用）。 */
 export function regenerateIdentitiesInSlice(slice: Slice): Slice {
-  const next = regenerateFragmentIdentities(slice.content, 'doc')
+  const idMap: IdMap = new Map()
+  const regenerated = regenerateFragmentIdentities(slice.content, 'doc', idMap)
+  const next = remapFragmentReferences(regenerated, idMap)
   if (next === slice.content) return slice
   return new Slice(next, slice.openStart, slice.openEnd)
 }

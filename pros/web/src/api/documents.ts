@@ -319,6 +319,34 @@ export function updateDocument(
   })
 }
 
+/**
+ * 块级增量保存（清单 v2 #2）。
+ *
+ * 只传变更块，服务端在已存原文上做区间替换，再走与整篇保存相同的
+ * 乐观锁 / 权限守卫 / 抽取 / 审计管线。
+ *
+ * 返回体与 updateDocument 一致（完整文档），前端可以无缝替换本地状态。
+ */
+export function patchDocumentBlocks(
+  id: string,
+  input: {
+    patches: Array<
+      | { op: 'replace'; blockId: string; html: string }
+      | { op: 'delete'; blockId: string }
+      | { op: 'insert'; anchorId: string; html: string }
+    >
+    /** 与整篇保存同一语义：标题变更随这次请求一起落库。 */
+    title?: string
+    expectedSaveVersion?: number
+    operationId?: string
+  },
+) {
+  return apiRequest<DocumentFull>(`/documents/${id}/blocks`, {
+    method: 'PATCH',
+    body: input,
+  })
+}
+
 /** 更新画布标题图标。 */
 export function setDocumentIcon(id: string, icon: string) {
   return apiRequest<DocumentSummary>(`/documents/${id}/icon`, {

@@ -52,6 +52,65 @@ jobs:
       - run: npm test
       - run: node scripts/smoke-flow.mjs
 
+  # 迁移演练：在影子库上把 internal/db 的 ensure*Schema 补丁跑一遍
+  # 「旧结构 → 存量数据 → 升级 → 校验 → 回滚 → 回滚校验」。
+  # 补丁改坏导致存量数据丢失时，这里会直接红。
+  migrate-drill:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pros/api
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: metamatrix
+          POSTGRES_PASSWORD: metamatrix
+          POSTGRES_DB: metamatrix
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U metamatrix -d metamatrix"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pros/api/go.mod
+      - name: 安装 psql 客户端
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: 迁移演练（SQLite 影子库 + Postgres 影子库）
+        env:
+          DRILL_PG_FORCE_PSQL: "1"
+          DRILL_PG_HOST: 127.0.0.1
+          DRILL_PG_PORT: "5432"
+          DRILL_PG_USER: metamatrix
+          DRILL_PG_PASSWORD: metamatrix
+        run: bash scripts/migrate-drill.test.sh
+
+  # 构建体积门禁：产物 chunk 相对基线增长超过容忍度即失败，并打印归因。
+  bundle-size:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pros/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pros/web/package-lock.json
+      - run: npm ci
+      - name: 打包前端
+        env:
+          VITE_API_BASE: https://metamatrix.api.yy24365.com
+        run: npx vite build
+      - name: 构建体积门禁
+        run: node scripts/check-bundle-size.mjs --dir dist/assets
+
   flow:
     runs-on: ubuntu-latest
     services:

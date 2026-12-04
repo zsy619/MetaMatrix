@@ -294,6 +294,8 @@ func main() {
 		docs.GET("/:id", docH.Get)
 		docs.GET("/:id/export", docH.Export)
 		docs.PUT("/:id", docH.Update)
+		// 块级增量保存：只传变更块，服务端在已存原文上做区间替换。
+		docs.PATCH("/:id/blocks", docH.PatchBlocks)
 		docs.PATCH("/:id/title", docH.Rename)
 		docs.PATCH("/:id/icon", docH.SetIcon)
 		// 项目页的条目固定：画布被固定到项目页顶部。
@@ -515,7 +517,7 @@ func main() {
 		knowledge.GET("/commented", knH.ListCommented)
 		knowledge.GET("/unread", knH.ListUnread)
 		knowledge.GET("/docs/:docId/evidence", knH.Evidence)
-	knowledge.GET("/docs/:docId/related", knH.DocRelatedDocs)
+		knowledge.GET("/docs/:docId/related", knH.DocRelatedDocs)
 		knowledge.POST("/docs/:docId/transfer", knH.TransferDocument)
 		knowledge.POST("/docs/:docId/summary", knH.RecordEditSummary)
 		knowledge.GET("/docs/:docId/versions/compare", knH.CompareVersions)
@@ -612,6 +614,7 @@ func main() {
 		knowledgeDocs.GET("/:id/shares", knH.ListShares)
 		knowledgeDocs.POST("/:id/shares", knH.CreateShare)
 		knowledgeDocs.DELETE("/:id/shares/:shareId", knH.RevokeShare)
+		knowledgeDocs.PATCH("/:id/shares/:shareId/exports", knH.UpdateShareExportPolicy)
 		knowledgeDocs.GET("/:id/versions", knH.ListVersions)
 		knowledgeDocs.GET("/:id/versions/:from/diff/:to", knH.VersionDiff)
 		knowledgeDocs.POST("/:id/presence", knH.PresenceHeartbeat)
@@ -631,7 +634,7 @@ func main() {
 		knowledgeDocs.GET("/:id/audit", auditH.ListAudit)
 		knowledgeDocs.GET("/:id/blocks", blockH.ListBlocks)
 		knowledgeDocs.GET("/:id/blocks/:blockId/refs", blockH.ListBlockRefs)
-	knowledgeDocs.GET("/:id/blocks/:blockId/guard", blockH.CheckDeletable)
+		knowledgeDocs.GET("/:id/blocks/:blockId/guard", blockH.CheckDeletable)
 		knowledgeDocs.GET("/:id/blocks/:blockId", blockH.GetBlock)
 		knowledgeDocs.PATCH("/:id/blocks/:blockId/permission", blockH.UpdatePermission)
 		// 知识库 5.0：自定义字段、评论增强、任务块、大纲与目录、docx 导出。
@@ -657,6 +660,8 @@ func main() {
 
 	// 分享页是公开入口：靠分享 token 授权，不需要登录态。
 	h.GET("/knowledge/shares/:token", knH.SharedDoc)
+	h.POST("/knowledge/shares/:token/export-attempt", knH.ShareExportAttempt)
+	h.GET("/knowledge/references/check", middleware.AuthRequired(cfg.JWTSecret), knH.CheckReferencePermissions)
 	h.POST("/knowledge/shares/:token/comments", knH.AddShareComment)
 	h.PUT("/knowledge/shares/:token/content", knH.UpdateShareContent)
 

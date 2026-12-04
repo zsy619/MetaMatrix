@@ -18,6 +18,12 @@ import {
 import { evaluateFormula, formulaReferences, isFormulaCell } from '../../utils/rteTableFormula'
 import { tableNameMap } from '../../utils/rteTableNamedRange'
 import {
+  applyFormulaFunction,
+  formulaSuggestPrefix,
+  matchFormulaFunctions,
+  type FormulaFunction,
+} from '../../utils/rteFormulaSuggest'
+import {
   BAR_FALLBACK_HEIGHT,
   placeFormulaBar,
   resolveTableElement,
@@ -143,10 +149,75 @@ function onInput(event: Event) {
   if (!editing.value) editingAt = active.value
   editing.value = true
   draft.value = value
+  suggestDismissed.value = false
 }
 
-function onEnter() {
-  apply()
+/* ---------- 函数提示（清单 25） ---------- */
+
+/** Esc 关掉提示后不再自动弹回来，用户继续打字才重新打开。 */
+const suggestDismissed = ref(false)
+
+/** 当前输入该提示哪个函数；null = 不提示（正在写参数 / 不是公式）。 */
+const suggestPrefix = computed(() => (editing.value ? formulaSuggestPrefix(draft.value) : null))
+
+/** 候选函数列表。 */
+const suggestions = computed<FormulaFunction[]>(() => {
+  const prefix = suggestPrefix.value
+  if (prefix === null || suggestDismissed.value) return []
+  return matchFormulaFunctions(prefix).slice(0, 40)
+})
+
+/** 高亮的候选项。 */
+const suggestIndex = ref(0)
+
+watch(suggestions, () => {
+  suggestIndex.value = 0
+})
+
+/** 插入选中的函数：替换掉正在敲的函数名，并补上左括号。 */
+function insertSuggestion(fn: FormulaFunction) {
+  draft.value = applyFormulaFunction(draft.value, fn)
+  editing.value = true
+  suggestDismissed.value = true
+  bump()
+}
+
+/**
+ * 公式栏键盘：
+ * - ↑↓ 在候选里移动，Enter 插入候选，Esc 先关候选再放弃编辑；
+ * - 没有候选时，Enter 仍然是「写入并重算」。
+ */
+function onKeydown(event: KeyboardEvent) {
+  const list = suggestions.value
+  // 键名统一小写：浏览器给 'Enter'，测试与部分环境给 'enter' / 'esc'。
+  const key = String(event.key || '').toLowerCase()
+  if (key === 'arrowdown' && list.length) {
+    event.preventDefault()
+    suggestIndex.value = (suggestIndex.value + 1) % list.length
+    return
+  }
+  if (key === 'arrowup' && list.length) {
+    event.preventDefault()
+    suggestIndex.value = (suggestIndex.value - 1 + list.length) % list.length
+    return
+  }
+  if (key === 'enter') {
+    event.preventDefault()
+    if (list.length) {
+      insertSuggestion(list[suggestIndex.value]!)
+      return
+    }
+    apply()
+    return
+  }
+  if (key === 'escape' || key === 'esc') {
+    event.preventDefault()
+    if (list.length) {
+      suggestDismissed.value = true
+      return
+    }
+    onEscape()
+  }
 }
 
 function onBlur() {
@@ -235,18 +306,44 @@ watch(barEl, (el) => {
   >
     <span class="rte-formula-address" aria-label="单元格地址" :title="'当前单元格 ' + address">{{ address }}</span>
     <span class="rte-formula-sign" aria-hidden="true">=</span>
-    <input
-      class="rte-formula-input"
-      type="text"
-      :value="draft"
-      placeholder="输入公式，如 =SUM(A1:B3)"
-      title="公式写在等号后面。Enter 写入并重算，Esc 放弃"
-      aria-label="单元格公式"
-      @input="onInput"
-      @blur="onBlur"
-      @keydown.enter.prevent="onEnter"
-      @keydown.esc.prevent="onEscape"
-    />
+    <span class="rte-formula-field">
+      <input
+        class="rte-formula-input"
+        type="text"
+        :value="draft"
+        placeholder="输入公式，如 =SUM(A1:B3)"
+        title="公式写在等号后面。Enter 写入并重算，Esc 放弃"
+        aria-label="单元格公式"
+        @input="onInput"
+        @blur="onBlur"
+        @keydown="onKeydown"
+      />
+      <div
+        v-if="suggestions.length"
+        class="rte-formula-suggest"
+        role="listbox"
+        aria-label="公式函数提示"
+      >
+        <button
+          v-for="(fn, index) in suggestions"
+          :key="fn.name"
+          class="rte-formula-suggest__item"
+          :class="{ 'is-active': index === suggestIndex }"
+          type="button"
+          role="option"
+          :aria-selected="index === suggestIndex"
+          @mousedown.prevent
+          @click="insertSuggestion(fn)"
+        >
+          <span class="rte-formula-suggest__head">
+            <span class="rte-formula-suggest__name">{{ fn.name }}</span>
+            <span class="rte-formula-suggest__signature">{{ fn.signature }}</span>
+          </span>
+          <span class="rte-formula-suggest__summary">{{ fn.summary }}</span>
+          <span class="rte-formula-suggest__example">{{ fn.example }}</span>
+        </button>
+      </div>
+    </span>
     <span v-if="refsText" class="rte-formula-refs">{{ refsText }}</span>
     <span v-if="result.error" class="rte-formula-error" role="status">{{ result.error }}</span>
     <span v-else class="rte-formula-value" role="status">{{ result.value }}</span>
@@ -268,7 +365,7 @@ watch(barEl, (el) => {
   flex: 0 1 auto;
   max-width: 180px;
   overflow: hidden;
-  color: #86909c;
+  color: var(--tg-text-3, #8e8e8e);
   font-size: 11px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -280,10 +377,10 @@ watch(barEl, (el) => {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  border: 1px solid var(--mm-line, #e8eaed);
-  border-radius: 6px;
-  background: var(--mm-surface, #fff);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  border: 1px solid var(--tg-border, #e6e6e6);
+  border-radius: var(--tg-radius-md, 12px);
+  background: var(--tg-surface, #fff);
+  box-shadow: var(--tg-shadow-2, 0 8px 24px rgba(15, 23, 42, 0.1));
   font-size: 12px;
   max-width: min(640px, 90%);
 }
@@ -291,45 +388,125 @@ watch(barEl, (el) => {
 .rte-formula-address {
   min-width: 44px;
   padding: 2px 6px;
-  border-radius: 4px;
-  background: #f4f6f8;
-  color: var(--mm-text, #1d2129);
+  border-radius: var(--tg-radius-sm, 8px);
+  background: var(--tg-surface-2, #f4f4f5);
+  color: var(--tg-text, #0f0f0f);
   font-weight: 600;
   text-align: center;
 }
 
 .rte-formula-sign {
-  color: var(--mm-text-2, #646a73);
+  color: var(--tg-text-2, #707579);
+}
+
+.rte-formula-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 120px;
 }
 
 .rte-formula-input {
   flex: 1 1 auto;
+  width: 100%;
   min-width: 120px;
   padding: 3px 6px;
-  border: 1px solid var(--mm-line, #e8eaed);
-  border-radius: 4px;
+  border: 1px solid var(--tg-border, #e6e6e6);
+  border-radius: var(--tg-radius-sm, 8px);
   font: inherit;
   color: inherit;
   background: transparent;
+  outline: none;
+  transition: border-color var(--tg-dur, 160ms) var(--tg-ease, ease),
+    box-shadow var(--tg-dur, 160ms) var(--tg-ease, ease);
+}
+
+.rte-formula-input:focus {
+  border-color: var(--tg-blue, #3390ec);
+  box-shadow: 0 0 0 3px var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
 }
 
 .rte-formula-value {
-  color: var(--mm-text-2, #646a73);
+  color: var(--tg-text-2, #707579);
   white-space: nowrap;
 }
 
 .rte-formula-error {
-  color: #d83931;
+  color: var(--tg-red, #e53935);
   font-weight: 600;
   white-space: nowrap;
 }
 
 .rte-formula-apply {
   padding: 3px 8px;
-  border: 1px solid var(--mm-line, #e8eaed);
-  border-radius: 4px;
-  background: #f4f6f8;
+  border: 1px solid var(--tg-border, #e6e6e6);
+  border-radius: var(--tg-radius-sm, 8px);
+  background: var(--tg-surface-2, #f4f4f5);
   cursor: pointer;
   font: inherit;
+}
+
+.rte-formula-suggest {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  min-width: 300px;
+  max-width: min(420px, 72vw);
+  max-height: 264px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--tg-surface, #fff);
+  border: 1px solid var(--tg-border, #e6e6e6);
+  border-radius: var(--tg-radius-md, 12px);
+  box-shadow: var(--tg-shadow-3, 0 24px 64px rgba(15, 23, 42, 0.18));
+}
+
+.rte-formula-suggest__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--tg-radius-sm, 8px);
+  cursor: pointer;
+  transition: background-color var(--tg-dur, 160ms) var(--tg-ease, ease);
+}
+
+.rte-formula-suggest__item:hover,
+.rte-formula-suggest__item.is-active {
+  background: var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
+}
+
+.rte-formula-suggest__head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.rte-formula-suggest__name {
+  color: var(--tg-text, #0f0f0f);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rte-formula-suggest__signature {
+  color: var(--tg-text-2, #707579);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.rte-formula-suggest__summary {
+  color: var(--tg-text-2, #707579);
+  font-size: 11px;
+}
+
+.rte-formula-suggest__example {
+  color: var(--tg-blue, #3390ec);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
 }
 </style>

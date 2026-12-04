@@ -47,12 +47,16 @@ import {
   requestCollabTicket,
   updateBlockPermission,
   updateDocument,
+  patchDocumentBlocks,
 } from '../../api/documents'
+import { diffBlockPatches } from '../../utils/rteBlockPatch'
 import { apiRequestBlob, getToken } from '../../api/http'
 import { LiveCollabSession, createCollabYDoc } from './collab/yDocCollab'
 import { attachRestoredYjsState, planVersionRestore, type RestoredVersion } from './collab/yDocVersion'
 import { isCollabWritable } from './collab/collabOfflineQueue'
 import { collabCaretColor } from './collab/collabAwareness'
+import CollabDegradeNotice from './collab/CollabDegradeNotice.vue'
+import type { CollabBackpressureMetrics } from './collab/collabBackpressure'
 import { useAuthStore } from '../../stores/auth'
 import DocAudit from './DocAudit.vue'
 import type { Doc as YDoc } from 'yjs'
@@ -118,6 +122,11 @@ const emit = defineEmits<{
 
 const doc = ref<DocumentFull | null>(null)
 const html = ref('')
+/**
+ * 上一次服务端认可的正文（块级增量保存的差分基线）。
+ * 拿不准时退回整篇保存，不会拿它当权威。
+ */
+const savedHtml = ref('')
 const title = ref('')
 const loading = ref(false)
 const saving = ref(false)
@@ -149,6 +158,14 @@ const liveSession = ref<LiveCollabSession | null>(null)
 const liveYDoc = shallowRef<YDoc | null>(null)
 /** 协同进房后的可写状态：浏览者为 false，编辑器强制只读。 */
 const collabWritable = ref(true)
+/**
+ * 协同背压降级状态（清单 40）：网络拥塞时降为低频批量推送，
+ * 这里只做非阻塞提示，不打断编辑。
+ */
+const collabDegraded = ref(false)
+const collabDegradeReason = ref('')
+const collabRecovered = ref(false)
+const collabBackpressureMetrics = ref<CollabBackpressureMetrics | null>(null)
 const permissionActor = computed(() => ({
   canWrite: !props.locked && collabWritable.value,
   role: liveSession.value?.role || (props.locked ? 'viewer' : 'owner'),
@@ -406,6 +423,8 @@ async function load() {
     doc.value = await getDocument(props.documentId)
     const data = doc.value.currentData as { html?: string; sourceFile?: unknown }
     html.value = data.html ?? ''
+    // 上一次服务端认可的正文快照：块级增量保存以它为基线做差分。
+    savedHtml.value = html.value
     sourceFile.value = readSourceFile(data.sourceFile)
     title.value = doc.value.title
     dirty.value = false
@@ -474,6 +493,10 @@ function stopLiveCollab() {
   liveYDoc.value?.destroy()
   liveYDoc.value = null
   collabWritable.value = true
+  collabDegraded.value = false
+  collabDegradeReason.value = ''
+  collabRecovered.value = false
+  collabBackpressureMetrics.value = null
   if (collabOn.value) editorSessionKey.value += 1
   collabOn.value = false
 }
@@ -529,6 +552,13 @@ async function startLiveCollab(token: string, ydoc: YDoc): Promise<boolean> {
     },
     onPresence: (users) => {
       if (Array.isArray(users)) presence.value = users as PresenceUser[]
+    },
+    // 背压降级 / 恢复：非阻塞提示，编辑不中断。
+    onBackpressure: (notice) => {
+      collabDegraded.value = notice.degraded
+      collabDegradeReason.value = notice.reason || ''
+      collabBackpressureMetrics.value = notice.metrics || null
+      if (!notice.degraded) collabRecovered.value = true
     },
     user: collabUser.value,
   })
@@ -1110,6 +1140,52 @@ function onEditorBlur() {
 
 const sensitiveNoted = ref(false)
 
+/**
+ * 保存正文：优先走块级增量通道，失败或拿不准时退回整篇保存。
+ *
+ * 增量通道只传变更块，请求体大小跟改动量走，不跟文档长度走；
+ * 服务端的乐观锁、块权限守卫、抽取与审计与整篇保存完全一致。
+ */
+async function saveWithBlockPatch(
+  fullPayload: { type: string; html: string; markdown?: string },
+): Promise<DocumentFull> {
+  const patches = diffBlockPatches(savedHtml.value, fullPayload.html)
+  // 没有块级差异（正文没动）或无法安全差分 → 整篇保存。
+  if (!patches || !patches.length) {
+    const saved = await updateDocument(props.documentId, {
+      title: title.value.trim() || '无标题',
+      currentData: fullPayload as never,
+      expectedSaveVersion: doc.value?.saveVersion,
+      operationId: `doc-save-${Date.now()}`,
+    })
+    savedHtml.value = fullPayload.html
+    return saved
+  }
+  try {
+    const saved = await patchDocumentBlocks(props.documentId, {
+      patches,
+      title: title.value.trim() || '无标题',
+      expectedSaveVersion: doc.value?.saveVersion,
+      operationId: `doc-patch-${Date.now()}`,
+    })
+    savedHtml.value = fullPayload.html
+    return saved
+  } catch (err: unknown) {
+    const code = (err as { code?: string }).code
+    // 目标块在服务端找不到（两端已分叉）→ 退回整篇保存。
+    // 其它错误（版本冲突等）照常抛给上层走冲突处置，不在这里吞掉。
+    if (code !== 'block_patch_conflict') throw err
+    const saved = await updateDocument(props.documentId, {
+      title: title.value.trim() || '无标题',
+      currentData: fullPayload as never,
+      expectedSaveVersion: doc.value?.saveVersion,
+      operationId: `doc-save-${Date.now()}`,
+    })
+    savedHtml.value = fullPayload.html
+    return saved
+  }
+}
+
 async function save() {
   if (!doc.value) return false
   if (policyFrozen.value) {
@@ -1133,12 +1209,7 @@ async function save() {
       { type: 'doc', html: html.value, markdown: htmlToMarkdown(html.value) },
       restoredSnapshot.value,
     )
-    const updated = await updateDocument(props.documentId, {
-      title: title.value.trim() || '无标题',
-      currentData: payload as never,
-      expectedSaveVersion: doc.value.saveVersion,
-      operationId: `doc-save-${Date.now()}`,
-    })
+    const updated = await saveWithBlockPatch(payload)
     doc.value = updated
     dirty.value = false
     void draftKeeper.clear(draftKey())
@@ -1200,6 +1271,8 @@ async function applyConflictChoice(choice: SaveConflictChoice, blockChoices?: Re
         currentData: payload as never,
         operationId: `doc-force-${Date.now()}`,
       })
+      // 冲突处置后基线要跟着换：否则下一次块级差分是拿旧基线算的。
+      savedHtml.value = next
       dirty.value = false
       ElMessage.success('已使用你的版本覆盖保存')
       return
@@ -1210,6 +1283,7 @@ async function applyConflictChoice(choice: SaveConflictChoice, blockChoices?: Re
       expectedSaveVersion: conflictRemoteVersion.value,
       operationId: `doc-merge-${Date.now()}`,
     })
+    savedHtml.value = next
     dirty.value = false
     ElMessage.success('已合并两边并保存')
   } catch (err: unknown) {
@@ -1468,6 +1542,12 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
           </el-avatar-group>
           <span v-if="collabOn" class="doc-view__presence-count">在线 {{ presence.length }}</span>
         </div>
+        <CollabDegradeNotice
+          :degraded="collabDegraded"
+          :reason="collabDegradeReason"
+          :recovered="collabRecovered"
+          :metrics="collabBackpressureMetrics"
+        />
         <span v-if="docPeople.length" class="doc-view__presence-count">
           <template v-for="(person, index) in docPeople" :key="person.userId">
             <span v-if="index"> · </span>{{ person.name || '有人' }}{{ person.editing ? '在改' : '在看' }}
