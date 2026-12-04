@@ -4,7 +4,8 @@
  *
  * 定位：文件在左侧目录树里就是一个「链接节点」，右侧点开直接预览。
  *  - 面板本身给出节点信息 + 文件链接地址（可复制 / 新窗口打开）
- *  - 预览默认最大化：打开节点即弹出全屏预览层
+ *  - 预览留在右侧面板内：打开节点直接在右侧区域内预览
+ *  - 「最大化预览」是显式操作：用户点了才弹全屏预览层
  * 数据存在节点的 kb_node_data 里（kind = attachment）：
  *   { files: [{ path, name, size, mime }] }
  */
@@ -57,7 +58,7 @@ const error = ref('')
 const activeIndex = ref(0)
 const zoom = ref(1)
 const fitMode = ref(true)
-/** 预览默认最大化：打开文件节点即弹全屏预览。 */
+/** 全屏预览层：仅在用户点「最大化预览」时打开。 */
 const previewOpen = ref(false)
 /** PDF / 文本等需要一次性取字节的场景：blob 地址。 */
 const blobUrl = ref('')
@@ -93,6 +94,8 @@ const officeKind = computed<'docx' | 'doc' | 'sheet' | 'slides' | ''>(() => {
   const value = kind.value
   return value === 'docx' || value === 'doc' || value === 'sheet' || value === 'slides' ? value : ''
 })
+/** 需要撑满右侧面板高度的内嵌预览类型（文档 / PDF / 文本）。 */
+const thumbFill = computed(() => !!officeKind.value || kind.value === 'pdf' || kind.value === 'text')
 const imageState = computed<MediaThumbState>(() =>
   activeFile.value
     ? mediaThumbState(activeFile.value.path)
@@ -276,16 +279,15 @@ watch(
   { immediate: true },
 )
 
+watch(() => props.node.id, load, { immediate: true })
+
 watch(
   () => props.node.id,
   () => {
-    // 换节点时重新最大化预览：文件节点的默认交互就是「点开即全屏预览」。
-    previewOpen.value = true
+    // 换节点时收回全屏层：回到右侧区域内的内嵌预览。
+    previewOpen.value = false
   },
-  { immediate: true },
 )
-
-watch(() => props.node.id, load, { immediate: true })
 
 onBeforeUnmount(releaseBlob)
 </script>
@@ -335,13 +337,19 @@ onBeforeUnmount(releaseBlob)
           </button>
         </div>
 
-        <div class="kn-att__thumb" :class="{ 'kn-att__thumb--fill': officeKind }">
-          <img
-            v-if="kind === 'image' && imageState.status === 'ready' && imageState.url"
-            class="kn-att__thumb-image"
-            :src="imageState.url"
-            :alt="activeFile ? activeFile.name : '图片'"
-          />
+        <div class="kn-att__thumb" :class="{ 'kn-att__thumb--fill': thumbFill }">
+          <template v-if="kind === 'image'">
+            <p v-if="imageState.status === 'loading'" class="kn-att__hint">图片加载中…</p>
+            <p v-else-if="imageState.status === 'error'" class="kn-att__hint kn-att__hint--error">
+              {{ imageState.error }}
+            </p>
+            <img
+              v-else-if="imageState.url"
+              class="kn-att__thumb-image"
+              :src="imageState.url"
+              :alt="activeFile ? activeFile.name : '图片'"
+            />
+          </template>
           <div v-else-if="officeKind" class="kn-att__thumb-office">
             <p v-if="blobLoading" class="kn-att__hint">文档加载中…</p>
             <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
@@ -356,26 +364,44 @@ onBeforeUnmount(releaseBlob)
               <OfficeFilePreview :kind="officeKind" :blob="officeBlob" />
             </div>
           </div>
-          <div v-else-if="kind === 'text' && isMarkdown" class="kn-att__thumb-md">
-            <p v-if="blobLoading" class="kn-att__hint">Markdown 加载中…</p>
+          <div v-else-if="kind === 'pdf'" class="kn-att__thumb-pdf">
+            <p v-if="blobLoading" class="kn-att__hint">PDF 加载中…</p>
+            <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
+            <iframe
+              v-else-if="blobUrl"
+              class="kn-att__frame kn-att__frame--thumb"
+              :src="blobUrl"
+              :title="activeFile ? activeFile.name : 'PDF'"
+            ></iframe>
+          </div>
+          <div
+            v-else-if="kind === 'text'"
+            class="kn-att__thumb-text"
+            :class="{ 'kn-att__thumb-md': isMarkdown }"
+          >
+            <p v-if="blobLoading" class="kn-att__hint">
+              {{ isMarkdown ? 'Markdown 加载中…' : '文本加载中…' }}
+            </p>
             <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
             <MarkdownPreview
-              v-else
+              v-else-if="isMarkdown"
               class="kn-att__thumb-md-body"
               :source="textContent"
               :show-toggle="false"
             />
+            <pre v-else class="kn-att__text kn-att__text--thumb">{{ textContent }}</pre>
           </div>
           <div v-else class="kn-att__fallback">
             <el-icon class="kn-att__fallback-icon"><Picture /></el-icon>
             <p class="kn-att__fallback-name">{{ activeFile ? activeFile.name : '' }}</p>
-            <p class="kn-att__hint">点击「最大化预览」查看内容</p>
+            <p class="kn-att__hint">该格式暂不支持在线预览，可下载后查看。</p>
+            <el-button type="primary" :icon="Download" @click="download">下载文件</el-button>
           </div>
         </div>
       </template>
     </div>
 
-    <!-- 最大化预览层：默认打开 -->
+    <!-- 最大化预览层：仅在用户点「最大化预览」后打开 -->
     <div v-if="previewOpen" class="kn-att__overlay" role="dialog" aria-modal="true">
       <header class="kn-att__overlay-head">
         <span class="kn-att__overlay-icon"><IconGlyph :char="node.icon || '📎'" :size="18" /></span>
@@ -670,10 +696,42 @@ onBeforeUnmount(releaseBlob)
   overflow: hidden;
 }
 
+.kn-att__thumb-text {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kn-att__thumb-text.kn-att__thumb-md {
+  padding: 12px;
+  background: #fff;
+  border-radius: 12px;
+  text-align: left;
+}
+
 .kn-att__thumb-md-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+.kn-att__thumb-pdf {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.kn-att__text--thumb {
+  flex: 1;
+  min-height: 0;
+  max-height: 100%;
+  padding: 16px;
+  border-radius: 0;
 }
 
 .kn-att__hint {

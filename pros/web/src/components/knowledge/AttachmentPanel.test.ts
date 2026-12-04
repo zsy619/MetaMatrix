@@ -18,10 +18,11 @@ vi.mock('../../utils/mediaThumb', () => ({
 vi.mock('../../utils/rteAttachment', () => ({
   attachmentKindFor: vi.fn((name: string) => {
     if (name.endsWith('.png')) return 'image'
+    if (name.endsWith('.pdf')) return 'pdf'
     if (name.endsWith('.docx')) return 'docx'
     if (name.endsWith('.xlsx')) return 'sheet'
     if (name.endsWith('.pptx')) return 'slides'
-    if (name.endsWith('.md')) return 'text'
+    if (name.endsWith('.md') || name.endsWith('.txt')) return 'text'
     return 'file'
   }),
   attachmentPreviewTooLarge: vi.fn(() => false),
@@ -78,12 +79,37 @@ describe('附件面板', () => {
     })
     await wrapper.vm.$nextTick()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    // 预览默认最大化：打开节点即有全屏预览层
-    expect(wrapper.find('.kn-att__overlay').exists()).toBe(true)
-    expect(wrapper.find('.kn-att__overlay img').attributes('src')).toBe('blob:xx')
+    // 默认不最大化：预览在右侧面板区域内，全屏层不出现
+    expect(wrapper.find('.kn-att__overlay').exists()).toBe(false)
+    expect(wrapper.find('.kn-att__thumb img').attributes('src')).toBe('blob:xx')
     expect(wrapper.text()).toContain('shot.png')
     // 面板给出文件链接地址
     expect(wrapper.find('.kn-att__link-url').text()).toContain('/media/m1')
+  })
+
+  it('点「最大化预览」按钮才弹出全屏预览层', async () => {
+    const { getNodeData } = await import('../../api/knowledge')
+    const { mediaThumbState } = await import('../../utils/mediaThumb')
+    vi.mocked(getNodeData).mockResolvedValue({
+      nodeId: 'n1',
+      kind: 'attachment',
+      data: { files: [{ path: '/media/m1', name: 'shot.png', size: 2048, mime: 'image/png' }] },
+    })
+    vi.mocked(mediaThumbState).mockReturnValue({ status: 'ready', url: 'blob:xx', error: '' })
+    const wrapper = mount(AttachmentPanel, {
+      props: { projectId: 'p1', node },
+      global: { stubs },
+    })
+    await wrapper.vm.$nextTick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(wrapper.find('.kn-att__overlay').exists()).toBe(false)
+
+    const maximize = wrapper.findAll('button').find((btn) => btn.text().includes('最大化预览'))
+    expect(maximize).toBeTruthy()
+    await maximize!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.kn-att__overlay').exists()).toBe(true)
+    expect(wrapper.find('.kn-att__overlay img').attributes('src')).toBe('blob:xx')
   })
 
   it('节点数据里没有文件时给出空态提示', async () => {
@@ -236,11 +262,42 @@ describe('附件面板', () => {
     await new Promise((resolve) => setTimeout(resolve, 80))
     await wrapper.vm.$nextTick()
 
-    // 预览层里是渲染后的 HTML，不是纯文本源码
-    expect(wrapper.find('.kn-att__markdown').exists()).toBe(true)
+    // 右侧内嵌区里是渲染后的 HTML，不是纯文本源码
+    expect(wrapper.find('.kn-att__overlay').exists()).toBe(false)
+    expect(wrapper.find('.kn-att__thumb-md-body').exists()).toBe(true)
     const preview = wrapper.find('.mmd-preview__body').html()
     expect(preview).toContain('<h1>标题一</h1>')
     expect(preview).toContain('<strong>加粗</strong>')
+  })
+
+  it('Markdown 全屏预览层里可切回源码视图', async () => {
+    const { getNodeData } = await import('../../api/knowledge')
+    const { loadAttachment } = await import('../../utils/rteAttachment')
+    const source = '# 标题一\n\n正文一段 **加粗**。\n'
+    vi.mocked(getNodeData).mockResolvedValue({
+      nodeId: 'n1',
+      kind: 'attachment',
+      data: { files: [{ path: '/media/a.md', name: 'a.md', size: 64, mime: 'text/markdown' }] },
+    })
+    vi.mocked(loadAttachment).mockImplementation(async () => ({
+      name: 'a.md',
+      mime: 'text/markdown',
+      href: '/media/a.md',
+      blob: new Blob([source], { type: 'text/markdown' }),
+      kind: 'text',
+    }) as never)
+
+    const wrapper = mount(AttachmentPanel, {
+      props: { projectId: 'p1', node },
+      global: { stubs },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+
+    const maximize = wrapper.findAll('button').find((btn) => btn.text().includes('最大化预览'))
+    await maximize!.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.kn-att__markdown').exists()).toBe(true)
     // 切到源码视图能看到原始 Markdown
     const sourceTab = wrapper.findAll('.mmd-preview__seg button')[1]
     expect(sourceTab?.exists()).toBe(true)
@@ -281,5 +338,56 @@ describe('附件面板', () => {
     await wrapper.vm.$nextTick()
     // Office 类型走「撑满」修饰类：内嵌预览高度 = 面板高度
     expect(wrapper.find('.kn-att__thumb').classes()).toContain('kn-att__thumb--fill')
+  })
+
+  it('PDF 在右侧区域内用 iframe 内嵌预览，不弹全屏层', async () => {
+    const { getNodeData } = await import('../../api/knowledge')
+    const { loadAttachment } = await import('../../utils/rteAttachment')
+    vi.mocked(getNodeData).mockResolvedValue({
+      nodeId: 'n1',
+      kind: 'attachment',
+      data: { files: [{ path: '/media/a.pdf', name: 'a.pdf', size: 2048, mime: 'application/pdf' }] },
+    })
+    vi.mocked(loadAttachment).mockImplementation(async () => ({
+      name: 'a.pdf',
+      mime: 'application/pdf',
+      href: '/media/a.pdf',
+      blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+      kind: 'pdf',
+    }) as never)
+    const wrapper = mount(AttachmentPanel, {
+      props: { projectId: 'p1', node },
+      global: { stubs },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.kn-att__overlay').exists()).toBe(false)
+    expect(wrapper.find('.kn-att__thumb iframe').exists()).toBe(true)
+    expect(wrapper.find('.kn-att__thumb').classes()).toContain('kn-att__thumb--fill')
+  })
+
+  it('纯文本文件在右侧区域内内嵌显示，不弹全屏层', async () => {
+    const { getNodeData } = await import('../../api/knowledge')
+    const { loadAttachment } = await import('../../utils/rteAttachment')
+    vi.mocked(getNodeData).mockResolvedValue({
+      nodeId: 'n1',
+      kind: 'attachment',
+      data: { files: [{ path: '/media/a.txt', name: 'a.txt', size: 32, mime: 'text/plain' }] },
+    })
+    vi.mocked(loadAttachment).mockImplementation(async () => ({
+      name: 'a.txt',
+      mime: 'text/plain',
+      href: '/media/a.txt',
+      blob: new Blob(['纯文本正文一行'], { type: 'text/plain' }),
+      kind: 'text',
+    }) as never)
+    const wrapper = mount(AttachmentPanel, {
+      props: { projectId: 'p1', node },
+      global: { stubs },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.kn-att__overlay').exists()).toBe(false)
+    expect(wrapper.find('.kn-att__thumb-text pre').text()).toContain('纯文本正文一行')
   })
 })

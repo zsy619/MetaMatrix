@@ -45,7 +45,7 @@
 
 | 入口 | 组件 | 行为 |
 | --- | --- | --- |
-| 左侧目录树里的附件节点 | `components/knowledge/AttachmentPanel.vue` | 打开即全屏预览；先取服务端 PDF，命中则显示「1:1 原样预览」徽标，未命中回落「简化预览」 |
+| 左侧目录树里的附件节点 | `components/knowledge/AttachmentPanel.vue` | **在右侧面板区域内预览**（不自动最大化）；点「最大化预览」才进全屏层。先取服务端 PDF，命中则显示「1:1 原样预览」徽标，未命中回落「简化预览」。详见 [attachment-inline-preview.md](./attachment-inline-preview.md) |
 | 导入成在线文档的 docx/xlsx/pptx | `components/knowledge/DocView.vue` + `components/common/OfficePreviewDialog.vue` | 文档头部「原样预览」按钮，弹窗按原版式展示原件 |
 | 编辑器内附件预览 | `components/rte/RteAttachmentPreview.vue` | Office 文件优先用 PDF 预览；下载仍是原文件 |
 | 公共取数 | `utils/rteAttachment.ts` | `fetchOfficePreviewPdf(href)` / `mediaIdFromPath` / `mediaPreviewUrl` |
