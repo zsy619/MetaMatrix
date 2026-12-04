@@ -81,3 +81,41 @@ func TestImportWithParentUsesParentSpace(t *testing.T) {
 		t.Fatalf("导入节点知识库 = %v，期望 %v", node.SpaceID, target.ID)
 	}
 }
+
+// TestChildNodeAlwaysFollowsParentSpace 覆盖生产问题「切换到漫剧共创看不到子文档」：
+// 即使调用方显式传了别的 spaceId，挂在父节点下的子节点也必须落在父节点的知识库里，
+// 否则按知识库过滤目录树时整棵子树会消失。
+func TestChildNodeAlwaysFollowsParentSpace(t *testing.T) {
+	db, owner, project, svc := openKnowledgeV3SQLite(t)
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}); err != nil {
+		t.Fatal(err)
+	}
+	target, err := svc.CreateSpace(owner, project.ID, KnowledgeSpaceInput{Name: "漫剧共创"})
+	if err != nil {
+		t.Fatalf("创建知识库失败: %v", err)
+	}
+	defaultSpace := svc.DefaultSpaceID(project.ID)
+	if defaultSpace == nil {
+		t.Fatal("项目默认知识库为空")
+	}
+	parent, err := svc.Create(owner, project.ID, KnowledgeNodeInput{
+		SpaceID:  &target.ID,
+		NodeType: "folder",
+		Title:    "漫剧",
+	})
+	if err != nil {
+		t.Fatalf("创建文件夹失败: %v", err)
+	}
+	child, err := svc.Create(owner, project.ID, KnowledgeNodeInput{
+		ParentID: &parent.ID,
+		SpaceID:  defaultSpace,
+		NodeType: "doc",
+		Title:    "剧本",
+	})
+	if err != nil {
+		t.Fatalf("创建子节点失败: %v", err)
+	}
+	if child.SpaceID == nil || *child.SpaceID != target.ID {
+		t.Fatalf("子节点知识库 = %v，期望跟随父节点 %v", child.SpaceID, target.ID)
+	}
+}

@@ -404,6 +404,86 @@ func ensureKnowledgeSpaceSchema(gdb *gorm.DB) error {
 			log.Printf("knowledge node backfill warning: %v", err)
 		}
 	}
+	// 子节点的知识库归属跟父节点保持一致。
+	//
+	// 为什么需要：目录树按 kb_nodes.space_id 过滤，
+	// 子节点若落在父节点之外的知识库里，
+	// 「按知识库浏览」时整棵子树看不见，而「全部知识库」里却看得见。
+	// 这里按祖先链把子节点回填到根节点所在的知识库，幂等。
+	if err := backfillNodeSpaceByAncestor(gdb); err != nil {
+		log.Printf("knowledge node space inherit warning: %v", err)
+	}
+	return nil
+}
+
+// backfillNodeSpaceByAncestor 把每个节点的知识库改成它最近祖先（有 space_id 的那个）的知识库。
+//
+// 幂等：已经是父节点知识库的节点不会被改动。
+// 只处理知识库归属不一致的节点，不新增/删除任何行。
+func backfillNodeSpaceByAncestor(gdb *gorm.DB) error {
+	type nodeRow struct {
+		ID       uuid.UUID
+		ParentID *uuid.UUID
+		SpaceID  *uuid.UUID
+	}
+	var nodes []nodeRow
+	// 只取三列：既避开不同方言的时间列扫描差异，也让回填足够轻。
+	if err := gdb.Raw("SELECT id, parent_id, space_id FROM kb_nodes").Scan(&nodes).Error; err != nil {
+		return err
+	}
+	if len(nodes) == 0 {
+		return nil
+	}
+	byID := make(map[uuid.UUID]nodeRow, len(nodes))
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	// 自顶向下算每个节点的「应属知识库」：有父节点就完全跟父节点，
+	// 没有父节点（根）才用自己的。
+	resolved := make(map[uuid.UUID]*uuid.UUID, len(nodes))
+	var resolve func(id uuid.UUID, seen map[uuid.UUID]bool) *uuid.UUID
+	resolve = func(id uuid.UUID, seen map[uuid.UUID]bool) *uuid.UUID {
+		if v, ok := resolved[id]; ok {
+			return v
+		}
+		cur, ok := byID[id]
+		if !ok {
+			return nil
+		}
+		if seen[id] {
+			return cur.SpaceID
+		}
+		seen[id] = true
+		var space *uuid.UUID
+		if cur.ParentID != nil {
+			space = resolve(*cur.ParentID, seen)
+		}
+		if space == nil {
+			space = cur.SpaceID
+		}
+		resolved[id] = space
+		return space
+	}
+	updates := make(map[uuid.UUID]uuid.UUID, len(nodes))
+	for _, n := range nodes {
+		want := resolve(n.ID, map[uuid.UUID]bool{})
+		if want == nil {
+			continue
+		}
+		if n.SpaceID != nil && *n.SpaceID == *want {
+			continue
+		}
+		updates[n.ID] = *want
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	for id, spaceID := range updates {
+		// 不动 updated_at：这是历史数据纠正，不是用户编辑。
+		if err := gdb.Exec("UPDATE kb_nodes SET space_id = ? WHERE id = ?", spaceID, id).Error; err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -432,6 +512,7 @@ func ensureShareSchema(gdb *gorm.DB) error {
 		`ALTER TABLE kb_shares ALTER COLUMN document_id DROP NOT NULL`,
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS node_id uuid`,
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS kind varchar(16) NOT NULL DEFAULT 'doc'`,
+		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS allowed_exports varchar(64) NOT NULL DEFAULT ''`,
 		`CREATE INDEX IF NOT EXISTS idx_shares_node ON kb_shares (node_id)`,
 	}
 	for _, stmt := range stmts {

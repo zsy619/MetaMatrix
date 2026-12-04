@@ -352,14 +352,14 @@ func (s *KnowledgeService) Create(ownerID, projectID uuid.UUID, in KnowledgeNode
 	// 节点必须挂在某个知识库下：没指定就落到项目的首个知识库，
 	// 免得新节点在项目页的知识库列表里「无处可见」。
 	spaceID := in.SpaceID
-	if spaceID == nil {
-		// 挂了父节点就跟着父节点所在的知识库，避免子节点掉进「默认知识库」。
-		if in.ParentID != nil {
-			var parent model.KnowledgeNode
-			if err := s.db.Where("id = ? AND project_id = ?", *in.ParentID, projectID).
-				First(&parent).Error; err == nil && parent.SpaceID != nil {
-				spaceID = parent.SpaceID
-			}
+	// 有父节点时，知识库归属一律跟父节点：
+	// 目录树是按 space_id 过滤的，子节点若落在别的知识库里，
+	// 在「按知识库浏览」时就整个消失（全部知识库里却看得见）。
+	if in.ParentID != nil {
+		var parent model.KnowledgeNode
+		if err := s.db.Where("id = ? AND project_id = ?", *in.ParentID, projectID).
+			First(&parent).Error; err == nil && parent.SpaceID != nil {
+			spaceID = parent.SpaceID
 		}
 	}
 	if spaceID == nil {
