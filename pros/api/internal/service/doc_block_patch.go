@@ -228,6 +228,9 @@ func (s *DocumentsService) PatchBlocks(ownerID, docID uuid.UUID, in PatchDocumen
 		}
 	}
 
+	if documentSpaceMoving(s.db, docID) {
+		return nil, ErrSaveConflict
+	}
 	doc := &model.CanvasDocument{}
 	if err := s.db.Where("id = ? AND owner_user_id = ?", docID, ownerID).First(doc).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

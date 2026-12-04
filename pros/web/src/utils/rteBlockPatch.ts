@@ -154,6 +154,76 @@ export function diffBlockPatches(
  * 补丁的相对体积（相对整篇 HTML）。
  * 只用于埋点 / 观测，不参与保存决策。
  */
+/**
+ * 两个标签改了不同的块时，合成一份正文。
+ *
+ * 以 base 为共同起点：某一块只被一边改过就留下那边的结果；
+ * 两边都改了同一块（或一边删、一边改）则返回 null，交给冲突面板，不能整篇覆盖。
+ */
+export function mergeDisjointBlockEdits(
+  baseHtml: string,
+  mineHtml: string,
+  theirsHtml: string,
+  parse: HtmlParser = defaultParser,
+): string | null {
+  const base = extractBlocks(baseHtml, parse)
+  const mine = extractBlocks(mineHtml, parse)
+  const theirs = extractBlocks(theirsHtml, parse)
+  if (!base || !mine || !theirs) return null
+
+  const baseMap = new Map(base.map((block) => [block.id, block.html]))
+  const mineMap = new Map(mine.map((block) => [block.id, block.html]))
+  const theirsMap = new Map(theirs.map((block) => [block.id, block.html]))
+  const ids = new Set<string>([...baseMap.keys(), ...mineMap.keys(), ...theirsMap.keys()])
+
+  for (const id of ids) {
+    const before = baseMap.get(id)
+    const left = mineMap.get(id)
+    const right = theirsMap.get(id)
+    if (left !== before && right !== before && left !== right) return null
+  }
+
+  const chosen = new Map<string, string>()
+  for (const id of ids) {
+    const before = baseMap.get(id)
+    const left = mineMap.get(id)
+    const right = theirsMap.get(id)
+    const mineChanged = left !== before
+    const theirsChanged = right !== before
+    if (left === undefined && right === undefined) continue
+    if (mineChanged && !theirsChanged) {
+      if (left !== undefined) chosen.set(id, left)
+      continue
+    }
+    if (theirsChanged && !mineChanged) {
+      if (right !== undefined) chosen.set(id, right)
+      continue
+    }
+    const kept = left !== undefined ? left : right
+    if (kept !== undefined) chosen.set(id, kept)
+  }
+
+  const order: string[] = []
+  for (const block of base) {
+    if (chosen.has(block.id)) order.push(block.id)
+  }
+  const place = (side: BlockSnapshot[]) => {
+    side.forEach((block, index) => {
+      if (!chosen.has(block.id) || order.includes(block.id)) return
+      let at = -1
+      for (let prev = index - 1; prev >= 0; prev -= 1) {
+        at = order.indexOf(side[prev]!.id)
+        if (at >= 0) break
+      }
+      order.splice(at + 1, 0, block.id)
+    })
+  }
+  place(mine)
+  place(theirs)
+  if (order.length !== chosen.size) return null
+  return order.map((id) => chosen.get(id) || '').join('')
+}
+
 export function patchSizeRatio(newHtml: string, patches: BlockPatchOp[]): number {
   const full = Math.max(1, newHtml.length)
   const delta = patches.reduce((sum, op) => sum + ('html' in op ? op.html.length : 0), 0)

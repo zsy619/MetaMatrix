@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { diffBlockPatches, extractBlocks, patchSizeRatio } from './rteBlockPatch'
+import { diffBlockPatches, extractBlocks, mergeDisjointBlockEdits, patchSizeRatio } from './rteBlockPatch'
 
 const parse = (html: string) =>
   new DOMParser().parseFromString(`<div id="root">${html}</div>`, 'text/html')
@@ -59,5 +59,30 @@ describe('块级差分', () => {
     const newHtml = '<p data-block-id="b1">一</p><p data-block-id="b2">改过</p>'
     const patches = diffBlockPatches(oldHtml, newHtml, parse)!
     expect(patchSizeRatio(newHtml, patches)).toBeLessThan(1)
+  })
+})
+
+describe('不相交的块可以合并', () => {
+  it('两个标签各改一块时，两处修改都留下', () => {
+    const base = '<p data-block-id="a">甲</p><p data-block-id="b">乙</p>'
+    const mine = '<p data-block-id="a">甲改</p><p data-block-id="b">乙</p>'
+    const theirs = '<p data-block-id="a">甲</p><p data-block-id="b">乙改</p>'
+    expect(mergeDisjointBlockEdits(base, mine, theirs, parse)).toBe(
+      '<p data-block-id="a">甲改</p><p data-block-id="b">乙改</p>',
+    )
+  })
+
+  it('只有一边删掉的块不会被另一边的旧内容加回来', () => {
+    const base = '<p data-block-id="a">甲</p><p data-block-id="b">乙</p>'
+    const mine = '<p data-block-id="b">乙</p>'
+    const theirs = '<p data-block-id="a">甲</p><p data-block-id="b">乙改</p>'
+    expect(mergeDisjointBlockEdits(base, mine, theirs, parse)).toBe('<p data-block-id="b">乙改</p>')
+  })
+
+  it('同一块两边都改了就放弃自动合并', () => {
+    const base = '<p data-block-id="a">甲</p>'
+    const mine = '<p data-block-id="a">我的</p>'
+    const theirs = '<p data-block-id="a">对方</p>'
+    expect(mergeDisjointBlockEdits(base, mine, theirs, parse)).toBeNull()
   })
 })

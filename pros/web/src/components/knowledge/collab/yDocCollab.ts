@@ -2,6 +2,8 @@ import * as Y from 'yjs'
 import {
   defaultOfflineQueueStore,
   isCollabWritable,
+  readOwnerEpoch,
+  writeOwnerEpoch,
   type OfflineQueueStore,
 } from './collabOfflineQueue'
 import {
@@ -342,7 +344,8 @@ export class LiveCollabSession {
     if (this.stopped) return
     this.startHeartbeat()
     this.sendJSON({ type: 'sync', after: this.lastSeq })
-    this.flushPending()
+    // 已经对过所有权代数的会话，等这次 hello 再决定要不要把离线更新发出去。
+    if (!this.ownerEpochHeld) this.flushPending()
     this.flushAwareness()
     // 请房间里其他人再发一遍光标，并让服务端把 awareness-sync 转出去。
     this.sendJSON({ type: 'awareness-sync' })
@@ -552,6 +555,7 @@ export class LiveCollabSession {
       seq?: number
       canWrite?: boolean
       role?: string
+      ownerEpoch?: number
       userId?: string
     }
     try {
@@ -561,7 +565,9 @@ export class LiveCollabSession {
     }
     if (msg.type === 'hello') {
       this.bp.noteInbound()
+      this.applyOwnerEpoch(msg.ownerEpoch)
       this.applyAccess({ canWrite: msg.canWrite, role: msg.role })
+      this.flushPending()
       return
     }
     if (msg.type === 'revoked') {
@@ -627,6 +633,21 @@ export class LiveCollabSession {
     }
   }
 
+
+  /** 进过带代数的房间之后，重连先等 hello，避免把转移前的更新发出去。 */
+  private ownerEpochHeld = false
+
+  /** 所有权代数变了就丢掉转移前的离线更新。代数没到（旧服务端）时保持原队列。 */
+  private applyOwnerEpoch(epoch: number | undefined): void {
+    if (typeof epoch !== 'number' || epoch <= 0) return
+    this.ownerEpochHeld = true
+    const previous = readOwnerEpoch(this.opts.documentId)
+    if (previous === epoch) return
+    this.pending = []
+    this.bp.setPendingMessages(0)
+    void this.offline.clear(this.opts.documentId)
+    writeOwnerEpoch(this.opts.documentId, epoch)
+  }
 
   private applyAccess(info: { canWrite?: boolean; role?: string }, revokedMessage?: string): void {
     this.canWrite = info.canWrite !== false

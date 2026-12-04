@@ -25,22 +25,22 @@ type knowledgeNodeDataSQLite struct {
 func (knowledgeNodeDataSQLite) TableName() string { return "kb_node_data" }
 
 type knowledgeShareSQLite struct {
-	ID           uuid.UUID  `gorm:"type:uuid;primaryKey"`
-	DocumentID   *uuid.UUID `gorm:"type:uuid;index"`
-	NodeID       *uuid.UUID `gorm:"type:uuid;index"`
-	ProjectID    uuid.UUID  `gorm:"type:uuid;not null;index"`
-	Token        string     `gorm:"type:varchar(64);not null;uniqueIndex"`
-	Role         string     `gorm:"type:varchar(16);not null;default:'view'"`
-	Kind         string     `gorm:"type:varchar(16);not null;default:'doc'"`
-	CreatedBy    uuid.UUID  `gorm:"type:uuid;not null"`
-	ExpiresAt    *time.Time `gorm:"index"`
-	PasswordHash string     `gorm:"type:varchar(64);not null;default:''"`
-	AllowCopy    bool       `gorm:"not null"`
-	AllowUsers   string     `gorm:"type:varchar(512);not null;default:''"`
-	OneTime      bool       `gorm:"not null;default:false"`
-	Consumed     bool       `gorm:"not null;default:false"`
-	AllowedExports string   `gorm:"type:varchar(64);not null;default:''"`
-	CreatedAt    time.Time  `gorm:"not null"`
+	ID             uuid.UUID  `gorm:"type:uuid;primaryKey"`
+	DocumentID     *uuid.UUID `gorm:"type:uuid;index"`
+	NodeID         *uuid.UUID `gorm:"type:uuid;index"`
+	ProjectID      uuid.UUID  `gorm:"type:uuid;not null;index"`
+	Token          string     `gorm:"type:varchar(64);not null;uniqueIndex"`
+	Role           string     `gorm:"type:varchar(16);not null;default:'view'"`
+	Kind           string     `gorm:"type:varchar(16);not null;default:'doc'"`
+	CreatedBy      uuid.UUID  `gorm:"type:uuid;not null"`
+	ExpiresAt      *time.Time `gorm:"index"`
+	PasswordHash   string     `gorm:"type:varchar(64);not null;default:''"`
+	AllowCopy      bool       `gorm:"not null"`
+	AllowUsers     string     `gorm:"type:varchar(512);not null;default:''"`
+	OneTime        bool       `gorm:"not null;default:false"`
+	Consumed       bool       `gorm:"not null;default:false"`
+	AllowedExports string     `gorm:"type:varchar(64);not null;default:''"`
+	CreatedAt      time.Time  `gorm:"not null"`
 }
 
 func (knowledgeShareSQLite) TableName() string { return "kb_shares" }
@@ -166,6 +166,37 @@ func TestKnowledgeV3ShareResolveAndRevoke(t *testing.T) {
 	}
 	if _, err := svc.ResolveShare(share.Token); err == nil {
 		t.Fatal("revoked share must not resolve")
+	}
+}
+
+func TestOneTimeShareOnlyFirstOpenWins(t *testing.T) {
+	db, owner, project, svc := openKnowledgeV3SQLite(t)
+	node, err := svc.CreateDocWithNode(owner, project.ID, nil, "一次性", "📄")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.docs().Update(owner, *node.DocumentID, UpdateDocumentInput{
+		CurrentData: json.RawMessage(`{"type":"doc","html":"<p>只看一次</p>"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	share, err := svc.CreateShare(owner, *node.DocumentID, "view", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.KnowledgeShare{}).Where("id = ?", share.ID).Update("one_time", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ResolveShare(share.Token); err != nil {
+		t.Fatalf("first open: %v", err)
+	}
+	share.OneTime = true
+	share.Consumed = false
+	if err := svc.consumeOneTime(share); err == nil {
+		t.Fatal("second claim must fail after the row is consumed")
+	}
+	if _, err := svc.ResolveShare(share.Token); err == nil {
+		t.Fatal("consumed one-time share must not resolve")
 	}
 }
 
