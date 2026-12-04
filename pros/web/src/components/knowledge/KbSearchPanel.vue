@@ -12,6 +12,7 @@ import {
   describeKbSearchDsl,
   suggestKbSearchDsl,
 } from '../../utils/kbSearchDsl'
+import { formatDateTime } from '../../utils/formatDate'
 
 const props = withDefaults(
   defineProps<{
@@ -292,7 +293,7 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
         <p v-if="hit.contextAfter" class="kb-search__context is-after">{{ hit.contextAfter }}</p>
         <div class="kb-search__meta">
           <span>{{ hit.words }} 字</span>
-          <span v-if="hit.updatedAt">{{ new Date(hit.updatedAt).toLocaleString() }}</span>
+          <span v-if="hit.updatedAt">{{ formatDateTime(hit.updatedAt) }}</span>
         </div>
       </li>
     </ul>

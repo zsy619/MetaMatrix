@@ -98,6 +98,8 @@ import { describeSheetContentConflict } from '../../extensions/databaseBlockShee
 import { resolveConflictHtml, type BlockConflictChoice, type SaveConflictChoice } from './saveConflict'
 import { collapseCrumbs, omitKnownDocs } from '../../utils/kbRound'
 import { fillTemplatePlaceholders, findTemplatePlaceholders } from '../../utils/templateFill'
+import { formatDateTime } from '../../utils/formatDate'
+import { announce } from '../../utils/a11yAnnounce'
 
 const props = defineProps<{
   documentId: string
@@ -1188,6 +1190,7 @@ async function save() {
   if (collabOn.value) return true
   if (policyFrozen.value) {
     ElMessage.warning('文档已冻结，不能保存')
+    announce('文档已冻结，不能保存', { assertive: true })
     return false
   }
   const kinds = plainSensitiveKinds(`${title.value}\n${html.value}`)
@@ -1216,6 +1219,7 @@ async function save() {
     restoredSnapshot.value = null
     void refreshBlockPermissionGuard()
     recordSave('success', performance.now() - startedAt)
+    announce('已保存')
     return true
   } catch (err: unknown) {
     const status = (err as { status?: number }).status
@@ -1227,10 +1231,12 @@ async function save() {
       }
       // 冲突不当成静默覆盖：给出可操作的三选一（086）。
       recordSave('conflict', performance.now() - startedAt)
+      announce('保存冲突，需要选择保留哪一版', { assertive: true })
       await resolveConflict()
     } else {
       recordSave('failure', performance.now() - startedAt)
       ElMessage.error(friendlyApiMessage(err, '保存失败'))
+      announce(`${friendlyApiMessage(err, '保存失败')}`, { assertive: true })
     }
     return false
   } finally {
@@ -1710,7 +1716,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         <button type="button" @click="dismissReadingNote">知道了</button>
       </div>
       <div v-if="draftOffer && !locked" class="doc-view__draft" role="status">
-        <span>发现 {{ new Date(draftOffer.at).toLocaleString() }} 的本地未保存草稿</span>
+        <span>发现 {{ formatDateTime(draftOffer.at) }} 的本地未保存草稿</span>
         <button type="button" @click="restoreLocalDraft">恢复</button>
         <button type="button" @click="discardLocalDraft">丢弃</button>
       </div>

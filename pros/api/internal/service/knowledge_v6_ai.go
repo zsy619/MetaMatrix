@@ -49,6 +49,31 @@ type WritingSuggestion struct {
 	Mode string `json:"mode"`
 	// Source 是参考句的出处文档标题（local 模式）。
 	Source string `json:"source"`
+	// AIGenerated 为 true 表示这段文字是模型生成的，前端插入时要打标记。
+	AIGenerated bool `json:"aiGenerated"`
+	// SensitiveKinds 是这段文字里命中的敏感信息类别（手机号 / 身份证 / 银行卡…）。
+	//
+	// 模型续写同样可能编出看似真实的号码：本地参考句来自自己的文档，
+	// 模型输出则完全不可信，所以两者都扫，前端据此提醒。
+	SensitiveKinds []string `json:"sensitiveKinds,omitempty"`
+}
+
+// sensitiveKindsOf 扫一段文字里的敏感信息类别（去重、保持顺序）。
+func sensitiveKindsOf(text string) []string {
+	hits := ScanSensitive(text)
+	if len(hits) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	kinds := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		if hit.Kind == "" || seen[hit.Kind] {
+			continue
+		}
+		seen[hit.Kind] = true
+		kinds = append(kinds, hit.Kind)
+	}
+	return kinds
 }
 
 // SuggestWriting 给出下一句写作建议。
@@ -71,14 +96,25 @@ func (s *KnowledgeService) SuggestWriting(ctx context.Context, ownerID, docID uu
 			"请续写一句话（不超过 40 字），直接给出正文。"
 		out, err := s.ai.Complete(ctx, prompt, 120)
 		if err == nil && strings.TrimSpace(out) != "" {
-			return &WritingSuggestion{Text: strings.TrimSpace(out), Mode: "ai"}, nil
+			text := strings.TrimSpace(out)
+			return &WritingSuggestion{
+				Text:           text,
+				Mode:           "ai",
+				AIGenerated:    true,
+				SensitiveKinds: sensitiveKindsOf(text),
+			}, nil
 		}
 	}
 	ref, title := s.referenceSentence(ownerID, docID, paragraph)
 	if ref == "" {
 		return &WritingSuggestion{Text: "", Mode: "local"}, nil
 	}
-	return &WritingSuggestion{Text: ref, Mode: "local", Source: title}, nil
+	return &WritingSuggestion{
+		Text:           ref,
+		Mode:           "local",
+		Source:         title,
+		SensitiveKinds: sensitiveKindsOf(ref),
+	}, nil
 }
 
 // referenceSentence 在本人其它文档里找与当前段落最相关的一句话。
@@ -356,6 +392,26 @@ type MeetingMinutes struct {
 	Actions   []MeetingAction `json:"actions"`
 	Summary   string          `json:"summary"`
 	Mode      string          `json:"mode"`
+	// AIGenerated 为 true 表示这份纪要是模型整理的，落成文档时要打标记。
+	AIGenerated bool `json:"aiGenerated"`
+	// SensitiveKinds 是纪要正文里命中的敏感信息类别（会议里念出的手机号等）。
+	SensitiveKinds []string `json:"sensitiveKinds,omitempty"`
+}
+
+// annotateMinutes 补上生成标识与敏感词类别。
+func annotateMinutes(m *MeetingMinutes) *MeetingMinutes {
+	if m == nil {
+		return m
+	}
+	m.AIGenerated = m.Mode == "ai"
+	parts := make([]string, 0, len(m.Decisions)+len(m.Actions)+2)
+	parts = append(parts, m.Summary)
+	parts = append(parts, m.Decisions...)
+	for _, action := range m.Actions {
+		parts = append(parts, action.Text, action.Owner)
+	}
+	m.SensitiveKinds = sensitiveKindsOf(strings.Join(parts, "\n"))
+	return m
 }
 
 // BuildMeetingMinutes 从会议记录生成纪要。
@@ -450,11 +506,11 @@ func (s *KnowledgeService) BuildMeetingMinutes(ctx context.Context, in MeetingIn
 		if out, err := s.ai.Complete(ctx, prompt, 900); err == nil {
 			if parsed, ok := parseMinutesJSON(out); ok {
 				parsed.Mode = "ai"
-				return parsed, nil
+				return annotateMinutes(parsed), nil
 			}
 		}
 	}
-	return minutes, nil
+	return annotateMinutes(minutes), nil
 }
 
 // ---------------------------------------------------------------- 录音与字幕转文档（104）

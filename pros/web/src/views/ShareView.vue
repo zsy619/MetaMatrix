@@ -15,6 +15,7 @@ import MindmapPreview from '../components/knowledge/MindmapPreview.vue'
 import SheetPreview from '../components/knowledge/SheetPreview.vue'
 import AppLoading from '../components/common/AppLoading.vue'
 import { sanitizeShareHtml } from '../utils/rteHtmlSanitize'
+import { formatDateTime, formatDate } from '../utils/formatDate'
 
 const route = useRoute()
 const doc = ref<SharedDoc | null>(null)
@@ -73,7 +74,7 @@ const hasContent = computed(() => {
 })
 
 /** 水印文案：昵称 + 时间（048）。 */
-const watermark = computed(() => `${visitor.value} · ${new Date().toLocaleDateString()}`)
+const watermark = computed(() => `${visitor.value} · ${formatDate(new Date())}`)
 
 async function load() {
   loading.value = true
@@ -233,7 +234,7 @@ onMounted(() => {
         <ul v-if="comments.length" class="share-view__comment-list">
           <li v-for="item in comments" :key="item.id">
             <div class="share-view__comment-content">{{ item.content }}</div>
-            <div class="share-view__comment-time">{{ new Date(item.createdAt).toLocaleString() }}</div>
+            <div class="share-view__comment-time">{{ formatDateTime(item.createdAt) }}</div>
           </li>
         </ul>
       </section>

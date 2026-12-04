@@ -61,6 +61,10 @@ export type WritingSuggestion = {
   /** ai 表示模型生成，local 表示从知识库里找的参考句。 */
   mode: 'ai' | 'local'
   source: string
+  /** true 表示这段文字是模型生成的：插入正文时必须打上 aiGenerated 标记。 */
+  aiGenerated?: boolean
+  /** 文字里命中的敏感信息类别（手机号 / 身份证 / 银行卡…），非空时前端要提醒。 */
+  sensitiveKinds?: string[]
 }
 
 export function suggestWriting(documentId: string, paragraph: string) {
@@ -115,6 +119,10 @@ export type MeetingMinutes = {
   actions: { text: string; owner: string; due: string }[]
   summary: string
   mode: 'ai' | 'local'
+  /** true 表示纪要由模型整理，落成文档时要打标记。 */
+  aiGenerated?: boolean
+  /** 纪要正文里命中的敏感信息类别。 */
+  sensitiveKinds?: string[]
 }
 
 export function buildMeetingMinutes(

@@ -7,6 +7,7 @@ import type { DocComment } from '../../api/knowledge'
 import { listDirectoryUsers } from '../../api/directory'
 import { putCommentTask } from '../../api/knowledgeExpand'
 import type { DirectoryUser } from '../../api/directory'
+import { formatDateTime } from '../../utils/formatDate'
 
 const props = defineProps<{
   documentId: string
@@ -260,7 +261,7 @@ onMounted(() => {
           </button>
         </div>
         <div class="doc-comments__meta">
-          <span>{{ new Date(comment.createdAt).toLocaleString() }}</span>
+          <span>{{ formatDateTime(comment.createdAt) }}</span>
           <el-tag v-if="comment.unread" size="small" type="warning">未读</el-tag>
           <el-button size="small" text @click="toggleResolved(comment)">
             {{ comment.resolved ? '重新打开' : '标记已解决' }}

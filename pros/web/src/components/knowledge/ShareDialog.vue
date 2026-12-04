@@ -19,6 +19,7 @@ import {
   updateShareExportPolicy,
 } from '../../api/shareExportPolicy'
 import type { ShareExportFormat } from '../../api/shareExportPolicy'
+import { formatDateTime } from '../../utils/formatDate'
 
 const props = defineProps<{
   visible: boolean
@@ -286,7 +287,7 @@ async function revoke(share: KnowledgeShare) {
 /** 有效期的人话描述。 */
 function expiryText(share: KnowledgeShare) {
   if (!share.expiresAt) return '永久有效'
-  return `有效期至 ${new Date(share.expiresAt).toLocaleString()}`
+  return `有效期至 ${formatDateTime(share.expiresAt)}`
 }
 
 watch(() => props.visible, load)
@@ -403,7 +404,7 @@ onMounted(load)
               </el-tag>
               <el-tag v-if="share.allowUsers" size="small" type="success">白名单</el-tag>
               <span class="share__time">{{ expiryText(share) }}</span>
-              <span class="share__time">创建于 {{ new Date(share.createdAt).toLocaleString() }}</span>
+              <span class="share__time">创建于 {{ formatDateTime(share.createdAt) }}</span>
             </div>
             <div class="share__foot">
               <div class="share__allow">

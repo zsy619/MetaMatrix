@@ -16,6 +16,7 @@ import {
   summarizeChangeSet,
   type ChangeSetEntry,
 } from './collab/collabChangeSet'
+import { formatDateTime } from '../../utils/formatDate'
 
 const props = defineProps<{ documentId: string }>()
 const emit = defineEmits<{ restored: [payload: RestoredVersion] }>()
@@ -361,7 +362,7 @@ async function toggleDiff(rev: RevisionSummary) {
                   :key="entry.id"
                   class="doc-history__changes-event"
                 >
-                  <span class="doc-history__changes-time" :title="new Date(entry.at).toLocaleString()">
+                  <span class="doc-history__changes-time" :title="formatDateTime(entry.at)">
                     {{ changeRelative(entry.at) }}
                   </span>
                   <span class="doc-history__changes-actions">

@@ -32,6 +32,7 @@ import type {
   KnowledgeQualityItem,
   KnowledgeSearchHit,
 } from '../../api/knowledge'
+import { formatDateTime, formatDate } from '../../utils/formatDate'
 
 const props = defineProps<{
   projectId: string
@@ -470,7 +471,7 @@ watch(() => props.spaceId, load)
                     {{ eventLabels[event.eventType] || event.eventType }}
                   </span>
                 </span>
-                <span class="ent-list__meta">{{ new Date(event.createdAt).toLocaleString() }}</span>
+                <span class="ent-list__meta">{{ formatDateTime(event.createdAt) }}</span>
               </li>
             </ul>
           </div>
@@ -563,7 +564,7 @@ watch(() => props.spaceId, load)
                     <IconGlyph :char="node.icon" :size="14" /> {{ node.title }}
                   </button>
                 </span>
-                <span class="ent-list__meta">{{ new Date(node.updatedAt).toLocaleString() }}</span>
+                <span class="ent-list__meta">{{ formatDateTime(node.updatedAt) }}</span>
               </li>
             </ul>
           </div>
@@ -601,7 +602,7 @@ watch(() => props.spaceId, load)
                 >
                   <span class="kn-board__card-title"><IconGlyph :char="item.icon" :size="14" /> {{ item.title }}</span>
                   <span v-if="item.dueAt" class="kn-board__card-meta">
-                    截止 {{ new Date(item.dueAt).toLocaleDateString() }}
+                    截止 {{ formatDate(item.dueAt) }}
                   </span>
                 </button>
               </div>

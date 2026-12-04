@@ -14,6 +14,7 @@ import GuideAside from '../components/guide/GuideAside.vue'
 import { guideLaneCount, lanesFor, splitMatch } from '../components/guide/guideLanes'
 import { draftWhen, readLocalDrafts, type LocalDraft } from '../components/guide/guideDrafts'
 import { createGuideScrollMemory, readGuideScroll, writeGuideScroll } from '../components/guide/guideScroll'
+import { formatDateTime } from '../utils/formatDate'
 
 interface GuideCard {
   id: TemplateId
@@ -516,7 +517,7 @@ onUnmounted(() => {
             <li v-for="h in searchHits" :key="h.id">
               <button type="button" @click="openHit(h)">
                 <strong>{{ h.title }}</strong>
-                <span>{{ h.templateId || h.canvasType }} · {{ new Date(h.updatedAt).toLocaleString() }}</span>
+                <span>{{ h.templateId || h.canvasType }} · {{ formatDateTime(h.updatedAt) }}</span>
                 <em v-if="h.snippet"><HighlightText :text="h.snippet" /></em>
                 <span v-if="h.panelTitle">匹配：{{ h.panelTitle }}</span>
               </button>

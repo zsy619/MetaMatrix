@@ -89,6 +89,7 @@ import { Bookmark } from '../../../extensions/bookmark'
 import { RteBlockquote } from '../../../extensions/rteBlockquote'
 import { EmphasisDot } from '../../../extensions/emphasisDot'
 import { Spoiler } from '../../../extensions/spoiler'
+import { AIGenerated } from '../../../extensions/aiGenerated'
 import { ToggleBlock } from '../../../extensions/toggleBlock'
 import { Audio } from '../../../extensions/audio'
 import { LinkCard } from '../../../extensions/linkCard'
@@ -416,6 +417,7 @@ const editor = useEditor({
     RteBlockquote,
     EmphasisDot,
     Spoiler,
+    AIGenerated,
     ToggleBlock,
     Audio,
     LinkCard,
@@ -558,6 +560,11 @@ const editor = useEditor({
     attributes: {
       class: 'rte-prose',
       spellcheck: 'false', // 运行时由 syncSpellcheckToDom 同步
+      // 读屏把 contenteditable 的 div 当普通文本，读不出「这里是可编辑区域」。
+      // 显式给 textbox 角色 + 多行 + 可访问名，VoiceOver / NVDA 进文档时才会播报。
+      role: 'textbox',
+      'aria-multiline': 'true',
+      'aria-label': '文档正文',
     },
     transformPastedHTML(html) {
       if (pastePlainTextMode.value) {

@@ -27,6 +27,7 @@ import {
   versionTagsOf,
   type VersionTagMap,
 } from './collab/collabVersionTags'
+import { formatDateTime } from '../../utils/formatDate'
 
 const props = defineProps<{ documentId: string }>()
 const emit = defineEmits<{ restored: [payload: RestoredVersion] }>()
@@ -217,7 +218,7 @@ async function label(version: DocVersion) {
 async function showComments(version: DocVersion) {
   try {
     versionComments.value = await listVersionComments(props.documentId, version.id)
-    commentsVersion.value = new Date(version.createdAt).toLocaleString()
+    commentsVersion.value = formatDateTime(version.createdAt)
     commentsOpen.value = true
   } catch {
     ElMessage.error('读取历史评论失败')
@@ -410,7 +411,7 @@ onMounted(load)
               </button>
             </span>
             <span class="versions__meta">
-              <span class="versions__time" :title="new Date(v.createdAt).toLocaleString()">
+              <span class="versions__time" :title="formatDateTime(v.createdAt)">
                 {{ relativeLabel(v.createdAt) }}
               </span>
               <span class="versions__time-abs">{{ shortTime(v.createdAt) }}</span>
@@ -525,7 +526,7 @@ onMounted(load)
       <p v-if="!versionComments.length" class="versions__empty">该版本之前还没有评论。</p>
       <ul v-else class="versions__comments">
         <li v-for="comment in versionComments" :key="comment.id">
-          <span class="versions__time">{{ new Date(comment.createdAt).toLocaleString() }}</span>
+          <span class="versions__time">{{ formatDateTime(comment.createdAt) }}</span>
           <span>{{ comment.content }}</span>
         </li>
       </ul>

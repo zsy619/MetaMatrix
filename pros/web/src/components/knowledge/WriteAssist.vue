@@ -10,13 +10,21 @@ import { ElMessage } from 'element-plus'
 import { MagicStick } from '@element-plus/icons-vue'
 import { suggestWriting, type WritingSuggestion } from '../../api/knowledge_v6'
 import { friendlyApiMessage } from '../../utils/apiMessage'
+import { aiGeneratedHTML } from '../../extensions/aiGenerated'
+import { announce } from '../../utils/a11yAnnounce'
 
 const props = defineProps<{
   documentId: string
   /** 当前段落文本，作为续写上下文。 */
   paragraph?: string
 }>()
-const emit = defineEmits<{ insert: [text: string] }>()
+/**
+ * 插入回调。
+ *
+ * `html` 而不是纯文本：模型生成的文字必须带 `data-ai-generated` 标记落库，
+ * 否则事后没人能回答「这段是谁让模型写的」。
+ */
+const emit = defineEmits<{ insert: [html: string] }>()
 
 const visible = ref(false)
 const loading = ref(false)
@@ -31,6 +39,12 @@ async function request() {
     visible.value = true
     if (!data.text) {
       ElMessage.info('暂时没有可用的续写建议')
+      return
+    }
+    if (data.sensitiveKinds?.length) {
+      // 模型续写同样可能编出看似真实的号码：先说清楚，再让用户决定插不插。
+      ElMessage.warning(`建议里含${data.sensitiveKinds.join('、')}，插入前请核对`)
+      announce(`建议里含${data.sensitiveKinds.join('、')}，插入前请核对`, { assertive: true })
     }
   } catch (err) {
     ElMessage.error(friendlyApiMessage(err, '生成建议失败'))
@@ -41,7 +55,11 @@ async function request() {
 
 function insert() {
   if (!suggestion.value?.text) return
-  emit('insert', suggestion.value.text)
+  const { text, aiGenerated, sensitiveKinds } = suggestion.value
+  if (sensitiveKinds?.length) {
+    ElMessage.warning(`已插入含${sensitiveKinds.join('、')}的内容，发出去前请再看一眼`)
+  }
+  emit('insert', aiGenerated ? aiGeneratedHTML(text, 'writing') : text)
   visible.value = false
 }
 </script>
@@ -57,6 +75,9 @@ function insert() {
           <el-button link size="small" @click="visible = false">关闭</el-button>
         </div>
         <p class="write-assist__text">{{ suggestion.text }}</p>
+        <p v-if="suggestion.sensitiveKinds?.length" class="write-assist__warn">
+          含{{ suggestion.sensitiveKinds.join('、') }}，插入前请核对
+        </p>
         <el-button size="small" type="primary" @click="insert">插入正文</el-button>
       </div>
     </transition>
@@ -106,6 +127,11 @@ function insert() {
   color: var(--el-text-color-primary);
   font-size: 13px;
   line-height: 1.6;
+}
+.write-assist__warn {
+  margin: 0 0 10px;
+  color: var(--tg-warning, #d9822b);
+  font-size: 12px;
 }
 .write-assist__fade-enter-active,
 .write-assist__fade-leave-active {
