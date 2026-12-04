@@ -557,6 +557,7 @@ loadSpaces()
             @open-sheet-node="openSheetFromEmbed"
             @open-node="openKnowledgeNodeById"
             @title-change="(title) => treeRef?.setDocTitle(activeDocumentId, title)"
+            @locate="(nodeId) => treeRef?.revealInTree(nodeId)"
             @icon-change="(icon) => treeRef?.setDocIcon(activeDocumentId, icon)"
             @editor-template-applied="pendingEditorTemplate = ''"
           />

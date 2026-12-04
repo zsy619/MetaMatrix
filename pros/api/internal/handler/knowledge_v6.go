@@ -174,7 +174,7 @@ func (h *KnowledgeHandler) SemanticSearch(ctx context.Context, c *app.RequestCon
 	}
 	query := c.Query("q")
 	limit, _ := strconv.Atoi(c.Query("limit"))
-	hits, err := h.svc.SemanticSearch(ctx, uid, projectID, query, limit)
+	hits, err := h.svc.SemanticSearch(ctx, uid, projectID, query, limit, queryFlagOn(c, "includeArchived"))
 	if handleKnowledgeErr(c, err) {
 		return
 	}

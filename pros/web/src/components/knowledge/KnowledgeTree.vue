@@ -21,6 +21,13 @@ import ImportDialog from './ImportDialog.vue'
 import { resolveCreateParent } from './treePlacement'
 import { SEARCH_SYNTAX_HINTS, searchHintsVisible } from '../../utils/kbSearchHints'
 import {
+  QUICK_CREATE_KEYS,
+  nodePathLabel,
+  omitArchivedOnlyDocuments,
+  quickCreateIndexFromDigit,
+  type QuickCreateKey,
+} from '../../utils/kbTreeUx'
+import {
   collapsedStorageKey,
   computeExpandedKeys,
   parseCollapsed,
@@ -38,6 +45,7 @@ import { fillTemplatePlaceholders } from '../../utils/templateFill'
 import {
   TREE_TYPE_FILTERS,
   filterTreeByType,
+  keepMissingSummary,
   splitHighlight,
   type KnowledgeTreeTypeFilter,
 } from '../../utils/knowledgeTreeFilter'
@@ -49,6 +57,7 @@ import {
   toggleId,
 } from '../../utils/knowledgeTreeSelection'
 import {
+  RECENT_OPENED_KEY,
   formatRecentOpened,
   getRecentOpenedAt,
   readRecentOpened,
@@ -188,6 +197,9 @@ const selectionAnchorId = ref<string | null>(null)
  * 目录树类型过滤器（清单 #42）：只影响显示，不改数据。
  */
 const typeFilter = ref<KnowledgeTreeTypeFilter>('all')
+/** 只显示还没写摘要的内容，文件夹仅作为路径保留。 */
+const onlyMissingSummary = ref(false)
+const pinnedIds = ref<string[]>([])
 /**
  * 节点「最近打开」记录（清单 #43）：本地存储，只存 id + 时间戳。
  */
@@ -226,6 +238,84 @@ function pruneCollapsedState() {
   if (next.length === collapsedIds.value.length) return
   collapsedIds.value = next
   persistCollapsedState()
+}
+
+function pinStorageKey() {
+  return `mm-kb-pins-${props.projectId}`
+}
+
+function loadPins() {
+  try {
+    const raw = localStorage.getItem(pinStorageKey())
+    const parsed = raw ? JSON.parse(raw) as unknown : []
+    pinnedIds.value = Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : []
+  } catch {
+    pinnedIds.value = []
+  }
+}
+
+function togglePin(node: KnowledgeNode) {
+  const next = new Set(pinnedIds.value)
+  if (next.has(node.id)) next.delete(node.id)
+  else next.add(node.id)
+  pinnedIds.value = [...next]
+  try {
+    localStorage.setItem(pinStorageKey(), JSON.stringify(pinnedIds.value))
+  } catch {
+    /* 隐私模式只留在当前会话 */
+  }
+}
+
+function forgetRecent(node: KnowledgeNode) {
+  const store = recentStore()
+  const next = { ...recentOpened.value }
+  delete next[node.id]
+  recentOpened.value = next
+  try {
+    store?.setItem(RECENT_OPENED_KEY, JSON.stringify(next))
+  } catch {
+    /* 删不掉也不影响目录 */
+  }
+}
+
+function collapseSiblings(node: KnowledgeNode) {
+  const siblingIds = nodes.value
+    .filter((item) => item.parentId === node.parentId && item.id !== node.id)
+    .map((item) => item.id)
+  const merged = new Set([...collapsedIds.value, ...siblingIds])
+  collapsedIds.value = [...merged]
+  persistCollapsedState()
+  void applyExpandedState()
+}
+
+function revealInTree(nodeId: string) {
+  const byId = new Map(nodes.value.map((node) => [node.id, node]))
+  const openIds: string[] = []
+  let cursor = byId.get(nodeId)
+  const seen = new Set<string>()
+  while (cursor?.parentId && !seen.has(cursor.parentId)) {
+    seen.add(cursor.parentId)
+    openIds.push(cursor.parentId)
+    cursor = byId.get(cursor.parentId)
+  }
+  collapsedIds.value = collapsedIds.value.filter((id) => !openIds.includes(id))
+  persistCollapsedState()
+  selectedTreeId.value = nodeId
+  void applyExpandedState().then(() => {
+    document.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function openNodeInNewTab(node: KnowledgeNode) {
+  if (!node.documentId) {
+    ElMessage.info('这个节点没有可单独打开的文档')
+    return
+  }
+  const href = router.resolve({
+    name: 'knowledge-doc',
+    params: { projectId: props.projectId, documentId: node.documentId },
+  }).href
+  window.open(href, '_blank', 'noopener')
 }
 
 function persistCollapsedState() {
@@ -275,9 +365,30 @@ interface DropTarget {
 }
 
 const visibleNodes = computed(() => {
-  if (view.value !== 'favorite') return nodes.value
-  return crossFavorites.value ?? nodes.value.filter((n) => n.favorite)
+  let list = view.value === 'favorite'
+    ? (crossFavorites.value ?? nodes.value.filter((n) => n.favorite))
+    : nodes.value
+  if (onlyPinned.value) {
+    const pins = new Set(pinnedIds.value)
+    const byId = new Map(nodes.value.map((node) => [node.id, node]))
+    const wanted = new Set<string>()
+    for (const id of pins) {
+      if (!list.some((node) => node.id === id)) continue
+      wanted.add(id)
+      let parentId = byId.get(id)?.parentId
+      const seen = new Set<string>([id])
+      while (parentId && !seen.has(parentId)) {
+        seen.add(parentId)
+        wanted.add(parentId)
+        parentId = byId.get(parentId)?.parentId ?? null
+      }
+    }
+    list = list.filter((node) => wanted.has(node.id))
+  }
+  if (onlyMissingSummary.value) list = keepMissingSummary(list)
+  return list
 })
+const onlyPinned = ref(false)
 /** 按最近更新排序时目录拉平成一列。 */
 const treeData = computed<TreeNode[]>(() => {
   let base: TreeNode[]
@@ -470,9 +581,20 @@ async function runSearch() {
     // 语义召回：同空间下把向量结果并进关键词结果（按文档去重）。
     if (semanticSearchOn.value && searchScope.value === 'space' && searchQuery.value.trim()) {
       try {
-        const semantic = await knowledgeApiV6.semanticSearch(props.projectId, searchQuery.value.trim(), 20)
+        const semantic = await knowledgeApiV6.semanticSearch(
+          props.projectId,
+          searchQuery.value.trim(),
+          20,
+          searchIncludeArchived.value,
+        )
         const seen = new Set(hits.map((hit) => hit.documentId))
-        for (const item of semantic) {
+        const liveDocs = new Set(
+          nodes.value.map((node) => node.documentId).filter((id): id is string => Boolean(id)),
+        )
+        const archivedDocs = new Set(
+          archivedNodes.value.map((node) => node.documentId).filter((id): id is string => Boolean(id)),
+        )
+        for (const item of omitArchivedOnlyDocuments(semantic, liveDocs, archivedDocs, searchIncludeArchived.value)) {
           if (!item.documentId || seen.has(item.documentId)) continue
           seen.add(item.documentId)
           merged.push({
@@ -599,6 +721,7 @@ async function load() {
     pruneCollapsedState()
     void applyExpandedState()
     emit('tree-updated')
+    void nextTick(() => restoreTreeScroll())
   } catch {
     error.value = '加载目录失败'
   } finally {
@@ -903,7 +1026,7 @@ function nodeById(id: string): KnowledgeNode | null {
   return nodes.value.find((n) => n.id === id) ?? null
 }
 
-defineExpose({ setDocTitle, docIcon, setDocIcon, pathOf, nodeOf, nodeById, childrenOf, openQuickCreate, openImport })
+defineExpose({ setDocTitle, docIcon, setDocIcon, pathOf, nodeOf, nodeById, childrenOf, openQuickCreate, openImport, revealInTree })
 
 function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, event?: MouseEvent) {
   // 点「⋯」这类操作按钮时不打开文档，只让菜单自己处理。
@@ -1496,9 +1619,77 @@ function createParentId() {
   return quickOpen.value ? quickParentId.value : placementParentId()
 }
 
+const lastQuickKey = ref<QuickCreateKey | ''>('')
+
+function quickPrefKey() {
+  return `mm-kb-last-quick-${props.projectId}`
+}
+
+function loadLastQuick() {
+  try {
+    const raw = localStorage.getItem(quickPrefKey()) || ''
+    lastQuickKey.value = (QUICK_CREATE_KEYS as readonly string[]).includes(raw) ? (raw as QuickCreateKey) : ''
+  } catch {
+    lastQuickKey.value = ''
+  }
+}
+
+function rememberQuick(key: QuickCreateKey) {
+  lastQuickKey.value = key
+  try {
+    localStorage.setItem(quickPrefKey(), key)
+  } catch {
+    /* 隐私模式只记在当前面板 */
+  }
+}
+
+/** 九张卡片共用一条入口，方便数字键和「上次用过」描边。 */
+function runQuickAction(key: QuickCreateKey) {
+  rememberQuick(key)
+  const parent = quickParentId.value
+  switch (key) {
+    case 'doc':
+      void quickBlankDoc()
+      break
+    case 'file':
+      pickFiles()
+      quickOpen.value = false
+      break
+    case 'image':
+      pickFiles([], 'image/*')
+      quickOpen.value = false
+      break
+    case 'sheet':
+      quickOpen.value = false
+      void addStructuredNode(parent, 'sheet')
+      break
+    case 'mindmap':
+      quickOpen.value = false
+      void addStructuredNode(parent, 'mindmap')
+      break
+    case 'folder':
+      quickOpen.value = false
+      void addStructuredNode(parent, 'folder')
+      break
+    case 'canvas':
+      quickOpen.value = false
+      openCanvasTemplatePicker()
+      break
+    case 'feishu':
+      quickOpen.value = false
+      pickFeishu('feishuDoc', '', parent)
+      break
+    case 'advanced':
+      quickOpen.value = false
+      toggleCreate()
+      break
+  }
+}
+
 function openQuickCreate(parentId?: string | null) {
   quickParentId.value = resolveCreateParent(parentId, selectedTreeId.value, nodes.value.map((n) => n.id))
   quickTitle.value = ''
+  loadLastQuick()
   quickOpen.value = true
   void nextTick(() => quickTitleInput.value?.focus())
 }
@@ -1769,8 +1960,13 @@ function loadViews() {
 
 /** 右键菜单：与飞书一致的动作集合。 */
 async function onContext(cmd: string, node: KnowledgeNode) {
-  if (cmd === 'child') return addDoc(node.id)
-  if (cmd === 'sibling') return addDoc(node.parentId)
+  if (cmd === 'child') return openQuickCreate(node.id)
+  if (cmd === 'sibling') return openQuickCreate(node.parentId)
+  if (cmd === 'path') return copyNodePath(node)
+  if (cmd === 'tab') return openNodeInNewTab(node)
+  if (cmd === 'siblings') return collapseSiblings(node)
+  if (cmd === 'pin') return togglePin(node)
+  if (cmd === 'forget-recent') return forgetRecent(node)
   if (cmd === 'rename') return renameNode(node)
   if (cmd === 'favorite') return toggleFavorite(node)
   if (cmd === 'copy') return copyNode(node)
@@ -1980,6 +2176,68 @@ function onDocMouseDown(e: MouseEvent) {
 function onDocKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') nodeMenu.value = null
   if (e.key === 'Escape') createOpen.value = false
+  if (!quickOpen.value) return
+  const index = quickCreateIndexFromDigit(e.key)
+  if (index == null) return
+  const target = e.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+  e.preventDefault()
+  runQuickAction(QUICK_CREATE_KEYS[index])
+}
+
+function treeScrollElement(): HTMLElement | null {
+  const inst = treeRef.value as { $el?: HTMLElement } | null
+  return inst?.$el ?? null
+}
+
+function treeScrollKey() {
+  return `mm-kb-tree-scroll-${props.projectId}-${props.spaceId || 'all'}`
+}
+
+function rememberTreeScroll() {
+  const el = treeScrollElement()
+  if (!el) return
+  try {
+    sessionStorage.setItem(treeScrollKey(), String(el.scrollTop))
+  } catch {
+    /* 隐私模式不记滚动 */
+  }
+}
+
+function restoreTreeScroll() {
+  const el = treeScrollElement()
+  if (!el) return
+  if (!el.dataset.kbScroll) {
+    el.dataset.kbScroll = '1'
+    el.addEventListener('scroll', rememberTreeScroll, { passive: true })
+  }
+  try {
+    const raw = sessionStorage.getItem(treeScrollKey())
+    const top = Number(raw)
+    if (raw && Number.isFinite(top)) el.scrollTop = top
+  } catch {
+    /* 读不到就停在顶部 */
+  }
+}
+
+async function copyNodePath(node: KnowledgeNode) {
+  const label = nodePathLabel(nodes.value, node.id)
+  try {
+    await navigator.clipboard.writeText(label)
+    ElMessage.success(label ? `已复制 ${label}` : '没有可复制的路径')
+  } catch {
+    ElMessage.error('复制路径失败')
+  }
+}
+
+function searchAgainArchived() {
+  searchIncludeArchived.value = true
+  onIncludeArchivedChange()
+}
+
+function searchAgainGlobal() {
+  searchScope.value = 'global'
+  void runSearch()
 }
 
 /** Cmd/Ctrl+K 聚焦搜索框：飞书的全局搜索入口。 */
@@ -1996,6 +2254,7 @@ onMounted(() => {
   loadViews()
   // 读本地「最近打开」记录（只含 id + 时间戳，非鉴权数据）。
   loadRecentOpened()
+  loadPins()
   loadIncludeArchived()
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('mousedown', onDocMouseDown)
@@ -2010,6 +2269,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocKeydown)
   window.removeEventListener('resize', updateAnchor)
   window.removeEventListener('scroll', updateAnchor, true)
+  rememberTreeScroll()
 })
 </script>
 
@@ -2159,6 +2419,11 @@ onBeforeUnmount(() => {
           />
         </li>
       </ul>
+      <div v-else-if="searchQuery.trim() && !searching" class="kn-tree__miss">
+        <p>没有找到「{{ searchQuery.trim() }}」</p>
+        <button v-if="!searchIncludeArchived" type="button" @click="searchAgainArchived">包含归档再搜</button>
+        <button v-if="searchScope === 'space'" type="button" @click="searchAgainGlobal">搜全部项目</button>
+      </div>
     </div>
 
     <div v-if="selectedIds.length" class="kn-tree__batch">
@@ -2239,6 +2504,14 @@ onBeforeUnmount(() => {
       <el-tooltip content="⌘/Ctrl 点选多个节点，Shift 连选" placement="top">
         <span class="kn-tree__type-filter-hint">多选</span>
       </el-tooltip>
+      <label class="kn-tree__type-filter-hint">
+        <input v-model="onlyMissingSummary" type="checkbox" />
+        无摘要
+      </label>
+      <label class="kn-tree__type-filter-hint">
+        <input v-model="onlyPinned" type="checkbox" />
+        钉住
+      </label>
     </div>
     <el-tree
       ref="treeRef"
@@ -2283,9 +2556,10 @@ onBeforeUnmount(() => {
               否则 280px 的侧栏里标题会被压到只剩 35px。
             -->
             <span
-              v-if="hoveredNodeId === data.node.id && (hoveredStats || recentText(data.node.id))"
+              v-if="hoveredNodeId === data.node.id && (hoveredStats || recentText(data.node.id) || data.node.summary)"
               class="kn-tree__hover-info"
             >
+              <span v-if="data.node.summary" class="kn-tree__node-summary">{{ data.node.summary }}</span>
               <span v-if="hoveredStats" class="kn-tree__node-stats">
                 {{ hoveredStats.children }} 子 · {{ hoveredStats.words }} 字 ·
                 {{ hoveredStats.comments }} 评
@@ -2332,9 +2606,9 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="kn-tree__more"
-                title="新建子文档"
-                aria-label="新建子文档"
-                @click.stop="addDoc(data.node.id)"
+                title="在此新建"
+                aria-label="在此新建"
+                @click.stop="openQuickCreate(data.node.id)"
               >+</button>
               <button
                 type="button"
@@ -2364,6 +2638,7 @@ onBeforeUnmount(() => {
         :node="nodeMenu.node"
         :x="nodeMenu.x"
         :y="nodeMenu.y"
+        :pinned="pinnedIds.includes(nodeMenu.node.id)"
         @command="onNodeMenuCommand"
       />
     </Teleport>
@@ -2477,54 +2752,35 @@ onBeforeUnmount(() => {
           @keyup.enter="quickBlankDoc"
         />
         <div class="kn-quick__grid">
-          <button type="button" class="kn-quick__card" @click="quickBlankDoc">
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'doc' }" @click="runQuickAction('doc')">
             <span class="kn-quick__icon">📄</span><span>空白文档</span>
           </button>
-          <button type="button" class="kn-quick__card" @click="pickFiles(); quickOpen = false">
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'file' }" @click="runQuickAction('file')">
             <span class="kn-quick__icon">⬆️</span><span>导入文件</span>
           </button>
-          <button type="button" class="kn-quick__card" @click="pickFiles([], 'image/*'); quickOpen = false">
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'image' }" @click="runQuickAction('image')">
             <span class="kn-quick__icon">🖼️</span><span>导入图片</span>
           </button>
-          <button
-            type="button"
-            class="kn-quick__card"
-            @click="quickOpen = false; addStructuredNode(quickParentId, 'sheet')"
-          >
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'sheet' }" @click="runQuickAction('sheet')">
             <span class="kn-quick__icon">📊</span><span>多维表格</span>
           </button>
-          <button
-            type="button"
-            class="kn-quick__card"
-            @click="quickOpen = false; addStructuredNode(quickParentId, 'mindmap')"
-          >
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'mindmap' }" @click="runQuickAction('mindmap')">
             <span class="kn-quick__icon">🧠</span><span>思维导图</span>
           </button>
-          <button
-            type="button"
-            class="kn-quick__card"
-            @click="quickOpen = false; addStructuredNode(quickParentId, 'folder')"
-          >
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'folder' }" @click="runQuickAction('folder')">
             <span class="kn-quick__icon">📁</span><span>文件夹</span>
           </button>
-          <button
-            type="button"
-            class="kn-quick__card"
-            @click="quickOpen = false; openCanvasTemplatePicker()"
-          >
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'canvas' }" @click="runQuickAction('canvas')">
             <span class="kn-quick__icon">🎨</span><span>画布</span>
           </button>
-          <button
-            type="button"
-            class="kn-quick__card"
-            @click="quickOpen = false; pickFeishu('feishuDoc', '', quickParentId)"
-          >
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'feishu' }" @click="runQuickAction('feishu')">
             <span class="kn-quick__icon">🛫</span><span>从飞书导入</span>
           </button>
-          <button type="button" class="kn-quick__card" @click="quickOpen = false; toggleCreate()">
+          <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'advanced' }" @click="runQuickAction('advanced')">
             <span class="kn-quick__icon">🧩</span><span>高级创建</span>
           </button>
         </div>
+        <p class="kn-quick__hint">焦点离开标题框后，按 1–9 选择。描边的是上次用过的类型。</p>
         <div class="kn-quick__templates">
           <div class="kn-quick__label">
             从模板创建（可拖到目录树）
@@ -3121,6 +3377,14 @@ onBeforeUnmount(() => {
   position: relative;
 }
 /* 悬浮信息浮层：绝对定位，右侧让开工具按钮，不挤压标题 */
+.kn-tree__node-summary {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--tg-text-2, #707579);
+}
 .kn-tree__hover-info {
   position: absolute;
   right: 76px;
@@ -3281,6 +3545,29 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.78);
   transform: translateY(-2px);
   box-shadow: var(--glass-shadow, 0 12px 30px rgba(15, 23, 42, 0.16));
+}
+.kn-quick__card.is-last {
+  border-color: var(--tg-blue, #3390ec);
+}
+.kn-quick__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--tg-text-2, #707579);
+}
+.kn-tree__miss {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--tg-text-2, #707579);
+}
+.kn-tree__miss p { margin: 0 0 6px; }
+.kn-tree__miss button {
+  margin-right: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tg-blue, #3390ec);
+  cursor: pointer;
+  font-size: 12px;
 }
 /* 图标磁贴 */
 .kn-quick__icon {

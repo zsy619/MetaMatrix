@@ -20,6 +20,7 @@ defineProps<{
   node: KnowledgeNode
   x: number
   y: number
+  pinned?: boolean
 }>()
 
 const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
@@ -28,7 +29,7 @@ const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
 <template>
   <div class="node-menu" :style="{ left: `${x}px`, top: `${y}px` }" @click.stop>
     <button type="button" @click="emit('command', 'child', node)">
-      <el-icon><DocumentAdd /></el-icon>新建子文档
+      <el-icon><DocumentAdd /></el-icon>在此新建
     </button>
     <button type="button" @click="emit('command', 'sibling', node)">
       <el-icon><DocumentCopy /></el-icon>新建同级文档
@@ -42,6 +43,21 @@ const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
     </button>
     <button type="button" @click="emit('command', 'copy', node)">
       <el-icon><CopyDocument /></el-icon>复制节点
+    </button>
+    <button type="button" @click="emit('command', 'path', node)">
+      <el-icon><CopyDocument /></el-icon>复制路径
+    </button>
+    <button v-if="node.documentId" type="button" @click="emit('command', 'tab', node)">
+      <el-icon><Share /></el-icon>在新标签打开
+    </button>
+    <button type="button" @click="emit('command', 'siblings', node)">
+      <el-icon><FolderChecked /></el-icon>收起同级
+    </button>
+    <button type="button" @click="emit('command', 'pin', node)">
+      <el-icon><Star /></el-icon>{{ pinned ? '取消钉住' : '钉住' }}
+    </button>
+    <button type="button" @click="emit('command', 'forget-recent', node)">
+      <el-icon><Delete /></el-icon>从最近打开移除
     </button>
     <button type="button" @click="emit('command', 'move', node)">
       <el-icon><FolderChecked /></el-icon>移动到…

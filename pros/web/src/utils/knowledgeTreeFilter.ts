@@ -66,6 +66,33 @@ export type FilterableTreeNode = {
  * - 自身不命中但有命中后代 → 作为容器保留；
  * - 自身不命中且无命中后代 → 丢弃。
  */
+/**
+ * 只留下没有摘要的内容节点，以及通往它们的文件夹。
+ * 文件夹自己的摘要不算，避免空文件夹把整棵树留住。
+ */
+export function keepMissingSummary<T extends {
+  id: string
+  parentId?: string | null
+  summary?: string | null
+  nodeType: string
+}>(nodes: T[]): T[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const wanted = new Set<string>()
+  for (const node of nodes) {
+    if (node.nodeType === 'folder') continue
+    if ((node.summary || '').trim()) continue
+    wanted.add(node.id)
+    let parentId = node.parentId
+    const seen = new Set<string>([node.id])
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId)
+      wanted.add(parentId)
+      parentId = byId.get(parentId)?.parentId
+    }
+  }
+  return nodes.filter((node) => wanted.has(node.id))
+}
+
 export function filterTreeByType<T extends FilterableTreeNode>(
   tree: T[],
   filter: KnowledgeTreeTypeFilter,

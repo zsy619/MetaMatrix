@@ -119,6 +119,7 @@ const emit = defineEmits<{
   'open-node': [nodeId: string]
   'title-change': [title: string]
   'icon-change': [icon: string]
+  locate: [nodeId: string]
   'editor-template-applied': []
 }>()
 
@@ -1509,7 +1510,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
       <button v-if="quote" type="button" class="doc-view__crumb-item" @click="saveHighlight">保存划线</button>
       <nav v-if="crumbTrail.length" class="doc-view__crumb">
         <template v-for="(item, index) in crumbTrail" :key="item.id">
-          <span class="doc-view__crumb-item">{{ item.title }}</span>
+          <button type="button" class="doc-view__crumb-item" @click="emit('locate', item.id)">{{ item.title }}</button>
           <span v-if="index < crumbTrail.length - 1" class="doc-view__crumb-sep">/</span>
         </template>
       </nav>

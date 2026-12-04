@@ -78,8 +78,9 @@ export type SemanticHit = {
   score: number
 }
 
-export function semanticSearch(projectId: string, query: string, limit = 10) {
+export function semanticSearch(projectId: string, query: string, limit = 10, includeArchived = false) {
   const qs = new URLSearchParams({ q: query, limit: String(limit) })
+  if (includeArchived) qs.set('includeArchived', '1')
   return apiRequest<SemanticHit[]>(`/projects/${projectId}/knowledge/semantic?${qs.toString()}`, {
     cache: 'no-store',
   })

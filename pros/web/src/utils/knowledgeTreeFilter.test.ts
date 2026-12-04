@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   TREE_TYPE_FILTERS,
   filterTreeByType,
+  keepMissingSummary,
   isTreeTypeFilter,
   matchesTypeFilter,
   splitHighlight,
@@ -92,6 +93,17 @@ describe('knowledgeTreeFilter · 匹配判定', () => {
     expect(treeTypeFilterOption('nope' as never).value).toBe('all')
     expect(isTreeTypeFilter('nope')).toBe(false)
     expect(isTreeTypeFilter('sheet')).toBe(true)
+  })
+})
+
+describe('keepMissingSummary', () => {
+  it('留下无摘要的内容，并带上父文件夹', () => {
+    const nodes = [
+      { id: 'f', parentId: null, nodeType: 'folder', summary: '' },
+      { id: 'a', parentId: 'f', nodeType: 'doc', summary: '' },
+      { id: 'b', parentId: 'f', nodeType: 'doc', summary: '有摘要' },
+    ]
+    expect(keepMissingSummary(nodes).map((node) => node.id)).toEqual(['f', 'a'])
   })
 })
 

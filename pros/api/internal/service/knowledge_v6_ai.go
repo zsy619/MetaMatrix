@@ -191,7 +191,7 @@ func (s *KnowledgeService) embedChunks(ctx context.Context, chunks []string) [][
 }
 
 // SemanticSearch 在空间内做向量召回。
-func (s *KnowledgeService) SemanticSearch(ctx context.Context, ownerID, projectID uuid.UUID, query string, limit int) ([]SemanticHit, error) {
+func (s *KnowledgeService) SemanticSearch(ctx context.Context, ownerID, projectID uuid.UUID, query string, limit int, includeArchived bool) ([]SemanticHit, error) {
 	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
@@ -251,7 +251,63 @@ func (s *KnowledgeService) SemanticSearch(ctx context.Context, ownerID, projectI
 			Score:      item.score,
 		})
 	}
+	if !includeArchived {
+		out = s.dropArchivedOnlySemantic(projectID, out)
+	}
 	return out, nil
+}
+
+// dropArchivedOnlySemantic 去掉「目录里只剩归档节点」的文档。没挂进目录的文档留下。
+func (s *KnowledgeService) dropArchivedOnlySemantic(projectID uuid.UUID, hits []SemanticHit) []SemanticHit {
+	if len(hits) == 0 || s.db == nil {
+		return hits
+	}
+	ids := make([]string, 0, len(hits))
+	for _, hit := range hits {
+		if hit.DocumentID != "" {
+			ids = append(ids, hit.DocumentID)
+		}
+	}
+	if len(ids) == 0 {
+		return hits
+	}
+	type row struct {
+		DocumentID uuid.UUID
+		ArchivedAt *time.Time
+	}
+	var rows []row
+	if err := s.db.Table("kb_nodes").
+		Select("document_id, archived_at").
+		Where("project_id = ? AND trashed_at IS NULL AND document_id IN ?", projectID, ids).
+		Find(&rows).Error; err != nil {
+		return hits
+	}
+	live := map[string]bool{}
+	archived := map[string]bool{}
+	for _, row := range rows {
+		id := row.DocumentID.String()
+		if row.ArchivedAt == nil {
+			live[id] = true
+		} else {
+			archived[id] = true
+		}
+	}
+	return omitArchivedSemanticHits(hits, live, archived, false)
+}
+
+// omitArchivedSemanticHits 保留仍有未归档节点的文档，以及没有目录节点的文档。
+func omitArchivedSemanticHits(hits []SemanticHit, live, archived map[string]bool, includeArchived bool) []SemanticHit {
+	if includeArchived {
+		return hits
+	}
+	out := make([]SemanticHit, 0, len(hits))
+	for _, hit := range hits {
+		if archived[hit.DocumentID] && !live[hit.DocumentID] {
+			continue
+		}
+		out = append(out, hit)
+	}
+	return out
 }
 
 // chunkDocIDs 收集命中切片涉及的文档 ID。

@@ -191,7 +191,7 @@ func TestKnowledgeV6SemanticAndMinutes(t *testing.T) {
 	if count == 0 {
 		t.Fatal("expected at least one chunk")
 	}
-	hits, err := svc.SemanticSearch(t.Context(), owner, project.ID, "渠道优化", 5)
+	hits, err := svc.SemanticSearch(t.Context(), owner, project.ID, "渠道优化", 5, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,5 +215,20 @@ func TestKnowledgeV6SemanticAndMinutes(t *testing.T) {
 	}
 	if len(minutes.Decisions) == 0 {
 		t.Fatal("expected decisions")
+	}
+}
+
+func TestOmitArchivedSemanticHits(t *testing.T) {
+	hits := []SemanticHit{
+		{DocumentID: "live"},
+		{DocumentID: "archived"},
+		{DocumentID: "loose"},
+	}
+	got := omitArchivedSemanticHits(hits, map[string]bool{"live": true}, map[string]bool{"archived": true, "live": true}, false)
+	if len(got) != 2 || got[0].DocumentID != "live" || got[1].DocumentID != "loose" {
+		t.Fatalf("got %#v", got)
+	}
+	if all := omitArchivedSemanticHits(hits, nil, map[string]bool{"archived": true}, true); len(all) != 3 {
+		t.Fatalf("include archived = %d", len(all))
 	}
 }

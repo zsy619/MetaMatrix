@@ -985,7 +985,7 @@ func (s *KnowledgeService) mergeSemanticAnswers(ownerID uuid.UUID, projectID *uu
 	if projectID == nil {
 		return answers
 	}
-	hits, err := s.SemanticSearch(context.Background(), ownerID, *projectID, question, limit)
+	hits, err := s.SemanticSearch(context.Background(), ownerID, *projectID, question, limit, false)
 	if err != nil || len(hits) == 0 {
 		return answers
 	}
