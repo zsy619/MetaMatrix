@@ -17,6 +17,8 @@ const emit = defineEmits<{
   back: []
   /** 在该文件夹下新建子节点。 */
   create: [folder: KnowledgeNode]
+  /** 打开导入，父级就是这个文件夹。 */
+  'import-files': [folder: KnowledgeNode]
 }>()
 
 const TYPE_LABEL: Record<string, string> = {
@@ -81,7 +83,15 @@ function formatTime(value?: string): string {
           <span class="fp__col-ops">操作</span>
         </div>
 
-        <p v-if="!rows.length" class="fp__empty">这个文件夹还是空的，先新建一个子文档。</p>
+        <div v-if="!rows.length" class="fp__empty">
+          <p>这个文件夹还是空的。</p>
+          <div class="fp__empty-actions">
+            <button type="button" class="fp__create" @click="emit('create', folder)">从模板新建</button>
+            <button type="button" class="fp__create" @click="emit('import-files', folder)">导入文件</button>
+            <button type="button" class="fp__create" @click="emit('create', folder)">新建文档</button>
+          </div>
+          <p class="fp__empty-note">也可以把文件拖到左侧目录。</p>
+        </div>
 
         <button
           v-for="row in rows"
@@ -274,6 +284,19 @@ button.fp__row:hover {
   text-align: center;
   font-size: 13px;
   color: var(--ent-text-2, #5a6472);
+}
+.fp__empty p {
+  margin: 0;
+}
+.fp__empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.fp__empty .fp__empty-note {
+  margin-top: 10px;
+  font-size: 12px;
 }
 </style>
 

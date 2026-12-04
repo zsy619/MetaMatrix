@@ -112,6 +112,8 @@ export type LiveCollabOptions = {
   ydoc: Y.Doc
   htmlProvider?: () => string
   onError?: (err: Error) => void
+  /** 断线重试与恢复。attempt 从 1 开始；online 表示这次重连已经连上。 */
+  onLink?: (info: { state: 'offline' | 'online'; attempt: number }) => void
   onPresence?: (users: unknown[]) => void
   onHello?: (info: { canWrite: boolean; role: string }) => void
   /** 写权限被收回或连接被服务端踢掉时调用；宿主应立刻把编辑器改为只读。 */
@@ -156,6 +158,12 @@ export type LiveCollabOptions = {
   recorderContext?: () => { actorId?: string | null; blockId?: string | null } | null
   /** 时间源，测试可注入。 */
   now?: () => number
+}
+
+/** 断线重试时给用户看的那一句。连上之后返回空串。 */
+export function collabLinkText(info: { state: 'offline' | 'online'; attempt: number }): string {
+  if (info.state !== 'offline' || info.attempt < 1) return ''
+  return `连接已断开，正在重试第 ${info.attempt} 次`
 }
 
 /** 背压提示载荷。 */
@@ -309,9 +317,11 @@ export class LiveCollabSession {
       }
       const onOpen = () => {
         this.opened = true
+        const recovered = this.attempts > 0
         this.attempts = 0
         this.connectWait = null
         this.bp.noteLink('online')
+        if (recovered) this.opts.onLink?.({ state: 'online', attempt: 0 })
         resolve()
       }
       const onError = () => {
@@ -521,6 +531,7 @@ export class LiveCollabSession {
     const base = this.opts.reconnectBaseMs ?? DEFAULT_RECONNECT_BASE_MS
     const delay = Math.min(MAX_RECONNECT_MS, base * 2 ** this.attempts)
     this.attempts += 1
+    this.opts.onLink?.({ state: 'offline', attempt: this.attempts })
     const schedule = this.opts.schedule ?? setTimeout
     this.reconnectTimer = schedule(() => {
       this.reconnectTimer = null

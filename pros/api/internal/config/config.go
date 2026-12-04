@@ -47,6 +47,11 @@ type Config struct {
 	BaseRateLimitRPS int
 	// BaseRateLimitBurst 是多维表格接口允许的突发请求数。
 	BaseRateLimitBurst int
+	// ShareRateLimitRPS 是分享页公开接口的**按 IP** 限流（每秒请求数）。
+	// 分享页不需要登录态，走不了按用户限流；不设限就会被批量抓正文。
+	ShareRateLimitRPS int
+	// ShareRateLimitBurst 是分享页公开接口允许的突发请求数。
+	ShareRateLimitBurst int
 	// RedisURL 是可选的 Redis 地址，用于跨实例 presence / 光标广播。
 	// 留空或连不上时降级为同实例（内存+kb_presence），服务仍启动。
 	// Redis 不是文档或 Yjs 持久化。
@@ -200,6 +205,8 @@ func Load() Config {
 		PasswordReset:            loadPasswordResetConfig(),
 		KnowledgeTrashKeepDays:   intEnv("KNOWLEDGE_TRASH_KEEP_DAYS", 30),
 		KnowledgeVersionKeep:     intEnv("KNOWLEDGE_VERSION_KEEP", 50),
+		ShareRateLimitRPS:        intEnv("SHARE_RATE_LIMIT_RPS", 5),
+		ShareRateLimitBurst:      intEnv("SHARE_RATE_LIMIT_BURST", 20),
 		AI: AIConfig{
 			BaseURL:        strings.TrimSpace(os.Getenv("AI_BASE_URL")),
 			APIKey:         strings.TrimSpace(os.Getenv("AI_API_KEY")),

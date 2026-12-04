@@ -211,6 +211,7 @@ func documentHTML(doc *model.CanvasDocument) string {
 	if doc == nil || len(doc.CurrentData) == 0 {
 		return ""
 	}
+	notePayloadSchema(doc.CurrentData, "documentHTML")
 	var payload struct {
 		HTML string `json:"html"`
 	}
@@ -310,6 +311,8 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 		}, nil
 	}
 	html := documentHTML(&doc)
+	allowCopy := share.AllowCopy && s.docShareDownloadAllowed(doc.ID)
+	html = shareHTMLFor(html, share.Role, allowCopy)
 	// 分享访问审计：同一文档 5 分钟内只记一次，避免轮询刷事件。
 	s.auditShareAccess(share)
 	return &SharedDoc{
@@ -319,7 +322,7 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 		Title:     doc.Title,
 		HTML:      html,
 		ExpiresAt: share.ExpiresAt,
-		AllowCopy: share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
+		AllowCopy: allowCopy,
 		AllowedExports: ParseAllowedExports(share.AllowedExports),
 		ExportsBlocked: ShareExportBlocked(share.AllowedExports),
 	}, nil
@@ -679,6 +682,8 @@ type KnowledgeSearchFilter struct {
 	// SpaceID 把检索范围限制在某个知识库内。
 	// nil 表示「全部知识库」（项目级口径，历史行为）。
 	SpaceID *uuid.UUID
+	// IncludeArchived 为真时，已归档节点也进入结果。默认排除，避免搜到已经收起来的文档。
+	IncludeArchived bool
 }
 
 // SearchSpace 在知识空间内检索节点与文档，支持作者、类型、时间过滤与排序。

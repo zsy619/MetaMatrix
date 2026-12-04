@@ -298,6 +298,10 @@ function createInFolder(folder: KnowledgeNode) {
   treeRef.value?.openQuickCreate(folder.id)
 }
 
+function importInFolder(folder: KnowledgeNode) {
+  treeRef.value?.openImport(folder.id)
+}
+
 /** 目录树刷新后，同步右侧打开着的文件夹子列表。 */
 function onTreeUpdated() {
   // 树重载后节点对象会换新：把右侧打开着的面板重新绑到新对象，标题 / 图标才不是旧的。
@@ -535,6 +539,7 @@ loadSpaces()
             @open="openFolderChild"
             @back="openHome"
             @create="createInFolder"
+            @import-files="importInFolder"
           />
           <DocView
             v-else-if="activeDocumentId && !showHome"

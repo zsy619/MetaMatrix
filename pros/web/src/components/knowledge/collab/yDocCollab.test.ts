@@ -13,6 +13,7 @@ import {
   encodeYUpdate,
   isCollabRevokedMessage,
   LiveCollabSession,
+  collabLinkText,
 } from './yDocCollab'
 
 const editors: Editor[] = []
@@ -243,6 +244,7 @@ describe('LiveCollabSession 心跳与重连', () => {
     const sockets = [first, second]
     let idx = 0
     const scheduled: Array<() => void> = []
+    const links: string[] = []
     const session = new LiveCollabSession({
       documentId: 'd1',
       token: 't',
@@ -250,6 +252,7 @@ describe('LiveCollabSession 心跳与重连', () => {
       socketURL: 'ws://example.test/collab',
       heartbeatIntervalMs: 0,
       reconnectBaseMs: 1,
+      onLink: (info) => links.push(collabLinkText(info) || 'online'),
       socketFactory: () => sockets[Math.min(idx++, sockets.length - 1)]!,
       schedule: (fn) => {
         scheduled.push(fn)
@@ -265,12 +268,14 @@ describe('LiveCollabSession 心跳与重连', () => {
     )
     first.close()
     expect(scheduled.length).toBe(1)
+    expect(links).toContain('连接已断开，正在重试第 1 次')
     ydoc.getMap('m').set('offline', 'yes')
     const connecting = Promise.resolve().then(() => scheduled[0]!())
     // 先触发重连，再打开第二根插座。
     await Promise.resolve()
     second.open()
     await connecting
+    expect(links.at(-1)).toBe('online')
     await new Promise((r) => setTimeout(r, 0))
     expect(second.sent.some((s) => s.includes('"after":3'))).toBe(true)
     expect(second.sent.some((s) => s.includes('"type":"update"'))).toBe(true)

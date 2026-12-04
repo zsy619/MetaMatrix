@@ -167,3 +167,56 @@ func TestSearchSpaceDegradedSkipsBodyMatch(t *testing.T) {
 		t.Fatalf("hits = %d, want 0（标题模式不该命中正文）", len(hits))
 	}
 }
+
+// 默认检索不返回已归档节点；显式打开 IncludeArchived 后才出现。
+func TestSearchSpaceHidesArchivedUnlessAsked(t *testing.T) {
+	db, owner, project, svc := openSearchSQLite(t)
+	now := time.Now()
+	past := now.Add(-time.Hour)
+	for _, spec := range []struct {
+		title    string
+		archived *time.Time
+	}{
+		{title: "在架笔记", archived: nil},
+		{title: "归档笔记", archived: &past},
+	} {
+		docID := uuid.New()
+		if err := db.Create(&searchDocSQLite{
+			ID: docID, OwnerUserID: owner, CanvasType: "doc", Title: spec.title,
+			CurrentData: datatypes.JSON(`{}`), ContentText: spec.title,
+			ProjectID: &project.ID, CreatedAt: now, UpdatedAt: now,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&knowledgeNodeSQLite{
+			ID: uuid.New(), ProjectID: project.ID, NodeType: "doc",
+			DocumentID: &docID, Title: spec.title, CreatedBy: owner,
+			ArchivedAt: spec.archived, CreatedAt: now, UpdatedAt: now,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hits, err := svc.SearchSpace(owner, project.ID, KnowledgeSearchFilter{Query: "笔记"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].Title != "在架笔记" {
+		t.Fatalf("default hits = %#v, want only 在架笔记", titlesOf(hits))
+	}
+	hits, err = svc.SearchSpace(owner, project.ID, KnowledgeSearchFilter{Query: "笔记", IncludeArchived: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 2 {
+		t.Fatalf("include archived hits = %#v, want both", titlesOf(hits))
+	}
+}
+
+func titlesOf(hits []KnowledgeSearchHit) []string {
+	out := make([]string, len(hits))
+	for i, hit := range hits {
+		out[i] = hit.Title
+	}
+	return out
+}

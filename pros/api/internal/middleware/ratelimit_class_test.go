@@ -27,3 +27,29 @@ func TestPathClassNormalizesResourceIDs(t *testing.T) {
 		t.Fatalf("非 ID 段被误替换：%s", d)
 	}
 }
+
+func TestPublicPathClassCollapsesShareTokens(t *testing.T) {
+	a := PublicPathClass("/knowledge/shares/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaaxxxx")
+	b := PublicPathClass("/knowledge/shares/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbbxxxx")
+	if a != b || a != "/knowledge/shares/:id" {
+		t.Fatalf("分享 token 应归一成同一类：%s vs %s", a, b)
+	}
+	comments := PublicPathClass("/knowledge/shares/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbbxxxx/comments")
+	if comments != "/knowledge/shares/:id/comments" {
+		t.Fatalf("评论接口类别不对：%s", comments)
+	}
+	if comments == a {
+		t.Fatal("读分享和写评论不应共用一个桶")
+	}
+
+	lim := NewRateLimiter(1000, 1)
+	if !lim.Allow("203.0.113.8|" + a) {
+		t.Fatal("first request should pass")
+	}
+	if lim.Allow("203.0.113.8|" + b) {
+		t.Fatal("same IP on another token should share the bucket")
+	}
+	if !lim.Allow("203.0.113.9|" + b) {
+		t.Fatal("another IP should have its own bucket")
+	}
+}

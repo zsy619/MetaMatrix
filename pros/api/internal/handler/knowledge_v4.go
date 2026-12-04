@@ -154,10 +154,11 @@ func (h *KnowledgeHandler) GlobalSearch(ctx context.Context, c *app.RequestConte
 		return
 	}
 	filter := service.KnowledgeSearchFilter{
-		Query:    string(c.Query("q")),
-		NodeType: string(c.Query("type")),
-		AuthorID: string(c.Query("author")),
-		Sort:     string(c.Query("sort")),
+		Query:           string(c.Query("q")),
+		NodeType:        string(c.Query("type")),
+		AuthorID:        string(c.Query("author")),
+		Sort:            string(c.Query("sort")),
+		IncludeArchived: queryFlagOn(c, "includeArchived"),
 	}
 	limit, _ := strconv.Atoi(string(c.Query("limit")))
 	filter.Limit = limit

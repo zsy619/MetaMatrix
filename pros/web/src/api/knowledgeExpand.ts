@@ -15,6 +15,7 @@ export type DocPolicy = {
   minorEdit: boolean
   tags: string
   publishAt?: string | null
+  ownerId?: string | null
 }
 
 export type AssignedComment = { commentId: string; docId: string; content: string; dueAt?: string }
@@ -134,5 +135,18 @@ export function putDocPolicy(projectId: string, docId: string, body: Partial<Doc
   return apiRequest<DocPolicy>(`/projects/${projectId}/knowledge/docs/${docId}/policy`, {
     method: 'PUT',
     body,
+  })
+}
+
+/**
+ * 评审动作：submit / approve / publish / retract / back。
+ *
+ * 阶段流转由服务端 `AdvanceReview` 裁决：非法流转返回 ErrReviewBlocked，
+ * publish 还要求责任人与标签都已填。
+ */
+export function actReview(projectId: string, docId: string, action: string) {
+  return apiRequest<DocPolicy>(`/projects/${projectId}/knowledge/docs/${docId}/review`, {
+    method: 'POST',
+    body: { action },
   })
 }

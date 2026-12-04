@@ -36,6 +36,7 @@ import AiPanel from './AiPanel.vue'
 import WriteAssist from './WriteAssist.vue'
 import MeetingMinutesDialog from './MeetingMinutesDialog.vue'
 import ShareDialog from './ShareDialog.vue'
+import DocPolicyPanel from './DocPolicyPanel.vue'
 // 图标库按需加载。
 const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 import IconGlyph from '../common/IconGlyph.vue'
@@ -51,7 +52,7 @@ import {
 } from '../../api/documents'
 import { diffBlockPatches } from '../../utils/rteBlockPatch'
 import { apiRequestBlob, getToken } from '../../api/http'
-import { LiveCollabSession, createCollabYDoc } from './collab/yDocCollab'
+import { LiveCollabSession, collabLinkText, createCollabYDoc } from './collab/yDocCollab'
 import { attachRestoredYjsState, planVersionRestore, type RestoredVersion } from './collab/yDocVersion'
 import { isCollabWritable } from './collab/collabOfflineQueue'
 import { collabCaretColor } from './collab/collabAwareness'
@@ -163,6 +164,8 @@ const collabWritable = ref(true)
  * 这里只做非阻塞提示，不打断编辑。
  */
 const collabDegraded = ref(false)
+/** 协同断线重试时的人话，连上后清空。 */
+const collabLinkNote = ref('')
 const collabDegradeReason = ref('')
 const collabRecovered = ref(false)
 const collabBackpressureMetrics = ref<CollabBackpressureMetrics | null>(null)
@@ -187,6 +190,7 @@ const draftKeeper = createDraftKeeper(defaultDraftAdapter())
 const draftKey = () => `doc:${props.documentId}`
 const draftOffer = ref<RteDraft | null>(null)
 const policyFrozen = ref(false)
+const policyVisible = ref(false)
 const readingNote = ref('')
 const neighborPrev = ref('')
 const neighborNext = ref('')
@@ -497,6 +501,7 @@ function stopLiveCollab() {
   collabDegradeReason.value = ''
   collabRecovered.value = false
   collabBackpressureMetrics.value = null
+  collabLinkNote.value = ''
   if (collabOn.value) editorSessionKey.value += 1
   collabOn.value = false
 }
@@ -530,6 +535,9 @@ async function startLiveCollab(token: string, ydoc: YDoc): Promise<boolean> {
     ticketProvider: async () => (await requestCollabTicket(props.documentId)).ticket,
     ydoc,
     htmlProvider: () => html.value,
+    onLink: (info) => {
+      collabLinkNote.value = collabLinkText(info)
+    },
     onError: (err) => {
       // 权限收回走 onRevoked / hello，不要提示「继续本地编辑」。
       if (err && /read-only|access revoked/i.test(String(err.message || ''))) {
@@ -1541,6 +1549,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
             </el-avatar>
           </el-avatar-group>
           <span v-if="collabOn" class="doc-view__presence-count">在线 {{ presence.length }}</span>
+          <span v-if="collabLinkNote" class="doc-view__presence-count">{{ collabLinkNote }}</span>
         </div>
         <CollabDegradeNotice
           :degraded="collabDegraded"
@@ -1640,6 +1649,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item @click="saveAsTemplate">另存为模板</el-dropdown-item>
+              <el-dropdown-item @click="policyVisible = true">治理策略</el-dropdown-item>
               <el-dropdown-item @click="focusMode = !focusMode">
                 {{ focusMode ? '退出专注模式' : '专注模式' }}
               </el-dropdown-item>
@@ -1853,6 +1863,13 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
       :parent-id="props.nodeId ?? null"
     />
     <ShareDialog :document-id="documentId" :project-id="projectId" :visible="shareVisible" @close="shareVisible = false" />
+    <DocPolicyPanel
+      :visible="policyVisible"
+      :project-id="props.projectId"
+      :document-id="props.documentId"
+      @close="policyVisible = false"
+      @changed="(policy) => (policyFrozen = !!policy.frozen)"
+    />
     <SaveConflictPanel
       v-if="conflictOpen"
       :versions="{ mineHtml: conflictMineHtml, theirsHtml: conflictTheirsHtml }"

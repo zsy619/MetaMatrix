@@ -192,6 +192,9 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 		}
 		q = q.Where(cond, args...)
 	}
+	if !f.IncludeArchived {
+		q = q.Where("archived_at IS NULL")
+	}
 	var nodes []model.KnowledgeNode
 	if err := q.Order("updated_at DESC").Limit(f.Limit * 2).Find(&nodes).Error; err != nil {
 		return nil, err
@@ -260,6 +263,13 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 			docQ = docQ.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
 		}
 		docQ = s.excludeArchivedSpaces(docQ, true)
+		// 归档节点的文档不能从「未挂目录」这条路漏回来。
+		if !f.IncludeArchived {
+			docQ = docQ.Where(`id NOT IN (
+				SELECT document_id FROM kb_nodes
+				WHERE document_id IS NOT NULL AND archived_at IS NOT NULL AND trashed_at IS NULL
+			)`)
+		}
 		var loose []model.CanvasDocument
 		if err := docQ.Order("updated_at DESC").Limit(f.Limit).Find(&loose).Error; err != nil {
 			return nil, err

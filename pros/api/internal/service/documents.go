@@ -617,6 +617,11 @@ func (s *DocumentsService) Create(ownerID uuid.UUID, in CreateDocumentInput) (*m
 			return nil, err
 		}
 	}
+	normalized, schemaVersion, err := normalizePayloadSchema(data)
+	if err != nil {
+		return nil, err
+	}
+	data = normalized
 	var meta map[string]interface{}
 	_ = json.Unmarshal(data, &meta)
 
@@ -632,11 +637,6 @@ func (s *DocumentsService) Create(ownerID uuid.UUID, in CreateDocumentInput) (*m
 		canvasType = *in.CanvasType
 	} else if t, ok := meta["type"].(string); ok && t != "" {
 		canvasType = t
-	}
-
-	schemaVersion := 1
-	if sv, ok := meta["schemaVersion"].(float64); ok {
-		schemaVersion = int(sv)
 	}
 
 	var templateID *string
@@ -685,7 +685,7 @@ func (s *DocumentsService) Create(ownerID uuid.UUID, in CreateDocumentInput) (*m
 		CreatedAt:    now,
 	}
 
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(doc).Error; err != nil {
 			return err
 		}
@@ -1014,6 +1014,11 @@ func (s *DocumentsService) Update(ownerID, docID uuid.UUID, in UpdateDocumentInp
 	if err := validatePayload(in.CurrentData); err != nil {
 		return nil, err
 	}
+	normalized, schemaVer, err := normalizePayloadSchema(in.CurrentData)
+	if err != nil {
+		return nil, err
+	}
+	in.CurrentData = normalized
 	operationID := strings.TrimSpace(in.OperationID)
 	if in.OperationID != "" && operationID == "" {
 		return nil, ErrValidation
@@ -1146,6 +1151,9 @@ func (s *DocumentsService) Update(ownerID, docID uuid.UUID, in UpdateDocumentInp
 			}
 			// 只有内容确实变化才重写大 JSON；元数据保存不再触碰 current_data。
 			updates["current_data"] = datatypes.JSON(in.CurrentData)
+			updates["schema_version"] = schemaVer
+		} else if doc.SchemaVersion != schemaVer {
+			updates["schema_version"] = schemaVer
 		}
 		if in.Title != nil && *in.Title != "" {
 			updates["title"] = *in.Title

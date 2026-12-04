@@ -117,6 +117,8 @@ func handleDocErr(c *app.RequestContext, err error, doc interface{}) bool {
 		Fail(c, http.StatusBadRequest, "validation failed", "validation_error")
 	case errors.Is(err, service.ErrPayloadTooLarge):
 		Fail(c, http.StatusRequestEntityTooLarge, "payload too large", "payload_too_large")
+	case errors.Is(err, service.ErrSchemaTooNew):
+		Fail(c, http.StatusConflict, "document schema is newer than this server", "schema_too_new")
 	default:
 		log.Printf("document error: %v", err)
 		Internal(c, "request failed")

@@ -789,6 +789,8 @@ export function searchKnowledgeSpace(
     spaceId?: string | null
     /** 只搜这个文件夹及其子孙。 */
     folderId?: string | null
+    /** 为真时结果包含已归档节点。默认排除。 */
+    includeArchived?: boolean
   } = {},
 ) {
   const query = new URLSearchParams()
@@ -799,6 +801,7 @@ export function searchKnowledgeSpace(
   if (params.limit) query.set('limit', String(params.limit))
   if (params.spaceId) query.set('spaceId', params.spaceId)
   if (params.folderId) query.set('folderId', params.folderId)
+  if (params.includeArchived) query.set('includeArchived', '1')
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return apiRequest<KnowledgeSearchHit[]>(
     `/projects/${projectId}/knowledge/search${suffix}`,
@@ -1006,7 +1009,14 @@ export function saveDocAsTemplate(documentId: string, label: string) {
 
 /** 跨项目检索。 */
 export function globalSearchKnowledge(
-  params: { q?: string; projectId?: string; nodeType?: string; sort?: string; limit?: number } = {},
+  params: {
+    q?: string
+    projectId?: string
+    nodeType?: string
+    sort?: string
+    limit?: number
+    includeArchived?: boolean
+  } = {},
 ) {
   const query = new URLSearchParams()
   if (params.q) query.set('q', params.q)
@@ -1014,6 +1024,7 @@ export function globalSearchKnowledge(
   if (params.nodeType) query.set('type', params.nodeType)
   if (params.sort) query.set('sort', params.sort)
   if (params.limit) query.set('limit', String(params.limit))
+  if (params.includeArchived) query.set('includeArchived', '1')
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return apiRequest<KnowledgeSearchHit[]>(`/knowledge/search/global${suffix}`, { cache: 'no-store' })
 }

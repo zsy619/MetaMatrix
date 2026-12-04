@@ -31,6 +31,7 @@ func currentDataHTML(data datatypes.JSON) (string, bool) {
 	if len(data) == 0 {
 		return "", false
 	}
+	notePayloadSchema(data, "currentDataHTML")
 	var m map[string]interface{}
 	if err := json.Unmarshal(data, &m); err != nil {
 		return "", false

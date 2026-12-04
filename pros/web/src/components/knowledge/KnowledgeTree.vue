@@ -19,6 +19,7 @@ import {
 } from '../../stores/document'
 import ImportDialog from './ImportDialog.vue'
 import { resolveCreateParent } from './treePlacement'
+import { SEARCH_SYNTAX_HINTS, searchHintsVisible } from '../../utils/kbSearchHints'
 import {
   collapsedStorageKey,
   computeExpandedKeys,
@@ -398,10 +399,41 @@ const searchScope = ref<'space' | 'global'>('space')
 const searchSort = ref<'updated' | 'word' | 'title'>('updated')
 /** 语义检索（106）：开启后用向量召回补充关键词结果。 */
 const semanticSearchOn = ref(false)
+/** 默认不搜已归档节点。开关按项目记在本机。 */
+const searchIncludeArchived = ref(false)
+const searchFocused = ref(false)
+const searchHintsOpen = computed(() => searchHintsVisible(searchFocused.value, searchQuery.value))
 const searchAuthor = ref('')
 const authors = ref<{ id: string; name: string }[]>([])
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let searchSeq = 0
+
+function includeArchivedKey() {
+  return `mm-kb-include-archived-${props.projectId}`
+}
+
+function loadIncludeArchived() {
+  try {
+    searchIncludeArchived.value = localStorage.getItem(includeArchivedKey()) === '1'
+  } catch {
+    searchIncludeArchived.value = false
+  }
+}
+
+function onIncludeArchivedChange() {
+  try {
+    localStorage.setItem(includeArchivedKey(), searchIncludeArchived.value ? '1' : '0')
+  } catch {
+    /* 隐私模式下只在当前会话生效 */
+  }
+  if (searchQuery.value.trim() || searchHits.value.length) void runSearch()
+}
+
+function applySearchHint(example: string) {
+  searchQuery.value = example
+  searchFocused.value = false
+  void runSearch()
+}
 
 function onSearchInput() {
   if (searchTimer) clearTimeout(searchTimer)
@@ -420,6 +452,7 @@ async function runSearch() {
             nodeType: searchType.value === 'all' ? '' : searchType.value,
             sort: searchSort.value === 'updated' ? '' : searchSort.value,
             limit: 30,
+            includeArchived: searchIncludeArchived.value,
           })
         : await knowledgeApi.searchKnowledgeSpace(props.projectId, {
             q: searchQuery.value.trim(),
@@ -427,6 +460,7 @@ async function runSearch() {
             authorId: searchAuthor.value || '',
             sort: searchSort.value === 'updated' ? '' : searchSort.value,
             limit: 30,
+            includeArchived: searchIncludeArchived.value,
             // 「空间检索」= 当前知识库内检索：目录树已经按知识库过滤，
             // 搜出来的结果也必须来自同一个库，否则会让人以为串库了。
             spaceId: props.spaceId || undefined,
@@ -869,7 +903,7 @@ function nodeById(id: string): KnowledgeNode | null {
   return nodes.value.find((n) => n.id === id) ?? null
 }
 
-defineExpose({ setDocTitle, docIcon, setDocIcon, pathOf, nodeOf, nodeById, childrenOf, openQuickCreate })
+defineExpose({ setDocTitle, docIcon, setDocIcon, pathOf, nodeOf, nodeById, childrenOf, openQuickCreate, openImport })
 
 function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, event?: MouseEvent) {
   // 点「⋯」这类操作按钮时不打开文档，只让菜单自己处理。
@@ -931,16 +965,40 @@ function clearSelection() {
   selectionAnchorId.value = null
 }
 
-/**
- * 批量改权限：后端还没有「批量设置可见范围 / 白名单」的接口，
- * 先留一个入口占位，等接口到位后把下面的 TODO 换成真实调用。
- *
- * TODO(api): 需要后端提供
- *   POST /projects/:projectId/knowledge/batch-permission
- *   body: { ids: string[]; visibility: 'space' | 'private'; allowedUsers?: string[] }
- */
+/** 批量改可见范围：逐个走已有的单节点接口，失败的留下名字。 */
+const batchAccessOpen = ref(false)
+const batchAccessVisibility = ref<'space' | 'private'>('space')
+const batchAccessUsers = ref('')
+
 function openBatchPermission() {
-  ElMessage.info('批量改权限待后端接口支持，先按单个节点设置')
+  if (!selectedIds.value.length) return
+  batchAccessVisibility.value = 'space'
+  batchAccessUsers.value = ''
+  batchAccessOpen.value = true
+}
+
+async function saveBatchAccess() {
+  const ids = [...selectedIds.value]
+  const failed: string[] = []
+  for (const id of ids) {
+    try {
+      await knowledgeApiV5.setNodeAccess(props.projectId, id, {
+        visibility: batchAccessVisibility.value,
+        allowedUsers: batchAccessVisibility.value === 'private' ? batchAccessUsers.value : '',
+      })
+    } catch {
+      failed.push(nodes.value.find((node) => node.id === id)?.title || id)
+    }
+  }
+  batchAccessOpen.value = false
+  const ok = ids.length - failed.length
+  if (failed.length) {
+    ElMessage.warning(`已更新 ${ok} 个，失败 ${failed.length} 个：${failed.slice(0, 5).join('、')}`)
+  } else {
+    ElMessage.success(`已更新 ${ok} 个节点的可见范围`)
+    selectedIds.value = []
+  }
+  await load()
 }
 
 // ---------------------------------------------------------------- 最近打开（清单 #43）
@@ -1321,14 +1379,19 @@ async function purgeNode(node: KnowledgeNode) {
 
 async function batch(op: string, value = '') {
   if (!selectedIds.value.length) return
-  await knowledgeApi.batchKnowledgeNodes(props.projectId, {
-    ids: selectedIds.value,
-    op,
-    value,
-  })
-  ElMessage.success(`已处理 ${selectedIds.value.length} 个节点`)
-  selectedIds.value = []
-  await load()
+  const ids = [...selectedIds.value]
+  try {
+    await knowledgeApi.batchKnowledgeNodes(props.projectId, {
+      ids,
+      op,
+      value,
+    })
+    ElMessage.success(`已处理 ${ids.length} 个节点`)
+    selectedIds.value = []
+    await load()
+  } catch {
+    ElMessage.error(`批量操作失败，${ids.length} 个节点都还保持原样，可以再试一次`)
+  }
 }
 
 async function onDrop(dragging: DropTarget, drop: DropTarget, dropType: 'before' | 'after' | 'inner') {
@@ -1392,6 +1455,8 @@ const accessUsers = ref('')
 /** 文件导入：在线文档 / 文件附件双模式（090/091 增强）。 */
 const importOpen = ref(false)
 const importFiles = ref<File[]>([])
+/** 点导入时锁定的父节点。快速创建面板随后关掉，不能再靠 quickOpen 取父级。 */
+const importParentId = ref<string | null>(null)
 
 /** 保存的筛选视图（058）与结果内再筛（059）。 */
 type SavedView = { name: string; type: string; author: string; scope: string; sort: string }
@@ -1426,6 +1491,8 @@ function createParentTitle() {
 }
 
 function createParentId() {
+  // 导入窗已经打开时，父级锁在点「导入」那一刻，避免关掉快速创建面板后掉回根目录。
+  if (importOpen.value) return importParentId.value
   return quickOpen.value ? quickParentId.value : placementParentId()
 }
 
@@ -1572,8 +1639,12 @@ const importFeishuSpaceLink = ref('')
 /** 文件选择器的 accept 过滤：导入图片时只让用户挑图片。 */
 const importAccept = ref('')
 
-function pickFiles(files?: File[], accept = '') {
-  if (!quickOpen.value) quickParentId.value = placementParentId()
+function pickFiles(files?: File[], accept = '', parentId?: string | null) {
+  const parent = parentId !== undefined
+    ? parentId
+    : (quickOpen.value ? quickParentId.value : placementParentId())
+  quickParentId.value = parent
+  importParentId.value = parent
   importFiles.value = files ?? []
   importSource.value = 'local'
   importFeishuLinks.value = ''
@@ -1582,10 +1653,19 @@ function pickFiles(files?: File[], accept = '') {
   importOpen.value = true
 }
 
+/** 从文件夹空态打开导入，父级就是这个文件夹。 */
+function openImport(parentId?: string | null, accept = '') {
+  const parent = parentId === undefined
+    ? placementParentId()
+    : resolveCreateParent(parentId, selectedTreeId.value, nodes.value.map((n) => n.id))
+  pickFiles([], accept, parent)
+}
+
 /** 从飞书导入：在线文档（粘贴链接）或知识空间（整棵树）。 */
 function pickFeishu(source: 'feishuDoc' | 'feishuSpace', preset = '', parentId?: string | null) {
   if (parentId !== undefined) quickParentId.value = parentId
   else if (!quickOpen.value) quickParentId.value = placementParentId()
+  importParentId.value = quickParentId.value
   importFiles.value = []
   importSource.value = source
   importFeishuLinks.value = source === 'feishuDoc' ? preset : ''
@@ -1916,6 +1996,7 @@ onMounted(() => {
   loadViews()
   // 读本地「最近打开」记录（只含 id + 时间戳，非鉴权数据）。
   loadRecentOpened()
+  loadIncludeArchived()
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('mousedown', onDocMouseDown)
   document.addEventListener('keydown', onDocKeydown)
@@ -1997,7 +2078,17 @@ onBeforeUnmount(() => {
         size="small"
         clearable
         @input="onSearchInput"
+        @focus="searchFocused = true"
+        @blur="searchFocused = false"
       />
+      <ul v-if="searchHintsOpen" class="kn-tree__hints">
+        <li v-for="hint in SEARCH_SYNTAX_HINTS" :key="hint.example">
+          <button type="button" @mousedown.prevent="applySearchHint(hint.example)">
+            <code>{{ hint.example }}</code>
+            <span>{{ hint.meaning }}</span>
+          </button>
+        </li>
+      </ul>
       <div class="kn-tree__filters">
         <el-select v-if="showSearchFilters" v-model="searchType" size="small">
           <el-option label="全部类型" value="all" />
@@ -2019,6 +2110,7 @@ onBeforeUnmount(() => {
           <el-option label="字数最多" value="word" />
           <el-option label="标题" value="title" />
         </el-select>
+        <el-checkbox v-model="searchIncludeArchived" size="small" @change="onIncludeArchivedChange">包含归档</el-checkbox>
       </div>
       <div v-if="feishuLink" class="kn-tree__feishu">
         <span>识别到飞书文档链接</span>
@@ -2388,10 +2480,10 @@ onBeforeUnmount(() => {
           <button type="button" class="kn-quick__card" @click="quickBlankDoc">
             <span class="kn-quick__icon">📄</span><span>空白文档</span>
           </button>
-          <button type="button" class="kn-quick__card" @click="pickFiles()">
+          <button type="button" class="kn-quick__card" @click="pickFiles(); quickOpen = false">
             <span class="kn-quick__icon">⬆️</span><span>导入文件</span>
           </button>
-          <button type="button" class="kn-quick__card" @click="quickOpen = false; pickFiles([], 'image/*')">
+          <button type="button" class="kn-quick__card" @click="pickFiles([], 'image/*'); quickOpen = false">
             <span class="kn-quick__icon">🖼️</span><span>导入图片</span>
           </button>
           <button
@@ -2589,6 +2681,25 @@ onBeforeUnmount(() => {
       <template #footer>
         <el-button @click="accessTarget = null">取消</el-button>
         <el-button type="primary" @click="saveAccess">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="batchAccessOpen" title="批量改可见范围" width="420px" append-to-body>
+      <div class="kn-quick">
+        <p class="kn-tree__hint-line">将应用到已选的 {{ selectedIds.length }} 个节点。失败的会留在名单里。</p>
+        <el-radio-group v-model="batchAccessVisibility">
+          <el-radio value="space">空间内可见</el-radio>
+          <el-radio value="private">仅指定成员可见</el-radio>
+        </el-radio-group>
+        <el-input
+          v-model="batchAccessUsers"
+          placeholder="用户 ID，逗号分隔"
+          :disabled="batchAccessVisibility !== 'private'"
+        />
+      </div>
+      <template #footer>
+        <el-button @click="batchAccessOpen = false">取消</el-button>
+        <el-button type="primary" @click="saveBatchAccess">保存</el-button>
       </template>
     </el-dialog>
 
@@ -2854,6 +2965,43 @@ onBeforeUnmount(() => {
   margin-left: 6px;
   font-size: 11px;
   color: var(--ent-text-3, #8a94a3);
+}
+.kn-tree__hints {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 4px;
+  border: 1px solid var(--tg-border, #e6e6e6);
+  border-radius: 12px;
+  background: #fff;
+}
+.kn-tree__hints button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.kn-tree__hints button:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+.kn-tree__hints code {
+  font-size: 12px;
+  color: var(--tg-blue, #3390ec);
+}
+.kn-tree__hints span {
+  font-size: 12px;
+  color: var(--tg-text-2, #707579);
+}
+.kn-tree__hint-line {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--tg-text-2, #707579);
 }
 .kn-tree__feishu {
   display: flex; align-items: center; gap: 8px;

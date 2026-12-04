@@ -357,6 +357,9 @@ func main() {
 	// 多维表格 Base Engine：Base/表/字段/记录/视图/公式 + SSE 事件流。
 	// 多维表格域限流（共享方案 §10.9）：按用户 + 接口限速，超限返回 42901。
 	baseLimiter := middleware.NewRateLimiter(float64(cfg.BaseRateLimitRPS), cfg.BaseRateLimitBurst)
+	// 分享页是公开入口（靠 token 授权、无登录态），必须按 IP 限流：
+	// RateLimit 的维度是「登录用户 × 接口类别」，没有 uid 会直接放行。
+	shareLimiter := middleware.NewRateLimiter(float64(cfg.ShareRateLimitRPS), cfg.ShareRateLimitBurst)
 	// 租户级动态配额：空间成员越多，配额越高（上限由配置控制），
 	// 这样小空间不会因为多人同时操作而误伤，大空间也不会把服务打满。
 	baseLimiter.SetQuotaResolver(func(tenantID string) middleware.Quota {
@@ -659,11 +662,13 @@ func main() {
 	h.POST("/knowledge/ask/global", middleware.AuthRequired(cfg.JWTSecret), knH.AskGlobal)
 
 	// 分享页是公开入口：靠分享 token 授权，不需要登录态。
-	h.GET("/knowledge/shares/:token", knH.SharedDoc)
-	h.POST("/knowledge/shares/:token/export-attempt", knH.ShareExportAttempt)
+	// 按 IP 限流。RateLimit 没有登录用户会直接放行，公开路由必须走这一条。
+	shareLimit := middleware.RateLimitByIP(shareLimiter)
+	h.GET("/knowledge/shares/:token", shareLimit, knH.SharedDoc)
+	h.POST("/knowledge/shares/:token/export-attempt", shareLimit, knH.ShareExportAttempt)
 	h.GET("/knowledge/references/check", middleware.AuthRequired(cfg.JWTSecret), knH.CheckReferencePermissions)
-	h.POST("/knowledge/shares/:token/comments", knH.AddShareComment)
-	h.PUT("/knowledge/shares/:token/content", knH.UpdateShareContent)
+	h.POST("/knowledge/shares/:token/comments", shareLimit, knH.AddShareComment)
+	h.PUT("/knowledge/shares/:token/content", shareLimit, knH.UpdateShareContent)
 
 	// 活动日志查询（当前账号自己的记录）。
 	h.GET("/logs", middleware.AuthRequired(cfg.JWTSecret), logsH.List)

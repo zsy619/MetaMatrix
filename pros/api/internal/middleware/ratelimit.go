@@ -136,6 +136,8 @@ func (l *RateLimiter) Allow(key string) bool {
 	if l == nil {
 		return true
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	return l.allowBucket(l.buckets, key, l.rate, l.capacity)
 }
 
@@ -228,6 +230,20 @@ func PathClass(path string) string {
 	return "/" + strings.Join(segs, "/")
 }
 
+// PublicPathClass 是公开接口的限流类别。
+//
+// 分享 token 不是 UUID（一串 UUID 再拼 8 位），PathClass 不会把它收成 :id。
+// 不收的话，换一个 token 就是一个新桶，同一 IP 扫很多分享链接不会被限住。
+func PublicPathClass(path string) string {
+	segs := strings.Split(strings.Trim(path, "/"), "/")
+	for i, seg := range segs {
+		if isIDSegment(seg) || (i > 0 && segs[i-1] == "shares") {
+			segs[i] = ":id"
+		}
+	}
+	return "/" + strings.Join(segs, "/")
+}
+
 // isIDSegment 判断一个路径段是否是「资源 ID」。
 func isIDSegment(seg string) bool {
 	if seg == "" {
@@ -311,6 +327,54 @@ func RateLimit(limiter *RateLimiter) app.HandlerFunc {
 		}
 		c.Next(ctx)
 	}
+}
+
+// RateLimitByIP 返回一个按**客户端 IP**限流的中间件：超限返回 42901。
+//
+// 为什么需要它：RateLimit 的维度是「登录用户 × 接口类别」，没有登录态就
+// 直接放行。分享页是公开入口（靠 token 授权、不需要登录），走 RateLimit
+// 等于没限 —— 现有 `/public/base-forms/:token` 就是这个情况。
+//
+// 维度是「IP × 接口类别」：同一个 token 换 IP 不共享配额，不同 token 同一 IP
+// 共享配额（抓取者往往就是一台机器扫多个 token）。
+func RateLimitByIP(limiter *RateLimiter) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		if limiter == nil {
+			c.Next(ctx)
+			return
+		}
+		ip := clientIP(c)
+		if ip == "" {
+			// 拿不到来源 IP（极少见）时不拦：宁可漏限流也不要误伤正常访问。
+			c.Next(ctx)
+			return
+		}
+		path := string(c.Request.URI().Path())
+		if !limiter.Allow(ip + "|" + PublicPathClass(path)) {
+			rateLimited(c)
+			return
+		}
+		c.Next(ctx)
+	}
+}
+
+// clientIP 取客户端真实 IP。
+//
+// 服务在 nginx / Caddy 后面时 RemoteAddr 是反代自己的地址，必须优先读
+// X-Forwarded-For 的第一段；取不到再退回 X-Real-IP 与 RemoteAddr。
+func clientIP(c *app.RequestContext) string {
+	if xff := string(c.Request.Header.Peek("X-Forwarded-For")); xff != "" {
+		if idx := strings.Index(xff, ","); idx >= 0 {
+			xff = xff[:idx]
+		}
+		if ip := strings.TrimSpace(xff); ip != "" {
+			return ip
+		}
+	}
+	if real := strings.TrimSpace(string(c.Request.Header.Peek("X-Real-IP"))); real != "" {
+		return real
+	}
+	return strings.TrimSpace(c.ClientIP())
 }
 
 // rateLimited 输出 42901。

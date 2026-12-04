@@ -14,6 +14,12 @@ import (
 	"github.com/google/uuid"
 )
 
+// queryFlagOn 读取 1 / true / yes。用来打开「包含归档」这类默认关闭的开关。
+func queryFlagOn(c *app.RequestContext, key string) bool {
+	raw := strings.TrimSpace(strings.ToLower(string(c.Query(key))))
+	return raw == "1" || raw == "true" || raw == "yes"
+}
+
 // 知识库 3.0 的接口：多维表格/思维导图节点数据、分享链接、历史版本对比、
 // 知识图谱、作者维度检索、在线协作状态、导入（Word/Excel/Markdown/飞书）与智能检索。
 
@@ -453,10 +459,11 @@ func (h *KnowledgeHandler) SearchSpace(ctx context.Context, c *app.RequestContex
 	}
 	limit, _, _, _ := service.NormalizeListPage(string(c.Query("limit")), "")
 	filter := service.KnowledgeSearchFilter{
-		Query:    string(c.Query("q")),
-		AuthorID: string(c.Query("authorId")),
-		NodeType: string(c.Query("nodeType")),
-		Limit:    limit,
+		Query:           string(c.Query("q")),
+		AuthorID:        string(c.Query("authorId")),
+		NodeType:        string(c.Query("nodeType")),
+		Limit:           limit,
+		IncludeArchived: queryFlagOn(c, "includeArchived"),
 	}
 	spaceID, ok := h.scopeSpace(c, uid, projectID)
 	if !ok {
