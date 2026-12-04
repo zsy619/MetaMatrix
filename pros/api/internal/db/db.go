@@ -211,6 +211,9 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureMarkdownSchema(gdb); err != nil {
 		log.Printf("ensureMarkdownSchema warning: %v", err)
 	}
+	if err := ensureDocumentOwnerEpochSchema(gdb); err != nil {
+		log.Printf("ensureDocumentOwnerEpochSchema warning: %v", err)
+	}
 	if err := ensureBaseEngineIndexes(gdb); err != nil {
 		log.Printf("ensureBaseEngineIndexes warning: %v", err)
 	}
@@ -494,7 +497,6 @@ func backfillNodeSpaceByAncestor(gdb *gorm.DB) error {
 func ensureMarkdownSchema(gdb *gorm.DB) error {
 	stmts := []string{
 		`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS content_markdown text NOT NULL DEFAULT ''`,
-		`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS owner_epoch integer NOT NULL DEFAULT 0`,
 	}
 	for _, stmt := range stmts {
 		if err := gdb.Exec(stmt).Error; err != nil {
@@ -502,6 +504,13 @@ func ensureMarkdownSchema(gdb *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// ensureDocumentOwnerEpochSchema 给文档表补所有权代数。
+//
+// 转移所有权时这个数加一。旧所有者本机还攒着的协同离线更新对不上它，进房时丢掉。
+func ensureDocumentOwnerEpochSchema(gdb *gorm.DB) error {
+	return gdb.Exec(`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS owner_epoch integer NOT NULL DEFAULT 0`).Error
 }
 
 // ensureShareSchema 让分享链接同时支持「文档」与「知识库节点」两种对象。
