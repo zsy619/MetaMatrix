@@ -49,6 +49,7 @@ type backupDocumentSQLite struct {
 	Notes           string         `gorm:"type:text"`
 	SchemaVersion   int            `gorm:"not null;default:1"`
 	SaveVersion     int64          `gorm:"not null;default:1"`
+	OwnerEpoch      int            `gorm:"not null;default:0"`
 	CurrentData     datatypes.JSON `gorm:"type:jsonb;not null"`
 	ContentText     string         `gorm:"type:text;not null;default:''"`
 	ContentMarkdown string         `gorm:"type:text;not null;default:''" json:"markdown"`

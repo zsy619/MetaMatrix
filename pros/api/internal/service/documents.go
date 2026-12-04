@@ -1026,6 +1026,9 @@ func (s *DocumentsService) Update(ownerID, docID uuid.UUID, in UpdateDocumentInp
 	if utf8.RuneCountInString(operationID) > maxOperationIDRunes {
 		return nil, ErrValidation
 	}
+	if documentSpaceMoving(s.db, docID) {
+		return nil, ErrSaveConflict
+	}
 	requestHash, err := updateOperationFingerprint(in)
 	if err != nil {
 		return nil, err

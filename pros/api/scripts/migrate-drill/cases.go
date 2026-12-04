@@ -20,6 +20,7 @@ func buildCases(d dialect, renames []renamePair) ([]*drillCase, error) {
 		renameCase(d, renames),
 		renameConflictCase(d, renames),
 		markdownCase(d),
+		ownerEpochCase(d),
 		orderingCase(d),
 	}, nil
 }
@@ -204,6 +205,54 @@ func markdownCase(d dialect) *drillCase {
 		{Name: "回滚后行数不变", Query: `SELECT count(*) FROM kb_documents`, Expect: "4"},
 		{Name: "回滚后中文标题仍在", Query: `SELECT count(*) FROM kb_documents WHERE title = '中文标题：元矩阵'`, Expect: "1"},
 		{Name: "回滚后原列 NULL 仍在", Query: `SELECT count(*) FROM kb_documents WHERE content_html IS NULL`, Expect: "1"},
+	}
+	return c
+}
+
+// ownerEpochCase 演练「文档表补所有权代数」补丁（ensureDocumentOwnerEpochSchema）。
+//
+// 旧结构：kb_documents 没有 owner_epoch 列。
+// 升级：ADD COLUMN NOT NULL DEFAULT 0，存量行保持原值。
+// 回滚：DROP COLUMN。
+func ownerEpochCase(d dialect) *drillCase {
+	const addColumn = `ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS owner_epoch integer NOT NULL DEFAULT 0`
+	c := &drillCase{
+		ID:            "document-owner-epoch",
+		Title:         "文档表补所有权代数（ensureDocumentOwnerEpochSchema）",
+		SourceFile:    "internal/db/db.go",
+		SourceFunc:    "ensureDocumentOwnerEpochSchema",
+		CleanupTables: []string{"kb_documents"},
+		Adapted: map[string]string{
+			"ADD COLUMN IF NOT EXISTS owner_epoch": "SQLite 不支持 ADD COLUMN IF NOT EXISTS；演练先确认列不存在再 ADD COLUMN，语义等价",
+		},
+	}
+	c.OldSchema = []stmt{
+		{Text: `CREATE TABLE kb_documents (id uuid PRIMARY KEY, title text NOT NULL)`},
+	}
+	c.Seed = []stmt{
+		{Text: `INSERT INTO kb_documents (id, title) VALUES ('00000000-0000-0000-0000-0000000000c1', '中文标题：元矩阵')`},
+		{Text: `INSERT INTO kb_documents (id, title) VALUES ('00000000-0000-0000-0000-0000000000c2', '')`},
+	}
+	c.Upgrade = []stmt{
+		{
+			Source: addColumn,
+			Text:   addColumn,
+			SQLite: `ALTER TABLE kb_documents ADD COLUMN owner_epoch integer NOT NULL DEFAULT 0`,
+		},
+	}
+	c.Checks = []check{
+		{Name: "行数不变", Query: `SELECT count(*) FROM kb_documents`, Expect: "2"},
+		{Name: "新列已存在", Query: columnExistsQuery(d, "kb_documents", "owner_epoch"), Expect: "1"},
+		{Name: "存量行默认是 0", Query: `SELECT count(*) FROM kb_documents WHERE owner_epoch = 0`, Expect: "2"},
+		{Name: "中文标题保留", Query: `SELECT count(*) FROM kb_documents WHERE title = '中文标题：元矩阵'`, Expect: "1"},
+	}
+	c.Rollback = []stmt{
+		{Text: `ALTER TABLE kb_documents DROP COLUMN owner_epoch`},
+	}
+	c.RollbackChecks = []check{
+		{Name: "新列已删除", Query: columnExistsQuery(d, "kb_documents", "owner_epoch"), Expect: "0"},
+		{Name: "回滚后行数不变", Query: `SELECT count(*) FROM kb_documents`, Expect: "2"},
+		{Name: "回滚后中文标题仍在", Query: `SELECT count(*) FROM kb_documents WHERE title = '中文标题：元矩阵'`, Expect: "1"},
 	}
 	return c
 }

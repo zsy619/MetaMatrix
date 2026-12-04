@@ -1,6 +1,32 @@
 /** 协同离线队列：按文档隔离存放未发出的 Yjs 更新。不存 token / 密钥。 */
 
 const STORAGE_PREFIX = 'mm-collab-offline-v1:'
+const EPOCH_PREFIX = 'mm-collab-owner-epoch:'
+
+/** 记下这篇文档进房时的所有权代数。转移所有权后代数变了，旧队列不能再发出去。 */
+function browserStorage(): Storage | null {
+  return typeof localStorage === 'undefined' ? null : localStorage
+}
+
+export function readOwnerEpoch(documentId: string, storage: Pick<Storage, 'getItem'> | null = browserStorage()): number {
+  if (!documentId || !storage) return 0
+  const raw = storage.getItem(EPOCH_PREFIX + documentId)
+  const value = Number(raw)
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
+export function writeOwnerEpoch(
+  documentId: string,
+  epoch: number,
+  storage: Pick<Storage, 'setItem' | 'removeItem'> | null = browserStorage(),
+): void {
+  if (!documentId || !storage) return
+  if (!epoch) {
+    storage.removeItem(EPOCH_PREFIX + documentId)
+    return
+  }
+  storage.setItem(EPOCH_PREFIX + documentId, String(epoch))
+}
 const IDB_NAME = 'mm-collab-offline'
 const IDB_STORE = 'queues'
 
@@ -154,7 +180,9 @@ export function defaultOfflineQueueStore(): OfflineQueueStore {
   }
 }
 
+const readOnlyCollabRoles = new Set(['viewer', 'commenter', 'comment'])
+
 export function isCollabWritable(info: { canWrite?: boolean; role?: string }): boolean {
   if (info.canWrite === false) return false
-  return String(info.role || '').toLowerCase() !== 'viewer'
+  return !readOnlyCollabRoles.has(String(info.role || '').toLowerCase())
 }

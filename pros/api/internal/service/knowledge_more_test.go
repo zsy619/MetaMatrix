@@ -19,6 +19,21 @@ type shareMoveSQLite struct {
 
 func (shareMoveSQLite) TableName() string { return "kb_shares" }
 
+func TestSpaceMoveLockRejectsSavesWhileMoving(t *testing.T) {
+	id := uuid.New()
+	if spaceIsMoving(id) {
+		t.Fatal("space should start idle")
+	}
+	unlock := lockSpaceMove(id)
+	if !spaceIsMoving(id) {
+		t.Fatal("space should be marked moving")
+	}
+	unlock()
+	if spaceIsMoving(id) {
+		t.Fatal("space should be idle after unlock")
+	}
+}
+
 func TestMoveSpaceKeepsSourceFromBecomingEmpty(t *testing.T) {
 	db := openProjectsSQLite(t)
 	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeSQLite{}, &searchDocSQLite{}, &shareMoveSQLite{}); err != nil {

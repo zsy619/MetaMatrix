@@ -202,7 +202,18 @@ function findTableBody(view: EditorView, entry: TableEntry): HTMLElement | null 
   return null
 }
 
+function rowElementOf(node: Node | null): HTMLElement | null {
+  let current: Node | null = node
+  while (current) {
+    if (current instanceof HTMLElement && current.tagName === 'TR') return current
+    current = current.parentNode
+  }
+  return null
+}
+
 function reorderRows(body: HTMLElement, entry: TableEntry, sort: TableSortState): void {
+  const selection = typeof document === 'undefined' ? null : document.getSelection()
+  const caretRow = rowElementOf(selection?.anchorNode ?? null)
   const elements = new Map<PmNode, HTMLElement>()
   Array.from(body.children).forEach((child) => {
     const element = child as HTMLElement & { pmViewDesc?: { node?: PmNode } }
@@ -215,6 +226,13 @@ function reorderRows(body: HTMLElement, entry: TableEntry, sort: TableSortState)
     const element = elements.get(row)
     if (element) body.appendChild(element)
   })
+  // 行节点没换，只是 DOM 顺序变了。光标若被浏览器带到另一行，拉回原来那一行。
+  if (!caretRow || !selection || !caretRow.isConnected || caretRow.contains(selection.anchorNode)) return
+  const range = document.createRange()
+  range.selectNodeContents(caretRow)
+  range.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(range)
 }
 
 /** 把视图态排序落到 DOM 行顺序上。文档不动。 */

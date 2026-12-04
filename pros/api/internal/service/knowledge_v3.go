@@ -238,10 +238,24 @@ func (s *KnowledgeService) ResolveShare(token string) (*SharedDoc, error) {
 }
 
 func (s *KnowledgeService) consumeOneTime(share *model.KnowledgeShare) error {
-	if share == nil || !share.OneTime || share.Consumed {
+	if share == nil || !share.OneTime {
 		return nil
 	}
-	return s.db.Model(&model.KnowledgeShare{}).Where("id = ?", share.ID).Update("consumed", true).Error
+	if share.Consumed {
+		return ErrDocumentNotFound
+	}
+	// 条件更新只让先到的请求成功。两个访客同时打开时，后到的 RowsAffected 为 0。
+	res := s.db.Model(&model.KnowledgeShare{}).
+		Where("id = ? AND consumed = ?", share.ID, false).
+		Update("consumed", true)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrDocumentNotFound
+	}
+	share.Consumed = true
+	return nil
 }
 
 // findShareByToken 按 token 取分享记录，顺带校验有效期。
@@ -296,12 +310,12 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 	if kind == "canvas" {
 		s.auditShareAccess(share)
 		return &SharedDoc{
-			Token:     share.Token,
-			Role:      share.Role,
-			Kind:      "canvas",
-			Title:     doc.Title,
-			ExpiresAt: share.ExpiresAt,
-			AllowCopy: share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
+			Token:          share.Token,
+			Role:           share.Role,
+			Kind:           "canvas",
+			Title:          doc.Title,
+			ExpiresAt:      share.ExpiresAt,
+			AllowCopy:      share.AllowCopy && s.docShareDownloadAllowed(doc.ID),
 			AllowedExports: ParseAllowedExports(share.AllowedExports),
 			ExportsBlocked: ShareExportBlocked(share.AllowedExports),
 			Canvas: &SharedCanvas{
@@ -316,13 +330,13 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 	// 分享访问审计：同一文档 5 分钟内只记一次，避免轮询刷事件。
 	s.auditShareAccess(share)
 	return &SharedDoc{
-		Token:     share.Token,
-		Role:      share.Role,
-		Kind:      kind,
-		Title:     doc.Title,
-		HTML:      html,
-		ExpiresAt: share.ExpiresAt,
-		AllowCopy: allowCopy,
+		Token:          share.Token,
+		Role:           share.Role,
+		Kind:           kind,
+		Title:          doc.Title,
+		HTML:           html,
+		ExpiresAt:      share.ExpiresAt,
+		AllowCopy:      allowCopy,
 		AllowedExports: ParseAllowedExports(share.AllowedExports),
 		ExportsBlocked: ShareExportBlocked(share.AllowedExports),
 	}, nil

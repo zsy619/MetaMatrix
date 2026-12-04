@@ -1,372 +1,163 @@
 # 知识库 / 富文本编辑器 深度优化知识点清单 v3（100 条）
 
 > 生成日期：2026-12-04　基线：`main` @ `770a2a3a`
+> 本版只列还没写进前两版、也还没在两批落地记录里收口的优化点。已有能力本身不重复罗列。
 >
-> **去重口径**：本版不重复
-> - [kb-rte-optimization-checklist.md](./kb-rte-optimization-checklist.md)（v1，100 条，含 59 条已落地）
-> - [kb-rte-optimization-checklist-v2.md](./kb-rte-optimization-checklist-v2.md)（v2，100 条未做项）
-> - [kb-rte-optimization-p0p1-batch.md](./kb-rte-optimization-p0p1-batch.md) / [p0p1-batch-2.md](./kb-rte-optimization-p0p1-batch-2.md)（v1/v2 的落地记录）
-> - [base-engine-多维表格-优化清单.md](./base-engine-多维表格-优化清单.md)（多维表格专项）
+> 去重口径：
 >
-> 本版只写**还没做 / 做得不够**的点，且每条都标注了本轮**实际核对过的落点文件**
-> （文件不存在或只有 API 层无 UI 调用的，均已标注）。
+> - [v1](./kb-rte-optimization-checklist.md)：100 条，其中 59 条已落地。那些条目（含仍标 ⬜ 的懒渲染、大表虚拟滚动、断线补偿、关系表、导入进度）本版不再出现。
+> - [v2](./kb-rte-optimization-checklist-v2.md)：100 条未做项。块 JSON 事实源、增量保存、引用重映射、状态机、属性校验、块级 diff、协同回放、分享有效期、检索订阅等，本版不再出现。
+> - [第一批落地](./kb-rte-optimization-p0p1-batch.md)、[第二批落地](./kb-rte-optimization-p0p1-batch-2.md)：命令面板、表格增强、导出 HTML/EPUB、冷启动、背压降级、分享导出白名单、保存在途合并、迁移演练、体积门禁，以及第二批写明的残留风险（LCS 差分、整篇回退盖写、白名单不是防泄密边界）。本版把这些残留收成可执行条目，不把已交付功能再写一遍。
+> - [多维表格优化清单](./base-engine-多维表格-优化清单.md)：排序 500、重算、投影游标、SSE、病毒扫描、列虚拟化等 Base 专项不收入本版。富文本表格与知识库文档的衔接缝可以写。
 >
-> 标注：`⬜` 未做 · `🟡` 有桩/半成品 · `✅` 本轮复核确认已具备（仅作衔接说明）
-> 优先级：`P0` 用户可见失败或数据风险 · `P1` 体验/能力缺口 · `P2` 工程与治理
+> 标注：`⬜` 未做。优先级：`P0` 会丢内容、串数据或越权 · `P1` 日常会碰到的体验缝 · `P2` 治理与一致性。
 
-## 一、导航与查找（1-10）
+## 一、阅读位置与文档切换（1-10）
 
-1. ⬜ **全局快速跳转（⌘K / Ctrl+K）**——当前只有编辑器内的命令面板
-   （`pros/web/src/components/rte/RteCommandPalette.vue`），知识库**页面级**没有跨空间、跨文档、
-   跨节点的统一跳转器。落点：新增 `pros/web/src/components/knowledge/KbQuickSwitcher.vue` +
-   `pros/web/src/utils/kbQuickSwitch.ts`（索引来源复用 `listCatalogViews` 的查询口径）。
-   验收：⌘K 打开后输入 2 个字符即出候选，回车直达文档并把光标放到上次阅读位置。（P1）
-2. ⬜ **文档大纲常驻面板**——`getDocOutline` 只在 `DocProperties.vue` 里当结构统计用，
-   没有像飞书那样的左侧常驻大纲（可点击定位、可拖拽排序、可折叠子树）。
-   落点：`pros/web/src/components/knowledge/DocOutlinePanel.vue` + `api/knowledge_v5.ts`
-   的 `getDocOutline` / `reorderDocOutline` 已有，可直接接。（P1）
-3. ⬜ **目录树键盘全导航**——`KnowledgeTree.vue:1906` 的 `onKeydown` 只处理了少量快捷键，
-   没有 ↑↓←→ 的树形漫游、Home/End 跳首尾、Enter 打开、Space 预览。
-   落点：`pros/web/src/components/knowledge/KnowledgeTree.vue`。（P1）
-4. ⬜ **浏览历史前进/后退**——`stores/documentTabs.ts` 有标签页，但没有跨文档的浏览栈，
-   关闭标签后无法回退到上一份文档。落点：新增 `pros/web/src/utils/kbNavHistory.ts`（环形栈 + 键盘快捷键）。（P2）
-5. ⬜ **最近访问跨端同步**——`listRecentViews` / `knowledgeTreeRecent.ts` 的最近打开只落本机
-   `localStorage`，换设备就没了；`listReadLater` / `listUnread` 已经走服务端，可以对齐口径。
-   落点：`pros/web/src/api/knowledgeExpand.ts`、`pros/web/src/utils/knowledgeTreeRecent.ts`。（P2）
-6. ⬜ **文档缩略图导航**——没有网格视图 / 缩略图墙，目录树只能看标题。
-   落点：新增 `pros/web/src/components/knowledge/KbGridView.vue`（复用 `utils/mediaThumb.ts` 的缩略图管线）。（P2）
-7. ⬜ **长文档 minimap**——`minimap` 在前端只出现一次（无实现）。十万字文档缺缩略导航条，
-   滚动定位全靠大纲。落点：新增 `pros/web/src/components/rte/RteMinimap.vue`（复用 `rtePerfMetrics` 的节点定位）。（P2）
-8. ⬜ **侧栏宽度与折叠态持久化到服务端**——`utils/kbPanelWidth.ts` 只记本机，
-   换设备就丢；`knowledgeWorkspace` 的服务端状态同步通道已经具备（`kbWorkspaceSync.ts`），
-   可直接复用。落点：`pros/web/src/utils/kbPanelWidth.ts` + `api/knowledgeWorkspace.ts`。（P2）
-9. ⬜ **目录树按「类型 / 时间 / 大小 / 自定义」排序**——当前只有固定顺序 + 拖拽，
-   没有排序视图。落点：新增 `pros/web/src/utils/knowledgeTreeSort.ts`。（P2）
-10. ⬜ **空间级审计面板**——后端有 `AuditSpace`（`pros/api/internal/service/knowledge_expand.go:2091`，
-    路由 `GET /spaces/:spaceId/audit`），但**前端零调用**：`api/knowledge.ts` 没有对应封装，
-    `DocAudit.vue` 只看单篇文档。空间管理员没有「这个空间最近谁改了什么」的总览入口。
-    落点：`pros/web/src/api/knowledge.ts` + 新增 `pros/web/src/components/knowledge/SpaceAuditPanel.vue`。（P1）
+1. ⬜ **上一篇 / 下一篇跟随当前范围**——分段控件按当前文件夹、类型筛选和归档状态取相邻篇，而不是按全空间物理顺序。落点：`pros/web/src/components/knowledge/` 文档导航。验收：筛出 3 篇后，下一篇不会跳进筛选外的文档。（P1）
+2. ⬜ **文末预取下一篇**——滚到文末时预取下一篇标题和首屏，进入时不白屏。落点：文档视图滚动监听。验收：慢网下进入下一篇仍先看到标题。（P1）
+3. ⬜ **阅读位置按账号同步**——现有滚动记忆停在本机。换浏览器后从上次读到的块打开。落点：文档阅读进度接口（新列，走 `ensure*Schema`）。验收：A 浏览器读到第三章，B 浏览器打开落在同一块。（P1）
+4. ⬜ **未读按读过的范围清除**——打开文档不等于读完。视口盖过的标题才从未读里划掉，其余保持未读。落点：未读文档列表与大纲视口。验收：只看了开头时，列表仍标未读，副标题写「读到第 2 节」。（P1）
+5. ⬜ **批量标已读可撤销**——一次清掉多篇未读后，短时间内能整批撤回。落点：未读操作条。验收：撤回后未读计数与清空前一致。（P2）
+6. ⬜ **从检索返回时回到原结果位置**——从命中进文档再返回，检索面板停在刚才那一条，而不是回到顶部。落点：检索面板滚动状态。验收：点第 40 条进去再返回，第 40 条仍在视口内。（P1）
+7. ⬜ **同一文档双开时的滚动约定**——两个标签都打开同一篇时，后聚焦的一侧不强制把另一侧拽走；各自记自己的位置。落点：滚动记忆键加上标签 id。验收：左右两标签停在不同章节，互不覆盖。（P1）
+8. ⬜ **演示模式翻页与编辑光标分开记**——退出演示回到进入前的编辑位置，而不是停在最后一屏对应的块。落点：演示模式进出。验收：从第三章进入演示、翻到第五章退出后，光标仍在第三章。（P1）
+9. ⬜ **分享页阅读进度不写回作者**——访客滚动不更新作者的「继续阅读」。落点：分享页滚动。验收：访客读完全文后，作者仍从自己上次的位置打开。（P0）
+10. ⬜ **目录树、分段控件、正文的键盘回路**——Tab 顺序是树 → 上一篇/下一篇 → 正文，Esc 从正文回到树的当前节点。落点：知识库布局焦点。验收：只靠键盘能走完「选节点、换一篇、进入正文、回到树」。（P1）
 
-## 二、富文本交互与输入体验（11-20）
+## 二、搬迁、复制、归档与到点发布（11-20）
 
-11. ⬜ **多光标 / 框选多段同时编辑**——`utils/rteMultiRanges.ts` 的注释已明说
-    「不追求原生多光标（协同下极易错位）」，但**单文档内**（非协同）可以安全支持。
-    落点：`pros/web/src/utils/rteMultiRanges.ts`（新增 `applyToRanges` 的 Ctrl 合并、
-    多处同时输入桩）。（P2）
-12. ⬜ **剪贴板历史面板**——`localStorage` 里没有剪贴板环形缓冲，
-    误复制只能系统层找回。落点：新增 `pros/web/src/utils/rteClipboardHistory.ts`（仅本机、上限 20 条、不落正文）。（P2）
-13. ⬜ **语音输入（Web Speech API）**——`utils/rteTextTidy.ts` 已经把「整理」做成了纯函数，
-    但没有把语音转出的文字走同一条清洗链路。落点：新增 `pros/web/src/utils/rteVoiceInput.ts`。（P2）
-14. ⬜ **输入法候选窗跟随光标（IME 定位）**——`utils/rteIme.ts` 已有 `shortcutBlockedByIme`，
-    但没解决长按候选窗遮挡正文的问题；需要在 composing 态给候选窗预留位置。
-    落点：`pros/web/src/utils/rteIme.ts` + `pros/web/src/components/rte/styles/editor.global.css`。（P2）
-15. ⬜ **右键菜单上下文感知**——`rteBlockMenu.ts` 只在块手柄上有，
-    正文右键应按「当前块类型」给出对应菜单（表格内右键出表格菜单、图表内出图表菜单）。
-    落点：`pros/web/src/components/rte/composables/useRteExtensions.ts`（`handleDOMEvents.contextmenu`）。（P1）
-16. ⬜ **块级「复制为纯文本 / 复制为 Markdown / 复制为链接」**——`rteBlockClipboard.ts` 已有块剪贴板，
-    但复制菜单只有富文本一种形态。落点：`pros/web/src/utils/rteBlockClipboard.ts`、
-    `pros/web/src/utils/rteExportMd.ts`。（P2）
-17. ⬜ **粘贴时保留源站链接与格式开关的记忆化**——`pasteFormatMode` 每次会话重置，
-    用户「总是以纯文本粘贴」的偏好记不住。落点：`pros/web/src/utils/rteViewPrefs.ts`（同款本机偏好容器）。（P2）
-18. ⬜ **全库替换（跨文档）**——`useFindReplace.ts` 只作用于当前编辑器；
-    后端已有 `kb_chunks` 可支撑跨文档检索式替换，但**改写**链路缺失且有风险。
-    落点：新增 `pros/web/src/components/knowledge/KbReplaceAllPanel.vue` + 服务端批量改写接口（必须走
-    `doc_block_patch` 的增量通道，不能整篇重写）。（P1）
-19. ⬜ **文本整理的「自定义规则」**——`rteTextTidy.ts` 的 8 个模式是硬编码的，
-    团队常见的「去除中文括号 / 统一术语 / 去尾随标点」无法自定义。
-    落点：`pros/web/src/utils/rteTextTidy.ts`（规则数组可注入）+ 规则持久化到 `kb_doc_templates` 之外的
-    用户偏好表（按 AGENTS §9 登记新表）。（P2）
-20. ⟡ **大小写转换只有 3 档**——`utils/rteCaseTransform.ts` 支持 `upper/lower/title`，
-    缺 `sentence`（句首大写）与 `toggle`（切换）。落点：`pros/web/src/utils/rteCaseTransform.ts`。（P2）
+11. ⬜ **跨项目搬迁带走或显式断开附属物**——协同房间、未过期分享、媒体引用、未读和定时发布要在搬迁单上逐项勾选；没勾的分享立即失效。落点：知识库搬迁服务。验收：搬完后旧项目里打不开原分享链接，新项目里正文和附件仍在。（P0）
+12. ⬜ **搬迁过程中的写锁**——搬迁未完成时拒绝保存和增量补丁，避免写进已经迁走的项目。落点：文档保存与 `PATCH /documents/:id/blocks`。验收：搬迁中保存返回明确冲突，正文不被写到旧项目。（P0）
+13. ⬜ **复制知识库不复制身份数据**——不复制分享口令、访问流水、未读、检索历史和取证记录。落点：空间复制。验收：副本里这些列表为空，正文和目录结构还在。（P0）
+14. ⬜ **复制时库内引用重映射、库外同步块保持外链**——副本内部的交叉引用指向副本；指向别的知识库的同步块仍指向原处。落点：复制管线与块 ID 映射。验收：副本内链点进副本，外链点进原文档。（P1）
+15. ⬜ **到点发布使用空间时区**——发布时间按知识库时区解释，界面同时写出绝对时间。落点：定时发布。验收：设成「明天 09:00」在该空间时区到达才发布。（P1）
+16. ⬜ **到点发布失败保持草稿**——扫描、权限或附件转换失败时不进入已发布，并通知所有者失败原因。落点：发布任务。验收：失败后树徽标仍是草稿，通知里有原因。（P0）
+17. ⬜ **归档空间退出检索与问答，反链仍可见**——默认不出现在检索、问答和图谱；别处的引用显示「已归档」，不显示正文。落点：检索过滤与引用卡片。验收：归档后关键词搜不到正文，反链卡片没有原文句子。（P1）
+18. ⬜ **免通知的「小改动」按块和敏感字段算**——改标题、改权限、改分享、改到点发布时间永远通知；只改一个普通段落且不命中敏感词才免通知。落点：变更通知。验收：改标题仍有通知，改一个错别字没有。（P1）
+19. ⬜ **所有权转移作废旧所有者的离线队列**——转移完成后，旧所有者未同步的离线编辑不能再写回；在途保存记到新所有者。落点：所有权转移与离线队列。验收：转移后旧端重放被拒绝，文档版本归属新所有者。（P0）
+20. ⬜ **孤儿清理默认跳过仍被引用的节点**——被同步块、分享、表格关联或未过期定时发布指着的节点不进一键清理，清单里写明原因。落点：孤儿节点清理。验收：只被同步块引用的文档留在清单的「跳过」组。（P0）
 
-## 三、表格与数据呈现（21-30）
+## 三、检索历史、建议与语义结果（21-30）
 
-21. ⬜ **表格图表的「数据表」联动编辑**——`useChartPanel.ts` 只能手写 option JSON，
-    飞书是「数据表 ↔ 图表」双向。落点：`pros/web/src/components/rte/chart-panel/ChartPanel.vue`
-    + `pros/web/src/utils/echarts/chartDataMapping.ts`（已有 `tableGridToChartData` 可复用）。（P1）
-22. ⬜ **图表 option 复制到别处的降级规则**——`rte-feishu-gap.md` 记着「复制到飞书只会显示占位文案」，
-    至今没做降级规范。落点：`pros/web/src/utils/rteExportMd.ts` / `rteExportHtmlSingle.ts`
-    （导出时图表降级为「数据表 + 说明」而非一句占位）。（P2）
-23. ⬜ **表格合并单元格的列宽口径分歧**——`utils/rteTableCore.ts:30` 用「视觉列号」展开跨列，
-    但 `rteTableLayout.ts:96` 明确「有合并单元格时不动」，用户看到的是「列宽拖不动」而不是原因说明。
-    落点：`pros/web/src/utils/rteTableCore.ts` + `pros/web/src/components/rte/RteTableEnhanceBar.vue`（给禁用态原因）。（P1）
-24. ⬜ **表格筛选 / 排序态的持久化**——`extensions/rteTableEnhance.ts` 的装饰 key 每次重算，
-    重新打开文档后筛选条件丢失。落点：`pros/web/src/extensions/rteTableEnhance.ts`
-    （条件写进表格 `data-filter` / `data-sort` 属性）。（P1）
-25. ⬜ **表格列宽的批量操作**——`rteTableWidth.ts` 只能逐列拖，没有「按内容自适应 / 全部等宽 /
-    分布剩余空间」的批量入口。落点：`pros/web/src/utils/rteTableWidth.ts`、
-    `pros/web/src/components/rte/RteTableEnhanceBar.vue`。（P1）
-26. ⬜ **表格脚注 / 单元格来源标注**——表格内容与正文之间没有引用关系，
-    无法标注「此数据来自 XX 文档」。落点：新增 `pros/web/src/extensions/rteTableSource.ts`。（P2）
-27. ⬜ **表格公式的调试面板**——`rte-feishu-gap.md` 明确记着「没有公式求值时的调试面板」，
-    至今未做。落点：`pros/web/src/components/rte/RteTableFormulaBar.vue`（展开求值树）。（P2）
-28. ⬜ **表格公式引用跨表**——`utils/rteTableFormula.ts` 只在本表内解析区域，
-    跨表引用（同空间另一张表）完全没有。落点：`pros/web/src/utils/rteTableFormula.ts` +
-    `pros/web/src/utils/rteTableNamedRange.ts`（命名区域已有，跨表解析缺失）。（P2）
-29. ⬜ **表格「粘贴为表格」的 TSV 边界**——`rteWordPaste.ts` 处理 Word 粘贴，
-    但从 Excel 复制的不规则区域（合并单元格、空行）无归一化规则。
-    落点：`pros/web/src/utils/rteWordPaste.ts`。（P1）
-30. ⬜ **表格内的行内公式引用提示**——输入 `=` 时没有候选列表（v2 #25 记为未做，本条是**另一角度**：
-    不仅要候选，还要显示该公式依赖的单元格范围并在表格里高亮）。
-    落点：`pros/web/src/components/rte/RteTableFormulaBar.vue` + `pros/web/src/extensions/rteTableEnhance.ts`。（P2）
+21. ⬜ **检索历史按知识库隔开**——切换知识库后不看到另一个库的历史词。落点：检索历史存储键。验收：A 库搜过的词不出现在 B 库历史里。（P1）
+22. ⬜ **历史不留密级文档的标题和片段**——密级为秘密的命中只记「在秘密文档中命中」，不把标题写入历史。落点：检索历史写入。验收：打开历史看不到秘密文档标题。（P0）
+23. ⬜ **清空历史可只清本机**——提供「只清这台浏览器」和「清掉账号下全部设备」。落点：检索历史。验收：只清本机后，另一台浏览器历史还在。（P2）
+24. ⬜ **搜索建议不盖住语法入口**——建议列表与高级语法入口同时在时，建议不超过一行高度，语法按钮始终可点。落点：检索面板。验收：输入一半时仍能打开高级检索。（P1）
+25. ⬜ **未提交的半截词不进历史**——只有执行检索或点中建议才写入历史。落点：检索框。验收：打了三个字就关掉面板，历史里没有这半截词。（P1）
+26. ⬜ **文件夹范围内的建议**——检索限定在某文件夹时，建议和历史只来自该范围。落点：范围检索。验收：文件夹内无此标题时，不建议出文件夹外的文档。（P1）
+27. ⬜ **关键词结果与语义结果对照**——同一查询并排看到「字面命中」和「语义命中」，并标出只在一侧出现的文档。落点：语义检索面板与关键词面板。验收：能指出一篇只被语义命中、关键词没命中的文档。（P1）
+28. ⬜ **高级检索条件在关闭后可恢复**——关掉弹窗再打开，条件还在；刷新页面前不丢。落点：高级检索弹窗。验收：关掉再开，刚才的三条条件仍在。（P1）
+29. ⬜ **Markdown 文件预览的命中高亮**——目录里的 Markdown 走预览时，检索词在预览里高亮，并说明这不是在线文档块定位。落点：Markdown 在线预览。验收：预览中能看到高亮，跳转说明写的是文件内位置。（P1）
+30. ⬜ **附件文本层单独标来源**——Office / PDF 抽出的字可以被检索，结果徽章写「附件」，不和正文命中混成同一条。落点：检索结果行。验收：同一词在正文和附件各命中一次时，列表是两条。（P1）
 
-## 四、图表与多媒体（31-40）
+## 四、附件预览与右侧面板（31-40）
 
-31. ⬜ **图表的无障碍数据表**——`utils/echarts/chartA11y.ts` 已有 aria 方案，
-    但没有给读屏用户准备的隐藏数据表（`rte-feishu-gap.md` 明确列为未做）。
-    落点：`pros/web/src/utils/echarts/chartA11yDom.ts`。（P1）
-32. ⬜ **图表随暗色编辑区换主题**——`extensions/echartsBlock.ts` 固定浅色白底，
-    暗色编辑区里是一块刺眼的白。落点：`pros/web/src/extensions/echartsBlock.ts`、
-    `pros/web/src/utils/rteChartTheme.ts`（主题文件已有，未接进块）。（P1）
-33. ⬜ **图表 option 跨端降级**——导出 HTML / Markdown / Word 时图表降级为占位文字（不含图）。
-    落点：`pros/web/src/utils/rteExportHtmlSingle.ts`、`rteExportMd.ts`、`rteExportDocx.ts`。（P1）
-34. ⬜ **打印预览面板里图表不渲染**——正式打印与 PDF 走快照路径，
-    但「打印预览」浮层里图表是空的。落点：`pros/web/src/components/rte/RtePortals.vue`、
-    `pros/web/src/utils/rteExportChartSnapshots.ts`（快照函数已有，预览面板未接）。（P1）
-35. ⬜ **图片组内留白可调**——`extensions/imageGroup.ts` 有左右中三种对齐与组内宽度比例，
-    但**图片之间的间距**不能调（`rte-feishu-gap.md` 仍缺项第 5 条）。
-    落点：`pros/web/src/extensions/imageGroup.ts`。（P2）
-36. ⬜ **图片批量重命名 / 批量改路径**——`rteImageDrag.ts` 支持拖拽并排，
-    但批量选中多图后统一改名 / 改存储路径没有入口。落点：`pros/web/src/extensions/rteImage.ts`。（P2）
-37. ⬜ **图片 OCR 文字提取进检索**——正文图片里的文字目前完全不可检索。
-    落点：新增 `pros/web/src/utils/rteImageOcr.ts` + `pros/api/internal/service/knowledge_search.go`（切片侧）。（P1）
-38. ⬜ **视频 / 音频的正文内时长与波形**——`rteAvPickDialog` 能插，
-    但正文里只有播放器占位，没有时长与波形，也不支持音频转文字。落点：
-    `pros/web/src/components/rte/RteAvPickDialog.vue`、`pros/web/src/extensions/rteImage.ts`。（P2）
-39. ⬜ **图片压缩参数的统一策略**——`useMediaLibrary.ts` 有 `imageCompressOnInsert` 开关，
-    但压缩质量 / 最大宽度只有默认值，没有统一的压缩策略配置。
-    落点：`pros/web/src/components/rte/composables/useMediaLibrary.ts`、
-    `pros/web/src/utils/rteViewPrefs.ts`。（P2）
-40. ⬜ **素材库的孤儿清理与引用计数**——素材库图片存 `localStorage`
-    （`metamatrix:rte-image-assets`），正文删了素材库里还留着。
-    落点：`pros/web/src/components/rte/composables/useMediaLibrary.ts`（正文块引用扫描 → 标记未引用）。。（P2）
+31. ⬜ **替换附件后预览缓存按内容失效**——同一节点换了文件，下一次预览不得再显示旧 PDF。落点：Office 预览缓存键。验收：替换后第一次打开就是新文件。（P0）
+32. ⬜ **回落原因可复制**——1:1 预览失败时，原因（缺字体、加密、队列超时、回落成抽取文本）可以整段复制。落点：预览回落提示。验收：复制内容含任务 id 和原因码。（P1）
+33. ⬜ **加密 Office 明确要密码**——带打开密码的文件不转成空白 PDF，提示「需要密码」，并提供回到下载原件。落点：转换服务。验收：加密样本不会生成 0 页 PDF。（P0）
+34. ⬜ **长 PDF 只画可见页**——右侧预览超过 30 页时按页渲染，翻页再取下一页。落点：PDF 内嵌预览。验收：100 页文档首屏 DOM 页节点少于 5。（P1）
+35. ⬜ **从预览摘录进正文**——在预览里选中文字，插入为引用块，带附件名和页码。落点：预览选区菜单。验收：正文出现引用，点来源回到该页。（P1）
+36. ⬜ **记住内嵌还是最大化**——每个用户记住上次是右侧区域内嵌还是显式最大化，下次预览沿用。落点：附件面板偏好。验收：选过最大化后，下一份附件仍先最大化。（P2）
+37. ⬜ **加载失败离开品牌动画**——转换失败或超时后，九宫格动画换成失败说明和重试，不一直转。落点：预览加载态。验收：超时后 1 秒内看到失败文案。（P1）
+38. ⬜ **音视频播放位置按附件记**——播放进度记在该附件上，打开另一篇文档不会接着播上一个文件的时间点。落点：音视频预览。验收：两个音频各记各的进度。（P2）
+39. ⬜ **Markdown 预览里的相对图片**——目录中的 Markdown 文件预览能解析相对路径图片；解析失败列出缺失文件名。落点：Markdown 预览。验收：同目录图片能显示，缺文件有名单。（P1）
+40. ⬜ **面板变高时预览工具栏仍在视口内**——右侧区域高度变化或窗口缩放后，预览工具栏不被顶出屏幕。落点：附件面板布局。验收：高度从 400px 拉到 900px，工具栏仍可见。（P1）
 
-## 五、知识库内容与数据模型（41-50）
+## 五、增量保存落地之后的缝（41-50）
 
-41. ✅ **文档 schema 版本号的迁移链**——写路径已接入 `pros/api/internal/service/doc_schema.go`。
-    上限是 **2** 而不是 1：Y 模型画布的 payload 已经是 `schemaVersion: 2`，空迁移链不能把 1 改写成 2。
-    缺失视为 1；1 和 2 原样保存（不重排 JSON）；高于 2 返回 `schema_too_new` 且不落库；
-    读路径只告警。迁移函数表当前为空，有结构演进时往 `payloadMigrations` 登记即可。（P0）
-42. ⬜ **知识库字段级权限**——`BlockPermissionPanel.vue` 是**块**级，
-    但单个自定义字段（`DocProperties.vue` 的 `updateDocFields`）没有独立可见性。
-    落点：`pros/api/internal/model/knowledge_v5.go`、`pros/web/src/components/knowledge/DocProperties.vue`。（P1）
-43. ✅ **文档密级 / 保密等级的端到端**——文档头部「⋯ → 治理策略」打开
-    `DocPolicyPanel.vue`：密级分段、冻结、保留天数、责任人、标签、定时发布（本地时间换 UTC）、
-    评审流转。发布前会先把表单落库，避免责任人只写在界面上；保存时若阶段已在别处变化，不把阶段退回去。（P0）
-44. ⬜ **文档责任人（owner）与到期复审**——`SpaceMembers.vue` 管的是空间角色，
-    文档级的「谁负责、什么时候该复审」没有。落点：`pros/api/internal/model/knowledge_v3.go`
-    （`kb_documents` 加字段，须按 AGENTS §9 登记）+ `pros/web/src/components/knowledge/DocProperties.vue`。（P1）
-45. ⬜ **文档合并（两篇合成一篇）**——只有 `copyNode` / `DeleteNode`，
-    没有「合并 A + B，保留 A 的身份、吸收 B 的内容与子节点」。落点：
-    `pros/api/internal/service/documents_clone_test.go` 所在包（`documents.go` 需新增 `MergeDocuments`）。（P1）
-46. ⬜ **文档拆分为多篇（按标题切分）**——反向能力，同样缺失。
-    落点：`pros/api/internal/service/documents.go`（`SplitDocument`，按 h1/h2 切块并重建块 ID）。（P2）
-47. ⬜ **块级引用统计（谁引用了我）**——`DocBackrefs.vue` 有反向引用列表，
-    但没有「引用计数」与「引用链深度」，无法判断一个块是不是核心枢纽。
-    落点：`pros/web/src/components/knowledge/DocBackrefs.vue` + `pros/api/internal/service/page_references.go`。（P2）
-48. ⬜ **文档到期 / 归档提醒**——`retention/due` 有接口但只是被动查询，没有到期推送。
-    落点：`pros/api/internal/service/knowledge_v2.go`（保留期）+ 新增定时任务入口
-    （`cmd/server/main.go` 已有 `publish/due` 的定时调用范式可仿）。（P1）
-49. ⬜ **文档「工作区状态」的服务端同步缺少冲突可视化**——`kbWorkspaceSync.ts` 做了三方合并，
-    但冲突时用户看不到「哪几项冲突、选了谁」。落点：`pros/web/src/utils/kbWorkspaceSync.ts`、
-    `pros/web/src/components/knowledge/KbWorkbench.vue`。（P2）
-50. ⬜ **子空间 / 嵌套空间**——`kb_spaces` 是平铺的（`listKnowledgeSpaces`），
-    一个空间不能再分组。落点：`pros/api/internal/model/knowledge_v3.go`（`parent_id` 列）、
-    `pros/web/src/api/knowledge.ts`。（P2）
+41. ⬜ **按块哈希对齐，避免千块 LCS**——块数超过阈值时用 id + 内容哈希对齐，不跑整篇 LCS。落点：`pros/web/src/utils/rteBlockPatch.ts`。验收：2000 块里改 1 块，差分耗时不随块数平方增长。（P0）
+42. ⬜ **409 指出对不上的块**——`block_patch_conflict` 的界面写出块 id 和「已改回整篇保存」，而不是只有一句失败。落点：文档保存提示。验收：冲突提示里能看到块 id。（P1）
+43. ⬜ **两个标签改不同块时按块合并**——后保存的标签不得用整篇回退盖掉另一个标签已经写入的块。落点：补丁冲突之后的合并策略。验收：甲改 A 块、乙改 B 块，刷新后两块都在。（P0）
+44. ⬜ **只改标题不产生正文版本**——标题单独落库时不重抽全文、不新增一条正文修订。落点：文档保存。验收：只改标题后版本列表条数不变，标题已更新。（P1）
+45. ⬜ **协同开启时增量补丁让路给 Yjs**——同一篇处于协同会话时，本地块补丁不与 Yjs 双写；退出协同后再允许补丁。落点：`DocView` 保存分支。验收：协同中网络面板看不到并行的整篇 PUT 和块 PATCH。（P0）
+46. ⬜ **畸形 HTML 先归一化再允许增量**——导入文档第一次保存走整篇归一化，出现稳定块 ID 之后才走补丁。落点：导入后的首次保存。验收：带异常标签的导入件不会被标签扫描切错块。（P0）
+47. ⬜ **增量保存的审计写块名单**——审计记本次 replace / insert / delete 的块 id，不只留整篇前后快照。落点：保存审计。验收：审计行能列出被替换的块。（P1）
+48. ⬜ **关闭页面前冲刷未写完的保存**——队列里还有尾部内容时，离开前提示并尽量 flush。落点：文档页 `beforeunload`。验收：保存进行中关页，会看到提示；完成后再关没有提示。（P1）
+49. ⬜ **缺块 ID 时提供一次补齐**——被迫整篇保存时，提示可以补齐顶层块 ID，补齐后下一笔走增量。落点：保存降级提示。验收：补齐后下一笔请求是 PATCH，体长不随全文线性增长。（P1）
+50. ⬜ **增量与整篇分开计时**——性能埋点把 PATCH 与整篇 PUT 的次数、体积、耗时分开。落点：现有保存埋点。验收：报表能看出增量占比。（P2）
 
-## 六、检索与问答（51-60）
+## 六、分享与导出白名单之后（51-60）
 
-51. ⬜ **向量索引的手动重建入口**——`api/knowledge_v6.ts` 的 `indexDocument` **前端零调用**，
-    索引坏了只能等定时任务。落点：`pros/web/src/components/knowledge/SpaceHome.vue`
-    （属性看板旁加「重建索引」按钮 + 进度条）。（P1）
-52. ⬜ **检索命中在正文内高亮定位**——`kbDeep.ts` 的 `highlightParts` 能在结果列表里标命中词，
-    但点进文档后没有在正文里滚到命中位置并高亮。落点：`pros/web/src/components/knowledge/DocView.vue`
-    （接 `chunk.start/end` 偏移）。（P1）
-53. ⬜ **检索历史与目录视图的跨端同步**——`rememberSearch` / `saveCatalogView` 走服务端，
-    但「最近打开」走本机，两套「历史」语义不一致。落点：`pros/web/src/api/knowledgeExpand.ts`。（P2）
-54. ⬜ **检索的拼写容错**——`kbSearchDsl.ts` 与后端 `knowledge_search.go` 都是精确匹配，
-    输错一个字就零结果（零结果可解释性 v2 #60 提过，但**修复**没做）。
-    落点：`pros/api/internal/service/knowledge_search.go`（编辑距离候选 + 「您是不是要找」提示）。（P1）
-55. ⬜ **语义检索结果的引用可视化**——`semanticSearch` 返回 `snippet`，
-    但没有标出「这句为什么被召回」的向量邻居。落点：`pros/web/src/components/knowledge/KbSearchPanel.vue`。（P2）
-56. ⬜ **问答的作用域持久化**——`AiPanel.vue` 的语料范围（当前空间 / 全部项目）每次重置，
-    用户上次选的范围不记得。落点：`pros/web/src/components/knowledge/AiPanel.vue` +
-    `api/knowledgeWorkspace.ts`（工作区状态通道）。（P2）
-57. ⬜ **检索结果按文档聚合 + 文档级评分**——现在是切片级平铺，
-    同一文档的 10 条切片各占一行。落点：`pros/web/src/components/knowledge/KbSearchPanel.vue`
-    + `pros/web/src/utils/kbDeep.ts`（`groupSearchHits` 已有，需加文档级聚合与权重）。（P1）
-58. ⬜ **检索的「限定时间 / 作者 / 标签」维度**——`kbSearchDsl.ts` 支持关键字与字段条件，
-    但没有时间范围与作者过滤的 UI 入口。落点：`pros/web/src/utils/kbSearchDsl.ts`、
-    `pros/web/src/components/knowledge/KbSearchPanel.vue`。（P1）
-59. ⬜ **问答的答案复用与「换个问法」**——同一问题反复问会重复走全流程，
-    没有答案缓存与「相似问题推荐」。落点：`pros/api/internal/service/knowledge_v3.go`（`Ask`）+ 前端缓存层。（P2）
-60. ⬜ **检索结果的「出处可信度」标注**——同一条切片可能来自旧版本或草稿，
-    结果里没有「来自哪个版本 / 是否已归档」的提示。落点：`pros/api/internal/service/knowledge_search.go`。（P2）
+51. ⬜ **分享正文按格式在服务端裁剪**——禁止导出时，分享接口不返回可直接另存的完整 HTML；页面只拿渲染所需的净化片段。落点：分享读取接口。验收：禁导出的分享响应里没有完整原 HTML。（P0）
+52. ⬜ **禁止打印时正文不在打印文档流里**——不能只靠打印样式隐藏。打印预览中看不到正文。落点：分享页。验收：系统打印预览为空白说明页。（P0）
+53. ⬜ **导出尝试与访问流水同一保留期**——`share.export` 与访问记录用同一套保留天数和 IP 脱敏。落点：分享审计。验收：过期后两类记录一起消失。（P2）
+54. ⬜ **一次性分享只放行先到的会话**——两个访客同时打开，只有先完成校验的会话能读，另一个得到已使用。落点：一次性分享。验收：并发两人只有一人看到正文。（P0）
+55. ⬜ **分享页不提供未分享的相邻篇**——分享页上的上一篇 / 下一篇只在同一分享范围内移动，没有范围就不出导航。落点：分享页导航。验收：不能翻到作者空间里的下一篇私有文档。（P0）
+56. ⬜ **EPUB 与单文件 HTML 走同一白名单**——菜单里每一种导出都先问分享策略，本地拼包也不能绕过。落点：导出菜单与分享页。验收：未勾选 EPUB 时按钮不可用，接口同样拒绝。（P1）
+57. ⬜ **水印盖住 1:1 原件预览**——分享页打开 Office / PDF 原件时，水印叠在预览上，不只叠在富文本正文上。落点：分享预览层。验收：原件预览截图能看到访问者标识。（P1）
+58. ⬜ **分享口令错误次数锁定**——连续失败达到阈值后锁定一段时间，并写审计。落点：分享校验。验收：第 N 次错误后返回锁定，而不是继续 401。（P1）
+59. ⬜ **撤回分享后已打开的预览失效**——作者关闭链接后，访客下一次翻页、刷新或请求预览得到已撤回。落点：分享会话。验收：撤回后 5 秒内的下一次请求失败。（P1）
+60. ⬜ **允许复制时去掉审阅痕迹**——分享允许复制正文，但剪贴板里的 HTML 不含评论锚点和未接受的建议标记。落点：分享页复制。验收：粘回编辑器看不到别人的修订标记。（P1）
 
-## 七、分享、权限与合规（61-70）
+## 七、富文本表格增强之后（61-70）
 
-61. ⬜ **分享链接的「静默失效」而非报错**——`kb_shares` 支持撤销，
-    但被撤销后访问者看到的是错误页；应给出「链接已失效，作者已停止分享」的说明页。
-    落点：`pros/web/src/views/ShareView.vue`。（P1）
-62. ⬜ **分享口令的强度与轮换**——口令只存 SHA-256 摘要（v1 #71 ✅），
-    但没有强度校验、也没有「改口令」入口。落点：`pros/web/src/components/knowledge/ShareDialog.vue`、
-    `pros/api/internal/service/knowledge_share_export.go`（同包的分享服务）。（P1）
-63. ⬜ **分享页的「谁在看」实时提示**——分享者看不到当前访客数与正在看的人。
-    落点：`pros/api/internal/service/page_references.go`（`ListDocPresence` 已有服务端）+
-    `pros/web/src/views/ShareView.vue`。（P2）
-64. ⬜ **对外链点击的整页拦截改为细粒度**——`rteAutoLink.ts` 的外链确认策略是全局开关，
-    无法按「同域免确认 / 外域确认」分级。落点：`pros/web/src/extensions/rteAutoLink.ts`、
-    `pros/web/src/components/rte/RtePortals.vue`（水印弹窗里的外链白名单已在，
-    可把同一份白名单接到点击拦截）。（P1）
-65. ✅ **文档「复制正文」的服务端加固**——整段删掉正文会让只读查看失效，因此不做。
-    `AllowCopy=false` 且角色不是 `edit` 时，`share_html.go` 剥掉 `data-block-id` 等可再导入的结构属性，
-    保留图表 / 公式 / 裁剪等渲染属性。正文文本仍在响应里，见任务单残留风险。**（P0）**
-66. ⬜ **空间级成员调岗 / 离职的权限回收**——`SpaceMembers.vue` 能增删，
-    但没有「离职批量回收」入口，也没接组织架构变动。落点：
-    `pros/web/src/components/knowledge/SpaceMembers.vue`、`pros/api/internal/service/knowledge_v3.go`。（P1）
-67. ⬜ **审计日志的不可篡改链**——`doc_audit.go` 是普通追加表，
-    没有哈希链 / 签名，管理员可改。落点：`pros/api/internal/service/doc_audit.go` + 新列（须登记表）。（P2）
-68. 🟡 **分享页的爬虫防护与频率限制**——四条公开分享路由已挂 `RateLimitByIP`
-    （默认 5 rps / 突发 20，超限 `42901`）。分享 token 不是 UUID，限流键按「IP × 接口类别」把 token 收成同一桶。
-    爬虫 UA 识别仍未做。（P1）
-69. ⬜ **合规导出清单（谁导了什么）**——`share.export` 事件已记录，
-    但没有面向管理员的导出审计报表页。落点：`pros/web/src/components/knowledge/DocAudit.vue`。（P2）
-70. ⬜ **数据保留期的自动化执行与到期清单 UI**——`retention/due` 只返回列表，
-    保留期到了没有自动清理、没有「即将到期」提醒面板。落点：
-    `pros/api/internal/service/knowledge_v2.go`、`pros/web/src/components/knowledge/SpaceHome.vue`。（P1）
+61. ⬜ **排序不挪协同锚点**——行重排之后，评论、建议和在场光标仍指向原来的逻辑行，而不是跟着 DOM 行号错位。落点：`rteTableSort` 与块 ID。验收：两人同时在线，一人排序后另一人光标仍在他正在编辑的那一行文字上。（P0）
+62. ⬜ **筛选隐藏行默认不导出**——打印和导出跳过 `display:none` 的行，并在导出前写明隐藏了多少行。落点：导出准备。验收：筛掉 2 行后，PDF 里没有这两行，提示写「未包含 2 行」。（P1）
+63. ⬜ **校验规则写进表节点**——刷新或换浏览器后规则还在，不再只留在插件 state。落点：表节点属性与校验面板。验收：刷新后红边和规则条数不变。（P1）
+64. ⬜ **命名区域按名字合并**——两人各加一个不同名字时两个都留下；同名才冲突。落点：表属性协同。验收：刷新后能看到两个名字。（P0）
+65. ⬜ **表格排序认全角数字和金额**——`￥1,200`、`１，２００` 按数值排，和多维表格同一套解析，不按字符串排。落点：`rteTableSort`。验收：降序时 1200 在 20 前面，文字仍在数字后面。（P1）
+66. ⬜ **窄纸上公式栏与增强条互斥**——宽度不够时只留当前正在用的一条，另一条收进溢出菜单。落点：公式栏与增强条定位。验收：360px 宽时两条不同时各占一行把表格顶出视口。（P1）
+67. ⬜ **编辑区钉住表头且不写进打印表头**——正文滚动时表头可见；这份钉住是视图，不额外制造打印用的第二行表头。落点：表格视图。验收：打印结果仍只有一行表头。（P2）
+68. ⬜ **筛选条件随表保存**——换设备打开同一文档，筛选仍在，并有「这是视图筛选」的标识，避免当成删了行。落点：表节点。验收：另一浏览器打开仍只看到筛选后的行，清除后行都回来。（P1）
+69. ⬜ **命名区域改名带动公式**——改名字时，引用旧名字的公式一并改写，撤销能回到旧名字。落点：公式与命名区域。验收：`销售额` 改成 `收入` 后，`=SUM(销售额)` 变成 `=SUM(收入)` 且结果不变。（P1）
+70. ⬜ **校验失败不挡保存、挡发布**——日常保存允许通过；到点发布或手动发布前列出未通过的单元格数，确认后才能发布。落点：发布前检查。验收：有不合规格时保存成功，发布对话框显示格数。（P1）
 
-## 八、导入、导出与格式互转（71-80）
+## 八、协同降级与在场（71-80）
 
-71. ⬜ **导入附件为知识库节点**——`api/knowledge_v5.ts` 的 `importKnowledgeAttachment` **前端零调用**，
-    附件只能作为正文里的附件块，不能变成目录里的独立节点。落点：
-    `pros/web/src/components/knowledge/ImportDialog.vue`。（P1）
-72. ⬜ **导入时的字段映射预设**（v2 #73 的**另一半**）——v2 写的是「源字段 → 目标属性 / 标签 / 负责人」，
-    本条是**导入器的解析器版本记录**：`kb_documents` 没记「这份文档是用哪个版本的解析器导进来的」，
-    解析器升级后无法复现历史导入结果。落点：`pros/api/internal/model/knowledge_v3.go`（加列）、
-    `pros/api/internal/service/knowledge_import.go`。（P1）
-73. ⬜ **导出的 HTML 自包含资源外链化**——`rteExportHtmlSingle.ts` 是单文件，
-    但图片是远程 URL，离线打开即烂图；需要「内嵌 base64」或「资源包」开关。
-    落点：`pros/web/src/utils/rteExportHtmlSingle.ts`。（P2）
-74. ⬜ **导出的 PDF 嵌入字体**——PDF 走浏览器打印，中文字体不嵌入，
-    换台机器就是豆腐块。落点：`pros/web/src/utils/rteExportPdf.ts`。（P1）
-75. ⬜ **导出范围选择（选区 / 当前章节 / 全文）**——导出菜单没有范围选项，
-    只能整篇导出。落点：`pros/web/src/components/rte/composables/useExport.ts`、
-    `pros/web/src/components/rte/RtePortals.vue`。（P1）
-76. ⬜ **导出的目录页 / 索引页**——`tocBlock.ts` 只在正文里插目录块，
-    导出时没有生成独立的「目录 + 正文分节」结构。落点：`pros/web/src/utils/rteExportHtmlSingle.ts`、
-    `pros/web/src/extensions/tocBlock.ts`。（P2）
-77. ⬜ **PDF 的打印范围与页码范围**——`rtePrintTableHead.ts` 处理了表头重复，
-    但「只打印第 3–8 页」这种页码范围没有。落点：`pros/web/src/utils/rteExportPdf.ts`。（P2）
-78. ⬜ **导入导出往返的富文本保真度评分**——`rteMarkdown.roundtrip.test.ts` 只有 md↔html，
-    没有「导出 → 再导入 → 差异对比」的保真度指标。落点：新增
-    `pros/web/src/utils/rteRoundtrip.test.ts`。（P2）
-79. ⬜ **导出任务的历史与重下**——`rteExportPrep.ts` 每次都重新生成，
-    大文档导出没有任务记录、不能重新下载上一份。落点：`pros/web/src/utils/rteExportPrep.ts`
-    + 服务端任务表（须按 AGENTS §9 登记）。（P2）
-80. ⬜ **Office 文档的可编辑导入**——`knowledge_office_source.go` 只做在线预览源，
-    docx/xlsx/pptx 不能转成可编辑的知识库文档。落点：`pros/api/internal/service/knowledge_office_source.go`
-    + `knowledge_import.go`。（P1）
+71. ⬜ **降级条写明代价**——降级时写「正在合并 N 条更新」，恢复时写「已写下 N 条」。落点：`CollabDegradeNotice`。验收：文案里的 N 与埋点计数一致。（P1）
+72. ⬜ **限速演练自动化**——用脚本把发送超时和积压打过阈值，断言进入降级并在恢复后正文一致。落点：协同测试。验收：测试不依赖人手断网。（P1）
+73. ⬜ **会话记录声明不能当版本**——记录里只有元数据时，界面写明不能还原原文，入口不放在版本列表里。落点：会话记录与版本面板。验收：用户不能从会话记录点「恢复正文」。（P1）
+74. ⬜ **休眠唤醒先对齐快照**——心跳过期后回来，先拉快照再叠增量，不把休眠期间的更新在主线程一次性回放。落点：协同重连。验收：休眠 2 分钟后回来，首屏可交互时间不随离线期间的操作数线性变长。（P1）
+75. ⬜ **只读光标不显示成正在编辑**——只读或评论权限的在场标记与可写光标区分，不触发「对方正在改这段」。落点：在场名单。验收：只读打开时，作者侧看不到编辑中的插入光标。（P2）
+76. ⬜ **权限降成可评论时立刻停键**——服务端角色变化到达后，本地输入立即停止，不等下一次提交被拒。落点：协同权限监听。验收：降权后按键不再插入字符。（P0）
+77. ⬜ **同一人多端只占一个在场名额**——同一账号两个浏览器显示为一个名字，颜色稳定，离开任一端不把人整个移除。落点：在场去重。验收：两台都在线时名单只有一行，关掉一台后这行还在。（P1）
+78. ⬜ **背压包失败时按条回放**——合并后的 Yjs 更新写失败，拆回单条重试，不整包丢弃。落点：背压冲刷。验收：失败注入后正文最终与对端一致。（P0）
+79. ⬜ **自己的过期光标尽快消失**——离开页面再回来，5 秒内去掉本端留下的旧光标。落点：awareness 超时。验收：刷新后不会看到两个自己。（P2）
+80. ⬜ **降级期间撤销只撤自己的输入**——本地打的字仍进撤销栈；恢复后撤销一步不撤掉别人在降级期间合并进来的字。落点：撤销与 Yjs。验收：双方各打一行，本端撤销只少自己那一行。（P0）
 
-## 九、性能、可观测与工程化（81-90）
+## 九、命令面板与多段选择的宿主（81-90）
 
-81. ⬜ **协同 Y.Doc 的 GC 与内存上限**——`components/knowledge/collab/yDocGC.ts` 已有 GC，
-    但没有「会话内存超阈值时提示 + 强制压缩」的闸。落点：
-    `pros/web/src/components/knowledge/collab/yDocGC.ts`。（P1）
-82. ⬜ **目录树万级节点的分片加载**（v2 #41 的**另一角度**）——v2 讲的是渲染虚拟化，
-    本条讲的是**接口层**：`getKnowledgeTree` 一次性返回整棵树，10 万节点时响应体巨大。
-    落点：`pros/api/internal/service/knowledge.go`（`Tree`）+ `pros/web/src/api/knowledge.ts`（按目录逐层取）。（P1）
-83. ⬜ **知识库页面的请求瀑布图与首屏预算断言**——`knowledgeColdStart.ts` 做了冷启动裁剪，
-    但没有把「首屏请求数 ≤ 6」变成 CI 里会红的断言。落点：新增
-    `pros/web/scripts/rte-a11y.mjs` 同级的 `pros/web/scripts/kb-budget.mjs`。（P2）
-84. ⬜ **检索的慢查询日志与超时分级**——检索有 2s 超时降级，
-    但没有把慢查询 SQL 记进日志，也没区分「慢」与「超」。落点：
-    `pros/api/internal/service/knowledge_search.go`。（P1）
-85. ⬜ **块级增量的写放大度量**——`doc_block_patch.go` 已上线，
-    但没有统计「每次保存平均写多少块 / 多少字节」，无法证明写放大真的降了。
-    落点：`pros/api/internal/service/doc_block_patch.go`（埋点）+ `pros/api/internal/service/doc_audit.go`。（P2）
-86. ⬜ **协同的连接数与房间上限**——`collabBackpressure.ts` 管的是**单会话**背压，
-    没有「同一文档在线人数上限 / 超过后只读降级」的服务端保护。
-    落点：`pros/api/internal/service/collab.go`。（P1）
-87. ⬜ **前端错误的 traceId 贯通**（v2 #88 的**收敛版**）——v2 提的是错误面板跳后端日志，
-    本条只做**前端**：把 `rteErrorReporter.ts` 的错误上报接到统一入口，
-    并在 UI 上显示可复制的 traceId。落点：`pros/web/src/utils/rteErrorReporter.ts`。（P1）
-88. ⬜ **CI 里的知识库端到端冒烟**——`scripts/rte-*.mjs` 只覆盖富文本，
-    「建空间 → 建文档 → 编辑 → 保存 → 检索 → 分享」这条主链路没有自动化。
-    落点：新增 `pros/web/scripts/kb-smoke-e2e.mjs` + CI job。（P1）
-89. ⬜ **本地开发环境的数据库种子脚本**——新同事拉起仓库后没有种子数据，
-    知识库 / 多维表格 / 画布全是空。落点：新增 `pros/api/scripts/seed-dev.sql`（**不得**进生产）。（P2）
-90. ⬜ **设计令牌与组件 API 的 lint 规则**——v2 #99 提的是「扫硬编码色值」，
-    本条是**更严**的一层：禁止在 `components/knowledge/**` 与 `components/rte/**` 里
-    新增 `el-dialog` / `el-message-box`（必须走 Telegram 规范的自绘弹窗）。
-    落点：新增 `pros/web/scripts/check-dialog-usage.mjs` + CI。（P2）
+81. ⬜ **画布富文本与知识库文档共用 ⌘J**——同一套命令表面板，不在画布里失效。落点：命令层挂载。验收：画布正文和知识库文档都能打开同一面板。（P1）
+82. ⬜ **自定义键位按账号同步**——不只留在本机 `localStorage`。换浏览器后键位还在，冲突仍按账号合并。落点：键位存储。验收：A 浏览器改的键位，B 浏览器打开即生效。（P1）
+83. ⬜ **多段选择的执行是一步撤销**——对 N 段加粗，撤销一次全部回来，而不是撤 N 次。落点：多段选择执行顺序。验收：三段加粗后一次撤销，三段都恢复。（P1）
+84. ⬜ **命令面板与斜杠、公式提示互斥**——面板打开时，斜杠菜单和公式候选不抢方向键。落点：浮层栈。验收：面板开着时按上下只移动面板高亮。（P1）
+85. ⬜ **键位冲突写明谁生效**——自定义键位盖住内置键位时，帮助里写「现由自定义生效」。落点：快捷键面板。验收：冲突行能看到胜出方。（P2）
+86. ⬜ **只读文档的命令面板留查看命令**——导出、查找、大纲可用；编辑类命令置灰并写原因。落点：命令过滤。验收：只读下回车不会改字。（P1）
+87. ⬜ **多段选择不跨表格和正文同时改**——选区同时跨进表格和段落时拒绝执行，并说明要分开选。落点：多段选择。验收：混合选区执行时正文不变，并有提示。（P1）
+88. ⬜ **快捷键帮助跟随自定义结果**——帮助里不再展示已经被改掉的默认键位。落点：帮助面板。验收：改掉加粗键位后，帮助显示新键位。（P2）
+89. ⬜ **命令面板与斜杠菜单的最近使用分开**——两处各记各的，插入图表不会把斜杠菜单的最近项挤掉。落点：最近使用存储。验收：两处列表内容可以不同。（P2）
+90. ⬜ **从命令面板插入后焦点回到新块**——插入图表、同步块或表格后，焦点在新块上，面板关闭。落点：命令执行收尾。验收：插入后可以直接输入，不用再点正文。（P1）
 
-## 十、知识组织与协作运营（91-100）
+## 十、取证、发布前检查与预览安全（91-100）
 
-91. ⬜ **模板市场 / 团队模板共享**——`publishTemplate` 只发到当前项目，
-    没有跨项目的团队模板库与「一键套用 + 变量」流程。
-    落点：`pros/web/src/views/TemplateCenterView.vue`、`pros/api/internal/service/knowledge_v2.go`。（P1）
-92. ⬜ **模板的版本与差异**——模板改了以后，已创建的文档不知依据哪一版。
-    落点：`pros/api/internal/model/knowledge_v3.go`（模板版本列）+ `pros/web/src/components/knowledge/docTemplates.ts`。（P2）
-93. ⬜ **子空间 / 知识库的可见范围继承**（与 v2 #65 的**区别**）——v2 #65 讲的是**权限角色**继承，
-    本条讲的是**可见范围**（空间 / 项目 / 私有）在嵌套结构里的继承与覆盖可视化。
-    落点：`pros/web/src/components/knowledge/BlockPermissionPanel.vue`。（P2）
-94. ⬜ **空间级的「最近变更」动态流**——`SpaceHome.vue` 有「最近活动」列表，
-    但没有按人 / 按类型过滤，也没有订阅式推送。落点：
-    `pros/web/src/components/knowledge/SpaceHome.vue`、`pros/web/src/api/knowledge.ts`（`listKnowledgeEvents`）。（P2）
-95. ⬜ **文档的「负责人交接」**——文档移交（owner 变更）没有留痕与确认流程，
-    涉及权限与审计。落点：`pros/api/internal/service/knowledge.go`（`TransferDocument` 已在，
-    但缺交接确认与审计事件）。（P2）
-96. ⬜ **知识库的 onboarding 引导**——新建空间后是空的，没有「推荐先做这三件事」
-    之类的引导。落点：`pros/web/src/components/knowledge/SpaceHome.vue`（空态设计）。（P2）
-97. ⬜ **评论 / 批注的归档与清理**——评论只增不减，没有「已解决超过 N 天自动归档」，
-    侧栏长期堆积。落点：`pros/api/internal/service/knowledge_v5.go`（评论表）、
-    `pros/web/src/components/knowledge/DocComments.vue`。（P2）
-98. ⬜ **会议纪要 → 任务 → 回链文档的闭环**——`MeetingMinutesDialog.vue` 能生成纪要存成文档，
-    但纪要里的待办不能一键转成任务并回链到责任人。落点：
-    `pros/web/src/components/knowledge/MeetingMinutesDialog.vue`、
-    `pros/api/internal/service/knowledge_v3.go`（`BuildMeetingMinutes`）。（P1）
-99. ⬜ **写作助手的多形态输出**——`WriteAssist.vue` 只做「续写」，
-    缺「改写 / 扩写 / 缩写 / 润色 / 换语气」五种常用动作。
-    落点：`pros/web/src/components/knowledge/WriteAssist.vue`、
-    `pros/web/src/api/knowledge_v6.ts`（`suggestWriting` 需加 `mode` 参数）。（P1）
-100. ⬜ **文档结构化大纲作为导航数据源**——`getDocStructure` 只被 `DocProperties.vue`
-     当统计用；它本可以成为「全文大纲 + 章节字数 + 块数」的统一导航源，
-     并支撑大纲面板、目录页、检索定位三处复用。落点：
-     `pros/web/src/api/knowledge_v6.ts`、`pros/web/src/components/knowledge/DocOutlinePanel.vue`。（P1）
+91. ⬜ **取证文本带可核对的哈希**——导出文件含正文哈希、导出人、时间；再次打开同一版能验哈希是否一致。落点：取证导出。验收：改一个字后校验失败。（P1）
+92. ⬜ **敏感词确认按片段记**——同一段确认后不再弹；新出现的另一处敏感词会再提醒。落点：敏感词提示状态。验收：改无关错别字不弹，新写一个手机号会弹。（P1）
+93. ⬜ **到点发布前再扫敏感词**——命中则推迟发布并通知所有者，不在无人值守时发出。落点：发布任务。验收：夜里新增的身份证号会让发布停在草稿。（P0）
+94. ⬜ **所有权转移带走分享策略**——未过期分享、导出白名单和定时发布跟着文档走，审计记下新旧所有者。落点：所有权转移。验收：转移后原分享仍按原白名单工作，审计有两条身份记录。（P1）
+95. ⬜ **评论走同一套敏感词扫描**——不只扫正文。评论里的手机号、身份证号同样提醒。落点：评论提交。验收：评论提交时出现与正文同一口径的提醒。（P1）
+96. ⬜ **预览临时文件有保留期**——转换失败的半成品 PDF 不留给下一个访问者；成功缓存按内容哈希保留。落点：预览转换目录。验收：失败后再打开不会命中半成品。（P0）
+97. ⬜ **缺字体写进回落原因**——转换日志里的缺字体名称出现在预览回落说明中，而不是只写「转换失败」。落点：预览错误映射。验收：缺字体样本的界面能看到字体名。（P1）
+98. ⬜ **预览内的链接也走外链白名单**——PDF 或 HTML 预览里点链接，与正文外链同一出口和同一域名策略。落点：预览点击拦截。验收：不在白名单的域名被拦住并记审计。（P1）
+99. ⬜ **从回收站恢复时不自动恢复取证和分享**——默认只恢复正文和目录位置；分享策略与取证记录单独勾选。落点：回收站恢复。验收：不勾选时旧分享链接仍然无效。（P1）
+100. ⬜ **空间归档使已发出的分享失效**——归档当时未过期的分享一并失效；空间重新启用后，旧链接不自动复活，需要逐条重新打开。落点：空间归档。验收：归档后旧 token 访问被拒绝，启用后仍被拒绝。（P0）
 
 ## 统计与建议
 
-- 分级：`P0` 3 条（#41 / #43 / #65，本轮已落地）· `P1` 57 条 · `P2` 40 条；
-  状态：`✅` 3 条（#41 / #43 / #65）· `🟡` #68（IP 限流已接，爬虫识别未做）· 其余仍按条目标记未做。
-- 与 v1 / v2 的关系：本版 **0 条**与 v1 的 59 条已落地能力重复，也 **0 条**与 v2 的 100 条未做项重复；
-  #23 / #24 / #30 / #52 / #82 / #87 / #93 等与 v2 有主题交集，但落点文件与改造内容不同（已在条目内注明）。
-- 建议先做的 Top 8（互相独立、收益明确）：
-  1. **#65 分享页服务端裁剪正文**（安全，当前「禁止复制」只挡前端，正文仍可被抓）
-  2. **#43 文档密级策略接进 UI**（安全，`putDocPolicy` 前后端已有，只差一个入口）
-  3. **#41 文档 schema 版本与迁移链**（数据安全，后续所有结构演进的地基）
-  4. **#82 目录树接口层分片**（性能，10 万节点时响应体直接爆）
-  5. **#52 检索命中在正文内高亮定位**（体验，改动小、感知强）
-  6. **#18 全库替换走增量通道**（功能缺口，但必须基于 `doc_block_patch` 实现）
-  7. **#86 协同房间人数上限 + #81 Y.Doc 内存闸**（稳定性，长会话必踩）
-  8. **#88 知识库主链路 CI 冒烟**（工程，当前富文本有 e2e、知识库主链路没有）
+- 分级：`P0` 26 条 · `P1` 62 条 · `P2` 12 条。状态全部为 `⬜`（本版不收录已落地项）。
+- 和已落地能力的关系：上一篇/下一篇、未读、检索历史、搬迁复制、定时发布、增量保存、分享导出白名单、表格增强、协同降级、附件预览都已经有第一版。本版写的是这些能力接上之后露出的缝。
+- 建议先做的 8 条（都独立，且会直接丢内容或越权）：
+  1. **#43** 两个标签改不同块时按块合并
+  2. **#45** 协同与增量补丁不要双写
+  3. **#12** 搬迁过程中的写锁
+  4. **#19** 所有权转移作废旧离线队列
+  5. **#54** 一次性分享并发只放行一人
+  6. **#55** 分享页不能翻到未分享的相邻篇
+  7. **#61** 表格排序后协同锚点仍指向原行
+  8. **#76** 权限下降时立刻停止输入
 
 ## 跳过了什么 / 没检查什么 / 风险
 
-- **跳过了**
-  - v1 已标 ✅ 的 59 项、v2 已列的 100 项、Base 专项清单的全部条目；
-  - `utils/hundredFeatures.ts` / `utils/kbHundred.ts` 两个 demo 桩里已列但未接 UI 的 100+ 功能点
-    （它们本身是「假数据演示」，列进来会重复 v2 的口径）；
-  - 视觉设计层面的美化工单（配色、间距、动效），这些走 `docs/design/telegram-design-system.md` 的规范约束，
-    不适合当「知识点」列。
-- **没检查**
-  - 飞书 / Notion 当前线上版本的逐项实测（无租户凭证），本版的差距对照只基于仓库内
-    `docs/rte-feishu-gap.md` / `docs/rte-feature-matrix.md` 的历史记录与本轮代码核对；
-  - 移动端真机手势与真实系统输入法；
-  - Postgres → SQLite 影子迁移在生产数据量下的耗时；
-  - `docs/_sources` 与 `docs/acceptance` 下的历史验收记录（只读未逐条对照）。
-- **风险**
-  - #41（schema 版本）、#45 / #46（合并拆分）、#42（字段级权限）都会动表结构或正文主键规则，
-    必须按 AGENTS §9 走「模型 → `table_registry.go` 登记 → `AutoMigrate` → `ensure*Schema` →
-    重生成 `docs/db-tables.json` → 跑守卫测试」，且改名/加列迁移要排在 `AutoMigrate` 之前；
-  - #18 全库替换是批量改写正文的高危操作，建议与 #41 一起做，先有 schema 版本与回滚点再放开；
-  - #65 服务端裁剪会改变分享接口的返回体，属于**破坏性契约变更**，需与 #69 合规导出清单同步推进。
+- **跳过了**：v1 的 100 条、v2 的 100 条、两批落地记录里已经交付的功能、多维表格优化清单里的 Base 专项（含病毒扫描、SSE 平移、列虚拟化、排序 JOIN 上限）。没有把「块 JSON 作为唯一事实源」再写一遍，那是 v2 的 #1，第二批只做了事实澄清。
+- **没检查**：没有逐条对照线上飞书或 Notion；没有在本轮重新跑门禁或浏览器。条目来自当前 `main` 已有能力的衔接缝，落点是建议路径，实现时以代码为准。
+- **风险**：#41–#46 动保存路径，必须保留整篇保存兜底。#51–#55 动分享读取，收紧之后旧的「前端拦截」会不够用，调用方要能处理变短的正文。
