@@ -248,4 +248,38 @@ describe('附件面板', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.mmd-preview__source').text()).toContain('# 标题一')
   })
+
+  it('Office 文件的缩略预览区撑满面板高度（不留上下空白）', async () => {
+    const { getNodeData } = await import('../../api/knowledge')
+    const { loadAttachment } = await import('../../utils/rteAttachment')
+    const docx = await new JSZip()
+      .file(
+        'word/document.xml',
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body><w:p><w:r><w:t>正文</w:t></w:r></w:p></w:body>
+        </w:document>`,
+      )
+      .generateAsync({ type: 'blob' })
+    vi.mocked(getNodeData).mockResolvedValue({
+      nodeId: 'n1',
+      kind: 'attachment',
+      data: { files: [{ path: '/media/a.docx', name: 'a.docx', size: 1024, mime: '' }] },
+    })
+    vi.mocked(loadAttachment).mockImplementation(async () => ({
+      name: 'a.docx',
+      mime: '',
+      href: '',
+      blob: docx,
+      kind: 'docx',
+    }) as never)
+    const wrapper = mount(AttachmentPanel, {
+      props: { projectId: 'p1', node },
+      global: { stubs },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+    // Office 类型走「撑满」修饰类：内嵌预览高度 = 面板高度
+    expect(wrapper.find('.kn-att__thumb').classes()).toContain('kn-att__thumb--fill')
+  })
 })

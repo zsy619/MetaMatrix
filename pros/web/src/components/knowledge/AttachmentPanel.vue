@@ -335,7 +335,7 @@ onBeforeUnmount(releaseBlob)
           </button>
         </div>
 
-        <div class="kn-att__thumb">
+        <div class="kn-att__thumb" :class="{ 'kn-att__thumb--fill': officeKind }">
           <img
             v-if="kind === 'image' && imageState.status === 'ready' && imageState.url"
             class="kn-att__thumb-image"
@@ -617,6 +617,12 @@ onBeforeUnmount(releaseBlob)
   padding: 16px;
 }
 
+/* Office 内嵌预览：撑满右侧面板高度，不留上下空白。 */
+.kn-att__thumb--fill {
+  align-items: stretch;
+  padding: 0;
+}
+
 .kn-att__thumb-image {
   max-width: 100%;
   max-height: 100%;
@@ -627,6 +633,7 @@ onBeforeUnmount(releaseBlob)
   display: flex;
   flex-direction: column;
   width: 100%;
+  height: 100%;
   min-height: 0;
   max-height: 100%;
   overflow: auto;
@@ -803,8 +810,10 @@ onBeforeUnmount(releaseBlob)
 }
 
 .kn-att__frame--thumb {
-  min-height: 180px;
+  flex: 1;
   height: 100%;
+  min-height: 180px;
+  border-radius: 0;
 }
 
 .kn-att__text {
