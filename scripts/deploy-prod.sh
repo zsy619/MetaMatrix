@@ -20,6 +20,40 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/output"
 HOST="${DEPLOY_HOST:-root@101.132.237.173}"
+# DEPLOY_SSH_OPTS 允许额外传 ssh 选项，例如走本地代理：
+#   DEPLOY_SSH_OPTS="-o ProxyCommand=nc -x 127.0.0.1:7897 -X connect %h %p"
+# 用数组承接，避免含空格的选项被拆散。
+# SSH_OPTS 是数组：整串赋值，保留 ProxyCommand 里的空格。
+# 用法：DEPLOY_SSH_OPTS="-o 'ProxyCommand=nc -x 127.0.0.1:7897 -X connect %h %p'"
+SSH_OPTS=()
+if [ -n "${DEPLOY_SSH_OPTS:-}" ]; then
+  eval "SSH_OPTS=(${DEPLOY_SSH_OPTS})"
+fi
+# DEPLOY_SSH_PROXY 走本地 HTTP 代理连服务器（直连被机房封禁时用）：
+#   DEPLOY_SSH_PROXY=127.0.0.1:7897
+if [ -n "${DEPLOY_SSH_PROXY:-}" ]; then
+  # 走包装脚本：ProxyCommand 里的空格会在 rsync -e 时被拆散。
+  NC_WRAPPER="$(mktemp -t mm-ncproxy.XXXXXX)"
+  cat > "$NC_WRAPPER" <<'PROXY_EOF'
+#!/bin/bash
+exec nc -x "$MM_SSH_PROXY" -X 5 "$@"
+PROXY_EOF
+  chmod +x "$NC_WRAPPER"
+  export MM_SSH_PROXY="${DEPLOY_SSH_PROXY}"
+  # 再包一层 ssh：rsync -e 传字符串，空格会被拆散。
+  SSH_WRAPPER="$(mktemp -t mm-sshwrap.XXXXXX)"
+  cat > "$SSH_WRAPPER" <<'SSH_EOF'
+#!/bin/bash
+exec ssh -o "ProxyCommand=${MM_NC_WRAPPER} %h %p" "$@"
+SSH_EOF
+  chmod +x "$SSH_WRAPPER"
+  export MM_NC_WRAPPER="$NC_WRAPPER"
+  trap 'rm -f "$NC_WRAPPER" "$SSH_WRAPPER"' EXIT
+  SSH_OPTS+=(-o "ProxyCommand=${NC_WRAPPER} %h %p")
+  RSYNC_SSH="ssh ${SSH_WRAPPER}"
+else
+  RSYNC_SSH="ssh"
+fi
 REMOTE_ROOT="${DEPLOY_REMOTE_ROOT:-/home/metamatrix}"
 WEB_DIR="$REMOTE_ROOT/web"
 API_DIR="$REMOTE_ROOT/api"
@@ -37,7 +71,7 @@ die() { printf '\033[1;31m[deploy] 错误：%s\033[0m\n' "$*" >&2; exit 1; }
 
 # ---------- 1) 预检 ----------
 log "预检 SSH：${HOST}"
-if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "${HOST}" 'echo ssh-ok' >/dev/null 2>&1; then
+if ! ssh -o BatchMode=yes -o ConnectTimeout=10 ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" 'echo ssh-ok' >/dev/null 2>&1; then
   die "SSH 不可达（${HOST}）。请先在服务器侧放行 22 端口 / 解封本机出口 IP，再重跑本脚本。"
 fi
 
@@ -56,16 +90,16 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 
 # ---------- 2) 前端：整目录原子替换 ----------
 log "上传前端到 ${WEB_DIR}.new …"
-ssh "${HOST}" "rm -rf '${WEB_DIR}.new' && mkdir -p '${WEB_DIR}.new'"
-rsync -az --delete "$OUT/web/" "${HOST}:${WEB_DIR}.new/"
+ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" "rm -rf '${WEB_DIR}.new' && mkdir -p '${WEB_DIR}.new'"
+rsync -az --delete -e "$RSYNC_SSH" "$OUT/web/" "${HOST}:${WEB_DIR}.new/"
 log "原子切换前端目录（旧目录备份为 web.bak.${STAMP}）"
-ssh "${HOST}" "if [ -d '${WEB_DIR}' ]; then mv '${WEB_DIR}' '${WEB_DIR}.bak.${STAMP}'; fi && mv '${WEB_DIR}.new' '${WEB_DIR}'"
+ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" "if [ -d '${WEB_DIR}' ]; then mv '${WEB_DIR}' '${WEB_DIR}.bak.${STAMP}'; fi && mv '${WEB_DIR}.new' '${WEB_DIR}'"
 
 # ---------- 3) 后端：备份 + 替换 + 重启 ----------
 log "上传后端二进制…"
-scp "$OUT/api/linux-amd64/metamatrix-api" "${HOST}:${API_DIR}/linux-amd64/metamatrix-api.new"
+scp ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "$OUT/api/linux-amd64/metamatrix-api" "${HOST}:${API_DIR}/linux-amd64/metamatrix-api.new"
 log "替换并重启后端（备份 metamatrix-api.bak.${STAMP}）"
-ssh "${HOST}" "cd '${API_DIR}' && cp linux-amd64/metamatrix-api linux-amd64/metamatrix-api.bak.${STAMP} \
+ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" "cd '${API_DIR}' && cp linux-amd64/metamatrix-api linux-amd64/metamatrix-api.bak.${STAMP} \
   && mv linux-amd64/metamatrix-api.new linux-amd64/metamatrix-api \
   && chmod +x linux-amd64/metamatrix-api \
   && ./api.sh restart"
