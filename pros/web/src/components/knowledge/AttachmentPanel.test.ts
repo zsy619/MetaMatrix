@@ -390,4 +390,28 @@ describe('附件面板', () => {
     expect(wrapper.find('.kn-att__overlay').exists()).toBe(false)
     expect(wrapper.find('.kn-att__thumb-text pre').text()).toContain('纯文本正文一行')
   })
+
+  it('加载态用登录页的九宫格动画，而不是一行灰字', async () => {
+    const { getNodeData } = await import('../../api/knowledge')
+    const { loadAttachment } = await import('../../utils/rteAttachment')
+    // 让字节读取一直挂着，停在「文档加载中」状态。
+    vi.mocked(getNodeData).mockResolvedValue({
+      nodeId: 'n1',
+      kind: 'attachment',
+      data: { files: [{ path: '/media/a.pdf', name: 'a.pdf', size: 2048, mime: 'application/pdf' }] },
+    })
+    vi.mocked(loadAttachment).mockImplementation(
+      () => new Promise(() => {}) as never,
+    )
+    const wrapper = mount(AttachmentPanel, {
+      props: { projectId: 'p1', node },
+      global: { stubs },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await wrapper.vm.$nextTick()
+    // 九宫格动画 + 文案，而不是原来的「PDF 加载中…」灰字
+    expect(wrapper.find('.brand-matrix').exists()).toBe(true)
+    expect(wrapper.findAll('.brand-matrix__cell')).toHaveLength(9)
+    expect(wrapper.find('.brand-matrix__label').text()).toContain('PDF 加载中')
+  })
 })

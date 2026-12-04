@@ -6,8 +6,8 @@
  * 服务端没装转换器（接口返回 501）时回落到浏览器端解析，并明确标注「简化预览」。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Loading } from '@element-plus/icons-vue'
 import OfficeFilePreview from './OfficeFilePreview.vue'
+import BrandMatrix from '../ui/BrandMatrix.vue'
 import { fetchOfficePreview, loadAttachment } from '../../utils/rteAttachment'
 
 const props = defineProps<{
@@ -123,9 +123,7 @@ onBeforeUnmount(release)
         </el-button>
       </div>
       <div class="opd__body">
-        <p v-if="loading" class="opd__hint">
-          <el-icon class="is-loading"><Loading /></el-icon> 文档加载中…
-        </p>
+        <BrandMatrix v-if="loading" class="opd__loading" size="md" label="文档加载中" />
         <p v-else-if="error" class="opd__hint opd__hint--error">{{ error }}</p>
         <iframe
           v-else-if="mode === 'exact' && pdfUrl"
@@ -190,6 +188,11 @@ onBeforeUnmount(release)
   overflow: auto;
   border-radius: 12px;
   background: var(--tg-canvas, #f7f8fa);
+}
+
+/* 加载态：与登录页共用九宫格动画（BrandMatrix），撑满预览区。 */
+.opd__loading {
+  min-height: 60vh;
 }
 
 .opd__frame {

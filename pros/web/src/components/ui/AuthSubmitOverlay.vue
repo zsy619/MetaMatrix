@@ -13,6 +13,7 @@
  * 而不是随手塞一个通用 spinner。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import BrandMatrix from './BrandMatrix.vue'
 import BrandProgressBar from './BrandProgressBar.vue'
 
 const props = withDefaults(
@@ -118,21 +119,11 @@ onBeforeUnmount(clearTimer)
       <div class="auth-overlay__panel">
         <!--
           头部：九宫格动画 + 文案并排。
-          九宫格进度动画：八个外围格子依次脉冲，中心格子持续呼吸，
-          每个格子的动画延迟由 --i 决定，形成对角线推进的波纹。
+          九宫格动画抽到 BrandMatrix 组件，与「文档加载中」等局部加载态共用同一套符号。
+          这里就地覆盖成登录页自己的 --mm-* 皮肤（主界面走 --tg-*）。
         -->
         <div class="auth-overlay__head">
-          <div class="auth-overlay__matrix" aria-hidden="true">
-            <span
-              v-for="i in 8"
-              :key="i"
-              class="auth-overlay__cell"
-              :style="{ '--i': i - 1 }"
-            />
-            <span class="auth-overlay__cell auth-overlay__cell--core" aria-hidden="true">
-              <span class="auth-overlay__core-dot" />
-            </span>
-          </div>
+          <BrandMatrix class="auth-overlay__matrix" size="sm" />
           <div class="auth-overlay__text">
             <p class="auth-overlay__title">{{ title }}</p>
             <!-- 阶段文案用 aria-live 播报，视觉用户看到动画，读屏用户听到进展。 -->
@@ -167,9 +158,8 @@ onBeforeUnmount(clearTimer)
   inset: 0;
   z-index: 200;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  padding-top: 14px;
   /*
    * 极淡的半透明：只负责吃掉指针事件（防重复提交），
    * 刻意不做模糊，保证卡片与按钮内的进度条始终清晰可见。
@@ -205,39 +195,12 @@ onBeforeUnmount(clearTimer)
   min-width: 0;
 }
 
-/* 九宫格：3x3 布局，中心格放核心点。 */
+/* 九宫格：3x3 布局，中心格放核心点（结构在 BrandMatrix 里，这里只做皮肤覆盖）。 */
 .auth-overlay__matrix {
-  display: grid;
   flex: 0 0 auto;
-  grid-template-columns: repeat(3, 14px);
-  grid-template-rows: repeat(3, 14px);
-  gap: 3px;
-}
-
-.auth-overlay__cell {
-  border-radius: 6px;
-  background: var(--mm-blue-soft);
-  border: 1px solid transparent;
-  animation: overlay-pulse 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  /* 对角线推进：延迟按格子序号递增。 */
-  animation-delay: calc(var(--i) * 0.11s);
-}
-
-/* 中心格：持续呼吸的强调色，代表"正在处理"。 */
-.auth-overlay__cell--core {
-  display: grid;
-  place-items: center;
-  background: var(--mm-blue);
-  animation: overlay-breathe 1.5s ease-in-out infinite;
-  animation-delay: 0s;
-}
-
-.auth-overlay__core-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #fff;
-  animation: overlay-dot 1.5s ease-in-out infinite;
+  --bm-accent: var(--mm-blue);
+  --bm-accent-soft: var(--mm-blue-soft);
+  --bm-label: var(--mm-muted);
 }
 
 .auth-overlay__title {
@@ -278,44 +241,6 @@ onBeforeUnmount(clearTimer)
   animation: overlay-slide 1.15s ease-in-out infinite;
 }
 
-@keyframes overlay-pulse {
-  0%,
-  100% {
-    background: var(--mm-blue-soft);
-    border-color: transparent;
-    transform: scale(0.86);
-  }
-  45% {
-    background: var(--mm-blue);
-    border-color: var(--mm-blue);
-    transform: scale(1);
-  }
-}
-
-@keyframes overlay-breathe {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(26, 115, 232, 0.35);
-    transform: scale(1);
-  }
-  50% {
-    box-shadow: 0 0 0 7px rgba(26, 115, 232, 0);
-    transform: scale(1.08);
-  }
-}
-
-@keyframes overlay-dot {
-  0%,
-  100% {
-    opacity: 0.55;
-    transform: scale(0.8);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.15);
-  }
-}
-
 @keyframes overlay-slide {
   0% {
     transform: translateX(-110%);
@@ -337,18 +262,8 @@ onBeforeUnmount(clearTimer)
 
 /* 尊重系统的"减少动态效果"偏好。 */
 @media (prefers-reduced-motion: reduce) {
-  .auth-overlay__cell,
-  .auth-overlay__cell--core,
-  .auth-overlay__core-dot,
   .auth-overlay__bar-fill {
     animation: none !important;
-  }
-  .auth-overlay__cell {
-    background: var(--mm-blue-soft);
-    opacity: 0.7;
-  }
-  .auth-overlay__cell--core {
-    background: var(--mm-blue);
   }
   .auth-overlay-enter-active,
   .auth-overlay-leave-active {

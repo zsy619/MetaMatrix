@@ -27,6 +27,7 @@
 | [knowledge-space-scoped-overview.md](./knowledge-space-scoped-overview.md) | 知识库概览 / 知识图谱按当前知识库统计：作用域口径、spaceId 参数链路、活体实测与门禁取证 |
 | [project-items-order-pin.md](./project-items-order-pin.md) | 项目页画布与知识库：拖拽排序 + 固定到顶部（sort_order / pinned 列、reorder 接口、分组与键盘排序） |
 | [attachment-inline-preview.md](./attachment-inline-preview.md) | 附件面板取消「打开即最大化」：预览落在右侧区域内，补 PDF / 纯文本内嵌渲染，最大化改为显式操作 |
+| [brand-loading-animation.md](./brand-loading-animation.md) | 品牌九宫格加载动画（BrandMatrix）：从登录遮罩抽成公共组件，接入附件面板与 Office 预览的 9 处加载态 |
 | [base-realtime-patch-and-query-error.md](./base-realtime-patch-and-query-error.md) | 多维表格：实时事件局部刷新 + 查询失败归因到筛选条件行 |
 | [kb-rte-optimization-tasklist.md](./kb-rte-optimization-tasklist.md) | 知识库 / 富文本 深度优化任务单（P0/P1/P2，含验收标准） |
 | [kb-rte-optimization-checklist.md](./kb-rte-optimization-checklist.md) | 知识库 / 富文本 深度优化知识点清单（100 条，含落地状态） |

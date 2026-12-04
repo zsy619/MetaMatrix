@@ -15,7 +15,6 @@ import {
   CopyDocument,
   Download,
   Link,
-  Loading,
   Picture,
   Refresh,
   ZoomIn,
@@ -27,6 +26,7 @@ import type { KnowledgeNode } from '../../api/knowledge'
 import IconGlyph from '../common/IconGlyph.vue'
 import OfficeFilePreview from '../common/OfficeFilePreview.vue'
 import MarkdownPreview from '../common/MarkdownPreview.vue'
+import BrandMatrix from '../ui/BrandMatrix.vue'
 import {
   attachmentKindFor,
   attachmentPreviewTooLarge,
@@ -318,7 +318,7 @@ onBeforeUnmount(releaseBlob)
     </div>
 
     <div class="kn-att__body">
-      <p v-if="loading" class="kn-att__hint">加载中…</p>
+      <BrandMatrix v-if="loading" class="kn-att__loading" size="md" label="加载中" />
       <p v-else-if="error" class="kn-att__hint kn-att__hint--error">{{ error }}</p>
       <p v-else-if="!files.length" class="kn-att__hint">这个文件节点里没有文件。</p>
 
@@ -339,7 +339,7 @@ onBeforeUnmount(releaseBlob)
 
         <div class="kn-att__thumb" :class="{ 'kn-att__thumb--fill': thumbFill }">
           <template v-if="kind === 'image'">
-            <p v-if="imageState.status === 'loading'" class="kn-att__hint">图片加载中…</p>
+            <BrandMatrix v-if="imageState.status === 'loading'" class="kn-att__loading" size="md" label="图片加载中" />
             <p v-else-if="imageState.status === 'error'" class="kn-att__hint kn-att__hint--error">
               {{ imageState.error }}
             </p>
@@ -351,7 +351,7 @@ onBeforeUnmount(releaseBlob)
             />
           </template>
           <div v-else-if="officeKind" class="kn-att__thumb-office">
-            <p v-if="blobLoading" class="kn-att__hint">文档加载中…</p>
+            <BrandMatrix v-if="blobLoading" class="kn-att__loading" size="md" label="文档加载中" />
             <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
             <iframe
               v-else-if="officeMode === 'exact' && blobUrl"
@@ -365,7 +365,7 @@ onBeforeUnmount(releaseBlob)
             </div>
           </div>
           <div v-else-if="kind === 'pdf'" class="kn-att__thumb-pdf">
-            <p v-if="blobLoading" class="kn-att__hint">PDF 加载中…</p>
+            <BrandMatrix v-if="blobLoading" class="kn-att__loading" size="md" label="PDF 加载中" />
             <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
             <iframe
               v-else-if="blobUrl"
@@ -379,9 +379,12 @@ onBeforeUnmount(releaseBlob)
             class="kn-att__thumb-text"
             :class="{ 'kn-att__thumb-md': isMarkdown }"
           >
-            <p v-if="blobLoading" class="kn-att__hint">
-              {{ isMarkdown ? 'Markdown 加载中…' : '文本加载中…' }}
-            </p>
+            <BrandMatrix
+              v-if="blobLoading"
+              class="kn-att__loading"
+              size="md"
+              :label="isMarkdown ? 'Markdown 加载中' : '文本加载中'"
+            />
             <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
             <MarkdownPreview
               v-else-if="isMarkdown"
@@ -443,7 +446,7 @@ onBeforeUnmount(releaseBlob)
 
       <div class="kn-att__overlay-body">
         <template v-if="kind === 'image'">
-          <p v-if="imageState.status === 'loading'" class="kn-att__hint">图片加载中…</p>
+          <BrandMatrix v-if="imageState.status === 'loading'" class="kn-att__loading" size="md" label="图片加载中" />
           <p v-else-if="imageState.status === 'error'" class="kn-att__hint kn-att__hint--error">
             {{ imageState.error }}
           </p>
@@ -457,9 +460,7 @@ onBeforeUnmount(releaseBlob)
         </template>
 
         <template v-else-if="kind === 'pdf'">
-          <p v-if="blobLoading" class="kn-att__hint">
-            <el-icon class="is-loading"><Loading /></el-icon> PDF 加载中…
-          </p>
+          <BrandMatrix v-if="blobLoading" class="kn-att__loading" size="md" label="PDF 加载中" />
           <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
           <iframe
             v-else-if="blobUrl"
@@ -470,7 +471,7 @@ onBeforeUnmount(releaseBlob)
         </template>
 
         <template v-else-if="kind === 'text'">
-          <p v-if="blobLoading" class="kn-att__hint">文本加载中…</p>
+          <BrandMatrix v-if="blobLoading" class="kn-att__loading" size="md" label="文本加载中" />
           <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
           <MarkdownPreview
             v-else-if="isMarkdown"
@@ -481,9 +482,7 @@ onBeforeUnmount(releaseBlob)
         </template>
 
         <div v-else-if="officeKind" class="kn-att__office">
-          <p v-if="blobLoading" class="kn-att__hint">
-            <el-icon class="is-loading"><Loading /></el-icon> 文档加载中…
-          </p>
+          <BrandMatrix v-if="blobLoading" class="kn-att__loading" size="md" label="文档加载中" />
           <p v-else-if="blobError" class="kn-att__hint kn-att__hint--error">{{ blobError }}</p>
           <iframe
             v-else-if="officeMode === 'exact' && blobUrl"
@@ -742,6 +741,12 @@ onBeforeUnmount(releaseBlob)
 
 .kn-att__hint--error {
   color: var(--el-color-danger);
+}
+
+/* 加载态：与登录页共用九宫格动画（BrandMatrix），撑满可用区域。 */
+.kn-att__loading {
+  flex: 1;
+  min-height: 0;
 }
 
 .kn-att__fallback {
