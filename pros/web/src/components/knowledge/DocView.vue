@@ -49,7 +49,8 @@ import {
   updateDocument,
   patchDocumentBlocks,
 } from '../../api/documents'
-import { diffBlockPatches } from '../../utils/rteBlockPatch'
+import { diffBlockPatches, mergeDisjointBlockEdits } from '../../utils/rteBlockPatch'
+import { neighborsForSurface } from '../../utils/docNav'
 import { apiRequestBlob, getToken } from '../../api/http'
 import { LiveCollabSession, createCollabYDoc } from './collab/yDocCollab'
 import { attachRestoredYjsState, planVersionRestore, type RestoredVersion } from './collab/yDocVersion'
@@ -357,8 +358,9 @@ async function loadNeighbors() {
   if (!props.projectId || !props.nodeId) return
   try {
     const row = await getNeighbors(props.projectId, props.nodeId)
-    neighborPrev.value = row.prevId || ''
-    neighborNext.value = row.nextId || ''
+    const nav = neighborsForSurface('doc', row.prevId || '', row.nextId || '')
+    neighborPrev.value = nav.prevId
+    neighborNext.value = nav.nextId
   } catch {
     neighborPrev.value = ''
   }
@@ -1161,33 +1163,20 @@ async function saveWithBlockPatch(
     savedHtml.value = fullPayload.html
     return saved
   }
-  try {
-    const saved = await patchDocumentBlocks(props.documentId, {
-      patches,
-      title: title.value.trim() || '无标题',
-      expectedSaveVersion: doc.value?.saveVersion,
-      operationId: `doc-patch-${Date.now()}`,
-    })
-    savedHtml.value = fullPayload.html
-    return saved
-  } catch (err: unknown) {
-    const code = (err as { code?: string }).code
-    // 目标块在服务端找不到（两端已分叉）→ 退回整篇保存。
-    // 其它错误（版本冲突等）照常抛给上层走冲突处置，不在这里吞掉。
-    if (code !== 'block_patch_conflict') throw err
-    const saved = await updateDocument(props.documentId, {
-      title: title.value.trim() || '无标题',
-      currentData: fullPayload as never,
-      expectedSaveVersion: doc.value?.saveVersion,
-      operationId: `doc-save-${Date.now()}`,
-    })
-    savedHtml.value = fullPayload.html
-    return saved
-  }
+  const saved = await patchDocumentBlocks(props.documentId, {
+    patches,
+    title: title.value.trim() || '无标题',
+    expectedSaveVersion: doc.value?.saveVersion,
+    operationId: `doc-patch-${Date.now()}`,
+  })
+  savedHtml.value = fullPayload.html
+  return saved
 }
 
 async function save() {
   if (!doc.value) return false
+  // 协同会话里正文由 Yjs 写回。再走块补丁或整篇保存会和协同双写。
+  if (collabOn.value) return true
   if (policyFrozen.value) {
     ElMessage.warning('文档已冻结，不能保存')
     return false
@@ -1222,6 +1211,11 @@ async function save() {
   } catch (err: unknown) {
     const status = (err as { status?: number }).status
     if (status === 409) {
+      const merged = await saveDisjointMerge()
+      if (merged) {
+        recordSave('success', performance.now() - startedAt)
+        return true
+      }
       // 冲突不当成静默覆盖：给出可操作的三选一（086）。
       recordSave('conflict', performance.now() - startedAt)
       await resolveConflict()
@@ -1232,6 +1226,36 @@ async function save() {
     return false
   } finally {
     saving.value = false
+  }
+}
+
+/** 两边改的不是同一块时直接合成再保存。合并不了就返回 false，交给冲突面板。 */
+async function saveDisjointMerge(): Promise<boolean> {
+  const mine = html.value
+  const base = savedHtml.value
+  if (!base) return false
+  try {
+    const latest = await getDocument(props.documentId)
+    const data = latest.currentData as { html?: string }
+    const theirs = data.html ?? ''
+    const merged = mergeDisjointBlockEdits(base, mine, theirs)
+    if (!merged) return false
+    const payload = attachRestoredYjsState(
+      { type: 'doc', html: merged, markdown: htmlToMarkdown(merged) },
+      restoredSnapshot.value,
+    )
+    doc.value = await updateDocument(props.documentId, {
+      title: title.value.trim() || '无标题',
+      currentData: payload as never,
+      expectedSaveVersion: latest.saveVersion,
+      operationId: `doc-merge-${Date.now()}`,
+    })
+    html.value = merged
+    savedHtml.value = merged
+    dirty.value = false
+    return true
+  } catch {
+    return false
   }
 }
 

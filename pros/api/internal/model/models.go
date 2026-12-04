@@ -66,8 +66,10 @@ type ProjectSummary struct {
 type CanvasDocument struct {
 	ID          uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	OwnerUserID uuid.UUID `gorm:"type:uuid;not null;index:idx_docs_owner_updated,priority:1;index:idx_docs_owner_type,priority:1;index:idx_docs_owner_template,priority:1" json:"ownerUserId"`
-	CanvasType  string    `gorm:"type:varchar(64);not null;index:idx_docs_owner_type,priority:2" json:"canvasType"`
-	Title       string    `gorm:"type:varchar(255);not null" json:"title"`
+	// OwnerEpoch 在所有权转移时 +1。旧所有者本机还攒着的协同离线更新对不上这个数，进房时丢掉。
+	OwnerEpoch int    `gorm:"not null;default:0" json:"ownerEpoch"`
+	CanvasType string `gorm:"type:varchar(64);not null;index:idx_docs_owner_type,priority:2" json:"canvasType"`
+	Title      string `gorm:"type:varchar(255);not null" json:"title"`
 	// Icon 是画布标题前的图标（emoji）。知识库目录树另有自己的节点图标列。
 	Icon          string `gorm:"type:varchar(16);not null;default:''" json:"icon"`
 	Notes         string `gorm:"type:text" json:"notes"`

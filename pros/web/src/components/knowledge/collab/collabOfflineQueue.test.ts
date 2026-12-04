@@ -49,6 +49,8 @@ describe('isCollabWritable', () => {
     expect(isCollabWritable({ canWrite: true, role: 'editor' })).toBe(true)
     expect(isCollabWritable({ canWrite: true, role: 'admin' })).toBe(true)
     expect(isCollabWritable({ canWrite: true, role: 'owner' })).toBe(true)
+    expect(isCollabWritable({ canWrite: true, role: 'commenter' })).toBe(false)
+    expect(isCollabWritable({ canWrite: true, role: 'comment' })).toBe(false)
   })
 })
 

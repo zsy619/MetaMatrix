@@ -240,7 +240,7 @@ func (h *CollabHandler) ServeWS(ctx context.Context, c *app.RequestContext) {
 		h.hub.add(client)
 		defer h.depart(client)
 
-		_ = client.writeJSON(wsOut{Type: "hello", CanWrite: boolPtr(access.CanWrite), Role: access.Role})
+		_ = client.writeJSON(wsOut{Type: "hello", CanWrite: boolPtr(access.CanWrite), Role: access.Role, OwnerEpoch: access.OwnerEpoch})
 
 		if ops, err := h.svc.List(uid, docID, 0, 0); err == nil {
 			payload := wsOut{Type: "ops", Ops: make([]operationJSON, 0, len(ops))}
@@ -333,10 +333,11 @@ type wsOut struct {
 	Message string                 `json:"message,omitempty"`
 	Seq     int64                  `json:"seq,omitempty"`
 	// canWrite 必须能发出 false：omitempty 会把「已收回写权限」丢掉，前端会误当成仍可写。
-	CanWrite *bool  `json:"canWrite,omitempty"`
-	Role     string `json:"role,omitempty"`
-	Payload  string `json:"payload,omitempty"`
-	UserID   string `json:"userId,omitempty"`
+	CanWrite   *bool  `json:"canWrite,omitempty"`
+	Role       string `json:"role,omitempty"`
+	OwnerEpoch int    `json:"ownerEpoch,omitempty"`
+	Payload    string `json:"payload,omitempty"`
+	UserID     string `json:"userId,omitempty"`
 }
 
 func (h *CollabHandler) handleWSMessage(client *collabClient, message []byte) {
@@ -512,7 +513,7 @@ func (h *CollabHandler) refreshWriteAccess(client *collabClient) error {
 	client.canWrite = access.CanWrite
 	client.role = access.Role
 	if changed {
-		_ = client.writeJSON(wsOut{Type: "hello", CanWrite: boolPtr(access.CanWrite), Role: access.Role})
+		_ = client.writeJSON(wsOut{Type: "hello", CanWrite: boolPtr(access.CanWrite), Role: access.Role, OwnerEpoch: access.OwnerEpoch})
 	}
 	return nil
 }

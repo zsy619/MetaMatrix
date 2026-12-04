@@ -494,6 +494,7 @@ func backfillNodeSpaceByAncestor(gdb *gorm.DB) error {
 func ensureMarkdownSchema(gdb *gorm.DB) error {
 	stmts := []string{
 		`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS content_markdown text NOT NULL DEFAULT ''`,
+		`ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS owner_epoch integer NOT NULL DEFAULT 0`,
 	}
 	for _, stmt := range stmts {
 		if err := gdb.Exec(stmt).Error; err != nil {

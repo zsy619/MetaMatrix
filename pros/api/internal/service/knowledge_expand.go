@@ -1528,7 +1528,11 @@ func (s *KnowledgeService) TransferDocument(actor, docID, newOwner uuid.UUID) er
 	if owner != actor {
 		return ErrSpaceForbidden
 	}
-	return s.db.Table("kb_documents").Where("id = ?", docID).Update("owner_user_id", newOwner).Error
+	res := s.db.Table("kb_documents").Where("id = ?", docID).Updates(map[string]any{
+		"owner_user_id": newOwner,
+		"owner_epoch":   gorm.Expr("COALESCE(owner_epoch, 0) + 1"),
+	})
+	return res.Error
 }
 
 // RecordEditSummary 把一句编辑摘要写进知识库事件流。

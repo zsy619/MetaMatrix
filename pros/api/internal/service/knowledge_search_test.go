@@ -23,6 +23,7 @@ type searchDocSQLite struct {
 	ContentText string         `gorm:"type:text;not null;default:''"`
 	ProjectID   *uuid.UUID     `gorm:"type:uuid"`
 	SaveVersion int            `gorm:"not null;default:0"`
+	OwnerEpoch  int            `gorm:"not null;default:0"`
 	CreatedAt   time.Time      `gorm:"not null"`
 	UpdatedAt   time.Time      `gorm:"not null"`
 }

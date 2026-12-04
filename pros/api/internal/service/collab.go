@@ -50,9 +50,10 @@ type CollabOperation struct {
 
 // CollabAccess 是某用户对一篇文档的协同房间权限。
 type CollabAccess struct {
-	Doc      *model.CanvasDocument
-	CanWrite bool
-	Role     string
+	Doc        *model.CanvasDocument
+	CanWrite   bool
+	Role       string
+	OwnerEpoch int
 }
 
 // CollabService 负责正文协同：操作日志、current_data 双写、presence。
@@ -102,7 +103,7 @@ func (s *CollabService) Authorize(userID, docID uuid.UUID) (*CollabAccess, error
 		return nil, err
 	}
 	if doc.OwnerUserID == userID {
-		return &CollabAccess{Doc: &doc, CanWrite: true, Role: "owner"}, nil
+		return &CollabAccess{Doc: &doc, CanWrite: true, Role: "owner", OwnerEpoch: doc.OwnerEpoch}, nil
 	}
 	if doc.ProjectID == nil {
 		return nil, ErrDocumentNotFound
@@ -112,9 +113,9 @@ func (s *CollabService) Authorize(userID, docID uuid.UUID) (*CollabAccess, error
 		return nil, ErrDocumentNotFound
 	}
 	if spaceRoleRank(role) >= spaceRoleRank(SpaceRoleEditor) {
-		return &CollabAccess{Doc: &doc, CanWrite: true, Role: role}, nil
+		return &CollabAccess{Doc: &doc, CanWrite: true, Role: role, OwnerEpoch: doc.OwnerEpoch}, nil
 	}
-	return &CollabAccess{Doc: &doc, CanWrite: false, Role: role}, nil
+	return &CollabAccess{Doc: &doc, CanWrite: false, Role: role, OwnerEpoch: doc.OwnerEpoch}, nil
 }
 
 // Append 把一条协同增量写入 doc_operation。

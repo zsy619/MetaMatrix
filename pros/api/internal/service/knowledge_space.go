@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -418,12 +419,61 @@ func topoNodes(nodes []model.KnowledgeNode) []model.KnowledgeNode {
 	return out
 }
 
+var (
+	spaceMoveMu  sync.Mutex
+	movingSpaces = map[uuid.UUID]int{}
+)
+
+// lockSpaceMove 标记知识库正在搬迁。搬完之前，这个库里的文档保存要拒绝。
+func lockSpaceMove(spaceID uuid.UUID) func() {
+	spaceMoveMu.Lock()
+	movingSpaces[spaceID]++
+	spaceMoveMu.Unlock()
+	return func() {
+		spaceMoveMu.Lock()
+		if movingSpaces[spaceID] <= 1 {
+			delete(movingSpaces, spaceID)
+		} else {
+			movingSpaces[spaceID]--
+		}
+		spaceMoveMu.Unlock()
+	}
+}
+
+func spaceIsMoving(spaceID uuid.UUID) bool {
+	spaceMoveMu.Lock()
+	defer spaceMoveMu.Unlock()
+	return movingSpaces[spaceID] > 0
+}
+
+// documentSpaceMoving 表示这篇文档所在的知识库正在搬迁。
+func documentSpaceMoving(db *gorm.DB, docID uuid.UUID) bool {
+	if db == nil || docID == uuid.Nil {
+		return false
+	}
+	var ids []string
+	err := db.Table("kb_nodes").Where("document_id = ?", docID).Pluck("space_id", &ids).Error
+	if err != nil {
+		return false
+	}
+	for _, raw := range ids {
+		id, parseErr := uuid.Parse(strings.TrimSpace(raw))
+		if parseErr == nil && spaceIsMoving(id) {
+			return true
+		}
+	}
+	return false
+}
+
 // MoveSpaceToProject 把知识库连同目录和正文挪到另一个项目。
 // 来源项目如果只剩这一个库，拒绝搬走，避免来源变成没有知识库。
+// 搬迁过程中拒绝这个库的文档保存，避免写进已经迁走的项目。
 func (s *KnowledgeService) MoveSpaceToProject(userID, fromProject, spaceID, toProject uuid.UUID) error {
 	if fromProject == toProject {
 		return nil
 	}
+	unlock := lockSpaceMove(spaceID)
+	defer unlock()
 	if err := s.assertSpaceAccess(userID, fromProject, SpaceRoleEditor); err != nil {
 		return err
 	}
