@@ -49,5 +49,9 @@ func shareHTMLFor(html, role string, allowCopy bool) string {
 	if allowCopy || role == "edit" {
 		return html
 	}
-	return stripReusableAttrs(html)
+	stripped := stripReusableAttrs(html)
+	// 内嵌表格块的行数据也一起剥掉：行内容写在 HTML 属性里，
+	// 光剥块 ID 挡不住「打开分享链接 → 看源码」。
+	out, _ := StripEmbeddedRows(stripped)
+	return out
 }

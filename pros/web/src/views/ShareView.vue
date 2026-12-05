@@ -294,6 +294,20 @@ onMounted(() => {
   font-size: 14px;
   line-height: 1.8;
 }
+/* 服务端已剥掉内嵌表格的行数据（禁止复制），这里给出明确占位，别让读者以为表格是空的。 */
+.share-view__content :deep([data-type='database-block'][data-rows-hidden='1']) {
+  display: block;
+  padding: 12px 16px;
+  border: 1px dashed var(--mm-border, #e5e6eb);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.02);
+  color: var(--mm-muted, #86909c);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.share-view__content :deep([data-type='database-block'][data-rows-hidden='1'])::after {
+  content: '内嵌表格数据未随分享提供（该分享已禁止复制）。';
+}
 .share-view__editor {
   display: block;
 }

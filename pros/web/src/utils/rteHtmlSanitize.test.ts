@@ -53,6 +53,13 @@ describe('sanitizeShareHtml', () => {
     expect(sanitizeShareHtml(html)).toBe(html)
   })
 
+  it('保留内嵌表格的「行数据已剥离」标记', () => {
+    const out = sanitizeShareHtml(
+      '<div data-type="database-block" data-rows-hidden="1" data-sheet="{&quot;sheet&quot;:{}}"></div>',
+    )
+    expect(out).toContain('data-rows-hidden="1"')
+  })
+
   it('空值安全', () => {
     expect(sanitizeShareHtml('')).toBe('')
     expect(sanitizeShareHtml(null)).toBe('')
