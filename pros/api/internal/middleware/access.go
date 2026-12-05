@@ -29,7 +29,9 @@ func ErrorJSON(c *app.RequestContext, status int, message, code string, extra ma
 }
 
 // AccessLog writes one line per request and echoes a request id.
-// The query string is omitted so search terms and tokens are not logged.
+// The query string is omitted so search terms and tokens are not logged, and
+// credential segments in the path (share tokens, public form tokens) are masked
+// by RedactPath — a logged share link is a working share link.
 func AccessLog() app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		id := requestID(string(c.GetHeader("X-Request-Id")))
@@ -43,15 +45,16 @@ func AccessLog() app.HandlerFunc {
 			status = 200
 		}
 		ObserveStatus(status)
+		path := RedactPath(string(c.Path()))
 		if trace != "" {
 			log.Printf("access request_id=%s traceparent=%s method=%s path=%s status=%d duration_ms=%d",
-				id, trace, string(c.Method()), string(c.Path()), status, time.Since(start).Milliseconds())
+				id, trace, string(c.Method()), path, status, time.Since(start).Milliseconds())
 			return
 		}
 		log.Printf("access request_id=%s method=%s path=%s status=%d duration_ms=%d",
 			id,
 			string(c.Method()),
-			string(c.Path()),
+			path,
 			status,
 			time.Since(start).Milliseconds(),
 		)

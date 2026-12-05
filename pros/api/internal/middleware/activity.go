@@ -53,7 +53,7 @@ func ActivityLog(recorder ActivityRecorder) app.HandlerFunc {
 		default:
 			return
 		}
-		path := string(c.Path())
+		path := RedactPath(string(c.Path()))
 		if skipActivityPaths[path] {
 			return
 		}

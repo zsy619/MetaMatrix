@@ -213,6 +213,9 @@ func main() {
 
 	h.Use(middleware.SecurityHeaders())
 	h.Use(middleware.AccessLog())
+	// 每个响应带回服务端时间：客户端据此校准时钟，
+	// 避免把本机时钟偏移写进会随文档同步的共享数据。
+	h.Use(middleware.ServerTime())
 	// 写操作留痕：只记方法、路径与结果，不记请求体。
 	h.Use(middleware.ActivityLog(activitySvc))
 	h.Use(cors.New(cors.Config{
@@ -222,6 +225,7 @@ func main() {
 		ExposeHeaders: []string{
 			"Content-Length",
 			"X-Request-Id",
+			"X-Server-Time",
 			"X-Total-Count",
 			"X-Has-More",
 			"X-Limit",

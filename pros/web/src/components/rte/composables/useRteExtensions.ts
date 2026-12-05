@@ -108,6 +108,9 @@ import { CrossRef, findCrossRefPos } from '../../../extensions/crossRef'
 import { CanvasEmbed } from '../../../extensions/canvasEmbed'
 import { DatabaseBlock, readDatabaseBlockOpenTarget } from '../../../extensions/databaseBlock'
 import { BaseEmbed } from '../../../extensions/baseEmbed'
+import { RteUnknownBlock } from '../../../extensions/rteUnknownBlock'
+import { rewriteUnknownBlocksForSchema } from '../../../utils/rteUnknownBlocks'
+import { getSchema } from '@tiptap/core'
 import { ListStyleAttrs } from '../../../extensions/listStyleAttrs'
 import { TianziGrid } from '../../../extensions/rteTianziGrid'
 import { HeadingManualNum } from '../../../extensions/headingManualNum'
@@ -354,10 +357,11 @@ function notifyMarkdownParsed(html: string) {
         },
       })
     : null
-const editor = useEditor({
-
-  content: collabYDoc ? undefined : initialEditorContent(),
-  extensions: [
+/**
+ * 扩展清单单独抽出来：创建编辑器之前要��� schema，
+ * 用来识别「当前版本不认识的组件」（清单 v5 #1）。
+ */
+const editorExtensions = [
     StarterKit.configure({
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       // 使用 RteCodeBlockLowlight，避免与 StarterKit 自带 codeBlock 重复注册
@@ -438,6 +442,7 @@ const editor = useEditor({
     CanvasEmbed,
     DatabaseBlock,
     BaseEmbed,
+    RteUnknownBlock,
     ListStyleAttrs,
     TianziGrid,
     HeadingManualNum,
@@ -555,7 +560,24 @@ const editor = useEditor({
     SlashCommands.configure({
       ui: slashUi,
     }),
-  ].filter((ext): ext is NonNullable<typeof ext> => ext != null),
+].filter((ext): ext is NonNullable<typeof ext> => ext != null)
+
+/**
+ * 当前 schema。创建编辑器之前就能拿到节点名，
+ * 于是初始 HTML 可以在进入编辑器之前先把「不认识的组件」换成占位块，
+ * 不会被 ProseMirror 静默压平成普通段落。
+ */
+function rteSchema() {
+  try {
+    return getSchema(editorExtensions as never)
+  } catch {
+    return null
+  }
+}
+
+const editor = useEditor({
+  content: collabYDoc ? undefined : rewriteUnknownBlocksForSchema(initialEditorContent(), rteSchema()).html,
+  extensions: editorExtensions,
   editorProps: {
     attributes: {
       class: 'rte-prose',
@@ -1163,7 +1185,7 @@ const editor = useEditor({
     if (collabYDoc && collabYDoc.getXmlFragment('default').length === 0) {
       const initial = initialEditorContent()
       if (typeof initial === 'string' && initial.trim()) {
-        ed.commands.setContent(initial)
+        ed.commands.setContent(rewriteUnknownBlocksForSchema(initial, ed.schema).html)
       }
     }
     ed.commands.ensureBlockIdentities()

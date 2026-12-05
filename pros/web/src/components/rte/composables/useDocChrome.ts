@@ -4,6 +4,7 @@ import type { Editor } from '@tiptap/core'
 import { activeOutlineIndex as outlineIndexForCursor } from '../../../utils/rteBatch3'
 import { docChromeDelay, snapshotDue } from '../../../utils/rteRound8'
 import { shouldTakeSnapshot, type NoteRow } from '../../../utils/rteRound6'
+import { serverNow } from '../../../utils/serverClock'
 import {
   formatRevisionTime,
   rememberRevision,
@@ -121,13 +122,15 @@ function refreshDocChrome() {
   })
   outlineHeadings.value = headings
   noteRows.value = notes
+  // 间隔判断用本地时间（只是单调计时），写进版本记录的时间戳用服务端口径：
+  // 这份列表会随文档同步给所有协作者，本机时钟偏移会污染别人的版本顺序。
   const now = Date.now()
   const nodeSize = ed.state.doc.nodeSize
   if (snapshotDue(lastSnapNodeSize, nodeSize, now - lastSnapAt)) {
     lastSnapNodeSize = nodeSize
     const html = ed.getHTML()
     if (shouldTakeSnapshot(lastSnapHtml, html, now - lastSnapAt)) {
-      const remembered = rememberRevision(revisions.value, html, now)
+      const remembered = rememberRevision(revisions.value, html, serverNow())
       lastSnapHtml = html
       lastSnapAt = now
       if (remembered.stored) {
@@ -179,7 +182,7 @@ async function nameCurrentRevision() {
   })
   if (!label?.trim()) return
   const html = ed.getHTML()
-  const remembered = rememberRevision(revisions.value, html, Date.now(), { label: label.trim() })
+  const remembered = rememberRevision(revisions.value, html, serverNow(), { label: label.trim() })
   if (remembered.reason === 'too-large') {
     ElMessage.warning('正文太长，这一版没有写入版本记录。')
     return
@@ -210,7 +213,7 @@ async function restoreRevision(id: string) {
   })
   if (!ok) return
   const current = ed.getHTML()
-  const saved = rememberRevision(revisions.value, current, Date.now())
+  const saved = rememberRevision(revisions.value, current, serverNow())
   if (saved.reason === 'too-large') {
     ElMessage.warning('当前正文太长，没法先留下一版，因此没有恢复。')
     return

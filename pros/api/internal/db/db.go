@@ -34,7 +34,9 @@ type PoolOptions struct {
 // ConnectWithPool 建立连接并按配置设置连接池。
 func ConnectWithPool(databaseURL string, opts PoolOptions) (*gorm.DB, error) {
 	gdb, err := gorm.Open(postgres.Open(databaseURL), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Warn),
+		// 走脱敏日志器：默认日志器会把「按 token 查不到记录」的完整 SQL 打出来，
+		// 分享 token 就这样进了日志文件（见 logger.go）。
+		Logger: NewLogger(logger.Warn),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("connect postgres: %w", err)

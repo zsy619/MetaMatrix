@@ -10,6 +10,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createAuthGuard } from './index'
 import { useAuthStore } from '../stores/auth'
+import { applyServerTime, resetServerClock } from '../utils/serverClock'
 
 /** 造一个 exp 在未来的 JWT，base64url 编码 payload 即可。 */
 function makeToken(expMs: number): string {
@@ -45,6 +46,7 @@ describe('登录守卫', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    resetServerClock()
     instance = createPinia()
     setActivePinia(instance)
   })
@@ -91,6 +93,9 @@ describe('登录守卫', () => {
   })
 
   it('token 已过期时按未登录处理，跳登录页', async () => {
+    // 过期判定按**服务端时钟**口径：先校准一次服务端时间，
+    // 校准后的「现在」已经越过 exp，才算真的过期。
+    applyServerTime(Date.now() + 10_000)
     const auth = useAuthStore(instance)
     auth.token = makeToken(Date.now() - 1000)
 
@@ -100,6 +105,22 @@ describe('登录守卫', () => {
     await router.push('/canvas/dual-triangle')
 
     expect(router.currentRoute.value.name).toBe('login')
+  })
+
+  it('还没校准服务端时钟时，本机时钟偏快不误判为过期', async () => {
+    // 本机时钟比真实时间快时，令牌按本机时间看「已经过期」，但服务端其实还认它。
+    // 未校准服务端时钟前不做本地过期判定，交给服务端 401 裁决，
+    // 否则时钟偏快的用户会被莫名其妙踢回登录页。
+    resetServerClock()
+    const auth = useAuthStore(instance)
+    auth.token = makeToken(Date.now() - 1000)
+
+    const router = makeRouter()
+    router.beforeEach(createAuthGuard(instance))
+
+    await router.push('/canvas/dual-triangle')
+
+    expect(router.currentRoute.value.name).not.toBe('login')
   })
 
   it('redirect 保留查询串，登录后能回到带参数的原目标', async () => {

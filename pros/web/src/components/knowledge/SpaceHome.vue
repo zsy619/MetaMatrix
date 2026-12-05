@@ -89,6 +89,7 @@ const healthLabels: Record<string, string> = {
   empty_doc: '正文为空',
   stale: '久未更新',
   no_summary: '缺摘要',
+  dangling_ref: '失效引用',
 }
 
 /** 健康度徽标语义色：按问题严重度分档。 */
@@ -97,6 +98,7 @@ const healthTones: Record<string, string> = {
   empty_doc: 'warning',
   stale: 'info',
   no_summary: 'purple',
+  dangling_ref: 'danger',
 }
 
 /** 质量体检徽标语义色（kind 是后端返回的中文分类）。 */

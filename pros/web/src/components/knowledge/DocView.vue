@@ -100,6 +100,10 @@ import { collapseCrumbs, omitKnownDocs } from '../../utils/kbRound'
 import { fillTemplatePlaceholders, findTemplatePlaceholders } from '../../utils/templateFill'
 import { formatDateTime } from '../../utils/formatDate'
 import { announce } from '../../utils/a11yAnnounce'
+import {
+  DOC_PAYLOAD_TOO_LARGE_MESSAGE,
+  payloadTooLarge,
+} from '../../utils/docPayloadLimits'
 
 const props = defineProps<{
   documentId: string
@@ -1210,6 +1214,14 @@ async function save() {
       { type: 'doc', html: html.value, markdown: htmlToMarkdown(html.value) },
       restoredSnapshot.value,
     )
+    // 服务端对 current_data 有 2MB 上限：先在本地算一次字节数，
+    // 超限就直接拦下并说清楚，避免反复发一个必然 413 的请求。
+    if (payloadTooLarge(payload)) {
+      ElMessage.warning(DOC_PAYLOAD_TOO_LARGE_MESSAGE)
+      announce(DOC_PAYLOAD_TOO_LARGE_MESSAGE, { assertive: true })
+      recordSave('failure', performance.now() - startedAt)
+      return false
+    }
     const updated = await saveWithBlockPatch(payload)
     doc.value = updated
     dirty.value = false
@@ -1728,6 +1740,8 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         class="doc-view__editor"
         :panel-id="panelId"
         :scroll-memory-key="scrollMemoryKey"
+        :document-id="documentId"
+        revision-host-scope="session"
         :knowledge-project-id="projectId"
         :collab-document="liveYDoc"
         :collab-provider="liveSession?.provider ?? null"

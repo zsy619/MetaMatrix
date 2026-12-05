@@ -175,6 +175,13 @@ func (s *KnowledgeService) CreateTemplate(ownerID, projectID uuid.UUID, in Knowl
 	if scope == "" {
 		scope = "personal"
 	}
+	// 项目级模板会落进 kb_templates.project_id，必须是该项目成员才能写；
+	// 个人模板是用户自己的资源，不受项目权限约束。
+	if scope == "project" {
+		if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+			return nil, err
+		}
+	}
 	now := time.Now().UTC()
 	tpl := &model.KnowledgeTemplate{
 		ID:          uuid.New(),
@@ -473,6 +480,12 @@ func (s *KnowledgeService) BatchNodes(ownerID, projectID uuid.UUID, ids []uuid.U
 	if len(ids) == 0 {
 		return 0, nil
 	}
+	// 批量操作统一按空间编辑档位把关。
+	// 之前只有「改类型」这一支是裸 SQL 更新，完全绕过了鉴权：
+	// 任何登录用户都能改任意项目里任意节点的 node_type。
+	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+		return 0, err
+	}
 	count := 0
 	for _, id := range ids {
 		switch op {
@@ -494,8 +507,14 @@ func (s *KnowledgeService) BatchNodes(ownerID, projectID uuid.UUID, ids []uuid.U
 			}
 		case "type":
 			nodeType := validateNodeType(value)
+			// 这一支以前直接 UPDATE，没有节点级可见性与编辑锁校验，
+			// 现在统一走 getWritableNode：与其它批量分支保持同一把锁。
+			node, err := s.getWritableNode(ownerID, projectID, id)
+			if err != nil {
+				return count, err
+			}
 			if err := s.db.Model(&model.KnowledgeNode{}).
-				Where("id = ? AND project_id = ?", id, projectID).
+				Where("id = ? AND project_id = ?", node.ID, projectID).
 				Update("node_type", nodeType).Error; err != nil {
 				return count, err
 			}
@@ -1031,6 +1050,12 @@ func (s *KnowledgeService) SpaceSummary(ownerID, projectID uuid.UUID, spaceID *u
 		}
 	}
 	summary.TagCount = len(tags)
+	// 失效引用：正文里 @ 提到 / 嵌入的文档已被删除，链接打不开。
+	dangling, err := s.DanglingReferences(projectID, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	summary.Health = append(summary.Health, danglingHealthItems(dangling)...)
 	return summary, nil
 }
 

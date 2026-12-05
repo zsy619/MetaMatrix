@@ -142,7 +142,17 @@ func (s *Service) Save(ctx context.Context, userID uuid.UUID, in SaveInput) (Ass
 	if err := checkExtensionAllowed(ext); err != nil {
 		return AssetView{}, err
 	}
-	rel, sha, size, err := s.writeHashed(userID.String(), mediaType, ext, in.Body)
+	// 扩展名黑名单挡不住「改名的可执行文件」和「声明成 text/html 的假图片」：
+	// 读取侧会用存储的 MimeType 内联返回，声明什么就按什么渲染。
+	// 这里读文件头做一次内容校验，并把头部字节原样接回去，不影响写盘与哈希。
+	head, body, err := SniffHead(in.Body)
+	if err != nil {
+		return AssetView{}, err
+	}
+	if err := VerifyContent(head, ext, mediaType, in.MimeType); err != nil {
+		return AssetView{}, err
+	}
+	rel, sha, size, err := s.writeHashed(userID.String(), mediaType, ext, body)
 	if err != nil {
 		return AssetView{}, err
 	}
@@ -154,6 +164,9 @@ func (s *Service) Save(ctx context.Context, userID uuid.UUID, in SaveInput) (Ass
 	if mimeType == "" {
 		mimeType = "application/octet-stream"
 	}
+	// 声明的 MIME 来自 multipart 头（可控）：给真 PNG 声明 text/html 就能让
+	// 读取侧按 HTML 内联渲染。这里按文件头纠正危险类型。
+	mimeType = CorrectMime(mimeType, head)
 	asset := &model.MediaAsset{
 		ID:               uuid.New(),
 		UserID:           userID,
@@ -273,6 +286,7 @@ func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID) error {
 
 type ReadResult struct {
 	Mime    string
+	Name    string
 	Size    int64
 	Range   ByteRange
 	Partial bool
@@ -303,6 +317,7 @@ func (s *Service) Open(ctx context.Context, userID, id uuid.UUID, expRaw, sig, r
 	}
 	return ReadResult{
 		Mime:    row.MimeType,
+		Name:    row.OriginalName,
 		Size:    size,
 		Range:   br,
 		Partial: partial,

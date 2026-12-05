@@ -1,5 +1,7 @@
 /** 面板正文版本。只存在画布 JSON 的 editorRevisionsByPanelId，不另建表。 */
 
+import { serverNow } from './serverClock'
+
 export const REVISION_LIMITS = {
   unnamed: 15,
   named: 8,
@@ -58,13 +60,20 @@ function asRevision(raw: unknown): PanelRevision | null {
   return label ? { id, at, html, label } : { id, at, html }
 }
 
-/** 命名版本优先留下，自动记录只留最近若干次。 */
+/**
+ * 命名版本优先留下，自动记录只留最近若干次。
+ *
+ * 顺序按**数组顺序**（写入顺序）保留，不按 at 排序。
+ * 这份列表存在画布 JSON 里、会同步给所有协作者：
+ * 一旦按时间戳排序，某个客户端时钟偏快就会把自己的版本顶到最前面，
+ * 把所有人的版本顺序搅乱。写入顺序不会受时钟影响。
+ */
 export function trimRevisions(list: readonly PanelRevision[]): PanelRevision[] {
   const named = list.filter((item) => item.label)
   const unnamed = list.filter((item) => !item.label)
   const keptNamed = named.slice(-REVISION_LIMITS.named)
   const keptUnnamed = unnamed.slice(-REVISION_LIMITS.unnamed)
-  return [...keptNamed, ...keptUnnamed].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+  return [...keptNamed, ...keptUnnamed]
 }
 
 export function normalizeRevisions(raw: unknown): PanelRevision[] {
@@ -100,7 +109,7 @@ export function rememberRevision(
   }
   const revision: PanelRevision = {
     id: options?.id?.trim() || createRevisionId(at),
-    at: Number.isFinite(at) ? at : Date.now(),
+    at: Number.isFinite(at) ? at : serverNow(),
     html,
   }
   if (label) revision.label = label

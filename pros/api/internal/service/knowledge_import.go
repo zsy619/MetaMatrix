@@ -48,6 +48,14 @@ func (s *KnowledgeService) ImportFile(ownerID, projectID uuid.UUID, parentID *uu
 		return nil, fmt.Errorf("%w: 无法解析「%s」，扫描版 PDF、加密文档或异常文件请改用「文件」方式导入",
 			ErrValidation, filepath.Base(filename))
 	}
+	// 外链图片转存：HTML 里的 <img src="https://..."> 抓进个人附件库，
+	// 避免文档依赖第三方地址（对方撤图就裂图）以及服务端被当成抓取跳板。
+	// 单张失败不影响导入，保留原外链。
+	imgCtx, cancelImgs := context.WithTimeout(context.Background(), importImageBudget)
+	defer cancelImgs()
+	if localized, res := s.localizeImportImages(imgCtx, ownerID, html); res.Localized > 0 {
+		html = localized
+	}
 	// Office 原件（docx / xlsx / pptx / pdf）另存一份到素材库：
 	// 在线文档是「解析后的可编辑版本」，原样预览需要原件才能 1:1 还原版式。
 	var extra []map[string]any

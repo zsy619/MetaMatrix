@@ -51,6 +51,33 @@ func TestValidateMetaAndPayload(t *testing.T) {
 	}
 }
 
+// TestValidatePayloadDepth 回归「深层嵌套载荷」。
+//
+// 大小已经有 maxCanvasBytes 把关，但 2MB 足够塞下上万层数组：
+// json.Unmarshal 会整棵展开，后续遍历 current_data 的递归代码会被放大。
+func TestValidatePayloadDepth(t *testing.T) {
+	deep := []byte(`{"type":"time_matrix","a":` + strings.Repeat("[", maxPayloadDepth+1) + strings.Repeat("]", maxPayloadDepth+1) + `}`)
+	if err := validatePayload(deep); err != ErrPayloadTooDeep {
+		t.Fatalf("超深载荷 = %v", err)
+	}
+	ok := []byte(`{"type":"time_matrix","a":` + strings.Repeat("[", maxPayloadDepth-1) + strings.Repeat("]", maxPayloadDepth-1) + `}`)
+	if err := validatePayload(ok); err != nil {
+		t.Fatalf("临界深度应放行：%v", err)
+	}
+	// 字符串里的括号不参与计数。
+	if err := checkJSONDepth([]byte(`{"a":"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[["}`), 4); err != nil {
+		t.Fatalf("字符串里的括号被误判：%v", err)
+	}
+	// 转义引号不会提前结束字符串。
+	if err := checkJSONDepth([]byte(`{"a":"\"[[[[\"[[[["}`), 2); err != nil {
+		t.Fatalf("转义引号处理错误：%v", err)
+	}
+	// 数组与对象交替嵌套同样计数。
+	if err := checkJSONDepth([]byte(`[{"a":[{"b":1}]}]`), 2); err != ErrPayloadTooDeep {
+		t.Fatalf("交替嵌套 = %v", err)
+	}
+}
+
 func TestHighlightSnippet(t *testing.T) {
 	got := highlightSnippet("先看目标再看路径", "目标")
 	if got != "先看«目标»再看路径" {

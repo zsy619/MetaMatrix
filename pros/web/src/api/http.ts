@@ -1,3 +1,5 @@
+import { syncServerClock } from '../utils/serverClock'
+
 const TOKEN_KEY = 'metamatrix:auth:token'
 
 export function getToken(): string | null {
@@ -208,6 +210,10 @@ async function performOnce(
     signal,
     cache: opts.cache,
   })
+
+  // 每个响应都带回服务端时间：这里顺手校准本机时钟，
+  // 需要往共享数据里写时间戳时就有服务端口径可用。
+  syncServerClock(res.headers)
 
   if (res.status === 204) {
     return { data: undefined, headers: res.headers, status: res.status }

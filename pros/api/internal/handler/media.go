@@ -234,9 +234,20 @@ func (h *MediaHandler) read(ctx context.Context, c *app.RequestContext, uid, id 
 	defer opened.Body.Close()
 	status := http.StatusOK
 	c.Header("Accept-Ranges", "bytes")
-	c.Header("Content-Type", opened.Mime)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "private, no-store")
+	// 只有白名单类型才内联：素材的 MimeType 来自上传时的 multipart 头（可控），
+	// 直接内联 text/html 就是在素材域名下开一个 XSS 入口。
+	switch {
+	case media.InlineSafe(opened.Mime):
+		c.Header("Content-Type", opened.Mime)
+	case media.NeedsSandbox(opened.Mime):
+		c.Header("Content-Type", opened.Mime)
+		c.Header("Content-Security-Policy", media.SandboxCSP)
+	default:
+		c.Header("Content-Type", "application/octet-stream")
+		c.Header("Content-Disposition", `attachment; filename="`+sanitizeFileName(opened.Name)+`"`)
+	}
 	if opened.Partial {
 		status = http.StatusPartialContent
 		c.Header("Content-Range", opened.Range.ContentRange(opened.Size))
@@ -470,6 +481,10 @@ func (h *MediaHandler) fail(c *app.RequestContext, err error) {
 		Fail(c, http.StatusRequestedRangeNotSatisfiable, "bad range", "bad_range")
 	case errors.Is(err, media.ErrChunkIncomplete):
 		Conflict(c, "upload is missing parts", nil)
+	case errors.Is(err, media.ErrContentBlocked):
+		BadRequest(c, "文件内容是可执行程序或脚本，已拒绝上传")
+	case errors.Is(err, media.ErrContentMismatch):
+		BadRequest(c, "文件内容与声明的类型不一致，请确认文件没有损坏或被改名")
 	case errors.Is(err, media.ErrBadMediaType), errors.Is(err, media.ErrTooLarge), errors.Is(err, media.ErrPathEscape), errors.Is(err, media.ErrCategoryCycle), errors.Is(err, media.ErrExtensionBlocked):
 		BadRequest(c, err.Error())
 	default:

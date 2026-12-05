@@ -1,6 +1,7 @@
 package content
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -188,17 +189,37 @@ func JSONPatchRFC6902(fromJSON, toJSON []byte) ([]jsondiff.Operation, error) {
 	if len(toJSON) == 0 {
 		toJSON = []byte(`{}`)
 	}
-	patch, err := jsondiff.CompareJSON(fromJSON, toJSON)
+	// 数字按字面量解析，理由同 CanonicalHashBytes：
+	// 默认的 json.Unmarshal 会把大整数压成 float64，diff 视图里就看不出这个数字变了。
+	patch, err := jsondiff.CompareJSON(fromJSON, toJSON, jsondiff.UnmarshalFunc(unmarshalPreservingNumbers))
 	if err != nil {
 		return nil, err
 	}
 	return patch, nil
 }
 
+// unmarshalPreservingNumbers 解析 JSON 时保留数字字面量。
+func unmarshalPreservingNumbers(data []byte, v interface{}) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(v)
+}
+
 // CanonicalHashBytes returns stable JSON bytes (re-marshal) for hashing when possible.
+//
+// 规范化只做两件事：按 key 排序（Go 的 map 序列化天然有序），以及去掉空白差异。
+// 数字必须用 json.Number 原样保留：直接 unmarshal 成 interface{} 会把所有数字变成 float64，
+// 超过 2^53 的整数会被四舍五入，于是 9007199254740993 与 9007199254740992 规范化后完全相同，
+// 内容哈希随之相等——服务端会认定「内容没变」而丢掉这次真实修改。
 func CanonicalHashBytes(raw []byte) []byte {
 	var v interface{}
-	if err := json.Unmarshal(raw, &v); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil {
+		return raw
+	}
+	// 后面还有内容说明不是单个 JSON 值，按原样返回。
+	if decoder.More() {
 		return raw
 	}
 	out, err := json.Marshal(v)

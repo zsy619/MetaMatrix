@@ -7,7 +7,9 @@ import { DATABASE_BLOCK_SYNC_EVENT } from './databaseBlockEvents'
 import {
   DATABASE_BLOCK_STATUS_EVENT,
   databaseBlockSyncKey,
+  describeSheetCellFix,
   describeSheetDrift,
+  describeSheetSchemaChange,
   getDatabaseBlockSyncStatus,
 } from './databaseBlockSyncStatus'
 import { DATABASE_BLOCK_HTML_TYPE, describeSheetContentConflict } from './databaseBlockSheet'
@@ -143,6 +145,16 @@ export function createDatabaseBlockView({ node, getPos, editor }: NodeViewRender
           badge.setAttribute('data-sync-conflict', detail)
         }
         sync.append(badge)
+      }
+      if (status?.schema) {
+        const schemaBadge = el('span', 'rte-database-block__sync-status is-schema', describeSheetSchemaChange(status.schema))
+        schemaBadge.setAttribute('data-sync-schema', describeSheetSchemaChange(status.schema))
+        const fixText = describeSheetCellFix(status.cells)
+        if (fixText) {
+          schemaBadge.setAttribute('title', fixText)
+          schemaBadge.setAttribute('data-sync-cell-fix', fixText)
+        }
+        sync.append(schemaBadge)
       }
       const note = el('span', 'rte-database-block__hint', '打开或对照后会自动同步单边改动，两边都改过仍需确认，不是实时双向')
       head.append(sync, note)

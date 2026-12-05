@@ -604,6 +604,13 @@ func (s *KnowledgeService) collectDescendants(tx *gorm.DB, projectID, nodeID uui
 }
 
 func (s *KnowledgeService) getOwnedNode(ownerID, projectID, nodeID uuid.UUID) (*model.KnowledgeNode, error) {
+	// 先做空间级鉴权，再查节点。
+	// 顺序反了会泄露存在性：「节点在别的项目里」走到鉴权返回 ErrProjectMissing，
+	// 而「节点根本不存在」在查询阶段就返回 ErrNodeNotFound，
+	// 两者错误类型不同，外项目成员就能拿这个差异逐个探测别人的节点 ID。
+	if _, err := s.ResolveSpaceAccess(ownerID, projectID, AccessRead); err != nil {
+		return nil, err
+	}
 	var node model.KnowledgeNode
 	err := s.db.Where("id = ? AND project_id = ?", nodeID, projectID).First(&node).Error
 	if err != nil {
@@ -627,6 +634,11 @@ func (s *KnowledgeService) getOwnedNode(ownerID, projectID, nodeID uuid.UUID) (*
 // 读路径用 getOwnedNode（空间成员可读），写路径必须走这里，
 // 否则 viewer 角色就能改节点。
 func (s *KnowledgeService) getWritableNode(ownerID, projectID, nodeID uuid.UUID) (*model.KnowledgeNode, error) {
+	// 与 getOwnedNode 同理：写路径先判空间档位，再查节点，
+	// 否则浏览者能用「节点存在 / 不存在」的差异探测目录结构。
+	if _, err := s.ResolveSpaceAccess(ownerID, projectID, AccessWrite); err != nil {
+		return nil, err
+	}
 	var node model.KnowledgeNode
 	if err := s.db.Where("id = ? AND project_id = ?", nodeID, projectID).First(&node).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

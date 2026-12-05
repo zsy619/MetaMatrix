@@ -31,6 +31,7 @@ import {
   type SaveQueue,
 } from '../utils/rteSaveQueue'
 import { getToken } from '../api/http'
+import { isPayloadTooLarge } from '../utils/docPayloadLimits'
 import { NODE_GRAPH_TYPE } from '../types/nodeGraph'
 import type {
   BlockCanvasDocumentJSON,
@@ -1282,6 +1283,11 @@ export const useDocumentStore = defineStore('document', () => {
   const remoteSaveNotice = ref<DocumentSaveNotice | null>(null)
   /** Local draft kept when a 409 replaces the editor with the server copy. */
   const conflict = ref<{ draft: CanvasDocumentJSON; savedAt?: string } | null>(null)
+  /**
+   * 当前载荷超过服务端上限（2MB），自动保存已被本地拦下。
+   * 界面上要明确告诉用户「内容过大、没保存」，否则会以为已经存上去了。
+   */
+  const payloadTooLarge = ref(false)
 
   const unsubscribeRemoteSaves = documentTabs.subscribe((notice) => {
     if (notice.documentId !== document_id.value) return
@@ -3027,6 +3033,13 @@ export const useDocumentStore = defineStore('document', () => {
     const effectiveNotes = opts?.notes != null ? opts.notes : doc_notes.value
     // 云端请求使用固定快照，不能把仍在响应式变化的 current_data 引用交给自动重试。
     const dataAtStart = cloneDoc(current_data.value)
+    // 服务端对 current_data 有 2MB 上限：超限就别发必然失败的请求，
+    // 保持 dirty 并把「没存上」这件事告诉界面。
+    if (isPayloadTooLarge(dataAtStart)) {
+      payloadTooLarge.value = true
+      return
+    }
+    payloadTooLarge.value = false
     // 记下请求发出时的编辑序号和文档代次：
     // 响应回来时如果用户又改了内容，或者已经切到另一篇文档，就不能清 dirty。
     const seqAtStart = editSeq.value
@@ -4890,6 +4903,7 @@ export const useDocumentStore = defineStore('document', () => {
     localPersistError,
     remoteSaveNotice,
     conflict,
+    payloadTooLarge,
     discardConflict,
     restoreConflictDraft,
     restoreRevision,

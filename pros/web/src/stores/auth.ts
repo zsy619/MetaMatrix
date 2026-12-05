@@ -14,6 +14,7 @@ import { friendlyApiMessage } from '../utils/apiMessage'
 import { clearRecentOpens } from '../utils/canvasTransfer'
 import { clearMediaThumbs } from '../utils/mediaThumb'
 import { clearMediaHydrateBlobs } from '../extensions/mediaHydrateState'
+import { serverClockAnchored, serverNow } from '../utils/serverClock'
 
 const USER_KEY = 'metamatrix:auth:user'
 
@@ -108,7 +109,11 @@ export const useAuthStore = defineStore('auth', () => {
     const exp = tokenExpiryMs(raw)
     // 解析不出 exp：保守放行，交给服务端判断，总比把用户挡在门外好。
     if (exp == null) return true
-    return exp > Date.now()
+    // 还没拿到服务端时间时，本机时钟的可信度未知：
+    // 时钟偏快的用户会被本地判成「令牌已过期」而莫名其妙被踢回登录页，
+    // 可服务端其实还认这个令牌。这种情况下不做本地判定，交给服务端的 401 裁决。
+    if (!serverClockAnchored()) return true
+    return exp > serverNow()
   }
 
   function applySession(t: string, u: User) {
@@ -211,11 +216,18 @@ export const useAuthStore = defineStore('auth', () => {
     const exp = tokenExpiryMs(raw)
     // 非强制路径遇到无法解析有效期的 token 时保持旧行为，交给服务端权威校验。
     if (exp == null && !force) return
-    const left = exp == null ? Number.POSITIVE_INFINITY : exp - Date.now()
+    // 到期时间按服务端口径算：本机时钟偏快会把还有效的令牌算成已过期。
+    const anchored = serverClockAnchored()
+    const left = exp == null ? Number.POSITIVE_INFINITY : exp - (anchored ? serverNow() : Date.now())
     if (left <= 0) {
-      // /auth/refresh 仍要求有效 token，过期后再调用只会失败，因此本地确认过期就直接清理。
-      clearSession()
-      return
+      if (anchored) {
+        // 服务端时钟已校准：确认过期，直接清理。
+        // /auth/refresh 仍要求有效 token，过期后再调用只会失败。
+        clearSession()
+        return
+      }
+      // 还没校准，本机时钟不可信：不清会话，改为直接试一次刷新，
+      // 让服务端裁决这个令牌到底还有没有效。
     }
     // 在到期前 24 小时主动续期，避免用户长期开着页面后所有写请求突然 401。
     if (!force && left > 24 * 60 * 60 * 1000) return

@@ -238,7 +238,8 @@ func fakeFeishuLibrary(t *testing.T, opts feishuLibraryOpts) *httptest.Server {
 			})
 		case strings.Contains(r.URL.Path, "/export_tasks/file/") && strings.HasSuffix(r.URL.Path, "/download"):
 			w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-			_, _ = w.Write([]byte("xlsx-bytes-" + r.URL.Path))
+			// 上传侧会校验文件头（xlsx 是 zip 容器），夹具必须带真 zip 签名。
+			_, _ = w.Write(append([]byte("PK\x03\x04"), []byte("xlsx-bytes-"+r.URL.Path)...))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(r.URL.Path))

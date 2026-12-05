@@ -4218,6 +4218,10 @@ input.rte-timeline-title:focus {
   color: #237804;
   background: #f6ffed;
 }
+.rte-database-block__sync-status.is-schema {
+  color: #531dab;
+  background: #f9f0ff;
+}
 .rte-outline-item.is-empty {
   color: #d83931;
 }

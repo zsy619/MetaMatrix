@@ -20,6 +20,11 @@ import {
   databaseBlockSyncKey,
   setDatabaseBlockSyncStatus,
 } from './databaseBlockSyncStatus'
+import {
+  detectSheetSchemaChange,
+  reconcileSheetCells,
+  type SheetSchemaChange,
+} from './databaseBlockSchema'
 
 export type DatabaseBlockSyncIo = {
   load: (projectId: string, nodeId: string) => Promise<{ kind?: string; data: unknown }>
@@ -82,8 +87,9 @@ function recordStatus(
   sheetNodeId: string,
   drift: SheetDrift,
   conflict?: SheetContentConflictSummary,
+  extra?: { schema?: SheetSchemaChange; cells?: { droppedCells: number; coercedCells: number } },
 ) {
-  setDatabaseBlockSyncStatus(databaseBlockSyncKey(blockId, sheetNodeId), drift, conflict)
+  setDatabaseBlockSyncStatus(databaseBlockSyncKey(blockId, sheetNodeId), drift, conflict, extra)
 }
 
 function conflictIfBoth(
@@ -157,27 +163,34 @@ async function syncLinkedDatabaseBlockAttempt(
   if (!node || node.type.name !== DATABASE_BLOCK_NAME) throw new Error('找不到内嵌数据库块')
   const remote = await io.load(projectId, sheetNodeId)
   if (remote.kind && remote.kind !== 'sheet') throw new Error('关联节点不是多维表格')
-  const tree = migrateSheet(remote.data)
-  const local = payloadFromAttrs(node.attrs as { sheet?: string; viewType?: string }).sheet
+  const rawTree = migrateSheet(remote.data)
+  const treeClean = reconcileSheetCells(rawTree)
+  const tree = treeClean.sheet
+  const rawLocal = payloadFromAttrs(node.attrs as { sheet?: string; viewType?: string }).sheet
+  const localClean = reconcileSheetCells(rawLocal)
+  const local = localClean.sheet
+  // 表结构变更：字段新增 / 删除 / 改名 / 改类型
+  const schema = detectSheetSchemaChange(rawLocal?.fields, rawTree.fields)
   const drift = classifySheetDrift(local, tree, String(node.attrs.syncedFp || ''))
   const diverged = drift === 'both'
   const conflict = conflictIfBoth(drift, local, tree, String(node.attrs.syncedFp || ''))
   const resolved = resolveDirection(detail.direction, drift)
   if (resolved === 'noop') {
-    recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict)
+    recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict, { schema })
     return { action: 'noop', droppedFilters: 0, diverged: false, drift, ...(conflict ? { conflict } : {}) }
   }
   if (resolved === 'safe' && drift === 'both') {
-    const merged = mergeSheetNonOverlapping(local, tree, String(node.attrs.syncedFp || ''))
-    if (!merged) {
-      recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict)
+    const mergedRaw = mergeSheetNonOverlapping(local, tree, String(node.attrs.syncedFp || ''))
+    if (!mergedRaw) {
+      recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict, { schema })
       return { action: 'aborted', droppedFilters: 0, diverged, drift, ...(conflict ? { conflict } : {}) }
     }
+    const merged = reconcileSheetCells(mergedRaw)
     const stale = await treeFingerprintOrThrow(projectId, sheetNodeId, io)
     if (stale.kindError) throw new Error('关联节点不是多维表格')
     if (stale.fingerprint !== sheetContentFingerprint(tree)) {
       if (attempt + 1 >= MAX_SHEET_SYNC_RETRIES) {
-        recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict)
+        recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict, { schema })
         return { action: 'aborted', droppedFilters: 0, diverged, drift, ...(conflict ? { conflict } : {}) }
       }
       return syncLinkedDatabaseBlockAttempt(editor, projectId, detail, io, attempt + 1)
@@ -185,7 +198,7 @@ async function syncLinkedDatabaseBlockAttempt(
     const before = countViewFilters(local)
     const tr = editor.state.tr.setSelection(NodeSelection.create(editor.state.doc as never, detail.pos))
     editor.view.dispatch(tr)
-    if (!editor.commands.importDatabaseBlockSheet(merged)) throw new Error('合并到内嵌块失败')
+    if (!editor.commands.importDatabaseBlockSheet(merged.sheet)) throw new Error('合并到内嵌块失败')
     const afterNode = editor.state.doc.nodeAt(detail.pos)
     const afterPayload = afterNode && afterNode.type.name === DATABASE_BLOCK_NAME
       ? payloadFromAttrs(afterNode.attrs as { sheet?: string; viewType?: string })
@@ -194,11 +207,14 @@ async function syncLinkedDatabaseBlockAttempt(
     const next = pushSheetFromPayload(afterPayload, tree)
     await io.save(projectId, sheetNodeId, 'sheet', next)
     writeSyncedFp(editor, detail.pos, sheetContentFingerprint(next))
-    recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, 'in-sync')
+    recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, 'in-sync', undefined, {
+      schema,
+      cells: { droppedCells: merged.droppedCells, coercedCells: merged.coercedCells },
+    })
     return { action: 'merged', droppedFilters: Math.max(0, before - after), diverged, drift }
   }
   if (resolved === 'safe' || (!detail.force && unsafeSyncDirection(resolved, drift))) {
-    recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict)
+    recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict, { schema })
     return { action: 'aborted', droppedFilters: 0, diverged, drift, ...(conflict ? { conflict } : {}) }
   }
   const direction = resolved
@@ -213,22 +229,29 @@ async function syncLinkedDatabaseBlockAttempt(
       : null
     const after = afterPayload ? countViewFilters(afterPayload.sheet) : before
     writeSyncedFp(editor, detail.pos, sheetContentFingerprint(tree))
-    recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, 'in-sync')
+    recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, 'in-sync', undefined, {
+      schema,
+      cells: { droppedCells: treeClean.droppedCells, coercedCells: treeClean.coercedCells },
+    })
     return { action: 'pulled', droppedFilters: Math.max(0, before - after), diverged, drift }
   }
   const stalePush = await treeFingerprintOrThrow(projectId, sheetNodeId, io)
   if (stalePush.kindError) throw new Error('关联节点不是多维表格')
   if (stalePush.fingerprint !== sheetContentFingerprint(tree)) {
     if (attempt + 1 >= MAX_SHEET_SYNC_RETRIES) {
-      recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict)
+      recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, drift, conflict, { schema })
       return { action: 'aborted', droppedFilters: 0, diverged, drift, ...(conflict ? { conflict } : {}) }
     }
     return syncLinkedDatabaseBlockAttempt(editor, projectId, detail, io, attempt + 1)
   }
-  const next = pushSheetFromPayload(payloadFromAttrs(node.attrs as { sheet?: string; viewType?: string }), tree)
+  const pushedRaw = pushSheetFromPayload(payloadFromAttrs(node.attrs as { sheet?: string; viewType?: string }), tree)
+  const next = reconcileSheetCells(pushedRaw).sheet
+  const pushSchema = detectSheetSchemaChange(rawTree.fields, next.fields)
   await io.save(projectId, sheetNodeId, 'sheet', next)
   writeSyncedFp(editor, detail.pos, sheetContentFingerprint(next))
-  recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, 'in-sync')
+  recordStatus(readBlockId(node as never) || String(node.attrs.dataBlockId || ''), sheetNodeId, 'in-sync', undefined, {
+    schema: pushSchema,
+  })
   return { action: 'pushed', droppedFilters: 0, diverged, drift }
 }
 
@@ -251,7 +274,10 @@ export async function probeLinkedDatabaseBlocks(
       const local = payloadFromAttrs(item.attrs as { sheet?: string; viewType?: string }).sheet
       const drift = classifySheetDrift(local, tree, String(item.attrs.syncedFp || ''))
       const conflict = conflictIfBoth(drift, local, tree, String(item.attrs.syncedFp || ''))
-      recordStatus(item.blockId, item.sheetNodeId, drift, conflict)
+      // 对照也要带上结构变更，否则轮询会把上一次同步记下的结构变更覆盖掉
+      recordStatus(item.blockId, item.sheetNodeId, drift, conflict, {
+        schema: detectSheetSchemaChange(local?.fields, tree.fields),
+      })
       out.push({ pos: item.pos, blockId: item.blockId, sheetNodeId: item.sheetNodeId, drift, conflict })
     } catch {
       recordStatus(item.blockId, item.sheetNodeId, 'unknown')

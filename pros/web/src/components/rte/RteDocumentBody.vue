@@ -719,7 +719,7 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
           <span data-rte-own class="rte-outline-title">版本</span>
           <button data-rte-own type="button" class="rte-outline-close" title="收起版本侧栏" aria-label="收起版本侧栏" @click="rte.historyOpen = false">×</button>
         </div>
-        <p data-rte-own class="rte-outline-empty">记在这篇画布里，刷新后还在。自动记录保留最近 15 次，命名版本保留 8 个。不是多人协作的历史。</p>
+        <p data-rte-own class="rte-outline-empty">{{ rte.revisionHostNote() }}</p>
         <button data-rte-own type="button" class="rte-revision-name" title="给现在的正文起名，命名版本会优先保留" @click="rte.nameCurrentRevision()">命名当前版本</button>
         <p data-rte-own v-if="rte.revisionNote" class="rte-outline-empty">{{ rte.revisionNote }}</p>
         <p data-rte-own v-if="!rte.revisions.length" class="rte-outline-empty">还没有版本。继续编辑一会儿会自动记下，也可以现在命名。</p>
@@ -961,7 +961,7 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
           type="button"
           class="rte-bottom-link"
           :aria-pressed="rte.historyOpen"
-          title="正文版本记在这篇画布里，刷新后还在"
+          :title="rte.revisionHostNote()"
           @click="rte.historyOpen = !rte.historyOpen"
         >
           版本

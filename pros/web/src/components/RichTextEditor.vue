@@ -222,6 +222,14 @@ import {
   setEditorFrame,
 } from '../utils/rteEditorFrame'
 import { readHeadingAutoNum } from '../utils/rteHeadingAutoNum'
+import {
+  readSessionRevisions,
+  resolveRevisionHostMode,
+  revisionHostNote,
+  writeSessionRevisions,
+} from '../utils/rteRevisionHost'
+import { DOC_PAYLOAD_TOO_LARGE_MESSAGE } from '../utils/docPayloadLimits'
+import { rewriteUnknownBlocksForSchema } from '../utils/rteUnknownBlocks'
 import { clearEditorFormat } from '../utils/rteClearFormat'
 import { maskShouldDismiss } from '../utils/rteDialogMask'
 import { useToolbarGroups } from './rte/composables/useToolbarGroups'
@@ -325,6 +333,16 @@ const props = withDefaults(
      * 传了才会记住滚动位置并在下次打开时回到原处；不传（画布内嵌面板等）不记忆。
      */
     scrollMemoryKey?: string
+    /**
+     * 编辑器所属的文档 id。用于判断「画布 store 当前托管的文档」是不是本文档，
+     * 避免把正文版本写进别的文档。
+     */
+    documentId?: string
+    /**
+     * 正文版本的存放位置：document = 写进文档 JSON（画布）；session = 只存本次会话。
+     * 知识库文档页不是画布 JSON 的宿主，需要显式声明 session。
+     */
+    revisionHostScope?: 'document' | 'session'
   }>(),
   {
     title: '',
@@ -340,6 +358,8 @@ const props = withDefaults(
     pageSheet: true,
     scrollMemoryKey: '',
     editable: true,
+    documentId: '',
+    revisionHostScope: 'document',
   },
 )
 
@@ -909,7 +929,7 @@ const editorBootError = ref('')
 
 const auth = useAuthStore()
 const documentStore = useDocumentStore()
-const { saving, dirty, conflict, document_id, current_data } = storeToRefs(documentStore)
+const { saving, dirty, conflict, document_id, current_data, payloadTooLarge } = storeToRefs(documentStore)
 const toolbarUndoBridge = {
   disarm() {},
   isNewer(_stamp: number) {
@@ -1537,7 +1557,10 @@ watch(
   (value) => {
     const ed = editor.value
     if (!ed) return
-    const next = toEditorContent(value)
+    // 外部内容同样要先按 schema 处理「不认识的组件」：
+    // 父级 / 服务端 / 协同回写的 HTML 里可能有当前版本不认识的块，
+    // 直接 setContent 会被解析成普通段落，保存后原结构丢失。
+    const next = rewriteUnknownBlocksForSchema(toEditorContent(value), ed.schema).html
     const nextNorm = normalizeHtml(next)
     const curNorm = normalizeHtml(ed.getHTML())
     if (curNorm === nextNorm) return
@@ -1598,6 +1621,7 @@ const syncLabel = computed(() => {
   if (editorBootError.value) return editorBootError.value
   if (!editorReady.value) return '编辑器加载中…'
   if (conflict.value) return '云端已更新，请选择保留或恢复'
+  if (payloadTooLarge.value) return '内容过大，未保存'
   if (saving.value) return '正在同步…'
   if (dirty.value) return '已写入画布，等待同步'
   if (!auth.isAuthenticated) return '仅保存在本机'
@@ -1606,7 +1630,7 @@ const syncLabel = computed(() => {
 })
 
 const syncTone = computed(() => {
-  if (editorBootError.value || conflict.value) return 'is-alert'
+  if (editorBootError.value || conflict.value || payloadTooLarge.value) return 'is-alert'
   if (saving.value || dirty.value) return 'is-pending'
   return 'is-ok'
 })
@@ -1615,6 +1639,7 @@ const syncHint = computed(() => {
   if (conflict.value) {
     return '保存返回 409：云端有更新。请在文档冲突条选择保留本机或恢复云端，编辑器内容不会被静默覆盖。'
   }
+  if (payloadTooLarge.value) return DOC_PAYLOAD_TOO_LARGE_MESSAGE
   if (saving.value) return '正在把画布写入云端'
   if (dirty.value) return '改动已写入画布，自动保存会继续同步'
   if (!auth.isAuthenticated) return '未登录，内容只留在本机'
@@ -1960,6 +1985,21 @@ function insertCallout(variant: CalloutVariant = 'info') {
   moreOpen.value = false
 }
 
+/**
+ * 正文版本写到哪里。
+ *
+ * 画布里的面板：store 托管的正是当前文档 → 写文档 JSON，随画布保存并同步给协作者。
+ * 知识库文档页：store 里是「最后打开的画布文档」→ 版本既不落库又会污染别的文档，
+ * 所以退回会话存储（宿主显式声明 session，或 store 文档 id 与本文档不一致）。
+ */
+const revisionHostMode = computed(() =>
+  resolveRevisionHostMode({
+    scope: props.revisionHostScope,
+    editorDocumentId: props.documentId,
+    storeDocumentId: document_id.value,
+  }),
+)
+
 const {
   toggleOutlinePanel,
   closeOutlinePanel,
@@ -1995,9 +2035,16 @@ const {
   readRevisions: () => {
     const id = props.panelId
     if (!id) return []
+    if (revisionHostMode.value === 'session') return readSessionRevisions(id)
     return current_data.value?.editorRevisionsByPanelId?.[id]
   },
-  setRevisions: (panelId, revisions) => documentStore.setPanelRevisions(panelId, revisions),
+  setRevisions: (panelId, revisions) => {
+    if (revisionHostMode.value === 'session') {
+      writeSessionRevisions(panelId, revisions)
+      return
+    }
+    documentStore.setPanelRevisions(panelId, revisions)
+  },
 })
 
 const SHORTCUT_GROUPS: { title: string; items: { keys: string; desc: string }[] }[] = [
@@ -8241,6 +8288,8 @@ provideRteBindings({
   isImageNodeSelected,
   /** 只读态（宿主没有写权限）：源码模式被禁用，编辑模式也不会把编辑器设成可写。 */
   readOnly: () => props.editable === false,
+  /** 正文版本存放位置的说明（文档态 / 会话态），文案跟实际行为一致。 */
+  revisionHostNote: () => revisionHostNote(revisionHostMode.value),
   IMAGE_RADIUS_PRESETS,
   IMAGE_SHADOW_PRESETS,
   IMAGE_WIDTH_PRESETS,

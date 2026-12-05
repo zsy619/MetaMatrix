@@ -58,6 +58,15 @@ assert.equal(list.filter((item) => item.label).length, REVISION_LIMITS.named)
 assert.equal(list.some((item) => item.id === 'n0'), false)
 assert.equal(list.some((item) => item.id === 'n9'), true)
 
+// 时钟偏移的客户端写入的版本不能跳到最前面：
+// 顺序按写入顺序，不按时间戳，否则本机时钟偏移会污染所有协作者看到的版本顺序。
+{
+  const base = rememberRevision([], '<p>一</p>', 1_000, { id: 'r1' }).list
+  const skewed = rememberRevision(base, '<p>二</p>', 9_999_999_999, { id: 'r2' }).list
+  assert.equal(skewed[0]?.id, 'r1')
+  assert.equal(skewed[1]?.id, 'r2')
+}
+
 assert.equal(writeRevisions(undefined, 'p1', []), undefined)
 assert.deepEqual(writeRevisions(undefined, 'p1', named.list), { p1: named.list })
 assert.equal(writeRevisions({ p1: named.list }, 'p1', []), undefined)

@@ -58,6 +58,20 @@ func shaOf(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// 上传侧会校验「文件头 vs 声明类型」（见 sniff.go），所以测试夹具必须是真文件头。
+// 之前的夹具是纯文本却声明成 png / mp3 / pdf，等于把被堵掉的漏洞写进了测试。
+func pngBody(rest string) []byte {
+	return append([]byte("\x89PNG\r\n\x1a\n"), []byte(rest)...)
+}
+
+func mp3Body(rest string) []byte {
+	return append([]byte("ID3\x03\x00\x00\x00\x00\x00\x00"), []byte(rest)...)
+}
+
+func pdfBody() []byte {
+	return []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n%%EOF\n")
+}
+
 func countFiles(t *testing.T, root string) int {
 	t.Helper()
 	n := 0
@@ -77,7 +91,7 @@ func countFiles(t *testing.T, root string) int {
 
 func TestDedupOneFileOneRowAndUniqueIndex(t *testing.T) {
 	svc, user, _ := testService(t)
-	body := []byte("same-bytes")
+	body := pngBody("same-bytes")
 	ctx := context.Background()
 	first, err := svc.Save(ctx, user, SaveInput{OriginalName: "a.png", MediaType: "image", Body: bytes.NewReader(body)})
 	if err != nil {
@@ -167,7 +181,8 @@ func TestUserIsolation(t *testing.T) {
 func TestSignatureOwnershipAndRange(t *testing.T) {
 	svc, user, other := testService(t)
 	ctx := context.Background()
-	saved, err := svc.Save(ctx, user, SaveInput{OriginalName: "clip.mp3", MediaType: "audio", Body: bytes.NewReader([]byte("0123456789"))})
+	body := mp3Body("0123456789")
+	saved, err := svc.Save(ctx, user, SaveInput{OriginalName: "clip.mp3", MediaType: "audio", Body: bytes.NewReader(body)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +228,7 @@ func TestSignatureOwnershipAndRange(t *testing.T) {
 		t.Fatal("expected partial")
 	}
 	buf, _ := io.ReadAll(got.Body)
-	if string(buf) != "2345" {
+	if string(buf) != string(body[2:6]) {
 		t.Fatalf("range body %q", buf)
 	}
 	if _, err := svc.Open(ctx, other, id, vals["exp"], vals["sig"], ""); err != ErrSignature {
@@ -224,7 +239,7 @@ func TestSignatureOwnershipAndRange(t *testing.T) {
 func TestReferencedDeleteAndCategory(t *testing.T) {
 	svc, user, _ := testService(t)
 	ctx := context.Background()
-	saved, err := svc.Save(ctx, user, SaveInput{OriginalName: "doc.pdf", Body: bytes.NewReader([]byte("pdf"))})
+	saved, err := svc.Save(ctx, user, SaveInput{OriginalName: "doc.pdf", Body: bytes.NewReader(pdfBody())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +285,7 @@ func TestReferencedDeleteAndCategory(t *testing.T) {
 func TestFeishuNotConfiguredAndFakeShape(t *testing.T) {
 	svc, user, _ := testService(t)
 	ctx := context.Background()
-	saved, err := svc.Save(ctx, user, SaveInput{OriginalName: "pic.png", MediaType: "image", Body: bytes.NewReader([]byte("img"))})
+	saved, err := svc.Save(ctx, user, SaveInput{OriginalName: "pic.png", MediaType: "image", Body: bytes.NewReader(pngBody("img"))})
 	if err != nil {
 		t.Fatal(err)
 	}

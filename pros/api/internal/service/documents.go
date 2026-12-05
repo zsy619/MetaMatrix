@@ -33,7 +33,13 @@ var (
 	ErrNotSnapshot     = errors.New("MVP only materializes snapshot revisions")
 	ErrValidation      = errors.New("validation")
 	ErrPayloadTooLarge = errors.New("payload too large")
-	ErrInvalidHead     = errors.New("invalid expectedHeadRevisionId")
+	// ErrPayloadTooDeep 表示 JSON 嵌套层数超限。
+	//
+	// 载荷大小已经有 maxCanvasBytes 把关，但 2MB 足够塞下上万层 [[[[…]]]]：
+	// json.Unmarshal 会把它整棵展开成 map/slice 树，后续遍历 current_data 的
+	// 代码（导出 Markdown、抽块、算引用、备份）全是递归，深层结构会放大 CPU 与栈开销。
+	ErrPayloadTooDeep = errors.New("payload nesting too deep")
+	ErrInvalidHead    = errors.New("invalid expectedHeadRevisionId")
 	// ErrOperationConflict 表示客户端复用了 operationId，却修改了请求载荷。
 	// 这与普通的版本冲突不同：必须让调用方修正请求，不能自动覆盖首次结果。
 	ErrOperationConflict = errors.New("operation_id payload conflict")
@@ -44,6 +50,7 @@ const (
 	maxNotesRunes       = 8000
 	maxTypeRunes        = 64
 	maxCanvasBytes      = 2 << 20
+	maxPayloadDepth     = 64
 	maxListLimit        = 100
 	maxOperationIDRunes = 128
 	// autoCheckpointRetention 只限制系统自动快照；手动存版、初始快照和恢复快照
@@ -312,6 +319,44 @@ func validateMeta(title, notes, canvasType, templateID *string) error {
 func validatePayload(data []byte) error {
 	if len(data) > maxCanvasBytes {
 		return ErrPayloadTooLarge
+	}
+	if err := checkJSONDepth(data, maxPayloadDepth); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkJSONDepth 统计 JSON 嵌套层数，超过 limit 就拒。
+//
+// 用字节扫描而不是 json.Unmarshal：不需要分配整棵树，2MB 载荷也只是线性一遍，
+// 字符串内的括号与转义引号都正确跳过。
+func checkJSONDepth(data []byte, limit int) error {
+	depth := 0
+	inString := false
+	escaped := false
+	for _, b := range data {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case b == '\\':
+				escaped = true
+			case b == '"':
+				inString = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > limit {
+				return ErrPayloadTooDeep
+			}
+		case '}', ']':
+			depth--
+		}
 	}
 	return nil
 }
