@@ -313,16 +313,17 @@ func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateSh
 //
 // 没带口令时只返回「需要口令」标记（不泄露正文）；口令不对返回 ErrValidation。
 func (s *KnowledgeService) ResolveShareWithPassword(token, password string, viewer *uuid.UUID) (*SharedDoc, error) {
-	doc, err := s.ResolveShare(token)
+	// 白名单先校验（一次性分享的「消费」必须发生在鉴权之后）。
+	share, err := s.findShareByToken(token)
 	if err != nil {
 		return nil, err
 	}
-	var share model.KnowledgeShare
-	if err := s.db.Where("token = ?", token).First(&share).Error; err != nil {
-		return nil, ErrDocumentNotFound
-	}
-	if !shareAllowed(&share, viewer) {
+	if !shareAllowed(share, viewer) {
 		return nil, ErrShareForbidden
+	}
+	doc, err := s.resolveShareContent(share, false)
+	if err != nil {
+		return nil, err
 	}
 	if doc.RequiresPassword {
 		if password == "" {
@@ -332,14 +333,17 @@ func (s *KnowledgeService) ResolveShareWithPassword(token, password string, view
 			return nil, ErrValidation
 		}
 		// 口令正确：按分享类型取正文（文档 HTML / 画布模板 / 导图表格数据）。
-		opened, err := s.resolveShareContent(&share, true)
+		opened, err := s.resolveShareContent(share, true)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.consumeOneTime(&share); err != nil {
+		if err := s.consumeOneTime(share); err != nil {
 			return nil, err
 		}
 		return opened, nil
+	}
+	if err := s.consumeOneTime(share); err != nil {
+		return nil, err
 	}
 	return doc, nil
 }

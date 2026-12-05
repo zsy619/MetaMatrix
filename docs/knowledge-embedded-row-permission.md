@@ -72,5 +72,8 @@ cd pros/api && go test ./internal/service/ -run "EmbeddedRows|ShareHTMLFor" -cou
 - [ ] **旧文档兼容读取**：已存量的「带行快照」文档仍要能打开，
       读取时按当前用户过滤后再渲染，不得直接把存量快照原样吐给低权限用户。
 - [ ] **导出路径对齐**：内嵌表格随文档导出时也要按行权限过滤（当前导出白名单只管格式，不管行）。
-- [ ] **分享限流**（清单 v5 #68）：`/knowledge/shares/:token` 等公共路由接 `middleware.RateLimit`，
-      现状只有 `main.go:386-388` 的 `/public/base-forms/:token` 有先例。
+- [ ] **导出路径补限流**：分享读接口已按 IP 限流（`main.go:670` 的
+      `shareLimit = middleware.RateLimitByIP(shareLimiter)`，覆盖
+      `/knowledge/shares/:token` 的读 / 评论 / 回写），但**文档导出**走的是
+      带登录态的 `/documents/:id/export`，限流维度是「用户 × 接口类别」，
+      分享出去的文档被批量导出时没有按分享 token 单独计量，需要补一条分享维度的配额。

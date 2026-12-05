@@ -222,10 +222,24 @@ func documentHTML(doc *model.CanvasDocument) string {
 }
 
 // ResolveShare 按分享 token 取文档内容（公开访问，不需要登录态）。
+//
+// 白名单非空时，只有名单内的登录用户能打开；此时没有登录态就是被拒。
 func (s *KnowledgeService) ResolveShare(token string) (*SharedDoc, error) {
+	return s.ResolveShareForViewer(token, nil)
+}
+
+// ResolveShareForViewer 按分享 token 取文档内容，viewer 是访问者登录态（可空）。
+//
+// 顺序很关键：**先校验白名单，再消费一次性分享**。
+// 反过来做的话，未授权访问者能把一次性分享「用掉」，
+// 白名单里的正主再来打开就变成「已访问」，属于可被利用的拒绝服务。
+func (s *KnowledgeService) ResolveShareForViewer(token string, viewer *uuid.UUID) (*SharedDoc, error) {
 	share, err := s.findShareByToken(token)
 	if err != nil {
 		return nil, err
+	}
+	if !shareAllowed(share, viewer) {
+		return nil, ErrShareForbidden
 	}
 	doc, err := s.resolveShareContent(share, false)
 	if err != nil || doc.RequiresPassword {

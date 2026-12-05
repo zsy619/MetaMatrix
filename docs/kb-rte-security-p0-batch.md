@@ -272,6 +272,20 @@ SELECT * FROM "kb_shares" WHERE token = '798ee1d9-e7d4-48fb-875f-d0c0038015c0325
     badge box `{x:683.9, y:523, w:141.1, h:58}`，旧字段与旧值不再出现在块里；
   - 控制台 0 报错；截图 `/tmp/rte-database-schema-badge.png`。
 
+## 六之十、分享访问顺序修复：白名单先于一次性分享「消费」
+
+- 问题：`ResolveShareWithPassword` 先调 `ResolveShare`（内部会消费一次性分享），
+  再校验白名单。**未授权访问者**拿到一次性分享链接就能把这次访问「用掉」，
+  白名单里的正主再来打开只会得到「已访问」——一个可被利用的拒绝服务。
+- 修复：
+  - `internal/service/knowledge_v3.go`：新增 `ResolveShareForViewer(token, viewer)`，
+    顺序固定为「取分享 → 校验白名单 → 取正文 → 消费一次性」；`ResolveShare` 退化为它的无登录态版本。
+  - `internal/service/knowledge_v4.go`：`ResolveShareWithPassword` 不再走「先解析再鉴权」，
+    改为先 `findShareByToken` + `shareAllowed`，口令通过后才消费一次性分享。
+- 回归：`internal/service/knowledge_share_access_test.go`（2 例）
+  ——白名单外访问返回 `ErrShareForbidden` 且**没有**消费掉一次性分享，
+  白名单内用户仍能打开且消费由他完成；公开分享行为不变。
+
 ## 七、活体验证（本地 API 重启后实测）
 
 | 场景 | 结果 |
@@ -311,5 +325,6 @@ SELECT * FROM "kb_shares" WHERE token = '798ee1d9-e7d4-48fb-875f-d0c0038015c0325
   整篇保存会放大成本），属于后续任务。
 - **时钟校准的空窗期**：未拿到 `X-Server-Time` 前不做本地过期判定（宁可放行、让服务端 401 裁决），
   代价是这段时间里「真过期」的令牌也会先进页面再被弹回。
-- **#34 等其余 P0 未做**：#34（嵌入块行权限）正解是「关联块不落行数据、渲染时按行权限实时取」，
-  工作量超出单条任务；#21（画布服务层）同理，需单独立项。
+- **#34 已做 Stage 1**：分享链路在「禁止复制」时剥离内嵌表格行数据，
+  详见 `docs/knowledge-embedded-row-permission.md`；Stage 2（行级权限模型 + 渲染时实时取数）未做。
+- **#21（画布服务层）未做**：130+ 前端画布组件仍无服务端模型，需单独立项。
