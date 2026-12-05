@@ -7,6 +7,7 @@
 | 文档 | 说明 |
 | --- | --- |
 | [技术选型.md](./技术选型.md) | 栈、Schema、版本、开源对标 |
+| [deploy-ci.md](./deploy-ci.md) | 生产发布通道：本地脚本 vs GitHub Actions 工作流、必需 Secrets 与触发验证 |
 | [rte-block-panel-menu.md](./rte-block-panel-menu.md) | 「+」块操作面板：命令去重口径与落点 |
 | [rte-emoji-library.md](./rte-emoji-library.md) | 富文本表情库：emoji1016 集成、分类与去重 |
 | [rte-template-panel.md](./rte-template-panel.md) | 富文本「模板」面板：搜索、分组色标与卡片式条目 |

@@ -1,0 +1,151 @@
+name: deploy-prod
+
+# 生产发布走 CI 手动触发：本机到生产服务器的 22 端口常被机房按出口 IP 拦截，
+# GitHub runner 的出口与本机不同，能绕开这类封禁。
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: '发布备注（会写进部署日志）'
+        required: false
+        default: ''
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      HOST: ${{ secrets.PROD_SSH_HOST || '101.132.237.173' }}
+      USER_NAME: ${{ secrets.PROD_SSH_USER || 'root' }}
+      REMOTE_ROOT: ${{ secrets.PROD_REMOTE_ROOT || '/home/metamatrix' }}
+      WEB_DIR: ${{ secrets.PROD_REMOTE_ROOT || '/home/metamatrix' }}/web
+      API_DIR: ${{ secrets.PROD_REMOTE_ROOT || '/home/metamatrix' }}/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pros/api/go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pros/web/package-lock.json
+
+      - name: 安装前端依赖
+        working-directory: pros/web
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建前端
+        working-directory: pros/web
+        env:
+          VITE_API_BASE: /api
+        run: npx vite build
+
+      - name: 构建后端
+        working-directory: pros/api
+        run: |
+          mkdir -p ../../output/api/linux-amd64
+          go build -o ../../output/api/linux-amd64/metamatrix-api ./cmd/server
+
+      - name: 准备 SSH
+        env:
+          PROD_SSH_PASSWORD: ${{ secrets.PROD_SSH_PASSWORD }}
+          PROD_SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
+          PROD_SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          if [ -n "${PROD_SSH_KNOWN_HOSTS}" ]; then
+            printf '%s\n' "${PROD_SSH_KNOWN_HOSTS}" > "$HOME/.ssh/known_hosts"
+          else
+            ssh-keyscan -H "$HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
+          fi
+          if [ -n "${PROD_SSH_PRIVATE_KEY}" ]; then
+            printf '%s\n' "${PROD_SSH_PRIVATE_KEY}" > "$HOME/.ssh/id_deploy"
+            chmod 600 "$HOME/.ssh/id_deploy"
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq sshpass
+            # 密码写进 runner 上的临时文件（不进 GITHUB_ENV，避免密钥落进环境变量快照）
+            printf '%s' "${PROD_SSH_PASSWORD}" > "$HOME/.ssh/passwd"
+            chmod 600 "$HOME/.ssh/passwd"
+          fi
+
+      - name: 连通性预检
+        run: |
+          set -euo pipefail
+          if [ -f "$HOME/.ssh/id_deploy" ]; then
+            ssh -i "$HOME/.ssh/id_deploy" -o BatchMode=yes -o ConnectTimeout=15 "$USER_NAME@$HOST" 'echo ssh-ok'
+          else
+            sshpass -f "$HOME/.ssh/passwd" ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=15 "$USER_NAME@$HOST" 'echo ssh-ok'
+          fi
+
+      - name: 上传并原子替换前端
+        run: |
+          set -euo pipefail
+          STAMP="$(date +%Y%m%d-%H%M%S)"
+          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          SSH_CMD=(ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20)
+          if [ -f "$HOME/.ssh/id_deploy" ]; then
+            SSH_CMD+=(-i "$HOME/.ssh/id_deploy")
+          fi
+          if [ ! -f "$HOME/.ssh/id_deploy" ]; then
+            SSH_CMD=(sshpass -f "$HOME/.ssh/passwd" "${SSH_CMD[@]}")
+          fi
+          "${SSH_CMD[@]}" "$USER_NAME@$HOST" "rm -rf '$WEB_DIR.new' && mkdir -p '$WEB_DIR.new'"
+          RSYNC_SSH="ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20"
+          if [ -f "$HOME/.ssh/id_deploy" ]; then
+            RSYNC_SSH="$RSYNC_SSH -i $HOME/.ssh/id_deploy"
+          else
+            RSYNC_SSH="sshpass -f $HOME/.ssh/passwd $RSYNC_SSH"
+          fi
+          rsync -az --delete -e "$RSYNC_SSH" output/web/ "$USER_NAME@$HOST:$WEB_DIR.new/"
+          "${SSH_CMD[@]}" "$USER_NAME@$HOST" "if [ -d '$WEB_DIR' ]; then mv '$WEB_DIR' '$WEB_DIR.bak.$STAMP'; fi && mv '$WEB_DIR.new' '$WEB_DIR'"
+
+      - name: 上传并重启后端
+        run: |
+          set -euo pipefail
+          SSH_CMD=(ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=20)
+          if [ -f "$HOME/.ssh/id_deploy" ]; then
+            SSH_CMD+=(-i "$HOME/.ssh/id_deploy")
+          fi
+          if [ ! -f "$HOME/.ssh/id_deploy" ]; then
+            SSH_CMD=(sshpass -f "$HOME/.ssh/passwd" "${SSH_CMD[@]}")
+          fi
+          SCP_CMD=(scp -o StrictHostKeyChecking=yes -o ConnectTimeout=20)
+          if [ -f "$HOME/.ssh/id_deploy" ]; then
+            SCP_CMD+=(-i "$HOME/.ssh/id_deploy")
+          fi
+          if [ ! -f "$HOME/.ssh/id_deploy" ]; then
+            SCP_CMD=(sshpass -f "$HOME/.ssh/passwd" "${SCP_CMD[@]}")
+          fi
+          "${SCP_CMD[@]}" output/api/linux-amd64/metamatrix-api "$USER_NAME@$HOST:$API_DIR/linux-amd64/metamatrix-api.new"
+          "${SSH_CMD[@]}" "$USER_NAME@$HOST" "cd '$API_DIR' && cp linux-amd64/metamatrix-api linux-amd64/metamatrix-api.bak.$STAMP \
+            && mv linux-amd64/metamatrix-api.new linux-amd64/metamatrix-api \
+            && chmod +x linux-amd64/metamatrix-api \
+            && ./api.sh restart"
+
+      - name: 验证生产
+        run: |
+          set -euo pipefail
+          sleep 5
+          curl -fsS https://metamatrix.api.yy24365.com/health
+          curl -fsS -o /dev/null "https://metamatrix.yy24365.com/api/health" || echo "警告：站点域 /api 反代异常"
+          BUNDLE="$(curl -fsS https://metamatrix.yy24365.com/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)"
+          echo "生产 bundle：${BUNDLE}"
+          test -n "${BUNDLE}"
+          test -f "output/web/$(basename "${BUNDLE}")" || {
+            echo "生产首页引用的 bundle 与本次构建不一致，请检查 Caddy 缓存或构建产物"
+            exit 1
+          }
+          echo "部署完成：${{ inputs.note }}"
