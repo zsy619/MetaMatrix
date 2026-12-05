@@ -1,10 +1,12 @@
 package middleware
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/google/uuid"
 )
 
@@ -32,5 +34,18 @@ func TestExpiredTokenRejected(t *testing.T) {
 	_, err = ParseToken(secret, tok)
 	if err == nil || !strings.Contains(err.Error(), "expired") && !strings.Contains(strings.ToLower(err.Error()), "token") {
 		t.Fatalf("expired token err = %v", err)
+	}
+}
+
+// TestNoStoreSetsCacheHeaders 分享 / 公开表单的响应不允许被缓存。
+func TestNoStoreSetsCacheHeaders(t *testing.T) {
+	c := app.NewContext(0)
+	h := NoStore()
+	h(context.Background(), c)
+	if got := string(c.Response.Header.Peek("Cache-Control")); !strings.Contains(got, "no-store") {
+		t.Fatalf("Cache-Control 应当包含 no-store，得到 %q", got)
+	}
+	if got := string(c.Response.Header.Peek("Pragma")); got != "no-cache" {
+		t.Fatalf("Pragma 应当是 no-cache，得到 %q", got)
 	}
 }

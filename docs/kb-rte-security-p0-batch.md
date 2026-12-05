@@ -286,6 +286,14 @@ SELECT * FROM "kb_shares" WHERE token = '798ee1d9-e7d4-48fb-875f-d0c0038015c0325
   ——白名单外访问返回 `ErrShareForbidden` 且**没有**消费掉一次性分享，
   白名单内用户仍能打开且消费由他完成；公开分享行为不变。
 
+## 六之十一、分享与公开表单响应禁止缓存（no-store）
+
+- 问题：分享接口的正文是**凭 URL 里的 token** 授权返回的。响应一旦被浏览器缓存
+  或被中间代理缓存，链接失效 / 撤销分享之后，缓存副本仍然能读到正文——撤销撤不干净。
+- 修复：新增 `middleware.NoStore()`（`Cache-Control: no-store, no-cache, must-revalidate, private`
+  + `Pragma: no-cache`），接到分享的 4 条路由与公开表单的 2 条路由上。
+- 回归：`internal/middleware/security_test.go` 新增 1 例，断言两个响应头。
+
 ## 七、活体验证（本地 API 重启后实测）
 
 | 场景 | 结果 |
@@ -304,6 +312,8 @@ SELECT * FROM "kb_shares" WHERE token = '798ee1d9-e7d4-48fb-875f-d0c0038015c0325
 | 知识库文档版本记录 | store 里画布的 `editorRevisionsByPanelId` 无 `doc:*` 新键；版本面板文案为会话态说明 |
 | 未知节点 | 渲染为占位卡片（`rte-unknown-block`），原文在 `data-rte-raw` 中往返不丢；普通文档无回归 |
 | 表结构变更 | 关联表删除字段后，内嵌块丢弃孤儿单元格并显示「表结构已变更：删除字段 1 个」徽标 |
+| 分享响应头 | `Cache-Control: no-store, no-cache, must-revalidate, private` + `Pragma: no-cache` |
+| 分享白名单顺序 | 白名单外访问返回 `ErrShareForbidden` 且**没有**消费掉一次性分享；白名单内用户仍能打开 |
 
 ## 八、门禁
 

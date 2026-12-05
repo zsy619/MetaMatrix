@@ -390,8 +390,9 @@ func main() {
 	// OpenAPI 文档（共享方案 §10.9）：接口元数据 + 前端类型生成的唯一来源。
 	h.GET("/openapi.json", api.OpenAPIHandler)
 
-	h.GET("/public/base-forms/:token", middleware.RateLimit(baseLimiter), baseH.DescribePublicForm)
-	h.POST("/public/base-forms/:token", middleware.RateLimit(baseLimiter), baseH.SubmitPublicForm)
+	publicFormNoStore := middleware.NoStore()
+	h.GET("/public/base-forms/:token", middleware.RateLimit(baseLimiter), publicFormNoStore, baseH.DescribePublicForm)
+	h.POST("/public/base-forms/:token", middleware.RateLimit(baseLimiter), publicFormNoStore, baseH.SubmitPublicForm)
 	baseGroup := h.Group("/projects/:projectId/base", middleware.AuthRequired(cfg.JWTSecret), middleware.RateLimit(baseLimiter))
 	{
 		baseGroup.POST("/ensure", baseH.EnsureBase)
@@ -668,11 +669,14 @@ func main() {
 	// 分享页是公开入口：靠分享 token 授权，不需要登录态。
 	// 按 IP 限流。RateLimit 没有登录用户会直接放行，公开路由必须走这一条。
 	shareLimit := middleware.RateLimitByIP(shareLimiter)
-	h.GET("/knowledge/shares/:token", shareLimit, knH.SharedDoc)
-	h.POST("/knowledge/shares/:token/export-attempt", shareLimit, knH.ShareExportAttempt)
+	// 分享正文凭 URL 里的 token 授权：不允许被浏览器或中间代理缓存，
+	// 否则撤销分享撤不干净（缓存副本仍然可读）。
+	shareNoStore := middleware.NoStore()
+	h.GET("/knowledge/shares/:token", shareLimit, shareNoStore, knH.SharedDoc)
+	h.POST("/knowledge/shares/:token/export-attempt", shareLimit, shareNoStore, knH.ShareExportAttempt)
 	h.GET("/knowledge/references/check", middleware.AuthRequired(cfg.JWTSecret), knH.CheckReferencePermissions)
-	h.POST("/knowledge/shares/:token/comments", shareLimit, knH.AddShareComment)
-	h.PUT("/knowledge/shares/:token/content", shareLimit, knH.UpdateShareContent)
+	h.POST("/knowledge/shares/:token/comments", shareLimit, shareNoStore, knH.AddShareComment)
+	h.PUT("/knowledge/shares/:token/content", shareLimit, shareNoStore, knH.UpdateShareContent)
 
 	// 活动日志查询（当前账号自己的记录）。
 	h.GET("/logs", middleware.AuthRequired(cfg.JWTSecret), logsH.List)
