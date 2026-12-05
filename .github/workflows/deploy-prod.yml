@@ -48,7 +48,10 @@ jobs:
         working-directory: pros/web
         env:
           VITE_API_BASE: /api
-        run: npx vite build
+        run: |
+          npx vite build
+          mkdir -p ../../output/web
+          cp -R dist/. ../../output/web/
 
       - name: 构建后端
         working-directory: pros/api
