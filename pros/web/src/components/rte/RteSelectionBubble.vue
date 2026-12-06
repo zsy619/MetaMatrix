@@ -346,6 +346,16 @@ function currentFontLabel(): string {
   return hit?.label || '字体'
 }
 
+/** 文内改写菜单：点击开合，展开方向随上下可用空间。 */
+function toggleRewrite() {
+  if (rte.bubbleRewrite === 'rewrite') {
+    rte.bubbleRewrite = null
+    return
+  }
+  panelUp.value = resolvePanelUp()
+  rte.bubbleRewrite = 'rewrite'
+}
+
 /** 选中项的字号（用于按钮上的回显）。 */
 function currentSizeLabel(): string {
   const value = rte.currentFontSize?.() || ''
@@ -806,13 +816,14 @@ function run(action: () => void) {
           title="文内改写：只用选区和上文"
           aria-label="文内改写"
           :aria-expanded="rte.bubbleRewrite === 'rewrite'"
-          @click.stop="rte.bubbleRewrite = rte.bubbleRewrite === 'rewrite' ? null : 'rewrite'"
+          @click.stop="toggleRewrite"
         >
           <component data-rte-own :is="rte.toolIcon('magic')" class="rte-ep-icon" />
         </button>
         <div
           v-if="rte.bubbleRewrite === 'rewrite'"
           class="rte-bubble-swatches rte-bubble-rewrite"
+          :class="{ 'is-up': panelUp }"
           role="menu"
           aria-label="文内改写"
           data-rte-own

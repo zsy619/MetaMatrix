@@ -159,6 +159,62 @@ html.rte-toolbar-dragging * {
   top: auto;
   bottom: calc(100% + 8px);
 }
+.rte-selection-bubble .rte-bubble-panel-more {
+  min-width: 168px;
+  left: auto;
+  right: 0;
+}
+/*
+ * 浮层菜单（文字颜色 / 高亮 / 文内改写）统一定位。
+ *
+ * 为什么必须写全局：这几个浮层是带 v-if 的动态节点，编译后不一定带 scoped 的
+ * data-v-* 属性，scoped 里的 `position: absolute` 会整条落空 —— 菜单一旦退回
+ * 常规流，就会把工具条撑成两行，按钮随之位移，鼠标脱离 → 菜单关闭 → 工具条
+ * 复原 → 无限闪烁（实测 642×38 ⇄ 784×72 每 240ms 一次）。
+ */
+.rte-selection-bubble .rte-bubble-swatches {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: none;
+  gap: 2px;
+  padding: 6px;
+  background: var(--tg-surface, #fff);
+  border: 1px solid var(--tg-border, #e6e6e6);
+  border-radius: var(--tg-radius-md, 12px);
+  box-shadow: var(--tg-shadow-2, 0 8px 24px rgba(15, 23, 42, 0.1));
+}
+.rte-selection-bubble .rte-bubble-swatches.is-up {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.rte-selection-bubble .rte-bubble-rewrite {
+  min-width: 132px;
+  left: auto;
+  right: 0;
+}
+.rte-selection-bubble .rte-bubble-rewrite button {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--tg-radius-sm, 8px);
+  background: transparent;
+  color: var(--tg-text, #0f0f0f);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1)),
+    color var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1));
+}
+.rte-selection-bubble .rte-bubble-rewrite button:hover {
+  background: var(--tg-surface-2, #f4f4f5);
+  color: var(--tg-text, #0f0f0f);
+}
 .rte-selection-bubble .rte-bubble-panel.rte-bubble-panel-size {
   display: block;
 }
@@ -195,11 +251,6 @@ html.rte-toolbar-dragging * {
 .rte-selection-bubble .rte-bubble-panel-item.is-danger:hover {
   background: rgba(229, 57, 53, 0.12);
   color: var(--tg-red, #e53935);
-}
-.rte-selection-bubble .rte-bubble-panel-more {
-  min-width: 168px;
-  left: auto;
-  right: 0;
 }
 .rte-selection-bubble .rte-bubble-panel-item.active::after {
   content: '';

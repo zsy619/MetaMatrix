@@ -82,3 +82,26 @@
   （浮条本身在编辑器根之外，天然不会触发正文点击逻辑）。
 - 未验证深色模式（`is-dark-editor`）下的浮条配色。
 - 未跑 Safari / Firefox；定位逻辑只用 `getBoundingClientRect` 与 `DOMRect`，理论上通用，但未实测。
+
+## 五、补充：浮条闪烁（内联展开导致的自激振荡）
+
+**现象**：鼠标悬停「文内改写」时，工具条在 642×38 与 784×72 之间反复横跳，
+菜单每隔约 240ms 消失又出现。
+
+**根因**：`rte.bubbleRewrite` 的菜单节点是带 `v-if` 的动态 `div`
+（`.rte-bubble-swatches.rte-bubble-rewrite`），编译后**没有带 scoped 的 `data-v-*` 属性**
+（实测该节点 `scope=[]`，而它的父节点 `span.rte-bubble-slot` 是 `scope=[data-v-8f9639ab]`）。
+于是 `editor.scoped.css` 里的
+`.rte-bubble-swatches[data-v-8f9639ab] { position: absolute; … }` 整条落空，
+菜单退回常规流 —— 工具条被撑成两行 → 按钮横向位移 → 指针离开按钮 → 悬停关闭 → 
+工具条复原 → 指针又落回按钮 → 再次展开，形成自激振荡。
+
+**修复**：不再依赖 scoped 规则，把浮层定位写进全局层
+（`editor.global.css` 的 `.rte-selection-bubble .rte-bubble-swatches`）：
+`position: absolute` + 12px 圆角 + `--tg-border` + `--tg-shadow-2`，
+并给改写菜单单独做右对齐（`right: 0`）与 `is-up` 向上展开；
+点击开合改走 `toggleRewrite()`，开合前先算一次上下可用空间。
+
+**实测**：悬停「文内改写」「文字颜色」各 2.4s，浮条尺寸恒为 `642×38`（唯一值），
+菜单 `position: absolute` / `display: grid` / 132×217；移开指针后两个菜单均正常收起；
+页面无 JS 报错。截图 `/tmp/rte-bubble-rewrite.png`、`/tmp/rte-bubble-color.png`。
