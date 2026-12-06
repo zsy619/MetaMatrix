@@ -365,10 +365,16 @@ func (s *KnowledgeService) AddShareComment(token, password, content string, view
 	if content == "" || len([]rune(content)) > maxCommentRunes {
 		return nil, ErrValidation
 	}
+	// 作者归属：登录访客记到访客本人，匿名访客记到分享创建者名下
+	//（匿名评论本来就没有身份，评论列表里显示分享创建者是既有约定）。
+	authorID := share.CreatedBy
+	if viewer != nil && *viewer != uuid.Nil {
+		authorID = *viewer
+	}
 	comment := &model.DocComment{
 		ID:           uuid.New(),
 		DocID:        doc.ID,
-		AuthorUserID: share.CreatedBy,
+		AuthorUserID: authorID,
 		Content:      content,
 		CreatedAt:    time.Now().UTC(),
 		UpdatedAt:    time.Now().UTC(),
