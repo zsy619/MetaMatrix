@@ -1,0 +1,24 @@
+[
+  {
+    "name": "登录页",
+    "url": "/login",
+    "viewport": { "width": 1440, "height": 900 },
+    "waitFor": ".login-shell, .auth-card, form",
+    "waitMs": 1200
+  },
+  {
+    "name": "知识库首页",
+    "url": "/projects/{projectId}/knowledge",
+    "viewport": { "width": 1440, "height": 900 },
+    "waitFor": ".kn-tree__node",
+    "waitMs": 1500,
+    "dismissSplash": true
+  },
+  {
+    "name": "项目列表",
+    "url": "/projects",
+    "viewport": { "width": 1440, "height": 900 },
+    "waitFor": ".project-card, .proj-grid, main",
+    "waitMs": 1200
+  }
+]

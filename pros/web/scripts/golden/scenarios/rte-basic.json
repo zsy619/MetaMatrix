@@ -1,0 +1,55 @@
+{
+  "name": "文档加粗与撤销",
+  "url": "/projects/{projectId}/knowledge/docs/{documentId}",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "setup": [
+    "createTempDoc",
+    "dismissSplash"
+  ],
+  "tempTitle": "ZZ黄金用例-加粗",
+  "steps": [
+    {
+      "action": "waitFor",
+      "selector": ".ProseMirror"
+    },
+    {
+      "action": "click",
+      "selector": ".ProseMirror"
+    },
+    {
+      "action": "type",
+      "text": "黄金回归"
+    },
+    {
+      "action": "press",
+      "key": "Meta+a"
+    },
+    {
+      "action": "press",
+      "key": "Meta+b"
+    },
+    {
+      "action": "wait",
+      "ms": 400
+    }
+  ],
+  "assertions": [
+    {
+      "type": "textContains",
+      "selector": ".ProseMirror",
+      "text": "黄金回归"
+    },
+    {
+      "type": "count",
+      "selector": ".ProseMirror strong",
+      "equals": 1
+    },
+    {
+      "type": "exists",
+      "selector": ".rte-toolbar"
+    }
+  ]
+}

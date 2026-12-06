@@ -1,0 +1,17 @@
+{
+  "name": "目录树 typeahead 定位",
+  "url": "/projects/{projectId}/knowledge",
+  "viewport": { "width": 1440, "height": 900 },
+  "setup": ["dismissSplash"],
+  "steps": [
+    { "action": "waitFor", "selector": ".kn-tree__search input" },
+    { "action": "click", "selector": ".kn-tree__search input" },
+    { "action": "type", "text": "纪要", "delay": 60 },
+    { "action": "wait", "ms": 900 }
+  ],
+  "assertions": [
+    { "type": "exists", "selector": ".kn-tree__typeahead-tip" },
+    { "type": "count", "selector": ".kn-tree__node.is-typeahead-hit", "equals": 2 },
+    { "type": "count", "selector": ".kn-tree__node.is-typeahead-active", "equals": 1 }
+  ]
+}

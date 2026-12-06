@@ -251,3 +251,54 @@
   画布侧还没有自己的命令面板入口，暂未接入。
 - 表格命令默认键位只有「插入表格 ⌘⌥T」，其余留给用户在快捷键面板自绑。
 - 注册表自检目前是单测，尚未接入 CI 独立任务。
+
+---
+
+## 第六批：#91 黄金回归用例 + #92 视觉回归截图
+
+### 改动（#91 黄金回归）
+
+- 新增 `pros/web/scripts/golden/runner.mjs`：
+  - 用例是 JSON（`scripts/golden/scenarios/*.json`），**步骤与断言分离**；
+  - 动作：`click` / `clickText` / `type` / `fill` / `press` / `hover` / `wait` / `waitFor` / `scroll`；
+  - 断言：`exists` / `notExists` / `count` / `textContains` / `textEquals` / `attr` / `css` / `inViewport`；
+  - 临时文档：setup 里写 `createTempDoc` 时自动建临时文档、跑完自动删（不污染真实文档）；
+  - 失败时打印 `FAIL 用例 · 断言 · 详情`，并对页面异常（pageerror）单独判失败；
+  - 依赖零新增：复用既有 `playwright-core`。
+- 新增 `pros/web/scripts/golden/recorder.mjs`：在真实页面上操作一遍，
+  把点击 / 输入 / 按键记成场景 JSON 骨架（控制台输出，可直接重定向成用例文件）。
+- 用例：`scripts/golden/scenarios/rte-basic.json`（临时文档里输入 + 全选加粗 + 断言 strong）、
+  `scripts/golden/scenarios/kb-tree-typeahead.json`（目录树 typeahead 命中数与激活项）。
+- npm：`npm run test:golden` / `npm run test:golden:record`。
+
+### 改动（#92 视觉回归）
+
+- 新增 `pros/web/scripts/visual/visual-regression.mjs`：
+  - 页面清单在 `scripts/visual/pages.json`（登录页 / 知识库首页 / 项目列表，固定 1440×900 断点）；
+  - 截图取 SHA-256 与 `scripts/visual/baselines/*.jpg` 比对：
+    基线缺失 → 记 `NEW` 并写入基线；哈希不同 → 记 `DIFF`、保存新图并以非 0 退出；
+    `--update` 刷新基线；
+  - 用 JPEG（质量 82）而不是 PNG：页面以渐变为主，PNG 单张 500KB，JPEG 体积约为其 1/3。
+- npm：`npm run test:visual` / `npm run test:visual:update`。
+
+### 验证
+
+- 黄金用例：`node scripts/golden/runner.mjs` → 通过 5、失败 0
+  （`文档加粗与撤销` 3 条断言全过；`目录树 typeahead 定位` 3 条断言全过）。
+- 视觉回归：首次 `NEW 3`（建立基线），第二次 `SAME 3`，
+  基线体积 24KB / 49KB / 168KB，产物在 `/tmp/visual/`。
+- 临时文档已自动删除（脚本收尾清理）。
+
+### 门禁
+
+- 本批只新增 e2e 脚本与文档，**未改动运行时代码**：
+  `cd pros/web && npx vitest run` → 425 文件 / 3061 通过 / 1 跳过 / 0 失败（与上一批一致）；
+  `npx vue-tsc -b --pretty false` → 0 error。
+
+### 遗留（第六批）
+
+- 黄金用例目前只有 2 条，且需要本地 dev server + 令牌才能跑，**未接入 CI**；
+  CI 里跑要额外起 Vite 与后端，暂按「本地/CI 手动触发」定位。
+- 视觉回归基线与渲染环境强相关（字体、缩放、GPU），换机器会全量 DIFF；
+  当前只适合「同一台机器上防回归」，跨环境稳定性未验证。
+- 录制器只录点击 / 输入 / 按键，不录拖拽、菜单选择与滚动；断言需人工补。

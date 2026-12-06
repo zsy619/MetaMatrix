@@ -22,6 +22,10 @@
     "test:e2e:base": "node scripts/base-engine-e2e.mjs",
     "test:e2e:base:audit": "node scripts/base-engine-audit.mjs",
     "test:e2e:base:ops": "node scripts/base-ops-panel-e2e.mjs",
+    "test:golden": "node scripts/golden/runner.mjs",
+    "test:golden:record": "node scripts/golden/recorder.mjs",
+    "test:visual": "node scripts/visual/visual-regression.mjs",
+    "test:visual:update": "node scripts/visual/visual-regression.mjs --update",
     "preview": "vite preview"
   },
   "dependencies": {
