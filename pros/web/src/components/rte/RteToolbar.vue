@@ -16,6 +16,8 @@ import RteEmojiPicker from './RteEmojiPicker.vue'
 import RteSpecialCharsPicker from './RteSpecialCharsPicker.vue'
 import { buildWordStatsPanelData } from '../../utils/rteWordStats'
 import { formatExportStats } from '../../utils/rteExportStats'
+import IconGlyph from '../common/IconGlyph.vue'
+import { EXPORT_MENU_ICONS, IMPORT_MENU_ICONS } from '../../utils/rteExportMenuIcons'
 
 const injected = inject(RTE_BINDINGS)
 if (!injected) throw new Error('RteToolbar 必须放在 RichTextEditor 里')
@@ -1495,21 +1497,21 @@ function toggleChartGroupMenu(key: string) {
             >
               <button data-rte-own type="button" class="rte-import-item" :title="toolbarActionTitle('import-doc')" @click.stop="rte.pickImportDocument">
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('importDoc')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="IMPORT_MENU_ICONS.document" class="rte-menu-emoji" />
                   <span data-rte-own>导入文档</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">MD/Doc</span>
               </button>
               <button data-rte-own type="button" class="rte-import-item" :title="toolbarActionTitle('import-link')" @click.stop="rte.openImportLinkDialog">
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('importLink')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="IMPORT_MENU_ICONS.link" class="rte-menu-emoji" />
                   <span data-rte-own>导入链接</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">公众号</span>
               </button>
               <button data-rte-own type="button" class="rte-import-item" title="Markdown 实时预览：左边改源码，右边即时渲染" @click.stop="rte.openMarkdownPreviewDialog">
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportText')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="IMPORT_MENU_ICONS.markdownPreview" class="rte-menu-emoji" />
                   <span data-rte-own>Markdown 实时预览</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">MD</span>
@@ -1558,28 +1560,28 @@ function toggleChartGroupMenu(key: string) {
               </div>
               <button data-rte-own type="button" class="rte-import-item" :title="toolbarActionTitle('export-feishu')" @click.stop="rte.copyAsFeishuHtml">
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportHtml')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.copyFeishu" class="rte-menu-emoji" />
                   <span data-rte-own>复制为 HTML</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">飞书</span>
               </button>
               <button data-rte-own type="button" class="rte-import-item" :title="toolbarActionTitle('export-html')" @click.stop="rte.exportAsHtml">
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportHtml')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.html" class="rte-menu-emoji" />
                   <span data-rte-own>导出 HTML</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">.html</span>
               </button>
               <button data-rte-own type="button" class="rte-import-item" :title="toolbarActionTitle('export-text')" @click.stop="rte.exportAsPlainText">
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportText')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.text" class="rte-menu-emoji" />
                   <span data-rte-own>导出纯文本</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">.txt</span>
               </button>
               <button data-rte-own type="button" class="rte-import-item" :title="toolbarActionTitle('export-md')" @click.stop="rte.exportAsMarkdown">
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportText')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.markdown" class="rte-menu-emoji" />
                   <span data-rte-own>导出 Markdown</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">.md</span>
@@ -1592,7 +1594,7 @@ function toggleChartGroupMenu(key: string) {
                 @click.stop="rte.exportAsPng"
               >
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportPng')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.image" class="rte-menu-emoji" />
                   <span data-rte-own>{{ rte.exportBusy ? '导出中…' : '导出图片' }}</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">PNG</span>
@@ -1605,7 +1607,7 @@ function toggleChartGroupMenu(key: string) {
                 @click.stop="rte.exportAsPdf"
               >
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportPdf')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.pdf" class="rte-menu-emoji" />
                   <span data-rte-own>{{ rte.exportBusy ? '导出中…' : '导出 PDF' }}</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">.pdf</span>
@@ -1618,7 +1620,7 @@ function toggleChartGroupMenu(key: string) {
                 @click.stop="rte.exportAsDocx"
               >
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportDocx')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.word" class="rte-menu-emoji" />
                   <span data-rte-own>{{ rte.exportBusy ? '导出中…' : '导出 Word' }}</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">.docx</span>
@@ -1631,7 +1633,7 @@ function toggleChartGroupMenu(key: string) {
                 @click.stop="rte.exportAsSingleFileHtml"
               >
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportHtml')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.singleFile" class="rte-menu-emoji" />
                   <span data-rte-own>{{ rte.exportBusy ? '导出中…' : '导出单文件 HTML' }}</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">自包含</span>
@@ -1644,7 +1646,7 @@ function toggleChartGroupMenu(key: string) {
                 @click.stop="rte.exportAsEpub"
               >
                 <span data-rte-own class="rte-import-left">
-                  <component data-rte-own :is="rte.toolIcon('exportDocx')" class="rte-ep-icon" />
+                  <IconGlyph data-rte-own :char="EXPORT_MENU_ICONS.epub" class="rte-menu-emoji" />
                   <span data-rte-own>{{ rte.exportBusy ? '导出中…' : '导出 EPUB' }}</span>
                 </span>
                 <span data-rte-own class="rte-import-pill">.epub</span>

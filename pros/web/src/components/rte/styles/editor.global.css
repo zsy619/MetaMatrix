@@ -51,6 +51,18 @@ html.rte-toolbar-dragging * {
 .rte-float-menu.rte-more-menu > button {
   flex: 0 0 auto;
 }
+/* 导入 / 导出菜单的彩色图标：裸字符渲染，不加背景底板 */
+.rte-menu-emoji {
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  font-size: 15px;
+  line-height: 1;
+  text-align: center;
+  font-style: normal;
+  background: transparent;
+  border-radius: 0;
+}
 .rte-float-menu.rte-font-size-menu,
 .rte-more-flyout.rte-font-size-menu,
 .rte-selection-bubble .rte-bubble-panel-size {
