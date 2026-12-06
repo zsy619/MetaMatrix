@@ -36,6 +36,11 @@ import {
   pruneCollapsed,
   serializeCollapsed,
 } from './treeCollapse'
+import {
+  parseTreeFilters,
+  serializeTreeFilters,
+  treeFilterStorageKey,
+} from './treeFilters'
 import MenuCascade from './MenuCascade.vue'
 import type { MenuAnchor, MenuNode } from './MenuCascade.vue'
 import NodeMenu from './NodeMenu.vue'
@@ -337,6 +342,43 @@ function persistCollapsedState() {
     localStorage.setItem(
       collapsedStorageKey(props.projectId, props.spaceId),
       serializeCollapsed(collapsedIds.value),
+    )
+  } catch {
+    /* 隐私模式下忽略 */
+  }
+}
+
+/**
+ * 读回目录筛选状态（类型 / 排序 / 无摘要 / 钉住）。
+ * 与折叠状态同一套分桶：按「项目 + 知识库」存，切换空间互不干扰。
+ */
+function loadFilterState() {
+  try {
+    const state = parseTreeFilters(
+      localStorage.getItem(treeFilterStorageKey(props.projectId, props.spaceId)),
+    )
+    typeFilter.value = state.typeFilter
+    sortMode.value = state.sortMode
+    onlyMissingSummary.value = state.onlyMissingSummary
+    onlyPinned.value = state.onlyPinned
+  } catch {
+    typeFilter.value = 'all'
+    sortMode.value = 'tree'
+    onlyMissingSummary.value = false
+    onlyPinned.value = false
+  }
+}
+
+function persistFilterState() {
+  try {
+    localStorage.setItem(
+      treeFilterStorageKey(props.projectId, props.spaceId),
+      serializeTreeFilters({
+        typeFilter: typeFilter.value,
+        sortMode: sortMode.value,
+        onlyMissingSummary: onlyMissingSummary.value,
+        onlyPinned: onlyPinned.value,
+      }),
     )
   } catch {
     /* 隐私模式下忽略 */
@@ -793,6 +835,7 @@ watch(
   () => {
     // 先读回折叠记录，再拉数据：首屏展开集合就能算对。
     loadCollapsedState()
+    loadFilterState()
     void load()
     void loadTemplates()
     void loadAuthors()
@@ -803,6 +846,12 @@ watch(
 watch(view, () => void load())
 // 排序方式 / 视图切换会重建树数据，需要重新回放折叠状态。
 watch(treeData, () => void applyExpandedState())
+
+// 筛选条件变化即落盘（按项目 + 知识库分桶），下次进同一空间直接恢复上次筛选。
+watch(
+  [typeFilter, sortMode, onlyMissingSummary, onlyPinned],
+  () => persistFilterState(),
+)
 
 /** 右侧编辑器改标题：先本地回写左侧，再防抖落库到节点（否则刷新后标题回退）。 */
 let titleSyncTimer: ReturnType<typeof setTimeout> | null = null

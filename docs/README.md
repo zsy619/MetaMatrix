@@ -37,6 +37,8 @@
 | [kb-rte-optimization-checklist-v3.md](./kb-rte-optimization-checklist-v3.md) | 知识库 / 富文本 深度优化知识点清单 v3（100 条，避开 v1/v2、两批落地记录与 Base 专项） |
 | [kb-rte-optimization-tasklist-v3.md](./kb-rte-optimization-tasklist-v3.md) | 文档治理、分享加固与 schema 迁移的任务单：范围、动作、验收口径与残留风险 |
 | [kb-rte-optimization-checklist-v4.md](./kb-rte-optimization-checklist-v4.md) | 知识库 / 富文本 深度优化知识点清单 v4（100 条，本轮落地 7 条，其余未做） |
+| [kb-rte-optimization-checklist-v6.md](./kb-rte-optimization-checklist-v6.md) | 知识库 / 富文本 深度优化知识点清单 v6（100 条，避开 v1–v5；本批落地 #41 筛选器状态持久化、#81 字数统计 Worker） |
+| [kb-rte-optimization-v6-p0-batch.md](./kb-rte-optimization-v6-p0-batch.md) | 清单 v6 首批落地记录：#41 目录树筛选器状态持久化、#81 字数统计下沉 Worker，含活体验证数据与遗留 |
 | [kb-rte-optimization-p0p1-batch.md](./kb-rte-optimization-p0p1-batch.md) | 知识库 / 富文本 P0+P1 批次落地记录：8 模块 30+ 功能点、TipTap v3 命令 API 迁移修复、活体验证数据与下一批任务单 |
 | [kb-rte-optimization-p0p1-batch-2.md](./kb-rte-optimization-p0p1-batch-2.md) | 知识库 / 富文本 第二批落地：清单 v2 的 9 条 P0（8 条完成 + 1 条分阶段）、块级增量保存新接口、引用重映射、检索与分享权限二次校验、迁移演练与体积门禁进 CI |
 | [rte-table-enhance.md](./rte-table-enhance.md) | 表格能力增强：列宽 / 排序 / 筛选 / 校验内核 + 表格下方增强条 + 校验规则编辑面板 |

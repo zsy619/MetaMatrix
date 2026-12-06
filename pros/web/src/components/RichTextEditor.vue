@@ -5,6 +5,7 @@ import {
   onBeforeUnmount,
   onMounted,
   provide,
+  reactive,
   ref,
   watch,
 } from 'vue'
@@ -69,6 +70,7 @@ import {
 } from '../utils/rteWritingPaper'
 import { PAGE_MARGIN_PRESETS } from '../utils/rtePageMargin'
 import { buildExportStats } from '../utils/rteExportStats'
+import { createWordStatsClient, type WordStatsExtra } from '../utils/rteWordStatsClient'
 import { focusDialogRoot, rememberDialogReturnFocus, restoreDialogReturnFocus } from '../utils/rteRound8'
 import { normalizeLinkHref } from '../utils/rteLinkHref'
 import {
@@ -1698,27 +1700,53 @@ const readingMinutes = computed(() => {
 })
 
 /** 段落 / 行 / 中英分计（企业级字数面板扩展） */
-const docExtraStats = computed(() => {
-  void editor.value?.state
+const docExtraStatsState = reactive<WordStatsExtra>({
+  paragraphs: 0,
+  lines: 0,
+  cjk: 0,
+  asciiWords: 0,
+  headings: 0,
+})
+/**
+ * 中英分计的重活放到 Worker（清单 #81）：
+ * 十万字文档每次按键都在主线程跑一遍正则会直接拖慢输入，
+ * 现在主线程只做一次 getText()，正则与分词交给 Worker；
+ * Worker 不可用（SSR / 老浏览器）时客户端自动回落同步计算，数值口径一致。
+ */
+const wordStatsClient = createWordStatsClient()
+/** 统计请求序号：只认最后一次结果，避免长文档下旧结果覆盖新结果。 */
+let wordStatsSeq = 0
+
+async function refreshDocExtraStats() {
   const ed = editor.value
-  if (!ed) {
-    return { paragraphs: 0, lines: 0, cjk: 0, asciiWords: 0, headings: 0 }
-  }
-  const raw = ed.getText()
-  const lines = raw ? raw.split('\n').length : 0
+  if (!ed) return
   let paragraphs = 0
   let headings = 0
   ed.state.doc.descendants((node) => {
     if (node.type.name === 'paragraph' && node.textContent.trim()) paragraphs += 1
     if (node.type.name === 'heading') headings += 1
   })
-  const cjk = (raw.match(/[\u4e00-\u9fff]/g) || []).length
-  const asciiWords = raw
-    .replace(/[\u4e00-\u9fff]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean).length
-  return { paragraphs, lines, cjk, asciiWords, headings }
-})
+  docExtraStatsState.paragraphs = paragraphs
+  docExtraStatsState.headings = headings
+  const mySeq = ++wordStatsSeq
+  const next = await wordStatsClient.request(ed.getText(), paragraphs, headings)
+  if (mySeq !== wordStatsSeq) return
+  Object.assign(docExtraStatsState, next)
+}
+
+const docExtraStats = computed(() => docExtraStatsState)
+
+watch(
+  editor,
+  (ed) => {
+    if (!ed) return
+    ed.on('update', () => void refreshDocExtraStats())
+    void refreshDocExtraStats()
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => wordStatsClient.dispose())
 
 /**
  * 导出前的篇幅预估（导出菜单顶部那一行）。
