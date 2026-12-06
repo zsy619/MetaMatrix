@@ -302,3 +302,41 @@
 - 视觉回归基线与渲染环境强相关（字体、缩放、GPU），换机器会全量 DIFF；
   当前只适合「同一台机器上防回归」，跨环境稳定性未验证。
 - 录制器只录点击 / 输入 / 按键，不录拖拽、菜单选择与滚动；断言需人工补。
+
+---
+
+## 第七批：#93 覆盖率门禁
+
+### 改动
+
+- 新增依赖 `@vitest/coverage-v8@3.2.7`（devDependencies）。
+- 新增 `pros/web/vitest.coverage.config.ts`：
+  - 独立配置，**不影响主门禁** `npm test`（主门禁关心「有没有挂」，覆盖率门禁关心「有没有测试盲区」）；
+  - 盯 10 个有单测的纯逻辑模块（命令注册表 / 命令总线 / 键位表 / 多段选择 / PM 安全取值 /
+    外部内容守门员 / 块剪贴板 / 性能指标 / 性能会话 / 目录树 typeahead）；
+  - 按文件设阈值：行 80%、语句 80%、函数 80%、分支 70%（`perFile: true`）；
+  - 新增模块的流程写在配置注释里：先写测试 → 加进 `COVERED_FILES` → 按实际覆盖率定阈值。
+- npm：`npm run test:coverage`；`coverage/` 已加入 `pros/web/.gitignore`。
+- 补测试（把两处低于阈值的模块拉过线）：
+  - `rteCommandRegistry.test.ts` 4→11 例：作用域过滤（含自定义 scopes）、重复 id、键位冲突、无 run 的定义；
+  - `rteBlockClipboard.test.ts` 13→15 例：写剪贴板失败返回 false、从选区收集顶层块、非 HTML 文本包段落。
+
+### 验证
+
+- `npm run test:coverage` → 425 文件 / 3068 通过 / 1 跳过 / 0 失败；
+  覆盖率：**行 96.01%、语句 96.01%、分支 88.26%、函数 94.17%**，阈值全过。
+- 反向验证：把阈值临时提到 99% 立即报错
+  （`ERROR: Coverage for lines (7.09%) does not meet global threshold (99%)`），门禁确实生效。
+
+### 门禁
+
+- `cd pros/web && npx vitest run` → 425 文件 / 3068 通过 / 1 跳过 / 0 失败。
+- `cd pros/web && npx vue-tsc -b --pretty false` → 0 error。
+- 后端本轮无改动。
+
+### 遗留（第七批）
+
+- 覆盖率只覆盖 10 个纯逻辑模块，组件与页面层（`src/components/**`）没有纳入，
+  因为组件测试需要 happy-dom 且大部分依赖真实浏览器环境。
+- 门禁目前是**手动执行**（`npm run test:coverage`），CI 里尚未加独立 job。
+- `@vitest/coverage-v8` 由 npm 安装（registry 直连可用），离线环境需预置缓存。

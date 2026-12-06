@@ -9,6 +9,7 @@ import {
   serializeBlockPayload,
   stripHtml,
   writeBlockClipboard,
+  collectBlocksFromSelection,
 } from './rteBlockClipboard'
 
 describe('rteBlockClipboard', () => {
@@ -105,5 +106,68 @@ describe('rteBlockClipboard', () => {
     const item = write.mock.calls[0][0][0] as FakeClipboardItem
     expect(String(item.items[BLOCK_CLIPBOARD_MIME])).toContain('"version":1')
     expect(item.items['text/plain']).toBe('x')
+  })
+
+  it('写剪贴板失败时返回 false，不抛错', async () => {
+    const payload = buildBlockPayload([{ sourceId: '', html: '<p>x</p>', text: 'x' }])!
+    class FakeClipboardItem {
+      constructor(items: Record<string, unknown>) {
+        void items
+      }
+    }
+    const ok = await writeBlockClipboard(payload, {
+      write: vi.fn().mockRejectedValue(new Error('denied')),
+      ClipboardItem: FakeClipboardItem as never,
+    })
+    expect(ok).toBe(false)
+  })
+
+  it('从选区收集顶层块：只取完整落在选区内的块', () => {
+    const makeDoc = (count: number) => ({
+      childCount: count,
+      child: (index: number) => ({
+        toString: () => (index === 1 ? 'plain text' : `<p>node-${index}</p>`),
+        textContent: `node-${index}`,
+        attrs: { dataBlockId: `b${index}` },
+      }),
+      resolve: (index: number) => ({ before: () => index * 20, depth: 0, node: { type: { name: 'p' } } }),
+    })
+    const editor = (from: number, to: number) => ({
+      state: {
+        selection: { from, to, anchor: from, head: to },
+        doc: makeDoc(3),
+      },
+    })
+    // 全选：三个块都完整落在选区内
+    const all = collectBlocksFromSelection(editor(0, 200))
+    expect(all).toHaveLength(3)
+    expect(all[0].sourceId).toBe('b0')
+    expect(all[0].text).toBe('node-0')
+    // 半个块不算：第一个块到 13 才结束，选到 5 时它不完整
+    expect(collectBlocksFromSelection(editor(0, 5))).toHaveLength(0)
+    // 刚好覆盖第一个块
+    expect(collectBlocksFromSelection(editor(0, 13))).toHaveLength(1)
+    // 空选区没有块
+    expect(collectBlocksFromSelection(editor(10, 10))).toEqual([])
+  })
+
+  it('序列化块 HTML：非 HTML 文本包一层段落', () => {
+    const editor = {
+      state: {
+        selection: { from: 0, to: 200, anchor: 0, head: 200 },
+        doc: {
+          childCount: 1,
+          child: () => ({
+            toString: () => 'plain text',
+            textContent: 'plain text',
+            attrs: {},
+          }),
+          resolve: () => ({ before: () => 0, depth: 0, node: { type: { name: 'p' } } }),
+        },
+      },
+    }
+    const blocks = collectBlocksFromSelection(editor)
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].html).toBe('<p>plain text</p>')
   })
 })

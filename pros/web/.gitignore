@@ -27,6 +27,9 @@ build
 .temp/
 .turbo/
 
+# ---------- 覆盖率报告 ----------
+coverage
+
 # ---------- Local env ----------
 # Vite 的 .env.local / .env.*.local 为本机覆盖，禁止入库
 .env

@@ -122,10 +122,12 @@ export function allCommandDefinitions(): RteCommandDefinition[] {
 }
 
 /** 按宿主筛选；`scope` 为空表示全部。 */
-export function definitionsForScope(scope?: RteCommandScope): RteCommandDefinition[] {
-  const all = allCommandDefinitions()
-  if (!scope) return all
-  return all.filter((def) => !def.scopes || def.scopes.includes(scope))
+export function definitionsForScope(
+  scope?: RteCommandScope,
+  defs: RteCommandDefinition[] = allCommandDefinitions(),
+): RteCommandDefinition[] {
+  if (!scope) return defs
+  return defs.filter((def) => !def.scopes || def.scopes.includes(scope))
 }
 
 /** 注册表里的 id 冲突（同一 id 出现两次）——用于自检。 */

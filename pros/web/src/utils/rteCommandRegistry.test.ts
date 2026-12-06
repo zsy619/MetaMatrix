@@ -80,4 +80,39 @@ describe('rteCommandRegistry', () => {
     expect(command.bindable).toBe(true)
     expect(command.group).toBe('表格')
   })
+
+  it('按作用域筛选带 scopes 的命令', () => {
+    const defs = [
+      { id: 'a', title: '通用', group: '编辑' as const },
+      { id: 'b', title: '仅画布', group: '编辑' as const, scopes: ['canvas' as const] },
+      { id: 'c', title: '画布与表格', group: '编辑' as const, scopes: ['canvas' as const, 'sheet' as const] },
+    ]
+    expect(definitionsForScope('canvas', defs).map((d) => d.id)).toEqual(['a', 'b', 'c'])
+    expect(definitionsForScope('sheet', defs).map((d) => d.id)).toEqual(['a', 'c'])
+    expect(definitionsForScope('document', defs).map((d) => d.id)).toEqual(['a'])
+  })
+
+  it('能查出重复的命令 id', () => {
+    const defs = [
+      { id: 'dup', title: '甲', group: '编辑' as const },
+      { id: 'dup', title: '乙', group: '编辑' as const },
+      { id: 'ok', title: '丙', group: '编辑' as const },
+    ]
+    expect(findDuplicateIds(defs)).toEqual(['dup'])
+  })
+
+  it('默认键位冲突能被查出', () => {
+    const defs = [
+      { id: 'a', title: '甲', group: '编辑' as const, shortcut: 'Mod-k' },
+      { id: 'b', title: '乙', group: '编辑' as const, shortcut: 'Mod-k' },
+    ]
+    expect(findShortcutConflicts(defs)).toEqual([
+      { shortcut: 'Mod-k', commandIds: ['a', 'b'] },
+    ])
+  })
+
+  it('没有 run 的定义转成命令后执行不报错', () => {
+    const command = toCommand({ id: 'x', title: '空实现', group: '工具' })
+    expect(command.run({ editor: null, editable: false })).toBeUndefined()
+  })
 })
