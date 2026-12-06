@@ -162,6 +162,38 @@ export const IconLinkButton = svgIconNodes([
   h('path', { d: 'M8 12h5.5' }),
   h('path', { d: 'M12 9.5L15 12l-3 2.5' }),
 ])
+export const IconComment = svgIconNodes([
+  h('path', {
+    d: 'M20 12.2c0 3.5-3.6 6.3-8 6.3-.9 0-1.7-.13-2.5-.37L5 19.8l1.2-3.1C4.8 15.4 4 13.9 4 12.2 4 8.7 7.6 6 12 6s8 2.7 8 6.2Z',
+  }),
+  h('path', { d: 'M8.5 11h7' }),
+  h('path', { d: 'M8.5 14h4' }),
+])
+export const IconCopy = svgIconNodes([
+  h('rect', { x: 9, y: 9, width: 11, height: 11, rx: 2.5 }),
+  h('path', { d: 'M15 6.6A2.6 2.6 0 0 0 12.4 4H6.6A2.6 2.6 0 0 0 4 6.6v5.8A2.6 2.6 0 0 0 6.6 15' }),
+])
+export const IconChainPlus = svgIcon([
+  'M9 14a4 4 0 0 0 5.7 0l1.3-1.3a4 4 0 0 0-5.7-5.7l-.7.7',
+  'M15 10a4 4 0 0 0-5.7 0L8 11.3a4 4 0 0 0 5.7 5.7l.7-.7',
+  'M19.5 3.5v4',
+  'M21.5 5.5h-4',
+])
+export const IconExternalLink = svgIcon([
+  'M18 13.5v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2h5',
+  'M14.5 4.5h5v5',
+  'M19.5 4.5L11 13',
+])
+export const IconUnlink = svgIcon([
+  'M9.5 13.5a4.5 4.5 0 0 0 6.36 0l1.2-1.2a4.5 4.5 0 0 0-6.36-6.36l-.7.7',
+  'M14.5 10.5a4.5 4.5 0 0 0-6.36 0l-1.2 1.2a4.5 4.5 0 0 0 6.36 6.36l.7-.7',
+  'M4.5 4.5l15 15',
+])
+export const IconMagic = svgIcon([
+  'M11.5 3.5l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5 1.5-4Z',
+  'M18 14.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8Z',
+  'M5.5 3l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4L3.6 5l1.4-.5Z',
+])
 export const IconFirstIndent = svgIcon([
   'M9 6h11',
   'M4 12h16',
@@ -762,6 +794,12 @@ export const toolbarIconMap: Record<string, Component> = {
   deepOptimize: IconOptimize,
   link: IconLink,
   linkButton: IconLinkButton,
+  comment: IconComment,
+  copy: IconCopy,
+  chainPlus: IconChainPlus,
+  externalLink: IconExternalLink,
+  unlink: IconUnlink,
+  magic: IconMagic,
   firstIndent: IconFirstIndent,
   formula: IconFormula,
   table: IconTable,

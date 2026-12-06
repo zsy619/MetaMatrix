@@ -41,6 +41,10 @@ const EMBED_HOSTS = new Set([
   'vimeo.com',
   'player.bilibili.com',
   'www.bilibili.com',
+  // 视频播放器的官方地址（见 utils/rteVideoEmbed.ts 的换算结果）
+  'v.qq.com',
+  'www.iqiyi.com',
+  'player.youku.com',
 ])
 
 /** iframe 只允许名单内的 https 页面；其它地址请用链接卡片。 */

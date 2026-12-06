@@ -2089,6 +2089,22 @@ const echartsDialogTemplates = computed(() => {
               @keydown.enter.prevent="rte.confirmInsertLink"
             />
           </label>
+          <!-- 视频播放页：识别出来就能直接嵌播放器，不用再自己找播放地址 -->
+          <div v-if="rte.linkVideoInfo" data-rte-own class="rte-link-embed-row" :class="{ 'is-on': rte.linkEmbedMode === 'embed' }">
+            <span data-rte-own class="rte-link-embed-badge">{{ rte.linkVideoInfo.providerLabel }}</span>
+            <span data-rte-own class="rte-link-embed-hint">
+              {{ rte.linkEmbedMode === 'embed' ? '将插入可播放的视频组件' : '检测到视频页面，可直接嵌入播放器' }}
+            </span>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-link-text-btn is-strong"
+              :title="rte.linkEmbedMode === 'embed' ? '改为只放一个普通链接' : '插入可播放的视频组件'"
+              @click="rte.toggleLinkEmbedMode()"
+            >
+              {{ rte.linkEmbedMode === 'embed' ? '普通链接' : '嵌入播放器' }}
+            </button>
+          </div>
           <div data-rte-own class="rte-link-actions">
             <button data-rte-own
               v-if="rte.linkDialogEditing"
@@ -2122,7 +2138,7 @@ const echartsDialogTemplates = computed(() => {
               关闭
             </button>
             <button data-rte-own type="button" class="rte-link-primary" :title="rte.linkDialogEditing ? '按上面的文字和地址更新链接' : '把链接套到选中的文字上'" @click="rte.confirmInsertLink">
-              {{ rte.linkDialogEditing ? '更新' : '确认' }}
+              {{ rte.linkEmbedMode === 'embed' ? '插入播放器' : rte.linkDialogEditing ? '更新' : '确认' }}
             </button>
           </div>
         </div>

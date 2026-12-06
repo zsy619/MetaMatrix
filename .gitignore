@@ -98,6 +98,9 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# 本地 pnpm 缓存目录（可由 pnpm install 复现，不进版本库）
+.pnpm-store/
+
 # ---------- Go 后端（pros/api） ----------
 # 编译产物
 *.exe

@@ -15,6 +15,11 @@ export function useBlockHandle(deps: {
   editor: ShallowRef<Editor | undefined>
   viewMode: () => { value: string }
   rteRootEl: Ref<HTMLElement | null>
+  /**
+   * 选区浮动工具条（字体 / 字号 / 加粗那条）此刻是否会出现。
+   * 为真时收起「+」与块操作面板：两个浮层抢同一块地方会互相遮挡。
+   */
+  selectionBubbleActive?: () => boolean
 }) {
 /** —— 块操作：全选当前块 / 复制块 / 上移下移 —— */
 function getTopLevelBlockRange(): { from: number; to: number; node: { type: { name: string }; nodeSize: number; copy: (c?: unknown) => unknown } } | null {
@@ -181,6 +186,11 @@ function handleLeftFor(canvas: HTMLElement, blockRect: { left: number }): number
 
 function onCanvasBlockHover(event: MouseEvent) {
   if (deps.viewMode().value !== 'edit' || blockDragFrom >= 0) return
+  // 选中文字时字体菜单会浮在选区上方，「+」必须让位（清单：选区与块手柄互斥）。
+  if (deps.selectionBubbleActive?.()) {
+    suppressBlockHandle()
+    return
+  }
   const target = event.target as HTMLElement | null
   if (target?.closest?.('.rte-block-menu, .rte-block-tools')) return
   const canvas = event.currentTarget as HTMLElement
@@ -206,6 +216,24 @@ function onCanvasBlockHover(event: MouseEvent) {
 
 function hideBlockHandle() {
   if (blockDragFrom >= 0) return
+  cancelBlockMenuClose()
+  blockHandle.value = { ...blockHandle.value, visible: false, index: -1 }
+  blockMenuOpen.value = false
+  blockMenuPinned.value = false
+}
+
+/**
+ * 选区变化后同步一次：键盘选区（Shift+方向键）不会触发 mousemove，
+ * 只靠悬停判定会让「+」在字体菜单出现后还留在原地。
+ */
+function syncBlockHandleForSelection() {
+  if (blockDragFrom >= 0) return
+  if (!deps.selectionBubbleActive?.()) return
+  suppressBlockHandle()
+}
+
+/** 收起「+」与块操作面板（拖拽中不动，拖完再由悬停恢复）。 */
+function suppressBlockHandle() {
   cancelBlockMenuClose()
   blockHandle.value = { ...blockHandle.value, visible: false, index: -1 }
   blockMenuOpen.value = false
@@ -513,6 +541,7 @@ function onCanvasBlockDrop(event: DragEvent) {
     bubbleSwatch,
     onCanvasBlockHover,
     hideBlockHandle,
+    syncBlockHandleForSelection,
     toggleBlockMenu,
     onBlockAddEnter,
     onBlockPanelEnter,

@@ -73,6 +73,7 @@ import { buildExportStats } from '../utils/rteExportStats'
 import { createWordStatsClient, type WordStatsExtra } from '../utils/rteWordStatsClient'
 import { focusDialogRoot, rememberDialogReturnFocus, restoreDialogReturnFocus } from '../utils/rteRound8'
 import { normalizeLinkHref } from '../utils/rteLinkHref'
+import { detectVideoEmbed } from '../utils/rteVideoEmbed'
 import {
   embedIframeSrc,
 } from '../utils/rteRound6'
@@ -4709,6 +4710,7 @@ const {
   bubbleSwatch,
   onCanvasBlockHover,
   hideBlockHandle,
+  syncBlockHandleForSelection,
   toggleBlockMenu,
   onBlockAddEnter,
   onBlockPanelEnter,
@@ -4730,7 +4732,25 @@ const {
   editor,
   viewMode: () => viewMode,
   rteRootEl,
+  // 选中文字时字体菜单浮在选区上方，「+」块手柄必须让位，两者不同时出现。
+  selectionBubbleActive: () => {
+    const ed = editor.value
+    if (!ed || ed.isDestroyed) return false
+    const { from, to } = ed.state.selection
+    return selectionBubbleShouldShow({ editor: ed, from, to })
+  },
 })
+
+// 键盘选区（Shift+方向键 / 双击选词）不会触发 mousemove，
+// 这里跟着选区事件再同步一次，保证字体菜单一出现「+」就收起。
+watch(
+  editor,
+  (ed, prev) => {
+    prev?.off('selectionUpdate', syncBlockHandleForSelection)
+    ed?.on('selectionUpdate', syncBlockHandleForSelection)
+  },
+  { immediate: true },
+)
 
 const codeChrome = ref<{ top: number; left: number } | null>(null)
 
@@ -5658,12 +5678,30 @@ const linkHrefInputRef = ref<HTMLInputElement | null>(null)
 const linkPopoverStyle = ref<Record<string, string>>({})
 /** 当前是否在编辑已有链接（影响标题与「取消链接」按钮） */
 const linkDialogEditing = ref(false)
+/**
+ * 链接弹窗里的「嵌入播放器」开关。
+ * 粘的是视频播放页（哔哩哔哩 / YouTube …）时，识别出来并允许直接嵌播放器。
+ */
+const linkEmbedMode = ref<'link' | 'embed'>('link')
+/** 当前地址是不是视频播放页；不是则为 null。 */
+const linkVideoInfo = computed(() => detectVideoEmbed(normalizeLinkHref(linkHref.value)))
+
+/** 在「普通链接」与「嵌入播放器」之间切换。 */
+function toggleLinkEmbedMode() {
+  if (!linkVideoInfo.value) return
+  linkEmbedMode.value = linkEmbedMode.value === 'embed' ? 'link' : 'embed'
+}
+
+// 地址不是视频页时，嵌入模式自动退回普通链接。
+watch(linkHref, () => {
+  if (!linkVideoInfo.value && linkEmbedMode.value === 'embed') linkEmbedMode.value = 'link'
+})
 
 function positionLinkPopover() {
   const ed = editor.value
   const margin = 8
   const width = 360
-  const height = 210
+  const height = 252
   let left = 24
   let top = 72
   if (ed && !ed.isDestroyed) {
@@ -5688,6 +5726,7 @@ function resetLinkDialog() {
   linkText.value = ''
   linkHref.value = ''
   linkDialogEditing.value = false
+  linkEmbedMode.value = 'link'
 }
 
 function openLinkDialog() {
@@ -5764,6 +5803,29 @@ function confirmInsertLink() {
   if (!/^https?:\/\//i.test(href) && !href.startsWith('/') && !href.startsWith('#') && !href.startsWith('mailto:')) {
     ElMessage.warning('请输入有效的链接地址（http/https）')
     return
+  }
+  // 视频播放页：允许直接嵌播放器（走官方播放器地址，不嵌播放页本身）。
+  const video = linkVideoInfo.value
+  if (linkEmbedMode.value === 'embed' && video) {
+    const title = text || `${video.providerLabel}视频 ${video.videoId}`
+    const ok = ed
+      .chain()
+      .focus()
+      .insertLinkCard({
+        href: video.pageUrl,
+        mode: 'iframe',
+        embedSrc: video.embedUrl,
+        title,
+      })
+      .run()
+    if (ok) {
+      ElMessage.success(`已嵌入${video.providerLabel}播放器`)
+      closeLinkDialog()
+      return
+    }
+    // 播放器地址没过白名单：退回普通链接，不丢内容。
+    ElMessage.warning('该视频地址无法嵌入，已按普通链接插入')
+    linkEmbedMode.value = 'link'
   }
   const { empty } = ed.state.selection
   if (!empty) {
@@ -8904,6 +8966,9 @@ provideRteBindings({
   linkCardMode,
   linkDialogEditing,
   linkDialogOpen,
+  linkEmbedMode,
+  linkVideoInfo,
+  toggleLinkEmbedMode,
   linkHref,
   linkHrefInputRef,
   linkImportBusy,

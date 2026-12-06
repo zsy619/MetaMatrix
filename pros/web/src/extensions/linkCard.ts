@@ -1,5 +1,6 @@
 import { Node, mergeAttributes, type Editor } from '@tiptap/core'
 import { fetchLinkPreview } from '../api/knowledge'
+import { embedIframeSrc } from '../utils/rteRound6'
 
 export type LinkCardMode = 'card' | 'iframe'
 
@@ -10,6 +11,8 @@ declare module '@tiptap/core' {
         href: string
         title?: string
         mode?: LinkCardMode
+        /** 播放器 iframe 地址；缺省时用 href（仅白名单站点可直嵌）。 */
+        embedSrc?: string
       }) => ReturnType
     }
   }
@@ -69,6 +72,12 @@ export const LinkCard = Node.create({
         renderHTML: (attrs: { image?: string }) =>
           attrs.image ? { 'data-image': attrs.image } : {},
       },
+      embedSrc: {
+        default: '',
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-embed-src') || '',
+        renderHTML: (attrs: { embedSrc?: string }) =>
+          attrs.embedSrc ? { 'data-embed-src': attrs.embedSrc } : {},
+      },
     }
   },
 
@@ -80,6 +89,8 @@ export const LinkCard = Node.create({
     const href = String(HTMLAttributes['data-href'] || '')
     const title = String(HTMLAttributes['data-title'] || href || '链接')
     const mode = HTMLAttributes['data-mode'] === 'iframe' ? 'iframe' : 'card'
+    // 播放器地址与播放页地址不同：iframe 用 embedSrc，顶栏链接仍指向播放页。
+    const embedSrc = String(HTMLAttributes['data-embed-src'] || '')
     const failed = HTMLAttributes['data-status'] === 'failed' || (!HTMLAttributes['data-title'] && !!href)
     const root = mergeAttributes(HTMLAttributes, {
       'data-type': 'link-card',
@@ -97,9 +108,13 @@ export const LinkCard = Node.create({
         [
           'iframe',
           {
-            src: href,
+            src: embedSrc || href,
             class: 'rte-link-card-frame',
-            sandbox: 'allow-scripts allow-same-origin allow-popups allow-forms',
+            sandbox:
+              'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms',
+            allow:
+              'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen',
+            allowfullscreen: 'true',
             referrerpolicy: 'no-referrer',
             loading: 'lazy',
             title,
@@ -148,12 +163,17 @@ export const LinkCard = Node.create({
         ({ commands }) => {
           const href = safeHref(attrs.href)
           if (!href) return false
+          const mode: LinkCardMode = attrs.mode === 'iframe' ? 'iframe' : 'card'
+          const embedSrc = (attrs.embedSrc || '').trim()
+          // iframe 只放行白名单里的官方播放器地址，其余一律退回卡片。
+          if (mode === 'iframe' && !embedIframeSrc(embedSrc || href)) return false
           return commands.insertContent({
             type: this.name,
             attrs: {
               href,
               title: (attrs.title || href).slice(0, 120),
-              mode: attrs.mode === 'iframe' ? 'iframe' : 'card',
+              mode,
+              embedSrc,
             },
           })
         },
@@ -199,17 +219,27 @@ export async function refreshLinkCard(editor: Editor, href: string): Promise<'ok
   }
   let found = -1
   let mode: 'card' | 'iframe' = 'card'
+  // 重新抓标题时不能把播放器地址丢了。
+  let embedSrc = ''
   editor.state.doc.descendants((node, at) => {
     if (found >= 0) return false
     if (node.type.name === 'linkCard' && String(node.attrs.href || '') === href) {
       found = at
       mode = node.attrs.mode === 'iframe' ? 'iframe' : 'card'
+      embedSrc = String(node.attrs.embedSrc || '')
       return false
     }
   })
   if (found < 0) return status
   editor.view.dispatch(
-    editor.state.tr.setNodeMarkup(found, undefined, { href, title, mode, status, image }),
+    editor.state.tr.setNodeMarkup(found, undefined, {
+      href,
+      title,
+      mode,
+      status,
+      image,
+      embedSrc,
+    }),
   )
   return status
 }

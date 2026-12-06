@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { inject, onBeforeUnmount, ref } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
+import { posToDOMRect } from '@tiptap/core'
+import { PluginKey } from '@tiptap/pm/state'
 import { RTE_BINDINGS } from './bindings'
 import { useParentScopeStamp } from './inheritScope'
 import { BLOCK_MENU } from './rteBlockMenu'
 import { alignChoiceTitle, blockMenuTitle } from '../../utils/rteToolbarOptimize'
+import { computeBubblePlacement } from '../../utils/rteBubblePlacement'
 import RteColorBoard from './RteColorBoard.vue'
 
 /**
@@ -22,7 +25,178 @@ if (!injected) throw new Error('RteSelectionBubble 必须放在 RichTextEditor �
 const rte = injected
 useParentScopeStamp()
 
-type PanelKind = 'block' | 'font' | 'size' | 'align' | null
+type PanelKind = 'block' | 'font' | 'size' | 'align' | 'more' | null
+
+/** 气泡插件键：用于滚动时主动重算位置（内容滚动容器不是 window）。 */
+const bubblePluginKey = new PluginKey('rteSelectionBubble')
+
+/**
+ * 浮条定位选项。
+ *
+ * 位置完全由 referencedVirtualElement 给出（见 computeBubblePlacement）：
+ * - placement 用 bottom-start，把参考矩形的下沿当作浮条上沿；
+ * - offset 0 / flip false / shift false：不讓 floating-ui 再做二次偏移，
+ *   避免我们的避让结果被推翻。
+ * - strategy fixed + 挂到 body：不受正文滚动容器（overflow:auto）的裁剪，
+ *   下拉面板可以溢出正文区，不会被切掉。
+ */
+const bubbleOptions = {
+  placement: 'bottom-start' as const,
+  offset: 0,
+  flip: false,
+  shift: false,
+  strategy: 'fixed' as const,
+}
+
+/** 每个实例一个标记，便于在 body 里找回自己的浮条元素。 */
+let bubbleSeq = 0
+const bubbleId = `rte-bubble-${++bubbleSeq}`
+
+/** 浮条挂到 body，避免被正文滚动容器裁剪。 */
+function bubbleAppendTarget(): HTMLElement {
+  return document.body
+}
+
+/** 真正的滚动容器（.rte-canvas）：浮条要跟着正文滚动实时重算。 */
+let scrollHost: HTMLElement | null = null
+let scrollTimer: ReturnType<typeof setTimeout> | null = null
+
+function resolveScrollHost(): HTMLElement | null {
+  const dom = rte.editor?.view?.dom as HTMLElement | undefined
+  if (!dom) return null
+  return dom.closest('.rte-canvas') as HTMLElement | null
+}
+
+/** 浮条根元素（TipTap 会把它挂到 .rte-body 下）。 */
+function bubbleElement(): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  return document.querySelector<HTMLElement>(`[data-rte-bubble="${bubbleId}"]`)
+}
+
+/** 滚动时重算位置：60ms 节流，滚动停止后一定补上最后一次。 */
+function requestReposition() {
+  if (scrollTimer) return
+  scrollTimer = setTimeout(() => {
+    scrollTimer = null
+    const editor = rte.editor
+    if (!editor || editor.isDestroyed) return
+    const view = editor.view
+    const { from, to } = view.state.selection
+    if (from !== to) {
+      const host = resolveScrollHost()
+      const hostRect = host?.getBoundingClientRect()
+      if (hostRect) {
+        let selRect: DOMRect
+        try {
+          selRect = posToDOMRect(view, from, to)
+        } catch {
+          selRect = null as unknown as DOMRect
+        }
+        // 选区被滚出正文可视区时直接收起浮条，避免它孤零零挂在边缘。
+        if (selRect && (selRect.bottom < hostRect.top || selRect.top > hostRect.bottom)) {
+          view.dispatch(view.state.tr.setMeta(bubblePluginKey, 'hide'))
+          return
+        }
+      }
+    }
+    view.dispatch(view.state.tr.setMeta(bubblePluginKey, 'updatePosition'))
+  }, 60)
+}
+
+function syncScrollHost() {
+  const host = resolveScrollHost()
+  if (host === scrollHost) return
+  scrollHost?.removeEventListener('scroll', requestReposition)
+  scrollHost = host
+  scrollHost?.addEventListener('scroll', requestReposition, { passive: true })
+}
+
+/**
+ * 选区浮条的参考矩形。
+ *
+ * 规则（见 utils/rteBubblePlacement.ts）：
+ * - 上方放得下就放上方，被吸顶工具栏挡住时翻到下方；
+ * - 横向夹在正文可视区（.rte-canvas）内，绝不压到右侧大纲面板；
+ * - 纵向夹在工具栏下沿与正文区底边之间。
+ */
+function referencedVirtualElement() {
+  const editor = rte.editor
+  if (!editor || editor.isDestroyed) return null
+  const view = editor.view
+  const { from, to } = view.state.selection
+  if (from === to) return null
+
+  syncScrollHost()
+
+  let selRect: DOMRect
+  try {
+    selRect = posToDOMRect(view, from, to)
+  } catch {
+    return null
+  }
+
+  const host = resolveScrollHost()
+  const hostRect = host?.getBoundingClientRect()
+  const root = view.dom.closest('.rte-root') as HTMLElement | null
+  const toolbar = root?.querySelector('.rte-toolbar') as HTMLElement | null
+  const ceiling = toolbar ? toolbar.getBoundingClientRect().bottom : 0
+
+  const viewportWidth = typeof window === 'undefined' ? 1920 : window.innerWidth
+  const viewportHeight = typeof window === 'undefined' ? 1080 : window.innerHeight
+  const boundsWidth = hostRect ? hostRect.width : viewportWidth
+
+  const el = bubbleElement()
+  if (el) {
+    // 浮条宽度不得超过正文可视区，否则右侧会被大纲面板压住。
+    const maxWidth = Math.max(240, Math.floor(boundsWidth) - 16)
+    if (el.style.getPropertyValue('--rte-bubble-max-w') !== `${maxWidth}px`) {
+      el.style.setProperty('--rte-bubble-max-w', `${maxWidth}px`)
+    }
+  }
+  const box = el?.getBoundingClientRect()
+  const width = box?.width || 0
+  const height = box?.height || 0
+  if (!width || !height) return null
+
+  const bounds = hostRect
+    ? {
+        top: hostRect.top,
+        bottom: hostRect.bottom,
+        left: hostRect.left,
+        right: hostRect.right,
+      }
+    : { top: 0, bottom: viewportHeight, left: 0, right: viewportWidth }
+
+  const place = computeBubblePlacement({
+    selection: {
+      top: selRect.top,
+      bottom: selRect.bottom,
+      left: selRect.left,
+      right: selRect.right,
+    },
+    bubble: { width, height },
+    bounds,
+    ceiling,
+  })
+
+  // placement=bottom-start：参考矩形的下沿即浮条上沿。
+  const rect = new DOMRect(place.left, place.top - height, width, height)
+  return {
+    getBoundingClientRect: () => rect,
+    getClientRects: () => [rect],
+  }
+}
+
+onMounted(() => {
+  syncScrollHost()
+})
+
+onBeforeUnmount(() => {
+  scrollHost?.removeEventListener('scroll', requestReposition)
+  scrollHost = null
+  if (scrollTimer) clearTimeout(scrollTimer)
+  scrollTimer = null
+})
 
 /** 工具条里展开的下拉面板（字体 / 字号 / 对齐）。 */
 const panel = ref<PanelKind>(null)
@@ -56,7 +230,15 @@ function togglePanel(kind: PanelKind) {
   rte.bubbleRewrite = null
 }
 
-type HoverKind = 'block' | 'font' | 'size' | 'align' | 'text' | 'highlight' | 'rewrite'
+type HoverKind =
+  | 'block'
+  | 'font'
+  | 'size'
+  | 'align'
+  | 'more'
+  | 'text'
+  | 'highlight'
+  | 'rewrite'
 let hoverTarget: HoverKind | null = null
 let hoverTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -193,9 +375,13 @@ function run(action: () => void) {
   <BubbleMenu
     v-if="rte.editor"
     :editor="rte.editor"
+    :plugin-key="bubblePluginKey"
     :should-show="rte.selectionBubbleShouldShow"
     :update-delay="80"
-    :options="{ placement: 'top', offset: 8, flip: {}, shift: {} }"
+    :options="bubbleOptions"
+    :append-to="bubbleAppendTarget"
+    :get-referenced-virtual-element="referencedVirtualElement"
+    :data-rte-bubble="bubbleId"
     class="rte-bubble rte-selection-bubble"
     role="toolbar"
     aria-label="选区格式"
@@ -515,7 +701,7 @@ function run(action: () => void) {
         aria-label="清除格式"
         @click="rte.clearFormat"
       >
-        <span data-rte-own class="rte-bubble-text">清</span>
+        <component data-rte-own :is="rte.toolIcon('clear')" class="rte-ep-icon" />
       </button>
 
       <!-- 链接 -->
@@ -610,99 +796,7 @@ function run(action: () => void) {
 
       <span data-rte-own class="rte-bubble-sep" aria-hidden="true"></span>
 
-      <!-- 列表 / 引用 -->
-      <button
-        data-rte-own
-        type="button"
-        class="rte-bubble-btn"
-        :class="{ active: rte.isActive('bulletList') }"
-        title="用圆点列出各项"
-        aria-label="无序列表"
-        :aria-pressed="rte.isActive('bulletList')"
-        @click="rte.toggleBulletList"
-      >
-        <component data-rte-own :is="rte.toolIcon('list')" class="rte-ep-icon" />
-      </button>
-      <button
-        data-rte-own
-        type="button"
-        class="rte-bubble-btn"
-        :class="{ active: rte.isActive('orderedList') }"
-        title="用数字列出各项"
-        aria-label="有序列表"
-        :aria-pressed="rte.isActive('orderedList')"
-        @click="rte.toggleOrderedList"
-      >
-        <component data-rte-own :is="rte.toolIcon('listOrdered')" class="rte-ep-icon" />
-      </button>
-      <button
-        data-rte-own
-        type="button"
-        class="rte-bubble-btn"
-        :class="{ active: rte.isActive('taskList') }"
-        title="用可勾选的待办列出各项"
-        aria-label="任务列表"
-        :aria-pressed="rte.isActive('taskList')"
-        @click="rte.toggleTaskList"
-      >
-        <component data-rte-own :is="rte.toolIcon('listTask')" class="rte-ep-icon" />
-      </button>
-      <button
-        data-rte-own
-        type="button"
-        class="rte-bubble-btn"
-        :class="{ active: rte.isActive('blockquote') }"
-        title="引用 (Ctrl/⌘+Shift+9)"
-        aria-label="引用"
-        :aria-pressed="rte.isActive('blockquote')"
-        @click="rte.toggleBlockquote"
-      >
-        <component data-rte-own :is="rte.toolIcon('quote')" class="rte-ep-icon" />
-      </button>
-
-      <span data-rte-own class="rte-bubble-sep" aria-hidden="true"></span>
-
-      <!-- 评论 / 复制 / 转链接 / 转表格 / 改写 -->
-      <button
-        data-rte-own
-        type="button"
-        class="rte-bubble-btn"
-        title="给选中文字加一条评论"
-        aria-label="对选区添加评论"
-        @click="rte.beginComment"
-      >
-        评
-      </button>
-      <button
-        data-rte-own
-        type="button"
-        class="rte-bubble-btn"
-        title="复制选中文字"
-        aria-label="复制选中文字"
-        @click="rte.copySelectedText"
-      >
-        复
-      </button>
-      <button
-        data-rte-own
-        type="button"
-        class="rte-bubble-btn"
-        title="把选中文字变成链接"
-        aria-label="转链接"
-        @click="rte.selectionToLink"
-      >
-        链
-      </button>
-      <button
-        data-rte-own
-        type="button"
-        class="rte-bubble-btn"
-        title="把选中文字转成表格"
-        aria-label="转表格"
-        @click="rte.selectionToTable"
-      >
-        表
-      </button>
+      <!-- 文内改写 -->
       <span class="rte-bubble-slot" data-rte-own @mouseenter="hoverEnter('rewrite')" @mouseleave="hoverLeave">
         <button
           data-rte-own
@@ -714,7 +808,7 @@ function run(action: () => void) {
           :aria-expanded="rte.bubbleRewrite === 'rewrite'"
           @click.stop="rte.bubbleRewrite = rte.bubbleRewrite === 'rewrite' ? null : 'rewrite'"
         >
-          改
+          <component data-rte-own :is="rte.toolIcon('magic')" class="rte-ep-icon" />
         </button>
         <div
           v-if="rte.bubbleRewrite === 'rewrite'"
@@ -738,39 +832,150 @@ function run(action: () => void) {
         </div>
       </span>
 
-      <!-- 链接已存在时的附加操作 -->
-      <template v-if="rte.isActive('link')">
+      <!-- 更多：列表 / 引用 / 评论 / 复制 / 转链接 / 转表格 / 链接操作 -->
+      <span
+        class="rte-bubble-slot"
+        data-rte-own
+        @mouseenter="hoverEnter('more')"
+        @mouseleave="hoverLeave"
+      >
         <button
           data-rte-own
           type="button"
-          class="rte-bubble-btn"
-          title="在新页面打开这个链接"
-          aria-label="打开链接"
-          @click="rte.openCurrentLink"
+          class="rte-bubble-btn rte-bubble-btn-menu"
+          :class="{ active: panel === 'more' }"
+          title="更多操作"
+          aria-label="更多操作"
+          :aria-expanded="panel === 'more'"
+          @click.stop="togglePanel('more')"
         >
-          ↗
+          <component data-rte-own :is="rte.toolIcon('more')" class="rte-ep-icon" />
         </button>
-        <button
+        <div
+          v-if="panel === 'more'"
+          class="rte-bubble-panel rte-bubble-panel-more"
+          :class="{ 'is-up': panelUp }"
+          role="menu"
+          aria-label="更多操作"
           data-rte-own
-          type="button"
-          class="rte-bubble-btn"
-          title="复制这个链接的地址"
-          aria-label="复制链接地址"
-          @click="rte.copyCurrentLinkUrl"
+          @mouseenter="hoverEnter('more')"
         >
-          ⧉
-        </button>
-        <button
-          data-rte-own
-          type="button"
-          class="rte-bubble-btn rte-bubble-btn-danger"
-          title="去掉链接，留下文字"
-          aria-label="取消链接"
-          @click="rte.unlinkSelection"
-        >
-          ✕
-        </button>
-      </template>
+          <button
+            data-rte-own
+            type="button"
+            role="menuitem"
+            class="rte-bubble-panel-item"
+            :class="{ active: rte.isActive('bulletList') }"
+            :aria-pressed="rte.isActive('bulletList')"
+            @click.stop="run(() => rte.toggleBulletList)"
+          >
+            无序列表
+          </button>
+          <button
+            data-rte-own
+            type="button"
+            role="menuitem"
+            class="rte-bubble-panel-item"
+            :class="{ active: rte.isActive('orderedList') }"
+            :aria-pressed="rte.isActive('orderedList')"
+            @click.stop="run(() => rte.toggleOrderedList)"
+          >
+            有序列表
+          </button>
+          <button
+            data-rte-own
+            type="button"
+            role="menuitem"
+            class="rte-bubble-panel-item"
+            :class="{ active: rte.isActive('taskList') }"
+            :aria-pressed="rte.isActive('taskList')"
+            @click.stop="run(() => rte.toggleTaskList)"
+          >
+            任务列表
+          </button>
+          <button
+            data-rte-own
+            type="button"
+            role="menuitem"
+            class="rte-bubble-panel-item"
+            :class="{ active: rte.isActive('blockquote') }"
+            :aria-pressed="rte.isActive('blockquote')"
+            @click.stop="run(() => rte.toggleBlockquote)"
+          >
+            引用
+          </button>
+
+          <div data-rte-own class="rte-bubble-panel-sep" aria-hidden="true"></div>
+
+          <button
+            data-rte-own
+            type="button"
+            role="menuitem"
+            class="rte-bubble-panel-item"
+            @click.stop="run(() => rte.beginComment)"
+          >
+            添加评论
+          </button>
+          <button
+            data-rte-own
+            type="button"
+            role="menuitem"
+            class="rte-bubble-panel-item"
+            @click.stop="run(() => rte.copySelectedText)"
+          >
+            复制文字
+          </button>
+          <button
+            data-rte-own
+            type="button"
+            role="menuitem"
+            class="rte-bubble-panel-item"
+            @click.stop="run(() => rte.selectionToLink)"
+          >
+            转为链接
+          </button>
+          <button
+            data-rte-own
+            type="button"
+            role="menuitem"
+            class="rte-bubble-panel-item"
+            @click.stop="run(() => rte.selectionToTable)"
+          >
+            转为表格
+          </button>
+
+          <template v-if="rte.isActive('link')">
+            <div data-rte-own class="rte-bubble-panel-sep" aria-hidden="true"></div>
+            <button
+              data-rte-own
+              type="button"
+              role="menuitem"
+              class="rte-bubble-panel-item"
+              @click.stop="run(() => rte.openCurrentLink)"
+            >
+              打开链接
+            </button>
+            <button
+              data-rte-own
+              type="button"
+              role="menuitem"
+              class="rte-bubble-panel-item"
+              @click.stop="run(() => rte.copyCurrentLinkUrl)"
+            >
+              复制链接地址
+            </button>
+            <button
+              data-rte-own
+              type="button"
+              role="menuitem"
+              class="rte-bubble-panel-item is-danger"
+              @click.stop="run(() => rte.unlinkSelection)"
+            >
+              取消链接
+            </button>
+          </template>
+        </div>
+      </span>
     </div>
   </BubbleMenu>
 </template>
