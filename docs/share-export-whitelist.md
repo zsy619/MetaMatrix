@@ -60,7 +60,22 @@
 - 门禁：`go build ./... && go vet ./internal/... && go test ./internal/...` 全绿；
   `npx vitest run` 413 文件 / 3006+ 通过 / 0 失败；`npx vue-tsc -b` 0 error。
 
-## 遗留与风险
+## 四、补充：导出上报也必须过白名单（策略探针）
+
+- `POST /knowledge/shares/:token/export-attempt` 原来**不校验白名单**：
+  不在名单里的访客也能拿到 `allowed=true/false` 的策略反馈，
+  等于一个「这份分享允许哪些格式」的探针；虽然正文拿不到，但策略本身不该外泄。
+- 修复：
+  - 后端 `RecordShareExportAttempt(token, format, viewer)` 先 `shareAllowed`，
+    不在名单里直接返回 `ErrShareForbidden`（403）；
+  - 前端 `reportShareExportAttempt` 区分「服务端明确拒绝（403/404）」与「上报没送到（网络抖动）」：
+    前者**阻断导出**，后者放行（否则一次断网就把导出全禁了）。
+- 活体：白名单分享 → 匿名上报导出 = **403**；白名单内访客上报 = `{"allowed":true}`；
+  匿名读分享 = 403，白名单内读分享 = 200。
+- 回归：`internal/service/knowledge_share_export_audit_test.go` 新增 1 例
+  （匿名 / 白名单外登录用户被拒，白名单内放行）。
+
+## 五、遗留与风险
 
 - **访客仍是匿名**：导出留痕记在分享创建者名下（无项目时）或项目事件里，
   记不到具体访客身份——分享页没有登录态，这是设计如此。

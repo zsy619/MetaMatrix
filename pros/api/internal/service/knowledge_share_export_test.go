@@ -92,14 +92,14 @@ func TestRecordShareExportAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	allowed, err := svc.RecordShareExportAttempt(share.Token, "pdf")
+	allowed, err := svc.RecordShareExportAttempt(share.Token, "pdf", nil)
 	if err != nil {
 	t.Fatalf("记录导出动作失败: %v", err)
 	}
 	if !allowed {
 		t.Fatal("白名单内的 pdf 应当允许导出")
 	}
-	allowed, err = svc.RecordShareExportAttempt(share.Token, "docx")
+	allowed, err = svc.RecordShareExportAttempt(share.Token, "docx", nil)
 	if err != nil {
 	t.Fatalf("记录导出动作失败: %v", err)
 	}

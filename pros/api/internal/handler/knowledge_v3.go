@@ -131,11 +131,11 @@ func (h *KnowledgeHandler) CreateShare(ctx context.Context, c *app.RequestContex
 		allowCopy = *body.AllowCopy
 	}
 	share, err := h.svc.CreateShareWith(uid, docID, service.CreateShareInput{
-		Role:      body.Role,
-		ExpiresAt: expiresAt,
-		Password:  body.Password,
-		AllowCopy: allowCopy,
-		OneTime:   body.OneTime,
+		Role:           body.Role,
+		ExpiresAt:      expiresAt,
+		Password:       body.Password,
+		AllowCopy:      allowCopy,
+		OneTime:        body.OneTime,
 		AllowedExports: body.AllowedExports,
 	})
 	if handleKnowledgeErr(c, err) {
@@ -196,7 +196,8 @@ func (h *KnowledgeHandler) ShareExportAttempt(ctx context.Context, c *app.Reques
 		Format string `json:"format"`
 	}
 	_ = c.BindAndValidate(&body)
-	allowed, err := h.svc.RecordShareExportAttempt(token, body.Format)
+	viewer, _ := h.optionalOwner(c)
+	allowed, err := h.svc.RecordShareExportAttempt(token, body.Format, viewer)
 	if err != nil {
 		// 审计写失败不阻断访客操作，但要让调用方知道这次导出不被允许。
 		if allowed {

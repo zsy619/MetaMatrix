@@ -47,7 +47,7 @@ func TestShareExportAttemptRecordsEventWithoutProjectOnShare(t *testing.T) {
 		t.Skip("分享记录带了项目，跳过兜底分支")
 	}
 
-	allowed, err := svc.RecordShareExportAttempt(share.Token, "md")
+	allowed, err := svc.RecordShareExportAttempt(share.Token, "md", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestShareExportAttemptRecordsProjectEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RecordShareExportAttempt(share.Token, "pdf"); err != nil {
+	if _, err := svc.RecordShareExportAttempt(share.Token, "pdf", nil); err != nil {
 		t.Fatal(err)
 	}
 	var events []knowledgeEventSQLite
@@ -120,7 +120,7 @@ func TestShareExportAttemptRecordsBlockedEvent(t *testing.T) {
 	if _, err := svc.UpdateShareExportPolicy(owner, share.ID, []string{ShareExportNone}); err != nil {
 		t.Fatal(err)
 	}
-	allowed, err := svc.RecordShareExportAttempt(share.Token, "pdf")
+	allowed, err := svc.RecordShareExportAttempt(share.Token, "pdf", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,5 +133,32 @@ func TestShareExportAttemptRecordsBlockedEvent(t *testing.T) {
 	}
 	if len(events) == 0 {
 		t.Fatal("被拦下的导出也要留痕")
+	}
+}
+
+// 白名单外的访客不能拿到「允许导出」的策略反馈（否则等于一个分享策略探针）。
+func TestShareExportAttemptRejectsVisitorOutsideAllowList(t *testing.T) {
+	_, owner, project, svc := openKnowledgeV3SQLite(t)
+	node, err := svc.CreateDocWithNode(owner, project.ID, nil, "白名单导出", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	share, err := svc.CreateShareWith(owner, *node.DocumentID, CreateShareInput{Role: "view"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := uuid.New()
+	if _, err := svc.SetShareAllowList(owner, share.ID, allowed.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RecordShareExportAttempt(share.Token, "pdf", nil); err != ErrShareForbidden {
+		t.Fatalf("白名单外的匿名访客应当被拒，得到 %v", err)
+	}
+	other := uuid.New()
+	if _, err := svc.RecordShareExportAttempt(share.Token, "pdf", &other); err != ErrShareForbidden {
+		t.Fatalf("白名单外的登录访客应当被拒，得到 %v", err)
+	}
+	if _, err := svc.RecordShareExportAttempt(share.Token, "pdf", &allowed); err != nil {
+		t.Fatalf("白名单内的访客应当放行，得到 %v", err)
 	}
 }

@@ -129,10 +129,15 @@ func (s *KnowledgeService) UpdateShareExportPolicy(ownerID, shareID uuid.UUID, f
 //
 // 返回值表示这次导出是否被白名单允许。
 // 审计写失败不改变返回值：导出是否允许是策略问题，审计只是留痕。
-func (s *KnowledgeService) RecordShareExportAttempt(token, format string) (bool, error) {
+func (s *KnowledgeService) RecordShareExportAttempt(token, format string, viewer *uuid.UUID) (bool, error) {
 	share, err := s.findShareByToken(token)
 	if err != nil {
 		return false, err
+	}
+	// 白名单先校验：不在名单里的访客既不该看到正文，也不该拿到
+	// 「allowed=true」这种策略反馈（否则等于一个分享策略探针）。
+	if !shareAllowed(share, viewer) {
+		return false, ErrShareForbidden
 	}
 	format = strings.ToLower(strings.TrimSpace(format))
 	allowed := ShareExportsAllowed(share.AllowedExports, format)

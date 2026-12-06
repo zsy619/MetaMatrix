@@ -8,7 +8,7 @@
  *
  * 这个文件独立于 api/knowledge.ts，避免与其它模块的接口改动互相踩。
  */
-import { apiRequest } from './http'
+import { ApiError, apiRequest } from './http'
 
 export type ShareExportFormat = 'pdf' | 'md' | 'html' | 'docx' | 'epub'
 
@@ -75,8 +75,11 @@ export async function reportShareExportAttempt(token: string, format: string) {
       { method: 'POST', body: { format } },
     )
     return res.allowed !== false
-  } catch {
-    // 上报失败不阻断导出：策略判定在前端已经做过一次，这里只是留痕。
+  } catch (error) {
+    // 服务端明确拒绝（403 / 404）时必须阻断：策略判定在服务端是硬闸门。
+    // 网络抖动这类「上报没送到」才允许放行——否则一次断网就把导出全禁了。
+    const status = error instanceof ApiError ? error.status : 0
+    if (status === 403 || status === 404) return false
     return true
   }
 }
