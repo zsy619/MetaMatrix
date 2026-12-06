@@ -157,7 +157,11 @@
 - ✅ **#61 撤销后给说明页**——撤销改软撤销（`kb_shares.revoked_at`），
   服务端区分 `share_revoked` / `share_expired` / `share_consumed` / 不存在（410 Gone），
   `ShareView.vue` 按原因给标题与说明。详见 `docs/share-lifecycle-states.md`。
-- ⬜ **#62 口令强度与轮换**——`ShareDialog.vue` 补强度校验与「改口令」。
+- ✅ **#62 口令强度与轮换**——`ShareDialog.vue` 补强度条（很弱/弱/中/强），
+  分享行加「改口令 / 设口令」；后端 `UpdateSharePassword`（token 不变、旧口令立刻失效、
+  空串清除、已撤销不可改、长度仍 6~64）+
+  `PATCH /documents/:id/shares/:shareId/password` 与节点版路由。
+  详见 `docs/share-password-security.md` 第二节。
 - ⬜ **#64 外链点击分级确认**——`rteAutoLink.ts` 复用外链白名单，同域免确认。
 - ⬜ **#66 离职权限批量回收**——`SpaceMembers.vue` + `knowledge_v3.go`。
 - 🟡 **#68 分享页爬虫防护与限流**——本轮随 P0-2 一起落地（IP 限流），

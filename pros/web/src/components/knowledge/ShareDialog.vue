@@ -8,6 +8,8 @@ import {
   listShares,
   revokeNodeShare,
   revokeShare,
+  updateNodeSharePassword,
+  updateSharePassword,
 } from '../../api/knowledge'
 import { setShareAllowList } from '../../api/knowledge_v5'
 import { setNodeShareAllowList } from '../../api/knowledge'
@@ -20,7 +22,13 @@ import {
 } from '../../api/shareExportPolicy'
 import type { ShareExportFormat } from '../../api/shareExportPolicy'
 import { formatDateTime } from '../../utils/formatDate'
-import { validateSharePassword } from '../../utils/sharePassword'
+import {
+  MIN_SHARE_PASSWORD_LENGTH,
+  SHARE_PASSWORD_STRENGTH_LABELS,
+  scoreSharePassword,
+  sharePasswordHint,
+  validateSharePassword,
+} from '../../utils/sharePassword'
 
 const props = defineProps<{
   visible: boolean
@@ -43,6 +51,9 @@ const allowComment = ref(false)
 const expiresAt = ref('')
 /** 访问口令：留空表示无需口令。 */
 const password = ref('')
+/** 口令强度档位（0~3）与提示文案：只提示，不参与校验。 */
+const passwordStrength = computed(() => scoreSharePassword(password.value))
+const passwordHint = computed(() => sharePasswordHint(password.value))
 /** 是否允许复制正文（分享页禁用复制与导出）。 */
 const allowCopy = ref(true)
 /**
@@ -292,6 +303,49 @@ async function revoke(share: KnowledgeShare) {
   }
 }
 
+/**
+ * 原地改口令：token 不变、旧口令立刻失效。
+ *
+ * 之前口令只能创建时给一次，怀疑外泄只能撤销重建（链接全废），
+ * 这里补上轮换能力。留空表示清除口令，撤销前再确认一次。
+ */
+async function changePassword(share: KnowledgeShare) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      share.hasPassword
+        ? '修改后旧口令立刻失效，链接本身不变。留空表示清除口令。'
+        : '设置后访问者需输入口令才能打开分享页。留空表示不设口令。',
+      share.hasPassword ? '修改访问口令' : '设置访问口令',
+      {
+        confirmButtonText: '保存',
+        cancelButtonText: '取消',
+        inputType: 'password',
+        inputPlaceholder: `至少 ${MIN_SHARE_PASSWORD_LENGTH} 位，留空表示清除`,
+        inputValidator: (raw: string) => validateSharePassword(raw ?? '') ?? true,
+      },
+    )
+    const pwd = (value ?? '').trim()
+    if (!pwd && share.hasPassword) {
+      await ElMessageBox.confirm(
+        '清除口令后，拿到链接的人可以直接打开分享页。确定清除？',
+        '清除口令',
+        { type: 'warning', confirmButtonText: '清除', cancelButtonText: '取消' },
+      )
+    }
+    if (isNodeShare.value) {
+      await updateNodeSharePassword(props.projectId!, props.nodeId!, share.id, pwd)
+    } else {
+      await updateSharePassword(props.documentId!, share.id, pwd)
+    }
+    ElMessage.success(pwd ? '口令已更新，旧口令立即失效' : '口令已清除')
+    await load()
+  } catch (err) {
+    // 取消 / 关闭弹窗走 reject，不是失败。
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error('口令修改失败')
+  }
+}
+
 /** 有效期的人话描述。 */
 function expiryText(share: KnowledgeShare) {
   if (!share.expiresAt) return '永久有效'
@@ -334,21 +388,35 @@ onMounted(load)
               <el-icon><Clock /></el-icon>
             </template>
           </el-date-picker>
-          <el-input
-            v-model="password"
-            placeholder="访问口令（至少 6 位）"
-            maxlength="64"
-            class="share__pwd"
-          >
-            <template #suffix>
-              <el-tooltip
-                content="设置后访问者需输入口令才能打开分享页；口令只保存摘要，创建后不可再查看。"
-                placement="top"
-              >
-                <el-icon class="share__info"><QuestionFilled /></el-icon>
-              </el-tooltip>
-            </template>
-          </el-input>
+          <div class="share__pwd-box">
+            <el-input
+              v-model="password"
+              placeholder="访问口令（至少 6 位）"
+              maxlength="64"
+              class="share__pwd"
+            >
+              <template #suffix>
+                <el-tooltip
+                  content="设置后访问者需输入口令才能打开分享页；口令只保存摘要，创建后不可再查看，但可以随时改。"
+                  placement="top"
+                >
+                  <el-icon class="share__info"><QuestionFilled /></el-icon>
+                </el-tooltip>
+              </template>
+            </el-input>
+            <div v-if="password.trim()" class="share__strength" :data-level="passwordStrength">
+              <span
+                v-for="seg in 3"
+                :key="seg"
+                class="share__strength-seg"
+                :class="{ 'is-on': passwordStrength >= seg }"
+              />
+              <span class="share__strength-text">
+                {{ SHARE_PASSWORD_STRENGTH_LABELS[passwordStrength] }}
+              </span>
+            </div>
+            <p v-if="password.trim()" class="share__strength-hint">{{ passwordHint }}</p>
+          </div>
           <div class="share__switches">
             <el-checkbox v-model="allowCopy">允许复制</el-checkbox>
             <el-checkbox
@@ -490,6 +558,9 @@ onMounted(load)
                   <img v-if="qrOf[share.token]" :src="qrOf[share.token]" class="share__qr" alt="分享二维码" />
                   <span v-else class="share__qr-empty">二维码生成中…</span>
                 </el-popover>
+                <el-button link type="primary" @click="changePassword(share)">
+                  {{ share.hasPassword ? '改口令' : '设口令' }}
+                </el-button>
                 <el-button link type="primary" @click="copy(share.token)">复制链接</el-button>
                 <el-button link type="danger" :icon="Delete" @click="revoke(share)">撤销</el-button>
               </div>
@@ -617,6 +688,47 @@ onMounted(load)
 }
 .share__pwd {
   width: 150px;
+}
+.share__pwd-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.share__strength {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 150px;
+}
+.share__strength-seg {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--tg-surface-3, #ececf1);
+  transition: background var(--tg-dur, 160ms) var(--tg-ease, ease);
+}
+.share__strength[data-level='0'] .share__strength-seg.is-on,
+.share__strength[data-level='1'] .share__strength-seg.is-on {
+  background: var(--tg-red, #e53935);
+}
+.share__strength[data-level='2'] .share__strength-seg.is-on {
+  background: var(--tg-yellow, #f7bc2f);
+}
+.share__strength[data-level='3'] .share__strength-seg.is-on {
+  background: var(--tg-green, #4fae4e);
+}
+.share__strength-text {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--tg-text-2, #707579);
+}
+.share__strength-hint {
+  margin: 0;
+  width: 220px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--tg-text-3, #8e8e8e);
 }
 .share__info {
   color: var(--ent-text-3, #8a94a3);

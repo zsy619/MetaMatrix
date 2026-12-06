@@ -45,7 +45,7 @@
 | [knowledge-embedded-row-permission.md](./knowledge-embedded-row-permission.md) | 分享链路与内嵌多维表格的行数据边界（清单 v5 #34 Stage 1）：禁止复制时剥离内嵌表格行数据与行指纹、保留字段与视图结构、分享页占位提示；附 Stage 2 行级权限任务单 |
 | [kb-rte-optimization-v5-status.md](./kb-rte-optimization-v5-status.md) | 清单 v5 的 P0 逐条落地状态、门禁结果、部署阻塞说明与下一批建议顺序 |
 | [share-export-whitelist.md](./share-export-whitelist.md) | 分享页导出白名单真正生效：按白名单提供导出入口、导出前服务端报备、导出动作必留痕（无项目时写活动日志兜底） |
-| [share-password-security.md](./share-password-security.md) | 分享口令加固：口令改走请求体（POST /knowledge/shares/:token/unlock）不再进 URL，创建时强制 6~64 位长度，前后端校验一致 |
+| [share-password-security.md](./share-password-security.md) | 分享口令加固：口令改走请求体（POST /knowledge/shares/:token/unlock）不再进 URL，创建时强制 6~64 位长度；强度条 + 原地改口令（PATCH …/shares/:shareId/password，token 不变） |
 | [kb-rte-link-preview-server-fetch.md](./kb-rte-link-preview-server-fetch.md) | 链接卡片预览改由服务端抓取（清单 v5 #81 收口）：走 netguard 拒绝内网/元数据地址，封面图转存附件库，前端不再直连第三方 |
 | [share-lifecycle-states.md](./share-lifecycle-states.md) | 分享链接的四种状态（清单 v3 #61）：撤销改软撤销并区分「已撤销 / 已过期 / 已使用 / 不存在」，失效原因码与访客说明页 |
 | [base-engine-多维表格技术方案.md](./base-engine-多维表格技术方案.md) | 多维表格 Base Engine 技术方案：领域模型、字段注册表、查询/公式引擎、实时协同与富文本融合路径 |

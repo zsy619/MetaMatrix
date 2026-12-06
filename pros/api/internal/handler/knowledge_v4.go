@@ -428,6 +428,32 @@ func (h *KnowledgeHandler) UpdateShareContent(ctx context.Context, c *app.Reques
 	c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
 
+// UpdateSharePassword 原地修改分享的访问口令（token 不变）。
+//
+// body.password 为空串表示清除口令：分享页从此不再要求口令。
+func (h *KnowledgeHandler) UpdateSharePassword(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	shareID, ok := parseID(c, "shareId")
+	if !ok {
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	share, err := h.svc.UpdateSharePassword(uid, shareID, body.Password)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, share)
+}
+
 // ---------------------------------------------------------------- 回收站清理
 
 type purgeBody struct {

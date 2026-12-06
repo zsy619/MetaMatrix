@@ -628,6 +628,18 @@ export function revokeShare(documentId: string, shareId: string) {
   })
 }
 
+/**
+ * 原地修改文档分享的访问口令（token 不变，旧口令立刻失效）。
+ *
+ * password 传空串表示清除口令：分享页从此不再要求口令。
+ */
+export function updateSharePassword(documentId: string, shareId: string, password: string) {
+  return apiRequest<KnowledgeShare>(`/documents/${documentId}/shares/${shareId}/password`, {
+    method: 'PATCH',
+    body: { password },
+  })
+}
+
 /** 列出知识库节点的分享链接（思维导图 / 多维表格）。 */
 export function listNodeShares(projectId: string, nodeId: string) {
   return apiRequest<KnowledgeShare[]>(`/projects/${projectId}/knowledge/nodes/${nodeId}/shares`, {
@@ -672,6 +684,19 @@ export function setNodeShareAllowList(
   return apiRequest<KnowledgeShare>(
     `/projects/${projectId}/knowledge/nodes/${nodeId}/shares/${shareId}/allowlist`,
     { method: 'PATCH', body: { allowUsers } },
+  )
+}
+
+/** 原地修改节点分享（导图 / 表格）的访问口令；空串表示清除口令。 */
+export function updateNodeSharePassword(
+  projectId: string,
+  nodeId: string,
+  shareId: string,
+  password: string,
+) {
+  return apiRequest<KnowledgeShare>(
+    `/projects/${projectId}/knowledge/nodes/${nodeId}/shares/${shareId}/password`,
+    { method: 'PATCH', body: { password } },
   )
 }
 
