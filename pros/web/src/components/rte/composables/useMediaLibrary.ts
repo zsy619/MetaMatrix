@@ -7,7 +7,7 @@ import {
   dataUrlExceedsAttachmentLimit,
 } from '../../../utils/attachmentPolicy'
 import { insertImagesBeside } from '../../../extensions/imageGroupOps'
-import { compressImageFile } from '../../../utils/rteWave21'
+import { compressImageFileFast } from '../../../utils/rteImageCompress'
 import { dialogHasDraft, maskShouldDismiss } from '../../../utils/rteDialogMask'
 import { imageReplaceSide } from '../../../utils/rteRound5'
 import { NodeSelection } from '@tiptap/pm/state'
@@ -341,7 +341,7 @@ async function imageSrcWithinPolicy(file: File): Promise<string | null> {
   let src = ''
   if (oversized || deps.imageCompressOnInsert.value) {
     try {
-      src = (await compressImageFile(file, { maxEdge: 1600, quality: 0.82 })).dataUrl
+      src = (await compressImageFileFast(file, { maxEdge: 1600, quality: 0.82 })).dataUrl
     } catch {
       if (oversized) {
         rteToast('warning', attachmentRejectReason(name, mime, file.size) || '图片超过 3MB')

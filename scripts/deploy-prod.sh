@@ -4,6 +4,7 @@
 # 用法（仓库根目录执行）：
 #   bash scripts/deploy-prod.sh              # 构建 + 部署
 #   bash scripts/deploy-prod.sh --skip-build # 用已有 output/ 产物部署
+#   bash scripts/deploy-prod.sh --rollback   # 回滚到服务器上最近一次备份（前端目录 + 后端二进制）
 #
 # 流程：
 #   1) 预检：SSH 可达、origin/main 已同步、本地产物存在
@@ -71,10 +72,12 @@ REMOTE_ROOT="${DEPLOY_REMOTE_ROOT:-/home/metamatrix}"
 WEB_DIR="$REMOTE_ROOT/web"
 API_DIR="$REMOTE_ROOT/api"
 SKIP_BUILD=0
+ROLLBACK=0
 
 for arg in "$@"; do
   case "$arg" in
     --skip-build) SKIP_BUILD=1 ;;
+    --rollback) ROLLBACK=1 ;;
     *) printf '未知参数：%s\n' "$arg" >&2; exit 2 ;;
   esac
 done
@@ -86,6 +89,63 @@ die() { printf '\033[1;31m[deploy] 错误：%s\033[0m\n' "$*" >&2; exit 1; }
 log "预检 SSH：${HOST}"
 if ! ssh -o BatchMode=yes -o ConnectTimeout=10 ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" 'echo ssh-ok' >/dev/null 2>&1; then
   die "SSH 不可达（${HOST}）。请先在服务器侧放行 22 端口 / 解封本机出口 IP，再重跑本脚本。"
+fi
+
+# ---------- 1.5) 回滚 ----------
+# 回滚只动服务器上的备份：前端目录整目录换回，后端二进制换回并重启。
+# 回滚前的当前版本也留一份 .failed.<时间戳>，可以在确认无误后再切回来。
+if [ "$ROLLBACK" -eq 1 ]; then
+  log "回滚：取服务器上最近一次备份（前端目录 + 后端二进制）…"
+  ROLLBACK_SCRIPT="$(mktemp -t mm-rollback.XXXXXX)"
+  cat > "$ROLLBACK_SCRIPT" <<ROLLBACK_EOF
+set -euo pipefail
+WEB_DIR="${WEB_DIR}"
+API_DIR="${API_DIR}"
+STAMP="\$(date +%Y%m%d-%H%M%S)"
+WEB_BAK="\$(ls -dt "\${WEB_DIR}".bak.* 2>/dev/null | head -1 || true)"
+if [ -z "\${WEB_BAK}" ]; then
+  echo "没有可回滚的前端备份（\${WEB_DIR}.bak.*）" >&2
+  exit 1
+fi
+echo "前端备份：\${WEB_BAK}"
+if [ -d "\${WEB_DIR}" ]; then
+  mv "\${WEB_DIR}" "\${WEB_DIR}.failed.\${STAMP}"
+fi
+mv "\${WEB_BAK}" "\${WEB_DIR}"
+if [ -d "\${API_DIR}" ]; then
+  cd "\${API_DIR}"
+  API_BAK="\$(ls -t linux-amd64/metamatrix-api.bak.* 2>/dev/null | head -1 || true)"
+  if [ -n "\${API_BAK}" ]; then
+    echo "后端备份：\${API_BAK}"
+    cp linux-amd64/metamatrix-api "linux-amd64/metamatrix-api.failed.\${STAMP}"
+    mv "\${API_BAK}" linux-amd64/metamatrix-api
+    chmod +x linux-amd64/metamatrix-api
+    ./api.sh restart
+  else
+    echo "没有可回滚的后端二进制备份，只回滚前端" >&2
+  fi
+else
+  echo "后端目录不存在，跳过二进制回滚：\${API_DIR}" >&2
+fi
+echo "ROLLBACK_STAMP=\${STAMP}"
+ROLLBACK_EOF
+  ROLLBACK_OUT="$(ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" 'bash -s' < "$ROLLBACK_SCRIPT")" \
+    || die "回滚失败（详见上方输出）"
+  rm -f "$ROLLBACK_SCRIPT"
+  printf '%s\n' "$ROLLBACK_OUT" | sed 's/^/[rollback] /'
+  sleep 3
+  ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" 'curl -fsS -o /dev/null http://127.0.0.1:3000/health' \
+    || die "回滚后后端 /health 未返回 200（看 /home/metamatrix/api/logs/api.log）"
+  log "后端 /health 200"
+  for site in $SITE_HOSTS; do
+    api_code="$(ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" \
+      "curl -s -o /dev/null -w '%{http_code}' -m 8 --resolve '${site}:443:127.0.0.1' 'https://${site}/api/health'" 2>/dev/null || echo 000)"
+    bundle="$(ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" \
+      "curl -s -m 8 --resolve '${site}:443:127.0.0.1' 'https://${site}/' | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1" 2>/dev/null || true)"
+    log "· ${site}：/api/health=${api_code} bundle='${bundle}'"
+  done
+  log "回滚完成（当前版本已另存为 *.failed.*）"
+  exit 0
 fi
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
