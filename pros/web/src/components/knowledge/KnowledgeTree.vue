@@ -21,6 +21,11 @@ import ImportDialog from './ImportDialog.vue'
 import { resolveCreateParent } from './treePlacement'
 import { SEARCH_SYNTAX_HINTS, searchHintsVisible } from '../../utils/kbSearchHints'
 import {
+  matchTypeaheadNodes,
+  moveTypeaheadIndex,
+  type TypeaheadMatch,
+} from '../../utils/knowledgeTreeTypeahead'
+import {
   QUICK_CREATE_KEYS,
   nodePathLabel,
   omitArchivedOnlyDocuments,
@@ -587,6 +592,55 @@ const searchAuthor = ref('')
 const authors = ref<{ id: string; name: string }[]>([])
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let searchSeq = 0
+
+// ---------------------------------------------------------------- 树内 typeahead 定位（清单 v6 #42）
+
+/** 搜索词在**当前已加载的树**里命中的节点（与服务端全文检索结果互补）。 */
+const typeaheadMatches = computed<TypeaheadMatch[]>(() =>
+  matchTypeaheadNodes(nodes.value, searchQuery.value),
+)
+/** ↑↓ 切换的命中下标。 */
+const typeaheadIndex = ref(0)
+/** 当前激活的命中节点 id。 */
+const typeaheadActiveId = computed(() => typeaheadMatches.value[typeaheadIndex.value]?.id ?? '')
+/** 全部命中 id（行内高亮）。 */
+const typeaheadHitIds = computed(() => new Set(typeaheadMatches.value.map((m) => m.id)))
+
+/** 在树里定位到第 index 个命中：展开祖先 + 滚动到该行 + 选中。 */
+function locateTypeahead(index: number) {
+  const match = typeaheadMatches.value[index]
+  if (!match) return
+  typeaheadIndex.value = index
+  revealInTree(match.id)
+}
+
+/** ↑↓ 在命中之间循环。 */
+function moveTypeahead(delta: number) {
+  if (!typeaheadMatches.value.length) return
+  typeaheadIndex.value = moveTypeaheadIndex(
+    typeaheadIndex.value,
+    delta,
+    typeaheadMatches.value.length,
+  )
+  locateTypeahead(typeaheadIndex.value)
+}
+
+/** 回车：定位到当前命中（树内滚动 + 高亮）。 */
+function onTypeaheadEnter() {
+  if (typeaheadMatches.value.length) {
+    locateTypeahead(typeaheadIndex.value)
+    return
+  }
+  // 树里没有命中但服务端全文检索有结果时，回车打开第一条。
+  const first = filteredHits.value[0]
+  if (first) openSearchHit(first)
+}
+
+// 关键词变化时重置下标并自动定位到第一条命中
+watch(searchQuery, () => {
+  typeaheadIndex.value = 0
+  if (typeaheadMatches.value.length) locateTypeahead(0)
+})
 
 function includeArchivedKey() {
   return `mm-kb-include-archived-${props.projectId}`
@@ -2414,6 +2468,9 @@ onBeforeUnmount(() => {
         size="small"
         clearable
         @input="onSearchInput"
+        @keydown.down.prevent="moveTypeahead(1)"
+        @keydown.up.prevent="moveTypeahead(-1)"
+        @keydown.enter.prevent="onTypeaheadEnter"
         @focus="searchFocused = true"
         @blur="searchFocused = false"
       />
@@ -2425,6 +2482,9 @@ onBeforeUnmount(() => {
           </button>
         </li>
       </ul>
+      <p v-if="typeaheadMatches.length" class="kn-tree__typeahead-tip">
+        树内命中 {{ typeaheadMatches.length }} 个 · ↑↓ 切换 · 回车定位
+      </p>
       <div class="kn-tree__filters">
         <el-select v-if="showSearchFilters" v-model="searchType" size="small">
           <el-option label="全部类型" value="all" />
@@ -2605,7 +2665,11 @@ onBeforeUnmount(() => {
       <template #default="{ data }">
         <div
           class="kn-tree__node"
-          :class="{ 'is-selected': selectedIds.includes(data.node.id) }"
+          :class="{
+            'is-selected': selectedIds.includes(data.node.id),
+            'is-typeahead-hit': typeaheadHitIds.has(data.node.id),
+            'is-typeahead-active': typeaheadActiveId === data.node.id,
+          }"
           :data-node-id="data.node.id"
           @mouseenter="onNodeHover(data.node)"
           @mouseleave="hoveredNodeId = ''"
@@ -3304,6 +3368,12 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   background: #fff;
 }
+/* typeahead 提示条（清单 v6 #42） */
+.kn-tree__typeahead-tip {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--tg-text-2, #707579);
+}
 .kn-tree__hints button {
   display: flex;
   flex-direction: column;
@@ -3481,6 +3551,15 @@ onBeforeUnmount(() => {
   border-radius: 3px;
   background: #fff3a3;
   color: inherit;
+}
+/* typeahead 命中行（清单 v6 #42）：淡黄描边，激活项再叠一层品牌蓝 */
+.kn-tree__node.is-typeahead-hit {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgba(250, 173, 20, 0.55);
+}
+.kn-tree__node.is-typeahead-active {
+  background: var(--tg-blue-soft, rgba(51, 144, 236, 0.12));
+  box-shadow: inset 0 0 0 1px var(--tg-blue, #3390ec);
 }
 /* 最近打开提示（清单 #43） */
 .kn-tree__node-recent {

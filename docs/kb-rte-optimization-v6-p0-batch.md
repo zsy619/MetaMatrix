@@ -159,3 +159,46 @@
 - 面板当前面向开发排障，未做「谁可见」的控制（生产对所有用户可见），
   后续应接到权限或环境开关（对应 #97 特性开关审计）。
 
+---
+
+## 第四批：#42 目录树 typeahead 定位
+
+### 改动
+
+- 新增 `pros/web/src/utils/knowledgeTreeTypeahead.ts`：
+  `matchTypeaheadNodes`（标题 / 别名 / 拼音匹配，回收站节点排除，限 50 条）、
+  `ancestorIdsOf`（自根到父的祖先链）、`moveTypeaheadIndex`（↑↓ 循环）。
+- `pros/web/src/components/knowledge/KnowledgeTree.vue`：
+  - `typeaheadMatches` 由**当前已加载的树** + 搜索词实时算出，与服务端全文检索结果互补；
+  - 搜索框 ↑↓ 切换命中、回车定位（复用既有 `revealInTree`：展开祖先 → 选中 → 滚动到可视区）；
+  - 关键词变化时自动定位第一条命中；
+  - 命中行加 `.is-typeahead-hit`（淡黄描边），当前项加 `.is-typeahead-active`（品牌蓝底 + 描边）；
+  - 搜索框下方提示「树内命中 N 个 · ↑↓ 切换 · 回车定位」；
+  - 树内无命中但服务端检索有结果时，回车打开第一条检索结果。
+
+### 测试
+
+- `pros/web/src/utils/knowledgeTreeTypeahead.test.ts`（5 例）：标题匹配（忽略大小写）、
+  别名 / 拼音匹配、回收站排除与空查询、祖先链自根到父、上下键循环下标。
+
+### 活体验证（Playwright + 系统 Chrome，知识库首页，项目 `dc81685b-…`）
+
+- 输入「纪要」→ 提示条「树内命中 2 个 · ↑↓ 切换 · 回车定位」，
+  树内 `.kn-tree__node.is-typeahead-hit` 命中 **2** 个；
+- 按 ↓ → 激活项从 `18fc9eef-…` 切到 `dd30e901-…`（标题均为「会议纪要」）；
+- 按回车 → 目标节点滚入视口，`getBoundingClientRect().top = 662`，`inViewport = true`；
+- 页面控制台错误 0 条。截图：`/tmp/v6-tree-typeahead.png`。
+
+### 门禁
+
+- `cd pros/web && npx vitest run` → 424 文件 / 3054 通过 / 1 跳过 / 0 失败。
+- `cd pros/web && npx vue-tsc -b --pretty false` → 0 error。
+- 后端本轮无改动。
+
+### 遗留
+
+- typeahead 只匹配**当前已加载**的树节点，未加载的兄弟空间不会命中
+  （服务端检索结果仍在下方列表，两者并存）。
+- 定位会展开并**持久化**祖先折叠状态（与「折叠状态记忆」一致），
+  用户只想临时查看时无法避免折叠状态变化。
+
