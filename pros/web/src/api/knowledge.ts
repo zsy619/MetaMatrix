@@ -693,6 +693,26 @@ export type SharedDoc = {
   requiresPassword: boolean
 }
 
+/** 链接卡片预览：标题 + 已转存到附件库的封面图本地路径。 */
+export type LinkPreview = {
+  url: string
+  title: string
+  image: string
+}
+
+/**
+ * 取链接卡片预览。
+ *
+ * 抓取在**服务端**完成并走 netguard：内网 / 云元数据地址一律拒绝，
+ * 封面图会被转存到附件库。前端不再直接访问用户填的第三方地址。
+ */
+export async function fetchLinkPreview(url: string): Promise<LinkPreview> {
+  return apiRequest<LinkPreview>('/knowledge/link-preview', {
+    method: 'POST',
+    body: { url },
+  })
+}
+
 /** 分享页是公开入口：用裸 fetch 拉取，访客不需要登录态。 */
 export async function fetchSharedDoc(token: string, password = ''): Promise<SharedDoc> {
   const url = `/api/knowledge/shares/${encodeURIComponent(token)}`

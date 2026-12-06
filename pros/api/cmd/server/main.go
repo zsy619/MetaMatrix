@@ -677,6 +677,9 @@ func main() {
 	h.POST("/knowledge/shares/:token/unlock", shareLimit, shareNoStore, knH.ShareUnlock)
 	h.POST("/knowledge/shares/:token/export-attempt", shareLimit, shareNoStore, knH.ShareExportAttempt)
 	h.GET("/knowledge/references/check", middleware.AuthRequired(cfg.JWTSecret), knH.CheckReferencePermissions)
+	// 链接卡片预览：抓取在服务端完成并走 netguard（拒绝内网 / 元数据地址），
+	// 前端不再直接访问用户填的第三方地址。
+	h.POST("/knowledge/link-preview", middleware.AuthRequired(cfg.JWTSecret), knH.LinkPreview)
 	h.POST("/knowledge/shares/:token/comments", shareLimit, shareNoStore, knH.AddShareComment)
 	h.PUT("/knowledge/shares/:token/content", shareLimit, shareNoStore, knH.UpdateShareContent)
 

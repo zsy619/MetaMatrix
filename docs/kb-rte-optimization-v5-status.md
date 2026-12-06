@@ -16,7 +16,7 @@
 | #38 | 表格 schema 变更对嵌入块影响 | ✅ | `pros/web/src/extensions/databaseBlockSchema.ts` + `databaseBlockSyncStatus.ts` |
 | #61 | 死链检查 | ✅ | `internal/service/knowledge_deadlinks.go`、概览健康度 `dangling_ref` |
 | #78 | 导入图片外链转存 | ✅ | `internal/service/knowledge_import_images.go`（走 `netguard.SafeHTTPClient`） |
-| #81 | SSRF 守卫 | ✅ | `internal/netguard/ssrf.go`（库 + #78 已接线；抓 og:image 时尚未接线） |
+| #81 | SSRF 守卫 | ✅ | `internal/netguard/ssrf.go`（库）；#78 导入转存与链接卡片预览（`internal/service/knowledge_link_preview.go`）均已接线，前端不再直连第三方 |
 | #82 | 上传 magic bytes | ✅ | `internal/media/sniff.go`、`internal/media/serve.go` |
 | #84 | 越权测试用例库 | ✅ | `internal/service/authz_matrix_test.go`（抓到并修了 3 个真实越权） |
 | #85 | 日志脱敏 | ✅ | `internal/middleware/redact.go`、`internal/db/logger.go` |
@@ -38,11 +38,14 @@
   `internal/service/knowledge_v4.go`、`internal/handler/knowledge_v4.go`、
   `pros/web/src/utils/sharePassword.ts`、`components/knowledge/ShareDialog.vue`。
   详见 `docs/share-password-security.md`。
+- 链接卡片预览改由服务端抓取（#81 收口）：`POST /knowledge/link-preview` 走 netguard，
+  封面图转存附件库，前端不再用浏览器去访问用户填的地址。
+  详见 `docs/kb-rte-link-preview-server-fetch.md`。
 
 ## 三、门禁
 
 - `cd pros/api && go build ./... && go vet ./internal/... && go test ./internal/... -count=1` → 13 个包全 ok。
-- `cd pros/web && npx vitest run` → 415 文件 / 3014 passed / 1 skipped / 0 failed。
+- `cd pros/web && npx vitest run` → 416 文件 / 3017 passed / 1 skipped / 0 failed。
 - `cd pros/web && npx vue-tsc -b --pretty false` → 0 error。
 
 ## 四、部署状态（本轮未完成）
@@ -58,6 +61,6 @@
 1. **#34 Stage 2**：行级权限模型（`kb_` 域新表，走 AGENTS §9 登记流程）+
    关联块改为渲染时实时取数 + 存量带快照文档的兼容读取。
 2. **#21 画布服务层**：把 130+ 前端画布组件的模板 / 数据 / 版本收敛到服务端模型，单独立项。
-3. **#81 收口**：链接卡片 og:image 与远程缩略图抓取接入 `netguard.SafeHTTPClient`。
+3. **分享导出补配额**（见下一条）与远程缩略图（图片附件）抓取接入 `netguard.SafeHTTPClient`。
 4. **分享导出补配额**：导出走带登录态的 `/documents/:id/export`，缺分享维度的计量。
 5. **清单 v5 的 P1**：按「安全纵深 → 内容质量 → 性能工程化」顺序推进。

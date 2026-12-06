@@ -1,4 +1,5 @@
 import { Node, mergeAttributes, type Editor } from '@tiptap/core'
+import { fetchLinkPreview } from '../api/knowledge'
 
 export type LinkCardMode = 'card' | 'iframe'
 
@@ -62,6 +63,12 @@ export const LinkCard = Node.create({
         renderHTML: (attrs: { status?: string }) =>
           attrs.status ? { 'data-status': attrs.status } : {},
       },
+      image: {
+        default: '',
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-image') || '',
+        renderHTML: (attrs: { image?: string }) =>
+          attrs.image ? { 'data-image': attrs.image } : {},
+      },
     }
   },
 
@@ -111,6 +118,20 @@ export const LinkCard = Node.create({
           rel: 'noopener noreferrer',
           class: 'rte-link-card-anchor',
         },
+        ...(HTMLAttributes['data-image']
+          ? [
+              [
+                'img',
+                {
+                  src: String(HTMLAttributes['data-image']),
+                  class: 'rte-link-card-cover',
+                  alt: '',
+                  loading: 'lazy',
+                  referrerpolicy: 'no-referrer',
+                },
+              ] as const,
+            ]
+          : []),
         ['span', { class: 'rte-link-card-title' }, title || '链接卡片'],
         ['span', { class: 'rte-link-card-url' }, href],
         ...(failed
@@ -142,27 +163,36 @@ export const LinkCard = Node.create({
 
 export { safeHref as safeLinkCardHref }
 
-/** 再向网页要一次标题。跨域或超时记为失败，卡片上可以再点一次。 */
+/**
+ * 再向网页要一次预览信息。
+ *
+ * 抓取在服务端完成（走 netguard，拒绝内网 / 元数据地址），
+ * 封面图会被转存到附件库再回传本地路径——文档里不留第三方外链，
+ * 读者的浏览器也不会去访问第三方。
+ */
+export async function readLinkCardPreview(
+  href: string,
+): Promise<{ title: string; image: string }> {
+  const preview = await fetchLinkPreview(href)
+  const title = (preview.title || '').trim()
+  return { title, image: preview.image || '' }
+}
+
+/** 兼容旧调用：只要标题。跨域、超时或抓不到都记为失败，卡片上可以再点一次。 */
 export async function readLinkCardTitle(href: string): Promise<string> {
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 4000)
-  try {
-    const res = await fetch(href, { signal: ctrl.signal, credentials: 'omit' })
-    if (!res.ok) throw new Error(String(res.status))
-    const html = (await res.text()).slice(0, 200_000)
-    const title = (/<title[^>]*>([^<]+)/i.exec(html)?.[1] || '').replace(/\s+/g, ' ').trim()
-    if (!title) throw new Error('empty')
-    return title.slice(0, 120)
-  } finally {
-    clearTimeout(timer)
-  }
+  const preview = await readLinkCardPreview(href)
+  if (!preview.title) throw new Error('empty')
+  return preview.title
 }
 
 export async function refreshLinkCard(editor: Editor, href: string): Promise<'ok' | 'failed'> {
   let title = href
+  let image = ''
   let status: 'ok' | 'failed' = 'failed'
   try {
-    title = await readLinkCardTitle(href)
+    const preview = await readLinkCardPreview(href)
+    title = preview.title || href
+    image = preview.image
     status = 'ok'
   } catch {
     status = 'failed'
@@ -178,6 +208,8 @@ export async function refreshLinkCard(editor: Editor, href: string): Promise<'ok
     }
   })
   if (found < 0) return status
-  editor.view.dispatch(editor.state.tr.setNodeMarkup(found, undefined, { href, title, mode, status }))
+  editor.view.dispatch(
+    editor.state.tr.setNodeMarkup(found, undefined, { href, title, mode, status, image }),
+  )
   return status
 }
