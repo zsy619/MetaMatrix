@@ -10,7 +10,7 @@
  * 这样新增一个动作 = 注册一条命令，所有入口自动可用。
  */
 
-export type RteCommandGroup = '编辑' | '插入' | '视图' | '导航' | '协作' | '工具'
+export type RteCommandGroup = '编辑' | '插入' | '表格' | '视图' | '导航' | '协作' | '工具'
 
 export type RteCommandContext = {
   /** 当前编辑器实例；命令面板等宿主可能没有编辑器，此时为 null。 */
@@ -40,6 +40,8 @@ export type RteCommand = {
   ownsShortcut?: boolean
   /** 是否可用；不传视为始终可用。 */
   enabled?: (ctx: RteCommandContext) => boolean
+  /** 可在快捷键面板改键位；默认键位为空时也允许用户自己绑。 */
+  bindable?: boolean
   /** 执行；返回 false 表示执行失败（宿主可据此提示）。 */
   run: (ctx: RteCommandContext) => boolean | void | Promise<boolean | void>
 }

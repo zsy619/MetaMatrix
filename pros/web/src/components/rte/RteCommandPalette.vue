@@ -33,7 +33,7 @@ const query = ref('')
 const activeIndex = ref(0)
 const inputRef = ref<HTMLInputElement | null>(null)
 
-const GROUP_ORDER: RteCommandGroup[] = ['编辑', '插入', '视图', '导航', '协作', '工具']
+const GROUP_ORDER: RteCommandGroup[] = ['编辑', '插入', '表格', '视图', '导航', '协作', '工具']
 
 /** 打分：标题命中 > 关键词命中；命中位置越靠前分越高。 */
 function scoreCommand(command: RteCommand, q: string): number {

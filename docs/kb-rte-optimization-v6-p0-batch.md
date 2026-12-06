@@ -202,3 +202,52 @@
 - 定位会展开并**持久化**祖先折叠状态（与「折叠状态记忆」一致），
   用户只想临时查看时无法避免折叠状态变化。
 
+
+---
+
+## 第五批：#1 命令注册表模块化
+
+### 改动
+
+- 新增 `pros/web/src/utils/rteCommandRegistry.ts`：
+  - `RteCommandDefinition` 声明式定义（id / 标题 / 分组 / 键位 / 关键词 / 作用域 / 是否可绑键）；
+  - `EDITOR_COMMAND_DEFS`（17 条编辑与插入命令）与 `TABLE_COMMAND_DEFS`（12 条表格命令：
+    插入表格、上下插入行、删除行、左右插入列、删除列、删除表格、合并 / 拆分单元格、切换表头行 / 列）；
+  - `definitionsForScope(scope)`：按 `document` / `canvas` / `sheet` 筛宿主能用的命令；
+  - `findDuplicateIds` / `findShortcutConflicts`：注册表自检（id 唯一、默认键位不冲突）；
+  - `runChainCommand`：统一走 `editor.chain().X().run()`（TipTap v3 语义），命令缺失或抛错返回 false。
+- `pros/web/src/utils/rteCommandBus.ts`：分组新增「表格」，`RteCommand` 增加 `bindable`。
+- `pros/web/src/components/rte/composables/useRteCommandLayer.ts`：
+  命令表改为「本地命令（命令面板 / 快捷键 / 多段选择）+ 注册表命令」，
+  `useRteCommandLayer(editor, scope)` 支持作用域；快捷键面板纳入「可绑但无默认键位」的命令。
+- `pros/web/src/components/rte/RteCommandPalette.vue`：分组顺序加「表格」。
+- `pros/web/src/components/RichTextEditor.vue`：新增 `commandScope` 属性并透传给命令层。
+
+### 测试
+
+- 新增 `pros/web/src/utils/rteCommandRegistry.test.ts`（7 例）：id 不重复、默认键位不冲突、
+  按宿主筛选、表格命令覆盖度、chain 执行路径、命令缺失 / 抛错兜底、元数据保留。
+
+### 活体验证（Playwright + 系统 Chrome，临时文档，已删除）
+
+- 命令面板共 **33** 条，分组顺序「编辑 / 插入 / **表格** / 工具」，
+  表格组 12 条（含「合并单元格」「在下方插入行」）；
+- 命令面板执行「插入表格」→ 表格 1 个、行 4、单元格 12；
+- 「在下方插入行」→ 行 8→9、单元格 24→27；
+- 「在右侧插入列」→ 行 9、单元格 27→32；
+- 「删除当前行」→ 行 9→7、单元格 32→24；
+- 快捷键面板可打开且列出「合并单元格」等可自绑键位的表格命令；
+- 页面控制台错误 0 条。截图：`/tmp/v6-reg-palette.png`、`/tmp/v6-reg-shortcuts.png`、`/tmp/v6-reg-tables.png`。
+
+### 门禁
+
+- `cd pros/web && npx vitest run` → 425 文件 / 3061 通过 / 1 跳过 / 0 失败。
+- `cd pros/web && npx vue-tsc -b --pretty false` → 0 error。
+- 后端本轮无改动。
+
+### 遗留（第五批）
+
+- 画布 / 多维表格宿主目前只是**具备**作用域接线（`commandScope` 属性），
+  画布侧还没有自己的命令面板入口，暂未接入。
+- 表格命令默认键位只有「插入表格 ⌘⌥T」，其余留给用户在快捷键面板自绑。
+- 注册表自检目前是单测，尚未接入 CI 独立任务。

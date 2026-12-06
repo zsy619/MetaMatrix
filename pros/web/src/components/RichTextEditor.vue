@@ -345,6 +345,12 @@ const props = withDefaults(
      * 知识库文档页不是画布 JSON 的宿主，需要显式声明 session。
      */
     revisionHostScope?: 'document' | 'session'
+    /**
+     * 命令注册表的作用域（清单 v6 #1）。
+     * 文档页传 'document'；画布内嵌区块传 'canvas'；多维表格单元格传 'sheet'。
+     * 同一张命令表按作用域筛选，各宿主共用命令与键位定义。
+     */
+    commandScope?: 'document' | 'canvas' | 'sheet'
   }>(),
   {
     title: '',
@@ -362,6 +368,7 @@ const props = withDefaults(
     editable: true,
     documentId: '',
     revisionHostScope: 'document',
+    commandScope: 'document',
   },
 )
 
@@ -1337,7 +1344,7 @@ watch(
 )
 
 // 命令层：命令面板（⌘K）、快捷键自定义、多段选择（清单 #1 / #2 / #3 / #94）
-const commandLayer = useRteCommandLayer(editor)
+const commandLayer = useRteCommandLayer(editor, props.commandScope)
 
 /** 全局快捷键：⌘K 开命令面板，⌘/ 开快捷键设置。输入框内不拦截。 */
 function onCommandLayerKeydown(event: KeyboardEvent) {

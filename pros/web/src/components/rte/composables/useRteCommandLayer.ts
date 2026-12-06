@@ -30,6 +30,11 @@ import {
   type RteCommandContext,
 } from '../../../utils/rteCommandBus'
 import {
+  definitionsForScope,
+  toCommand,
+  type RteCommandScope,
+} from '../../../utils/rteCommandRegistry'
+import {
   buildKeymap,
   readOverrides,
   resolveShortcut,
@@ -112,7 +117,10 @@ function formatShortcut(shortcut: string, isMac: boolean): string {
     .join('+')
 }
 
-export function useRteCommandLayer(editor: RteEditorRef): RteCommandLayer {
+export function useRteCommandLayer(
+  editor: RteEditorRef,
+  scope: RteCommandScope = 'document',
+): RteCommandLayer {
   const paletteOpen = ref(false)
   const shortcutsOpen = ref(false)
   const multiSelectOn = ref(false)
@@ -160,57 +168,25 @@ export function useRteCommandLayer(editor: RteEditorRef): RteCommandLayer {
         ownsShortcut: true,
       },
       cmd(RTE_COMMAND.clearMultiSelect, '清除多段选择', '编辑', () => clearMultiSelect(), undefined, ['清除', 'clear']),
-      cmd('rte.bold', '加粗', '编辑', () => runEditorCommand('toggleBold'), 'Mod-b', ['粗体', 'bold']),
-      cmd('rte.italic', '斜体', '编辑', () => runEditorCommand('toggleItalic'), 'Mod-i', ['italic']),
-      cmd('rte.underline', '下划线', '编辑', () => runEditorCommand('toggleUnderline'), 'Mod-u', ['underline']),
-      cmd('rte.strike', '删除线', '编辑', () => runEditorCommand('toggleStrike'), 'Mod-Shift-x', ['strike']),
-      cmd('rte.code', '行内代码', '编辑', () => runEditorCommand('toggleCode'), 'Mod-e', ['code']),
-      cmd('rte.h1', '标题 1', '插入', () => runEditorCommand('toggleHeading', { level: 1 }), undefined, ['heading']),
-      cmd('rte.h2', '标题 2', '插入', () => runEditorCommand('toggleHeading', { level: 2 }), undefined, ['heading']),
-      cmd('rte.h3', '标题 3', '插入', () => runEditorCommand('toggleHeading', { level: 3 }), undefined, ['heading']),
-      cmd('rte.bulletList', '无序列表', '插入', () => runEditorCommand('toggleBulletList'), 'Mod-Shift-8', ['list']),
-      cmd('rte.orderedList', '有序列表', '插入', () => runEditorCommand('toggleOrderedList'), 'Mod-Shift-7', ['list']),
-      cmd('rte.taskList', '任务列表', '插入', () => runEditorCommand('toggleTaskList'), undefined, ['task', 'todo']),
-      cmd('rte.blockquote', '引用', '插入', () => runEditorCommand('toggleBlockquote'), undefined, ['quote']),
-      cmd('rte.codeBlock', '代码块', '插入', () => runEditorCommand('toggleCodeBlock'), 'Mod-Alt-c', ['code']),
-      cmd('rte.horizontalRule', '分隔线', '插入', () => runEditorCommand('setHorizontalRule'), undefined, ['hr', 'divider']),
-      cmd('rte.table', '插入表格', '插入', () => runEditorCommand('insertTable', { rows: 3, cols: 3, withHeaderRow: true }), undefined, ['table', '表格']),
-      cmd('rte.undo', '撤销', '编辑', () => runEditorCommand('undo'), 'Mod-z', ['undo']),
-      cmd('rte.redo', '重做', '编辑', () => runEditorCommand('redo'), 'Mod-Shift-z', ['redo']),
     ]
-    void ctx
+    // 注册表命令（清单 #1）：文档 / 画布 / 表格共用同一张命令表与键位。
+    for (const def of definitionsForScope(scope)) {
+      const command = toCommand(def)
+      list.push({ ...command, run: () => command.run(ctx()) })
+    }
     return list
-  }
-
-  /**
-   * 执行一条编辑器命令。
-   *
-   * TipTap v3 的 `editor.commands.X()` 直接返回 boolean（不再返回带 `.run()` 的链），
-   * 链式调用统一走 `editor.chain().X().run()`，所以这里只走 chain 一条路径。
-   */
-  function runEditorCommand(name: string, ...args: unknown[]): boolean {
-    const editor = ed() as unknown as {
-      chain?: () => Record<string, (...a: unknown[]) => { run: () => boolean }>
-    }
-    const chain = editor?.chain?.()
-    const fn = chain?.[name]
-    if (typeof fn !== 'function') return false
-    try {
-      return fn.apply(chain, args).run()
-    } catch {
-      return false
-    }
   }
 
   function syncKeymap() {
     const overrides = readOverrides()
     keymapEntries.value = commands.value
-      .filter((command) => !!command.shortcut)
+      // 有默认键位的命令 + 允许用户自己绑的命令（默认键位为空）都能出现在快捷键面板。
+      .filter((command) => !!command.shortcut || command.bindable)
       .map((command) => ({
         commandId: command.id,
         title: command.title,
         defaultShortcut: command.shortcut ?? '',
-        builtin: !command.ownsShortcut,
+        builtin: !command.ownsShortcut && !!command.shortcut,
       }))
     const map = buildKeymap(keymapEntries.value, overrides)
     const text: Record<string, string> = {}
