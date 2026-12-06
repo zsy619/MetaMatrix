@@ -525,7 +525,10 @@ func ensureShareSchema(gdb *gorm.DB) error {
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS node_id uuid`,
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS kind varchar(16) NOT NULL DEFAULT 'doc'`,
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS allowed_exports varchar(64) NOT NULL DEFAULT ''`,
+		// 软撤销：保留 token 行，让分享页能区分「已撤销 / 已过期 / 不存在」。
+		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS revoked_at timestamptz`,
 		`CREATE INDEX IF NOT EXISTS idx_shares_node ON kb_shares (node_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_kb_shares_revoked_at ON kb_shares (revoked_at)`,
 	}
 	for _, stmt := range stmts {
 		if err := gdb.Exec(stmt).Error; err != nil {

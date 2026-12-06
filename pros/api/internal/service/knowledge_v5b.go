@@ -424,6 +424,16 @@ func (s *KnowledgeService) ReorderOutline(ownerID, docID uuid.UUID, order []int)
 // ErrShareForbidden 表示分享白名单不允许当前访问者。
 var ErrShareForbidden = errors.New("share not allowed for current user")
 
+// 分享失效的三种原因，分别给访客不同的说明页（清单 v3 #61）。
+var (
+	// ErrShareRevoked 表示分享已被创建者撤销。
+	ErrShareRevoked = errors.New("share has been revoked")
+	// ErrShareExpired 表示分享已过有效期。
+	ErrShareExpired = errors.New("share has expired")
+	// ErrShareConsumed 表示一次性分享已经被打开过。
+	ErrShareConsumed = errors.New("share has already been opened")
+)
+
 // ---------------------------------------------------------------- 权限
 
 // NodeAccessInput 是节点可见范围设置。

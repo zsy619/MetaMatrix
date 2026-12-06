@@ -723,14 +723,44 @@ export async function fetchSharedDoc(token: string, password = ''): Promise<Shar
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ password }),
     })
-    if (!unlock.ok) throw new Error('口令不正确，或分享链接已失效')
+    if (!unlock.ok) throw await shareError(unlock)
     return (await unlock.json()) as SharedDoc
   }
   const res = await fetch(url, {
     headers: { Accept: 'application/json' },
   })
-  if (!res.ok) throw new Error('分享链接无效或已过期')
+  if (!res.ok) throw await shareError(res)
   return (await res.json()) as SharedDoc
+}
+
+/** 分享失效的原因码 → 访客能看懂的中文说明（清单 v3 #61）。 */
+export const SHARE_ERROR_TEXT: Record<string, string> = {
+  share_revoked: '该分享已被创建者撤销。',
+  share_expired: '该分享已过有效期。',
+  share_consumed: '该分享是一次性链接，已经被打开过了。',
+  share_forbidden: '你没有访问这份分享的权限。',
+  validation_error: '口令不正确。',
+}
+
+/** 按服务端原因码与状态码给出访客可读的说明。 */
+export function shareErrorText(code: string, status: number): string {
+  const text = SHARE_ERROR_TEXT[code]
+  if (text) return text
+  if (status === 410) return '该分享已失效。'
+  if (status === 403) return '你没有访问这份分享的权限。'
+  return '分享链接无效或已过期'
+}
+
+/** 把服务端的失效原因带进 Error.message，页面据此给出准确说明。 */
+async function shareError(res: Response): Promise<Error> {
+  let code = ''
+  try {
+    const data = (await res.json()) as { code?: string }
+    code = data.code || ''
+  } catch {
+    code = ''
+  }
+  return new Error(shareErrorText(code, res.status))
 }
 
 export type DocVersion = {

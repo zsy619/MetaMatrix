@@ -106,6 +106,15 @@ async function onExport(format: ShareExportFormat) {
 }
 /** 内容类型：doc | canvas | mindmap | sheet。 */
 const kind = computed(() => doc.value?.kind ?? 'doc')
+/** 失效说明页的标题：区分「已撤销 / 已过期 / 已用过 / 无权限」。 */
+const expiredTitle = computed(() => {
+  if (!error.value) return ''
+  if (error.value.includes('撤销')) return '分享已撤销'
+  if (error.value.includes('有效期')) return '分享已过期'
+  if (error.value.includes('一次性')) return '分享已使用'
+  if (error.value.includes('权限')) return '无法访问'
+  return '链接不可用'
+})
 /** 正文是否已解锁（导图 / 表格没有 HTML 正文）。 */
 const hasContent = computed(() => {
   if (!doc.value) return false
@@ -228,7 +237,10 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-else-if="error" class="share-view__state share-view__state--error">{{ error }}</div>
+    <div v-else-if="error" class="share-view__state share-view__state--error">
+      <p class="share-view__state-title">{{ expiredTitle }}</p>
+      <p class="share-view__state-hint">{{ error }}</p>
+    </div>
 
     <article v-else class="share-view__doc" :class="{ 'share-view__doc--no-export': exportsBlocked }">
       <header class="share-view__head">
@@ -319,6 +331,15 @@ onMounted(() => {
 }
 .share-view__state--error {
   color: #f53f3f;
+}
+.share-view__state-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--mm-text, #1d2129);
+}
+.share-view__state-hint {
+  margin: 0;
 }
 .share-view__unlock {
   display: flex;

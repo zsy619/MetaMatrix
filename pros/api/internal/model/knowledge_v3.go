@@ -55,6 +55,12 @@ type KnowledgeShare struct {
 	// OneTime 为真时，正文被成功打开一次后链接即失效。
 	OneTime  bool `gorm:"not null;default:false" json:"oneTime"`
 	Consumed bool `gorm:"not null;default:false" json:"consumed"`
+	// RevokedAt 非空表示分享已被创建者撤销。
+	//
+	// 这里用「软撤销」而不是删行：删行之后分享页只能报「链接不存在」，
+	// 访客分不清「链接不存在」和「链接被撤销了」。保留这行还能给出准确提示，
+	// 也留了撤销时间这条审计线索。
+	RevokedAt *time.Time `gorm:"index" json:"revokedAt,omitempty"`
 	// Embed 是给调用方的 iframe 片段，不入库。
 	Embed     string    `gorm:"-" json:"embed,omitempty"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`

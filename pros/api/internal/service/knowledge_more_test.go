@@ -15,6 +15,7 @@ type shareMoveSQLite struct {
 	ProjectID  uuid.UUID  `gorm:"type:uuid;not null"`
 	Token      string     `gorm:"type:varchar(64);not null"`
 	Role       string     `gorm:"type:varchar(16);not null;default:'view'"`
+	RevokedAt  *time.Time `gorm:"index"`
 }
 
 func (shareMoveSQLite) TableName() string { return "kb_shares" }

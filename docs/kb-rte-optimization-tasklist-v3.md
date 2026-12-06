@@ -154,7 +154,9 @@
 
 ### 分享、权限与合规（#61 / #62 / #64 / #66 / #68 / #70）
 
-- ⬜ **#61 撤销后给说明页**——`ShareView.vue` 区分「已失效」与「不存在」。
+- ✅ **#61 撤销后给说明页**——撤销改软撤销（`kb_shares.revoked_at`），
+  服务端区分 `share_revoked` / `share_expired` / `share_consumed` / 不存在（410 Gone），
+  `ShareView.vue` 按原因给标题与说明。详见 `docs/share-lifecycle-states.md`。
 - ⬜ **#62 口令强度与轮换**——`ShareDialog.vue` 补强度校验与「改口令」。
 - ⬜ **#64 外链点击分级确认**——`rteAutoLink.ts` 复用外链白名单，同域免确认。
 - ⬜ **#66 离职权限批量回收**——`SpaceMembers.vue` + `knowledge_v3.go`。

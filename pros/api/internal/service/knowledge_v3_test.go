@@ -39,6 +39,7 @@ type knowledgeShareSQLite struct {
 	AllowUsers     string     `gorm:"type:varchar(512);not null;default:''"`
 	OneTime        bool       `gorm:"not null;default:false"`
 	Consumed       bool       `gorm:"not null;default:false"`
+	RevokedAt      *time.Time `gorm:"index"`
 	AllowedExports string     `gorm:"type:varchar(64);not null;default:''"`
 	CreatedAt      time.Time  `gorm:"not null"`
 }

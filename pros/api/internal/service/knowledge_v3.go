@@ -156,16 +156,21 @@ func (s *KnowledgeService) ListShares(ownerID, docID uuid.UUID) ([]model.Knowled
 		return nil, err
 	}
 	var rows []model.KnowledgeShare
-	err := s.db.Where("document_id = ?", docID).Order("created_at DESC").Find(&rows).Error
+	err := s.db.Where("document_id = ? AND revoked_at IS NULL", docID).Order("created_at DESC").Find(&rows).Error
 	for i := range rows {
 		rows[i].HasPassword = rows[i].PasswordHash != ""
 	}
 	return rows, err
 }
 
-// RevokeShare 撤销分享链接。
+// RevokeShare 撤销分享链接（软撤销）。
+//
+// 不删行：留着这行才能在分享页区分「已被撤销」和「链接不存在」，
+// 也留下一条撤销时间可查。
 func (s *KnowledgeService) RevokeShare(ownerID, shareID uuid.UUID) error {
-	res := s.db.Where("id = ? AND created_by = ?", shareID, ownerID).Delete(&model.KnowledgeShare{})
+	res := s.db.Model(&model.KnowledgeShare{}).
+		Where("id = ? AND created_by = ? AND revoked_at IS NULL", shareID, ownerID).
+		Update("revoked_at", time.Now().UTC())
 	if res.Error != nil {
 		return res.Error
 	}
@@ -282,11 +287,14 @@ func (s *KnowledgeService) findShareByToken(token string) (*model.KnowledgeShare
 	if err := s.db.Where("token = ?", token).First(&share).Error; err != nil {
 		return nil, ErrDocumentNotFound
 	}
+	if share.RevokedAt != nil {
+		return nil, ErrShareRevoked
+	}
 	if share.ExpiresAt != nil && share.ExpiresAt.Before(time.Now().UTC()) {
-		return nil, ErrDocumentNotFound
+		return nil, ErrShareExpired
 	}
 	if share.Consumed {
-		return nil, ErrDocumentNotFound
+		return nil, ErrShareConsumed
 	}
 	return &share, nil
 }

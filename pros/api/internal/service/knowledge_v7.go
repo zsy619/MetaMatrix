@@ -91,7 +91,7 @@ func (s *KnowledgeService) ListNodeShares(ownerID, projectID, nodeID uuid.UUID) 
 		return nil, err
 	}
 	var rows []model.KnowledgeShare
-	err := s.db.Where("node_id = ?", nodeID).Order("created_at DESC").Find(&rows).Error
+	err := s.db.Where("node_id = ? AND revoked_at IS NULL", nodeID).Order("created_at DESC").Find(&rows).Error
 	for i := range rows {
 		rows[i].HasPassword = rows[i].PasswordHash != ""
 	}

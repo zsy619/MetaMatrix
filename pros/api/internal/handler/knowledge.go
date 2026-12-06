@@ -78,6 +78,13 @@ func handleKnowledgeErr(c *app.RequestContext, err error) bool {
 		Fail(c, http.StatusBadRequest, "未配置飞书应用凭证，请先在设置里填写 AppID 与 AppSecret", "feishu_not_configured")
 	case errors.Is(err, service.ErrShareForbidden):
 		Forbidden(c, "share not allowed for current user")
+	// 分享失效的三种原因：访客看到「为什么打不开」，而不是笼统的「链接无效」。
+	case errors.Is(err, service.ErrShareRevoked):
+		Fail(c, http.StatusGone, "share has been revoked", "share_revoked")
+	case errors.Is(err, service.ErrShareExpired):
+		Fail(c, http.StatusGone, "share has expired", "share_expired")
+	case errors.Is(err, service.ErrShareConsumed):
+		Fail(c, http.StatusGone, "share has already been opened", "share_consumed")
 	case errors.Is(err, service.ErrSpaceForbidden):
 		Forbidden(c, "space access denied")
 	case errors.Is(err, service.ErrCRDTReadOnly):
