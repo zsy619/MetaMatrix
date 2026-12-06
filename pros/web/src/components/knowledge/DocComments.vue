@@ -170,9 +170,9 @@ onMounted(() => {
         <el-badge v-if="unreadCount" :value="unreadCount" class="doc-comments__badge" />
       </span>
       <el-radio-group v-model="filter" size="small">
-        <el-radio-button label="all">全部</el-radio-button>
-        <el-radio-button label="open">未解决</el-radio-button>
-        <el-radio-button label="unread">未读</el-radio-button>
+        <el-radio-button value="all">全部</el-radio-button>
+        <el-radio-button value="open">未解决</el-radio-button>
+        <el-radio-button value="unread">未读</el-radio-button>
       </el-radio-group>
     </div>
     <p v-if="quote" class="doc-comments__selected">引用：{{ quote }}</p>

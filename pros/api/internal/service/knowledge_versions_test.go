@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"metamatrix/api/internal/model"
 
@@ -174,5 +175,42 @@ func TestVersionTruncationKeepsMaterializable(t *testing.T) {
 	// 保留区最旧的一条必须是关键帧，才能作为后续增量的基线。
 	if !!list[len(list)-1].IsDelta {
 		t.Fatalf("oldest surviving version should be promoted to keyframe")
+	}
+}
+
+func TestVersionDeltaRoundTripKeepsChineseBoundaries(t *testing.T) {
+	base := "<p>全局控制提示词可以拆解为三层</p>"
+	next := "<p>全局控制可以拆解为三层</p>"
+	raw, ok := buildVersionDelta(base, next)
+	if !ok {
+		t.Fatal("delta")
+	}
+	got := applyVersionDelta(base, raw)
+	if got != next {
+		t.Fatalf("round trip = %q", got)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatal("result is not valid utf-8")
+	}
+}
+
+func TestVersionDeltaDoesNotSplitRune(t *testing.T) {
+	base := "控制" + "提" + "示词可以拆解"
+	next := "控制" + "示词可以拆解"
+	raw, ok := buildVersionDelta(base, next)
+	if !ok {
+		t.Fatal("delta")
+	}
+	got := applyVersionDelta(base, raw)
+	if got != next || !utf8.ValidString(got) {
+		t.Fatalf("got %q valid=%v", got, utf8.ValidString(got))
+	}
+}
+
+func TestApplyVersionDeltaRejectsMidRuneCut(t *testing.T) {
+	base := "提示词"
+	got := applyVersionDelta(base, `{"p":1,"d":2,"i":""}`)
+	if got != base {
+		t.Fatalf("corrupt delta should keep baseline, got %q", got)
 	}
 }

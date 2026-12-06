@@ -478,6 +478,11 @@ func SnapshotDocVersion(tx *gorm.DB, doc *model.CanvasDocument) error {
 		if err := tx.Where("document_id = ? AND id NOT IN ?", doc.ID, stale).
 			Order("created_at ASC").First(&oldest).Error; err == nil && oldest.IsDelta {
 			if html, mErr := materializeVersionHTML(tx, &oldest); mErr == nil {
+				// 旧增量若把汉字从中间切开，写回会触发 UTF8 22021，
+				// 事务作废后整次保存变成 500。这里先换成合法文本再落库。
+				if !utf8.ValidString(html) {
+					html = strings.ToValidUTF8(html, "\uFFFD")
+				}
 				_ = tx.Model(&model.KnowledgeDocVersion{}).Where("id = ?", oldest.ID).
 					Updates(map[string]interface{}{
 						"html":            html,

@@ -232,6 +232,13 @@ import {
 } from '../utils/rteRevisionHost'
 import { DOC_PAYLOAD_TOO_LARGE_MESSAGE } from '../utils/docPayloadLimits'
 import { rewriteUnknownBlocksForSchema } from '../utils/rteUnknownBlocks'
+import {
+  chunkTopLevelHtml,
+  countTopLevelBlocks,
+  LONG_DOC_BLOCK_THRESHOLD,
+  LONG_DOC_CHUNK_BLOCKS,
+} from '../utils/rteLongDoc'
+import { DOMParser as ProseMirrorDOMParser } from '@tiptap/pm/model'
 import { clearEditorFormat } from '../utils/rteClearFormat'
 import { maskShouldDismiss } from '../utils/rteDialogMask'
 import { useToolbarGroups } from './rte/composables/useToolbarGroups'
@@ -379,6 +386,8 @@ const emit = defineEmits<{
   blur: []
   /** 编辑器实例已就绪（可编辑）——宿主用来打「可编辑」关键路径指标点。 */
   ready: []
+  /** 超长文档分片挂载进度（清单 v6 #82）。 */
+  hydration: [state: { done: number; total: number; finished: boolean }]
 }>()
 
 const localTitle = ref(props.title ?? '')
@@ -1133,11 +1142,156 @@ function confirmPageSetup() {
 
 function initialEditorContent(): string {
   try {
-    return toEditorContent(props.modelValue)
+    const full = toEditorContent(props.modelValue)
+    // 协同文档由 Y.Doc 持有全文，不能只塞第一片。
+    if (props.collabDocument) return full
+    // 超长文档（清单 v6 #82）：只把第一片交给编辑器，其余片在空闲时逐片挂载。
+    if (!hydrationPlanned) {
+      hydrationPlanned = true
+      const blocks = countTopLevelBlocks(full)
+      if (blocks > LONG_DOC_BLOCK_THRESHOLD) {
+        const chunks = chunkTopLevelHtml(full, LONG_DOC_CHUNK_BLOCKS)
+        hydrationFirstChunk = chunks[0] ?? ''
+        hydrationChunks = chunks.slice(1)
+        hydrationTotal = chunks.length
+      }
+    }
+    return hydrationFirstChunk || full
   } catch {
     editorBootError.value = '正文无法解析，已从空白文档继续。'
     return '<p></p>'
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * 超长文档分片挂载（清单 v6 #82）
+ *
+ * 十万字级别的文档一次性塞进编辑器，首屏要等整篇解析 + 渲染，
+ * 白屏时间随字数线性增长。
+ * 这里把正文按顶层块切片：编辑器先挂第一片，其余片在空闲时逐片追加，
+ * 追加的事务不进撤销历史（addToHistory: false），用户按 ⌘Z 不会把正文撤没。
+ * 挂载期间：不可编辑、不向外发 HTML、不接受外部 setContent —— 宁可慢，也不能存半截正文。
+ * ------------------------------------------------------------------ */
+
+/** 是否正在分片挂载。 */
+const hydrating = ref(false)
+/** 挂载进度（宿主可展示）。 */
+const hydrationProgress = ref({ done: 0, total: 0 })
+/** 待挂载的片。 */
+let hydrationChunks: string[] = []
+/** 首片（已随初始内容交给编辑器）。 */
+let hydrationFirstChunk = ''
+/** 总片数。 */
+let hydrationTotal = 0
+/** 是否已经规划过分片（初始内容只算一次）。 */
+let hydrationPlanned = false
+/** 组件卸载后不再追加后续片。 */
+let hydrationStopped = false
+/** 避免 onCreate 与 watch 各启动一次。 */
+let hydrationStarted = false
+
+/** 把一片 HTML 追加到文末。事务不进撤销历史。 */
+function appendHydrationChunk(ed: any, html: string) {
+  const view = ed?.view
+  if (!view || !ed?.schema) return
+  const container = document.createElement('div')
+  container.innerHTML = rewriteUnknownBlocksForSchema(html, ed.schema).html
+  const slice = ProseMirrorDOMParser.fromSchema(ed.schema).parseSlice(container)
+  if (!slice.content.size) return
+  const tr = view.state.tr.insert(view.state.doc.content.size, slice.content)
+  tr.setMeta('addToHistory', false)
+  view.dispatch(tr)
+}
+
+/** 空闲时执行下一片。 */
+function scheduleHydrationStep(step: () => void) {
+  const idle = (globalThis as unknown as {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+  }).requestIdleCallback
+  if (typeof idle === 'function') {
+    idle(() => step(), { timeout: 200 })
+    return
+  }
+  setTimeout(step, 0)
+}
+
+/** 开始分片挂载。 */
+function startHydration() {
+  if (hydrationStarted || hydrationStopped || !hydrationChunks.length) return
+  hydrationStarted = true
+  const ed = editor.value as { setEditable?: (on: boolean) => void } | null
+  ed?.setEditable?.(false)
+  hydrating.value = true
+  hydrationProgress.value = { done: 1, total: hydrationTotal }
+  emit('hydration', { done: 1, total: hydrationTotal, finished: false })
+  const step = () => {
+    if (hydrationStopped) return
+    const ed = editor.value as any
+    if (!ed || ed.isDestroyed) return
+    const chunk = hydrationChunks.shift()
+    if (chunk) {
+      try {
+        appendHydrationChunk(ed, chunk)
+      } catch (err) {
+        // 追加失败（结构不兼容等）：退回整篇 setContent，宁可慢也不能丢正文。
+        console.error('[rte] 分片挂载失败，回退整篇设置', err)
+        hydrationChunks = []
+        try {
+          ed.commands.setContent(toEditorContent(props.modelValue), { emitUpdate: false })
+        } catch {
+          /* 回退也失败时保持现状，不抛给用户 */
+        }
+      }
+      hydrationProgress.value = {
+        done: hydrationProgress.value.done + 1,
+        total: hydrationTotal,
+      }
+      emit('hydration', {
+        done: hydrationProgress.value.done,
+        total: hydrationTotal,
+        finished: false,
+      })
+    }
+    if (hydrationChunks.length) {
+      scheduleHydrationStep(step)
+      return
+    }
+    finishHydration()
+  }
+  scheduleHydrationStep(step)
+}
+
+/** 挂载完成：补尾段、把完整正文交回宿主、恢复可编辑。 */
+function finishHydration() {
+  const ed = editor.value as any
+  hydrating.value = false
+  if (ed && !ed.isDestroyed && props.editable !== false) {
+    try {
+      ed.setEditable(true)
+    } catch {
+      /* 恢复可编辑失败时保持只读，避免半截正文被改 */
+    }
+  }
+  hydrationProgress.value = { done: hydrationTotal, total: hydrationTotal }
+  if (ed && !ed.isDestroyed) {
+    try {
+      ensureTrailingParagraphIfNeeded(ed)
+    } catch {
+      /* 补尾段失败不影响正文 */
+    }
+    let html = ''
+    try {
+      html = ed.getHTML()
+    } catch {
+      html = ''
+    }
+    if (html) {
+      lastEmittedHtmlNorm = normalizeHtml(html)
+      externalContentGuard.noteApplied(html)
+      emit('update:modelValue', html)
+    }
+  }
+  emit('hydration', { done: hydrationTotal, total: hydrationTotal, finished: true })
 }
 
 /** 最近一次已交给父级的 HTML。大文档节流期间用它挡住回声 setContent。 */
@@ -1155,6 +1309,7 @@ function scheduleHtmlEmit(
 ) {
   const flush = () => {
     htmlEmitTimer = null
+    if (hydrating.value) return
     if (!ed || ed.isDestroyed) return
     let html = ''
     try {
@@ -1375,6 +1530,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  hydrationStopped = true
+  hydrationChunks = []
   window.removeEventListener('keydown', onCommandLayerKeydown)
 })
 
@@ -1383,7 +1540,8 @@ watch(
   () => {
     const ed = editor.value
     if (!ed) return
-    const next = props.editable !== false
+    if (hydrationChunks.length && !hydrationStarted) startHydration()
+    const next = !hydrating.value && props.editable !== false
     if (ed.isEditable !== next) ed.setEditable(next)
     if (!next && suggesting.value) suggesting.value = false
   },
@@ -9172,6 +9330,9 @@ defineExpose({ focusEditor, editor, onDraftBackup, openRtePrompt, openRteConfirm
     @mousedown="onRootMouseDown"
     @keydown="onImmersiveKeydown"
   >
+    <p v-if="hydrating" class="rte-boot" role="status">
+      正在载入长文档 {{ hydrationProgress.done }}/{{ hydrationProgress.total }}
+    </p>
     <p v-if="!editorReady" class="rte-boot" role="status">正在加载编辑器…</p>
     <p v-else-if="editorBootError" class="rte-boot is-error" role="alert">{{ editorBootError }}</p>
     <RteToolbar />

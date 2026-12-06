@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"metamatrix/api/internal/model"
 
@@ -90,7 +91,16 @@ func applyVersionDelta(base, raw string) string {
 	if delta.Prefix < 0 || delta.Delete < 0 || delta.Prefix+delta.Delete > len(base) {
 		return base
 	}
-	return base[:delta.Prefix] + delta.Insert + base[delta.Prefix+delta.Delete:]
+	// 下标落在汉字中间时不能切：切出来的字节序列 Postgres 会拒（SQLSTATE 22021），
+	// 整笔保存事务跟着作废。损坏的增量退回基线。
+	if !cutOK(base, delta.Prefix) || !cutOK(base, delta.Prefix+delta.Delete) {
+		return base
+	}
+	out := base[:delta.Prefix] + delta.Insert + base[delta.Prefix+delta.Delete:]
+	if !utf8.ValidString(out) {
+		return base
+	}
+	return out
 }
 
 // buildVersionDelta 计算基线到新正文的单区间增量。
@@ -111,7 +121,7 @@ func buildVersionDelta(base, html string) (string, bool) {
 	return string(raw), true
 }
 
-// commonPrefixLen 返回两个字符串的公共前缀字节数。
+// commonPrefixLen 返回两个字符串的公共前缀字节数，并且停在字符边界上。
 func commonPrefixLen(a, b string) int {
 	limit := len(a)
 	if len(b) < limit {
@@ -121,10 +131,15 @@ func commonPrefixLen(a, b string) int {
 	for i < limit && a[i] == b[i] {
 		i++
 	}
-	return i
+	ia := trimPartialRune(a, i)
+	ib := trimPartialRune(b, i)
+	if ia < ib {
+		return ia
+	}
+	return ib
 }
 
-// commonSuffixLen 返回两个字符串的公共后缀字节数。
+// commonSuffixLen 返回两个字符串的公共后缀字节数，并且两端都落在字符边界上。
 func commonSuffixLen(a, b string) int {
 	limit := len(a)
 	if len(b) < limit {
@@ -134,7 +149,45 @@ func commonSuffixLen(a, b string) int {
 	for i < limit && a[len(a)-1-i] == b[len(b)-1-i] {
 		i++
 	}
-	return i
+	for step := 0; i > 0 && step < 4; step++ {
+		if cutOK(a, len(a)-i) && cutOK(b, len(b)-i) {
+			return i
+		}
+		i--
+	}
+	if i > 0 && cutOK(a, len(a)-i) && cutOK(b, len(b)-i) {
+		return i
+	}
+	return 0
+}
+
+// trimPartialRune 把下标退回当前字符的起点。i 本身已经是合法切点时保持不变。
+func trimPartialRune(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	if i > len(s) {
+		i = len(s)
+	}
+	if utf8.ValidString(s[:i]) {
+		return i
+	}
+	j := i
+	for j > 0 && !utf8.RuneStart(s[j-1]) {
+		j--
+	}
+	if j > 0 {
+		j--
+	}
+	return j
+}
+
+// cutOK 判断在 pos 切开后，左右两段都是合法 UTF-8。
+func cutOK(s string, pos int) bool {
+	if pos < 0 || pos > len(s) {
+		return false
+	}
+	return utf8.ValidString(s[:pos]) && utf8.ValidString(s[pos:])
 }
 
 // buildVersionBody 决定这条版本存关键帧还是增量。
