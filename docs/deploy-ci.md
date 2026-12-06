@@ -50,10 +50,14 @@
 
 - 部署脚本域名可通过 `DEPLOY_SITE_HOSTS` 覆盖，默认
   `metamatrix.api.yy24365.online metamatrix.yy24365.online metamatrix.yy24365.com`。
-- **当前阻塞**：`yy24365.online` 在公共 DNS 是 **NXDOMAIN**（8.8.8.8 / 223.5.5.5 实测 Status 3），
-  域名未注册或未加解析，因此 Caddy 拿不到证书，`.online` 站点 TLS 握手直接失败。
-  需要先在域名服务商处把 `metamatrix.api.yy24365.online`（建议连同 `metamatrix.yy24365.online`）
-  的 A 记录指向 `101.132.237.173`，Caddy 会在下次握手时自动签发证书。
+- **证书已就绪**：`metamatrix.api.yy24365.online` 与 `metamatrix.yy24365.online` 的
+  Let's Encrypt 正式证书已在 `2026-12-06 19:09` 签发（有效期至 `2027-03-06`，
+  存于 `/root/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/`）。
+- **当前阻塞**：公共 DNS 现在查不到这两个域名（8.8.8.8 / 223.5.5.5 实测 `Status 3` NXDOMAIN，
+  服务器本机 `gethostbyname` 也失败），因此**外部浏览器还打不开 `.online`**；
+  服务器内 `--resolve …:127.0.0.1` 全部 200（`/`、`/api/health`、bundle、SPA 深链都正常）。
+  需要在域名服务商处把 `metamatrix.api.yy24365.online`（建议连同 `metamatrix.yy24365.online`）
+  的 A 记录指向 `101.132.237.173`；解析生效后无需再动 Caddy，证书已在位。
 
 ## 二、当前的网络现实（2026-12-06 实测，12:12 更新）
 
