@@ -28,8 +28,10 @@ import {
   type QuickCreateKey,
 } from '../../utils/kbTreeUx'
 import {
+  adoptLegacyCollapsed,
   collapsedStorageKey,
   computeExpandedKeys,
+  legacyCollapsedStorageKey,
   parseCollapsed,
   pruneCollapsed,
   serializeCollapsed,
@@ -222,11 +224,23 @@ const treeRef = ref<{
 } | null>(null)
 /** 被折叠的节点 id：只存折叠项，展开项是它的补集（新增节点默认展开）。 */
 const collapsedIds = ref<string[]>([])
+/** 回放折叠状态时为 true：屏蔽 el-tree 程序化展开/收起触发的事件回写。 */
+let applyingExpandedState = false
 
 function loadCollapsedState() {
   try {
-    const raw = localStorage.getItem(collapsedStorageKey(props.projectId))
-    collapsedIds.value = parseCollapsed(raw)
+    const raw = localStorage.getItem(collapsedStorageKey(props.projectId, props.spaceId))
+    const ids = parseCollapsed(raw)
+    if (ids.length) {
+      collapsedIds.value = ids
+      return
+    }
+    // 没有本知识库的记录时，尝试继承旧的项目级记录（升级兼容）：
+    // 只留下当前知识库确实存在的节点，避免把别的知识库的折叠状态带进来。
+    const legacy = parseCollapsed(
+      localStorage.getItem(legacyCollapsedStorageKey(props.projectId)),
+    )
+    collapsedIds.value = adoptLegacyCollapsed(legacy, nodes.value.map((n) => n.id))
   } catch {
     collapsedIds.value = []
   }
@@ -321,7 +335,7 @@ function openNodeInNewTab(node: KnowledgeNode) {
 function persistCollapsedState() {
   try {
     localStorage.setItem(
-      collapsedStorageKey(props.projectId),
+      collapsedStorageKey(props.projectId, props.spaceId),
       serializeCollapsed(collapsedIds.value),
     )
   } catch {
@@ -330,12 +344,14 @@ function persistCollapsedState() {
 }
 
 function onNodeExpand(data: TreeNode) {
+  if (applyingExpandedState) return
   if (!collapsedIds.value.includes(data.id)) return
   collapsedIds.value = collapsedIds.value.filter((id) => id !== data.id)
   persistCollapsedState()
 }
 
 function onNodeCollapse(data: TreeNode) {
+  if (applyingExpandedState) return
   if (collapsedIds.value.includes(data.id)) return
   collapsedIds.value = [...collapsedIds.value, data.id]
   persistCollapsedState()
@@ -414,18 +430,29 @@ async function applyExpandedState() {
   await nextTick()
   const store = treeRef.value?.store
   if (!store) return
-  const want = new Set(expandedKeys.value)
-  const visit = (list: TreeNode[]) => {
+  const collapsed = new Set(collapsedIds.value)
+  // 回放期间屏蔽事件回写：程序化 collapse() 同样会触发 el-tree 的 node-collapse，
+  // 不屏蔽的话「父级折叠下的子节点」会被误记成用户主动折叠，
+  // 刷新后展开父级时子树仍然是收起的。
+  applyingExpandedState = true
+  try {
+    const visit = (list: TreeNode[], ancestorCollapsed: boolean) => {
     for (const item of list) {
       const node = store.getNode(item.id)
+      const isCollapsed = collapsed.has(item.id)
       if (node && item.children?.length) {
-        if (want.has(item.id)) node.expand(undefined, false)
-        else node.collapse()
+          if (isCollapsed) node.collapse()
+          // 父级已经收起的子节点不动：它的展开态由父级决定，
+          // 强行 collapse 会污染折叠集合，强行 expand 又会把隐藏节点撑开。
+          else if (!ancestorCollapsed) node.expand(undefined, false)
       }
-      visit(item.children || [])
+        visit(item.children || [], ancestorCollapsed || isCollapsed)
     }
   }
-  visit(treeData.value)
+    visit(treeData.value, false)
+  } finally {
+    applyingExpandedState = false
+  }
 }
 /** 顶部角标：收藏 / 归档 / 回收站各自的数量。 */
 const counts = computed(() => ({
@@ -2371,6 +2398,9 @@ onBeforeUnmount(() => {
           <el-option label="标题" value="title" />
         </el-select>
         <el-checkbox v-model="searchIncludeArchived" size="small" @change="onIncludeArchivedChange">包含归档</el-checkbox>
+        <!-- 目录筛选（无摘要 / 钉住）与「包含归档」同栏，避免散落在类型过滤行 -->
+        <el-checkbox v-model="onlyMissingSummary" size="small">无摘要</el-checkbox>
+        <el-checkbox v-model="onlyPinned" size="small">钉住</el-checkbox>
       </div>
       <div v-if="feishuLink" class="kn-tree__feishu">
         <span>识别到飞书文档链接</span>
@@ -2504,14 +2534,6 @@ onBeforeUnmount(() => {
       <el-tooltip content="⌘/Ctrl 点选多个节点，Shift 连选" placement="top">
         <span class="kn-tree__type-filter-hint">多选</span>
       </el-tooltip>
-      <label class="kn-tree__type-filter-hint">
-        <input v-model="onlyMissingSummary" type="checkbox" />
-        无摘要
-      </label>
-      <label class="kn-tree__type-filter-hint">
-        <input v-model="onlyPinned" type="checkbox" />
-        钉住
-      </label>
     </div>
     <el-tree
       ref="treeRef"
@@ -3197,6 +3219,9 @@ onBeforeUnmount(() => {
 }
 .kn-tree__filters { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .kn-tree__filters :deep(.el-select) { flex: 1 1 40%; min-width: 84px; }
+/* 「包含归档 / 无摘要 / 钉住」三个开关同栏：统一间距，去掉 element 默认右边距 */
+.kn-tree__filters :deep(.el-checkbox) { margin-right: 0; }
+.kn-tree__filters :deep(.el-checkbox__label) { font-size: 12px; }
 .kn-tree__group { font-size: 11px; color: var(--ent-text-2, #5a6472); }
 .kn-tree__hits {
   list-style: none; margin: 8px 0 0; padding: 0;
