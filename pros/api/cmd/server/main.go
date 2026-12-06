@@ -673,6 +673,8 @@ func main() {
 	// 否则撤销分享撤不干净（缓存副本仍然可读）。
 	shareNoStore := middleware.NoStore()
 	h.GET("/knowledge/shares/:token", shareLimit, shareNoStore, knH.SharedDoc)
+	// 口令走请求体，不进 URL（浏览器历史 / Referer / 代理日志都不会留下明文）。
+	h.POST("/knowledge/shares/:token/unlock", shareLimit, shareNoStore, knH.ShareUnlock)
 	h.POST("/knowledge/shares/:token/export-attempt", shareLimit, shareNoStore, knH.ShareExportAttempt)
 	h.GET("/knowledge/references/check", middleware.AuthRequired(cfg.JWTSecret), knH.CheckReferencePermissions)
 	h.POST("/knowledge/shares/:token/comments", shareLimit, shareNoStore, knH.AddShareComment)

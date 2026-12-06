@@ -20,6 +20,7 @@ import {
 } from '../../api/shareExportPolicy'
 import type { ShareExportFormat } from '../../api/shareExportPolicy'
 import { formatDateTime } from '../../utils/formatDate'
+import { validateSharePassword } from '../../utils/sharePassword'
 
 const props = defineProps<{
   visible: boolean
@@ -237,6 +238,13 @@ async function create() {
   busy.value = true
   try {
     const pwd = password.value.trim()
+    // 与后端 service 层的 minSharePasswordRunes 保持一致：
+    // 太短的口令在按 IP 限流下仍可被爆破，必须在创建前就挡住。
+    const pwdError = validateSharePassword(pwd)
+    if (pwdError) {
+      ElMessage.warning(pwdError)
+      return
+    }
     const input = {
       role: effectiveRole.value,
       // 有效期按本地时间选择，这里换算成 UTC 交给服务端，避免时区偏移。
@@ -326,7 +334,12 @@ onMounted(load)
               <el-icon><Clock /></el-icon>
             </template>
           </el-date-picker>
-          <el-input v-model="password" placeholder="访问口令" class="share__pwd">
+          <el-input
+            v-model="password"
+            placeholder="访问口令（至少 6 位）"
+            maxlength="64"
+            class="share__pwd"
+          >
             <template #suffix>
               <el-tooltip
                 content="设置后访问者需输入口令才能打开分享页；口令只保存摘要，创建后不可再查看。"

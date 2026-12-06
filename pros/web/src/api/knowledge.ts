@@ -695,8 +695,18 @@ export type SharedDoc = {
 
 /** 分享页是公开入口：用裸 fetch 拉取，访客不需要登录态。 */
 export async function fetchSharedDoc(token: string, password = ''): Promise<SharedDoc> {
-  const query = password ? `?password=${encodeURIComponent(password)}` : ''
-  const res = await fetch(`/api/knowledge/shares/${encodeURIComponent(token)}${query}`, {
+  const url = `/api/knowledge/shares/${encodeURIComponent(token)}`
+  // 口令走请求体：放在查询串里会留在浏览器历史、Referer 和代理日志中。
+  if (password) {
+    const unlock = await fetch(`${url}/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ password }),
+    })
+    if (!unlock.ok) throw new Error('口令不正确，或分享链接已失效')
+    return (await unlock.json()) as SharedDoc
+  }
+  const res = await fetch(url, {
     headers: { Accept: 'application/json' },
   })
   if (!res.ok) throw new Error('分享链接无效或已过期')

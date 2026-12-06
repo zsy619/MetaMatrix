@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"metamatrix/api/internal/model"
 
@@ -239,6 +240,12 @@ func (s *KnowledgeService) SaveDocAsTemplate(ownerID, docID uuid.UUID, label str
 
 // ---------------------------------------------------------------- 分享增强
 
+// 分享口令的长度约束。
+const (
+	minSharePasswordRunes = 6
+	maxSharePasswordRunes = 64
+)
+
 // SharePasswordDigest 是访问口令的摘要。
 func SharePasswordDigest(password string) string {
 	sum := sha256.Sum256([]byte(password))
@@ -293,6 +300,12 @@ func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateSh
 		share.ProjectID = *doc.ProjectID
 	}
 	if in.Password != "" {
+		// 口令最短 6 位：太短的口令在按 IP 限流下仍能被爆破，
+		// 而分享口令往往是「随手起一个」，必须挡住这种习惯。
+		if utf8.RuneCountInString(in.Password) < minSharePasswordRunes ||
+			utf8.RuneCountInString(in.Password) > maxSharePasswordRunes {
+			return nil, ErrValidation
+		}
 		share.PasswordHash = SharePasswordDigest(in.Password)
 	}
 	share.HasPassword = in.Password != ""

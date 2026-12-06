@@ -34,11 +34,15 @@
 - 内嵌表格行数据在「禁止复制」时被剥离（#34 Stage 1）：
   `internal/service/knowledge_embed_strip.go`、`share_html.go`、`views/ShareView.vue`。
 - 本地开发日志里的历史明文分享 token 已清洗（`pros/logs/dev-all.log` 25 处打码）。
+- 分享口令不再进 URL（`POST /knowledge/shares/:token/unlock`），创建时强制 6~64 位长度：
+  `internal/service/knowledge_v4.go`、`internal/handler/knowledge_v4.go`、
+  `pros/web/src/utils/sharePassword.ts`、`components/knowledge/ShareDialog.vue`。
+  详见 `docs/share-password-security.md`。
 
 ## 三、门禁
 
 - `cd pros/api && go build ./... && go vet ./internal/... && go test ./internal/... -count=1` → 13 个包全 ok。
-- `cd pros/web && npx vitest run` → 413 文件 / 3006 passed / 1 skipped / 0 failed。
+- `cd pros/web && npx vitest run` → 415 文件 / 3014 passed / 1 skipped / 0 failed。
 - `cd pros/web && npx vue-tsc -b --pretty false` → 0 error。
 
 ## 四、部署状态（本轮未完成）

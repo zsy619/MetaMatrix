@@ -389,6 +389,25 @@ func (h *KnowledgeHandler) AddShareComment(ctx context.Context, c *app.RequestCo
 	c.JSON(http.StatusCreated, comment)
 }
 
+// ShareUnlock 用请求体提交口令解锁分享。
+//
+// 口令**不能放在 URL 查询串里**：访客的浏览器历史、Referer、代理与截图
+// 都会留下明文口令。GET /knowledge/shares/:token?password=… 保留兼容，
+// 但分享页一律走这条 POST。
+func (h *KnowledgeHandler) ShareUnlock(ctx context.Context, c *app.RequestContext) {
+	token := string(c.Param("token"))
+	var body struct {
+		Password string `json:"password"`
+	}
+	_ = c.BindAndValidate(&body)
+	viewer, _ := h.optionalOwner(c)
+	doc, err := h.svc.ResolveShareWithPassword(token, body.Password, viewer)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, doc)
+}
+
 type shareContentBody struct {
 	Password string `json:"password"`
 	HTML     string `json:"html"`
