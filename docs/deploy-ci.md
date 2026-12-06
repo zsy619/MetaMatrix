@@ -15,7 +15,7 @@
 
 不触碰服务器上的数据库与数据文件。
 
-## 二、当前的网络现实（2026-12-06 实测）
+## 二、当前的网络现实（2026-12-06 实测，12:12 更新）
 
 本机出口 IP `203.10.98.186` 到生产机 `101.132.237.173`：
 
@@ -24,7 +24,28 @@
 - TCP 443 同样在 TLS ClientHello 之后被断开（`unexpected eof while reading`）；
 - **只有 80 通**，能拿到 Caddy 的 `308` 跳转。
 
-判断：机房或云厂商按出口 IP 拦了 22 / 443，**不是**代码或凭据问题。所以走 GitHub runner 出口的 CI 通道。
+判断：机房或云厂商按出口 IP 拦了 22 / 443，**不是**代码或凭据问题。
+
+12:12 的最新实测（本地脚本发布成功时）说明**拦截是分端口、且会自行恢复**：
+
+- 22 端口：一段时间内 TCP 连上但收不到 SSH banner（`kex_exchange_identification`），
+  随后**自行恢复**，`ssh root@101.132.237.173` 直接可用；用 `nc` / 原始 socket
+  握手能拿到 `SSH-2.0-OpenSSH_7.4` banner，但 OpenSSH 客户端会被提前断开；
+- 443 端口：**仍然不通**（本机直连、Clash 代理、第三方探测、GitHub runner 均失败，
+  TLS 握手读到 0 字节），但服务器本机 `curl --resolve …:127.0.0.1` 返回 200，
+  证书 `CN=metamatrix.yy24365.com` 校验正常，`ss -ltnp` 显示 Caddy 正常监听 80/443，
+  iptables INPUT 为 ACCEPT；
+- 80 端口：外部正常（308 跳转 HTTPS）。
+
+因此判断：**443 的外部阻断在云侧（安全组 / 网络 ACL / 机房清洗），与本仓库代码无关**，
+需要在云控制台核对 443 入方向规则。需要时可用 `ssh` 登录后在服务器本机自检：
+
+```bash
+curl -sk --resolve metamatrix.yy24365.com:443:127.0.0.1 https://metamatrix.yy24365.com/ | head -3
+```
+
+CI 通道（GitHub runner）当时也因 22 端口被拦而失败在预检步骤；
+同一时间本地脚本通道恢复可用，所以**优先用本地脚本，CI 作为备选**。
 
 ## 三、CI 通道需要的仓库 Secrets
 
@@ -38,6 +59,10 @@
 | `PROD_SSH_HOST` | 否 | 默认 `101.132.237.173` |
 | `PROD_SSH_USER` | 否 | 默认 `root` |
 | `PROD_REMOTE_ROOT` | 否 | 默认 `/home/metamatrix` |
+
+2026-12-06 已通过 `gh secret set` 配好 `PROD_SSH_PRIVATE_KEY`（本机 `~/.ssh/id_ed25519`）、
+`PROD_SSH_PASSWORD`、`PROD_SSH_KNOWN_HOSTS` 三个 Secret，
+`gh secret list --repo zsy619/MetaMatrix` 可复核。
 
 用 CLI 设置示例：
 
