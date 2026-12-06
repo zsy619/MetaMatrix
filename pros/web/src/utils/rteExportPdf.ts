@@ -2,6 +2,24 @@ import type html2canvasType from 'html2canvas'
 import { jsPDF } from 'jspdf'
 import { footerForPage, formatPageNumber, headerForPage, pageChromeIsEmpty, type PanelPageChrome } from './rtePageChrome'
 import { pdfPageFormat, type RtePageSizeId } from './rtePageSize'
+import {
+  createPdfTextMeasurer,
+  drawPdfRuns,
+  measurePdfRuns,
+  parseTtfCoverage,
+  PDF_LATIN_FONT,
+  splitPdfTextRuns,
+  truncatePdfText,
+  type PdfTextMeasurer,
+} from './rtePdfFont'
+import {
+  buildExportSurface,
+  collectAncestorChain,
+  createBandHost,
+  mmToPx,
+  NEUTRAL_STYLE,
+  planExportBands,
+} from './rteExportSurface'
 
 /**
  * 单个正文 Canvas 的像素预算。
@@ -194,6 +212,25 @@ async function rasterizeOnPaper(
   rasterize: typeof html2canvasType,
   options: Parameters<typeof html2canvasType>[1],
 ): Promise<HTMLCanvasElement> {
+  // 兜底宿主必须保留正文所在的排版链路：直接克隆正文到裸 div 会让
+  // 标题退回浏览器默认字号、行高塌陷，导出的 PDF 与编辑器完全不像。
+  const host = buildFallbackHost(el, width, height, options?.backgroundColor || '#ffffff')
+  try {
+    return await rasterize(host, { ...options, windowWidth: width, windowHeight: Math.max(height, host.scrollHeight) })
+  } finally {
+    host.remove()
+  }
+}
+
+/**
+ * 零宽场景的兜底宿主：克隆正文所在的排版链路，宽度钉死在一张纸上。
+ */
+export function buildFallbackHost(
+  el: HTMLElement,
+  width: number,
+  height: number,
+  background = '#ffffff',
+): HTMLElement {
   const host = document.createElement('div')
   host.setAttribute('data-rte-export-host', '1')
   host.style.cssText = [
@@ -202,17 +239,27 @@ async function rasterizeOnPaper(
     'top:0',
     `width:${width}px`,
     `min-height:${height}px`,
-    `background:${options?.backgroundColor || '#ffffff'}`,
+    `background:${background}`,
     'z-index:-1',
     'pointer-events:none',
   ].join(';')
-  host.appendChild(el.cloneNode(true))
-  document.body.appendChild(host)
-  try {
-    return await rasterize(host, { ...options, windowWidth: width, windowHeight: Math.max(height, host.scrollHeight) })
-  } finally {
-    host.remove()
+  const chain = collectAncestorChain(el)
+  let cursor: HTMLElement = host
+  chain.forEach((node, index) => {
+    const isSurface = index === chain.length - 1
+    const clone = (isSurface ? node.cloneNode(true) : node.cloneNode(false)) as HTMLElement
+    clone.setAttribute('style', `${NEUTRAL_STYLE};width:100%${index === 0 ? ';position:relative' : ''}`)
+    cursor.appendChild(clone)
+    cursor = clone
+  })
+  if (!host.querySelector('.ProseMirror')) {
+    const fallback = document.createElement('div')
+    fallback.className = 'tiptap ProseMirror rte-prose'
+    fallback.setAttribute('style', `${NEUTRAL_STYLE};width:100%`)
+    cursor.appendChild(fallback)
   }
+  document.body.appendChild(host)
+  return host
 }
 
 /** 正文区域至少要有这么宽，html2canvas 才不会做出宽度为 0 的画布。 */
@@ -248,6 +295,37 @@ export function pickExportSurface(root: ParentNode | null): HTMLElement | null {
   const body = root.querySelector?.('.rte-body')
   if (body instanceof HTMLElement) return body
   return mirrors[0] ?? null
+}
+
+/**
+ * 把正文搬到离屏宿主后整体栅格化（PNG 导出用）。
+ *
+ * 与 PDF 走同一套宿主：编辑器的 scoped 排版规则继续生效，
+ * 导出结果与编辑器所见一致，不再出现「标题变默认 32px、行高塌陷」的走样。
+ */
+export async function rasterizeSurfaceForExport(
+  source: HTMLElement,
+  options: RasterizeExportOptions & { contentWidth?: number } = {},
+  rasterizeImpl?: typeof html2canvasType,
+): Promise<HTMLCanvasElement> {
+  const liveWidth = Math.round(source.getBoundingClientRect?.().width || source.scrollWidth || 0)
+  const contentWidth = Math.max(160, Math.round(options.contentWidth || liveWidth || 794))
+  const surface = buildExportSurface(source, {
+    contentWidth,
+    background: options.backgroundColor || '#ffffff',
+  })
+  try {
+    return await rasterizeElementForExport(
+      surface.host,
+      {
+        ...options,
+        windowWidth: options.windowWidth ?? contentWidth,
+      },
+      rasterizeImpl,
+    )
+  } finally {
+    surface.dispose()
+  }
 }
 
 function skipBlankMedia(node: Element): boolean {
@@ -334,6 +412,8 @@ async function rasterLine(text: string, widthPx: number, signal?: AbortSignal): 
 }
 
 let cachedCjkFont = ''
+/** 随包字体真正支持的码位；ASCII 不在其中，必须走内置 Helvetica。 */
+let cachedCjkCoverage: Set<number> | null = null
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
@@ -353,7 +433,9 @@ async function useCjkFont(pdf: jsPDF, signal?: AbortSignal): Promise<void> {
       const response = await fetch(url, { signal })
       throwIfExportAborted(signal)
       if (!response.ok) return
-      cachedCjkFont = bytesToBase64(new Uint8Array(await response.arrayBuffer()))
+      const buffer = await response.arrayBuffer()
+      cachedCjkCoverage = parseTtfCoverage(buffer)
+      cachedCjkFont = bytesToBase64(new Uint8Array(buffer))
       throwIfExportAborted(signal)
     }
     pdf.addFileToVFS('DroidSansFallback.ttf', cachedCjkFont)
@@ -362,37 +444,11 @@ async function useCjkFont(pdf: jsPDF, signal?: AbortSignal): Promise<void> {
   } catch (error) {
     if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error
     cachedCjkFont = ''
+    cachedCjkCoverage = null
   }
 }
 
 type TableHeadMark = { top: number; height: number; tableTop: number; tableBottom: number }
-
-function canvasPageMarks(el: HTMLElement, canvasHeight: number): { breaks: number[]; headers: TableHeadMark[] } {
-  const root = el.getBoundingClientRect()
-  const scaleY = canvasHeight / Math.max(1, el.scrollHeight)
-  const breaks: number[] = []
-  el.querySelectorAll('.rte-page-break').forEach((node) => {
-    if (!(node instanceof HTMLElement)) return
-    const at = (node.getBoundingClientRect().top - root.top) * scaleY
-    if (at > 40 && at < canvasHeight - 40) breaks.push(Math.round(at))
-  })
-  const headers: TableHeadMark[] = []
-  el.querySelectorAll('table').forEach((table) => {
-    const row = table.querySelector('tr')
-    const cells = row ? [...row.children] : []
-    if (!row || !cells.length || !cells.every((cell) => cell.tagName === 'TH')) return
-    if (cells.some((cell) => (cell as HTMLTableCellElement).rowSpan > 1)) return
-    const tableRect = table.getBoundingClientRect()
-    const rowRect = row.getBoundingClientRect()
-    headers.push({
-      top: (rowRect.top - root.top) * scaleY,
-      height: Math.max(1, rowRect.height * scaleY),
-      tableTop: (tableRect.top - root.top) * scaleY,
-      tableBottom: (tableRect.bottom - root.top) * scaleY,
-    })
-  })
-  return { breaks: breaks.sort((a, b) => a - b), headers }
-}
 
 function stampContinuedTableHead(
   ctx: CanvasRenderingContext2D,
@@ -410,9 +466,28 @@ function stampContinuedTableHead(
   })
 }
 
-function paintChromeText(pdf: jsPDF, text: string, x: number, y: number) {
+/**
+ * 画页眉页脚。
+ *
+ * 随包中文字体没有 ASCII 码位，整串直接交给 Identity-H 会被截断，
+ * 所以按字体分段绘制；没有度量器时退回单字体绘制。
+ */
+function paintChromeText(
+  pdf: jsPDF,
+  text: string,
+  x: number,
+  y: number,
+  measurer?: PdfTextMeasurer,
+  coverage?: Set<number>,
+) {
   const line = text.trim()
   if (!line) return
+  if (measurer) {
+    pdf.setTextColor(78, 89, 105)
+    drawPdfRuns(pdf, measurer, splitPdfTextRuns(line, coverage), x, y, { fontSizePt: 9 })
+    pdf.setTextColor(0, 0, 0)
+    return
+  }
   try {
     pdf.setFont('DroidSansFallback', 'normal')
   } catch {
@@ -505,36 +580,110 @@ export function applyPdfOutline(
   }
 }
 
-/** 目录页：标题 + 条目 + 右对齐页码。 */
-function drawTocPage(
+/** 目录页排版参数：行距 7mm，首页标题区 14mm。 */
+const TOC_LINE_MM = 7
+const TOC_TITLE_MM = 14
+const TOC_FONT_PT = 11
+
+interface TocRow {
+  level: number
+  title: string
+  /** 正文页码（不含目录页偏移），渲染时再加偏移。 */
+  page: number
+}
+
+/** 从正文里取出目录条目（标题与层级在渲染正文之前就能确定，页码稍后回填）。 */
+function collectTocRows(surface: HTMLElement): TocRow[] {
+  const rows: TocRow[] = []
+  for (const node of [...surface.querySelectorAll('h1, h2, h3, h4, h5, h6')]) {
+    if (!(node instanceof HTMLElement)) continue
+    const title = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim()
+    if (!title) continue
+    rows.push({ level: Number(node.tagName.slice(1)) || 1, title: title.slice(0, 200), page: 1 })
+  }
+  return rows
+}
+
+/** 目录需要几页：首页让出标题区，其余页满行。 */
+export function tocPageCount(rowCount: number, usableHeightMm: number): number {
+  if (rowCount <= 0) return 0
+  const firstPageRows = Math.max(1, Math.floor((usableHeightMm - TOC_TITLE_MM) / TOC_LINE_MM))
+  if (rowCount <= firstPageRows) return 1
+  const laterRows = Math.max(1, Math.floor(usableHeightMm / TOC_LINE_MM))
+  return 1 + Math.ceil((rowCount - firstPageRows) / laterRows)
+}
+
+/**
+ * 目录页：标题 + 条目 + 引导点 + 右对齐页码。
+ *
+ * 文字按字体分段绘制：随包中文字体没有 ASCII 码位，
+ * 直接整串绘制会让「1. 覆盖范围」这类条目与页码一起消失。
+ */
+function drawTocPages(
   pdf: jsPDF,
-  entries: PdfOutlineEntry[],
+  rows: TocRow[],
   opts: {
     title: string
     marginLeft: number
     marginTop: number
     usableW: number
-    pageHeight: number
+    usableH: number
+    pageCount: number
     pageOffset: number
+    coverage?: Set<number>
+    measurer: PdfTextMeasurer
   },
 ): void {
-  try {
-    pdf.setFont('DroidSansFallback', 'normal')
-  } catch {
-    /* 字体没载入时用默认字体 */
-  }
-  pdf.setFontSize(18)
-  pdf.setTextColor(29, 33, 41)
-  pdf.text(opts.title, opts.marginLeft, opts.marginTop + 6)
-  pdf.setFontSize(11)
-  pdf.setTextColor(78, 89, 105)
-  let y = opts.marginTop + 20
-  for (const entry of entries) {
-    if (y > opts.pageHeight - 16) break
-    const indent = (entry.level - 1) * 6
-    pdf.text(entry.title.slice(0, 60), opts.marginLeft + indent, y)
-    pdf.text(String(entry.page + opts.pageOffset), opts.marginLeft + opts.usableW, y, { align: 'right' })
-    y += 7
+  const { measurer } = opts
+  const pageNumberTexts = rows.map(row => String(Math.max(1, row.page + opts.pageOffset)))
+  let index = 0
+  for (let page = 0; page < opts.pageCount; page += 1) {
+    pdf.setPage(page + 1)
+    let y = opts.marginTop
+    if (page === 0) {
+      pdf.setTextColor(29, 33, 41)
+      drawPdfRuns(
+        pdf,
+        measurer,
+        splitPdfTextRuns(opts.title, opts.coverage),
+        opts.marginLeft,
+        y + 6,
+        { fontSizePt: 18 },
+      )
+      y += TOC_TITLE_MM
+    }
+    pdf.setTextColor(78, 89, 105)
+    const bottom = opts.marginTop + opts.usableH
+    while (index < rows.length && y + TOC_LINE_MM <= bottom) {
+      const row = rows[index]!
+      const pageText = pageNumberTexts[index] ?? '1'
+      const numberWidth = measurer.width(pageText, 'latin', TOC_FONT_PT)
+      const indent = Math.min(24, (row.level - 1) * 6)
+      const maxTitleWidth = Math.max(20, opts.usableW - indent - numberWidth - 10)
+      const title = truncatePdfText(measurer, row.title, maxTitleWidth, TOC_FONT_PT, opts.coverage)
+      const titleRuns = splitPdfTextRuns(title, opts.coverage)
+      const titleWidth = measurePdfRuns(measurer, titleRuns, TOC_FONT_PT)
+      drawPdfRuns(pdf, measurer, titleRuns, opts.marginLeft + indent, y, { fontSizePt: TOC_FONT_PT })
+      // 引导点：标题与页码之间的空白用点填满。
+      const dotStart = opts.marginLeft + indent + titleWidth + 2
+      const dotEnd = opts.marginLeft + opts.usableW - numberWidth - 2
+      if (dotEnd > dotStart) {
+        const dotWidth = Math.max(0.4, measurer.width('.', 'latin', TOC_FONT_PT))
+        const count = Math.floor((dotEnd - dotStart) / dotWidth)
+        if (count > 0) {
+          pdf.setFont(PDF_LATIN_FONT, 'normal')
+          pdf.setFontSize(TOC_FONT_PT)
+          pdf.setTextColor(170, 178, 190)
+          pdf.text('.'.repeat(count), dotStart, y)
+        }
+      }
+      drawPdfRuns(pdf, measurer, [{ text: pageText, font: 'latin' }], opts.marginLeft + opts.usableW, y, {
+        align: 'right',
+        fontSizePt: TOC_FONT_PT,
+      })
+      y += TOC_LINE_MM
+      index += 1
+    }
   }
   pdf.setTextColor(0, 0, 0)
 }
@@ -562,17 +711,7 @@ export async function buildPdfFromElement(
   const report = (phase: ExportProgressPhase, completed: number, total: number, percent: number) => {
     opts?.onProgress?.({ phase, completed, total, percent })
   }
-  const scale = Math.min(3, Math.max(2, (window.devicePixelRatio || 1) * 1.5))
-  const canvas = await rasterizeElementForExport(el, {
-    scale,
-    maxPixels: opts?.maxPixels,
-    signal,
-    onProgress: progress => {
-      // 正文位图是后续所有页面的源数据，占整个导出流程的前 35%。
-      report(progress.phase, progress.completed, progress.total, Math.round(progress.percent * 0.35))
-    },
-  })
-  throwIfExportAborted(signal)
+  const maxPixels = opts?.maxPixels ?? DEFAULT_EXPORT_PIXEL_BUDGET
 
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -595,155 +734,461 @@ export async function buildPdfFromElement(
   const usableW = pageWidth - marginLeft - marginRight
   const usableH = pageHeight - marginTop - marginBottom
 
-  const imgWmm = usableW
-  // 一张 PDF 页面高度对应多少个 Canvas 像素。
-  const pagePx = Math.max(1, Math.floor((usableH * canvas.width) / imgWmm))
-  report('paginate', 0, 1, 36)
-  await yieldToExportMainThread(signal)
+  // 纸张内容区的像素尺寸。正文宽度不超过它：正文比纸张窄时按原宽度居中排版，
+  // 这样换行与编辑器完全一致，观感不会被拉伸变形。
+  const paperContentWidthPx = mmToPx(usableW)
+  const paperContentHeightPx = mmToPx(usableH)
+  const liveWidth = Math.round(el.getBoundingClientRect?.().width || el.scrollWidth || paperContentWidthPx)
+  const contentWidth = Math.min(paperContentWidthPx, Math.max(160, liveWidth))
 
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  const marks = canvasPageMarks(el, canvas.height)
-  const slices = planPdfSlices({
-    canvasHeight: canvas.height,
-    pagePx,
-    forcedBreaks: marks.breaks,
-    softBreak: ctx
-      ? (startY, preferredEndY) => findSoftBreakY(ctx, canvas.width, startY, preferredEndY, preferredEndY)
-      : undefined,
-  })
-  report('paginate', 1, 1, 40)
+  // 整篇一次性栅格化会长文档直接超过像素预算（640×26045 在 scale2 下就要 6600 万像素），
+  // 改为按「带」出图：每张位图只覆盖若干页，峰值内存被压到一页量级。
+  const perBandPixels = Math.min(maxPixels, 24_000_000)
+  let scale = Math.min(3, Math.max(2, (window.devicePixelRatio || 1) * 1.5))
+  let bandHeightPx = Math.floor(perBandPixels / (contentWidth * scale * scale))
+  if (bandHeightPx < paperContentHeightPx) {
+    const fitted = Math.sqrt(perBandPixels / (contentWidth * paperContentHeightPx))
+    scale = Math.max(1, Math.floor(fitted * 100) / 100)
+    bandHeightPx = Math.floor(perBandPixels / (contentWidth * scale * scale))
+  }
 
-  const chrome = opts?.chrome && !pageChromeIsEmpty(opts.chrome) ? opts.chrome : null
-  const total = Math.max(1, slices.length)
-  // 书签大纲与目录页共用同一份标题清单；目录页插在正文前，正文页码整体后移一页。
-  const outlineEntries = opts?.outline === false ? [] : collectPdfOutline(el, slices, canvas.height)
-  const pageOffset = opts?.toc && outlineEntries.length ? 1 : 0
-  await useCjkFont(pdf, signal)
-  const cjkReady = Boolean(cachedCjkFont)
-  const headerImgs: Array<HTMLCanvasElement | null> = []
-  const footerImgs: Array<HTMLCanvasElement | null> = []
-  if (chrome && !cjkReady) {
-    for (let i = 0; i < total; i += 1) {
-      // 每页页眉页脚都是独立栅格化任务，必须让出主线程并响应取消。
-      await yieldToExportMainThread(signal)
-      const header = headerForPage(chrome, i + 1 + pageOffset)
-      headerImgs.push(header ? await rasterLine(header, canvas.width / scale, signal) : null)
-      const footer = footerForPage(chrome, i + 1 + pageOffset)
-      if (footer || chrome.pageNumber !== 'none') {
-        const line = [
-          footer,
-          formatPageNumber(chrome.pageNumber, i + 1 + pageOffset, total + pageOffset),
+  const surface = buildExportSurface(el, { contentWidth, background: '#ffffff' })
+  try {
+    const bands = planExportBands(surface.blocks, bandHeightPx)
+    const chrome = opts?.chrome && !pageChromeIsEmpty(opts.chrome) ? opts.chrome : null
+    await useCjkFont(pdf, signal)
+    const cjkReady = Boolean(cachedCjkFont)
+    const coverage = cachedCjkCoverage ?? undefined
+    const measurer = createPdfTextMeasurer(pdf)
+    // 目录条目（标题与层级）在渲染正文前就能确定，页码稍后回填；
+    // 目录页数必须先算准，正文页码要整体后移这么多页。
+    const tocRows = opts?.toc ? collectTocRows(surface.surface) : []
+    const pageOffset = tocPageCount(tocRows.length, usableH)
+    if (pageOffset > 1) {
+      // 先把目录页占位建出来，正文随后从第 pageOffset + 1 页开始写。
+      for (let index = 1; index < pageOffset; index += 1) pdf.addPage()
+    }
+
+    const imgWmm = usableW * (contentWidth / paperContentWidthPx)
+    const imgXmm = marginLeft + (usableW - imgWmm) / 2
+    const pagePx = Math.max(1, Math.floor(paperContentHeightPx * scale))
+    const mmPerCssPx = imgWmm / Math.max(1, contentWidth)
+    const mmPerCanvasPx = mmPerCssPx / scale
+
+    const outlineEntries: PdfOutlineEntry[] = []
+    let bodyPage = 0
+
+    if (!bands.length) {
+      // 空正文：只出一页标题。
+      pdf.setFontSize(18)
+      pdf.text(opts?.title || '', marginLeft, marginTop + 6)
+      report('finalize', 1, 1, 100)
+      return pdf.output('blob')
+    }
+
+    for (let bandIndex = 0; bandIndex < bands.length; bandIndex += 1) {
+      const band = bands[bandIndex]!
+      const bandHost = createBandHost(surface, band)
+      let canvas: HTMLCanvasElement | null = null
+      try {
+        report('rasterize', bandIndex, bands.length, Math.round(5 + (bandIndex / bands.length) * 40))
+        const raster = await rasterizeElementForExport(bandHost.host, {
+          scale,
+          maxPixels,
+          signal,
+          windowWidth: contentWidth,
+          backgroundColor: '#ffffff',
+          onProgress: progress => {
+            report(progress.phase, progress.completed, progress.total, Math.round(progress.percent * 0.45))
+          },
+        })
+        throwIfExportAborted(signal)
+        canvas = raster
+
+        const ctx = raster.getContext('2d', { willReadFrequently: true })
+        const marks = bandPageMarks(bandHost.surface, raster.height, scale)
+        const slices = planPdfSlices({
+          canvasHeight: raster.height,
+          pagePx,
+          forcedBreaks: marks.breaks,
+          softBreak: ctx
+            ? (startY, preferredEndY) => findSoftBreakY(ctx, raster.width, startY, preferredEndY, preferredEndY)
+            : undefined,
+        })
+        if (opts?.outline !== false) {
+          outlineEntries.push(...bandOutlineEntries(bandHost.surface, slices, scale, bodyPage + 1))
+        }
+        const items = collectBandTextItems(bandHost.surface, slices, scale, {
+          imgXmm,
+          marginTop,
+          mmPerCssPx,
+          mmPerCanvasPx,
+        })
+
+        let offset = 0
+        for (let index = 0; index < slices.length; index += 1) {
+          const sliceH = slices[index]!
+          await yieldToExportMainThread(signal)
+          const pageCanvas = document.createElement('canvas')
+          pageCanvas.width = raster.width
+          pageCanvas.height = sliceH
+          const pctx = pageCanvas.getContext('2d')
+          if (!pctx) throw new Error(`无法创建 PDF 第 ${bodyPage + index + 1} 页画布，导出已停止`)
+          pctx.fillStyle = '#ffffff'
+          pctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height)
+          pctx.drawImage(raster, 0, offset, raster.width, sliceH, 0, 0, raster.width, sliceH)
+          stampContinuedTableHead(pctx, raster, marks.headers, offset)
+          const imgData = pageCanvas.toDataURL('image/jpeg', 0.93)
+          if (!imgData.startsWith('data:image/jpeg')) {
+            throw new Error(`PDF 第 ${bodyPage + index + 1} 页图像编码失败，未生成不完整文件`)
+          }
+          const sliceHmm = sliceH * mmPerCanvasPx
+          if (bodyPage + index > 0 || pageOffset > 0) pdf.addPage()
+          pdf.addImage(imgData, 'JPEG', imgXmm, marginTop, imgWmm, sliceHmm)
+          // 编码数据已交给 jsPDF，立即释放本页位图，避免正文位图与所有分页位图同时常驻。
+          pageCanvas.width = 1
+          pageCanvas.height = 1
+          drawBandTextLayer(
+            pdf,
+            items,
+            index,
+            bodyPage + index + 1 + pageOffset,
+            measurer,
+            coverage,
+          )
+          offset += sliceH
+        }
+        bodyPage += slices.length
+      } finally {
+        bandHost.dispose()
+        if (canvas) {
+          canvas.width = 1
+          canvas.height = 1
+        }
+      }
+      report('render', bandIndex + 1, bands.length, Math.round(45 + ((bandIndex + 1) / bands.length) * 45))
+    }
+
+    // 页眉页脚在正文全部写完后统一补：总页数这时才确定，「第 X / Y 页」才是对的。
+    if (chrome) {
+      const total = bodyPage + pageOffset
+      for (let index = 0; index < bodyPage; index += 1) {
+        await yieldToExportMainThread(signal)
+        const pageNo = index + 1 + pageOffset
+        const header = headerForPage(chrome, pageNo)
+        const footerLine = [
+          footerForPage(chrome, pageNo),
+          formatPageNumber(chrome.pageNumber, pageNo, total),
         ]
           .filter(Boolean)
           .join('    ')
-        footerImgs.push(line ? await rasterLine(line, canvas.width / scale, signal) : null)
-      } else {
-        footerImgs.push(null)
+        pdf.setPage(pageNo)
+        if (cjkReady) {
+          paintChromeText(pdf, header, marginLeft, 6, measurer, coverage)
+          paintChromeText(pdf, footerLine, marginLeft, pageHeight - 6, measurer, coverage)
+        } else {
+          const headerImg = header ? await rasterLine(header, contentWidth, signal) : null
+          const footerImg = footerLine ? await rasterLine(footerLine, contentWidth, signal) : null
+          drawStrip(pdf, headerImg, marginLeft, Math.max(1, (marginTop - 6) / 2), usableW)
+          if (footerImg) {
+            const footerHmm = (footerImg.height / footerImg.width) * usableW
+            drawStrip(
+              pdf,
+              footerImg,
+              marginLeft,
+              pageHeight - marginBottom + Math.max(1, (marginBottom - footerHmm) / 2),
+              usableW,
+            )
+          }
+        }
       }
-      report('render', i + 1, total, 40 + Math.round(((i + 1) / total) * 10))
     }
-  }
 
-  if (pageOffset) {
-    // 目录页画在第一页上，正文从第二页开始。
-    drawTocPage(pdf, outlineEntries, {
-      title: (opts?.tocTitle || opts?.title || '目录').trim(),
-      marginLeft,
-      marginTop,
-      usableW,
-      pageHeight,
-      pageOffset,
-    })
-  }
-  applyPdfOutline(pdf, outlineEntries, pageOffset)
-
-  if (!slices.length) {
-    if (pageOffset) pdf.addPage()
-    pdf.text(opts?.title || '', marginLeft, marginTop + 6)
-    if (cjkReady && chrome) {
-      paintChromeText(pdf, headerForPage(chrome, 1 + pageOffset), marginLeft, 6)
+    if (pageOffset) {
+      // 目录页在正文写完后再补画：这时页码才是准的。
+      // 条目标题与层级在渲染正文前已取好，这里只回填页码。
+      const rows = tocRows.map((row, index) => ({
+        ...row,
+        page: outlineEntries[index]?.page ?? row.page,
+      }))
+      drawTocPages(pdf, rows, {
+        title: (opts?.tocTitle || opts?.title || '目录').trim(),
+        marginLeft,
+        marginTop,
+        usableW,
+        usableH,
+        pageCount: pageOffset,
+        pageOffset,
+        coverage,
+        measurer,
+      })
     }
-    else drawStrip(pdf, headerImgs[0] || null, marginLeft, 2, usableW)
-    throwIfExportAborted(signal)
+    applyPdfOutline(pdf, outlineEntries, pageOffset)
+
+    report('finalize', 0, 1, 95)
+    await yieldToExportMainThread(signal)
     const blob = pdf.output('blob')
     throwIfExportAborted(signal)
     report('finalize', 1, 1, 100)
     return blob
+  } finally {
+    surface.dispose()
   }
-
-  let offset = 0
-  for (let pageIndex = 0; pageIndex < slices.length; pageIndex += 1) {
-    const sliceH = slices[pageIndex]!
-    // JPEG 编码与 PDF 写入是同步长任务；逐页让出主线程可避免长文档导出完全卡死 UI。
-    await yieldToExportMainThread(signal)
-    const pageCanvas = document.createElement('canvas')
-    pageCanvas.width = canvas.width
-    pageCanvas.height = sliceH
-    const pctx = pageCanvas.getContext('2d')
-    if (!pctx) throw new Error(`无法创建 PDF 第 ${pageIndex + 1} 页画布，导出已停止`)
-    pctx.fillStyle = '#ffffff'
-    pctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height)
-    pctx.drawImage(canvas, 0, offset, canvas.width, sliceH, 0, 0, canvas.width, sliceH)
-    stampContinuedTableHead(pctx, canvas, marks.headers, offset)
-    const imgData = pageCanvas.toDataURL('image/jpeg', 0.93)
-    if (!imgData.startsWith('data:image/jpeg')) {
-      throw new Error(`PDF 第 ${pageIndex + 1} 页图像编码失败，未生成不完整文件`)
-    }
-    const sliceHmm = (sliceH * imgWmm) / canvas.width
-    if (pageIndex > 0 || pageOffset > 0) pdf.addPage()
-    pdf.addImage(imgData, 'JPEG', marginLeft, marginTop, imgWmm, sliceHmm)
-    // 编码数据已交给 jsPDF，立即释放本页位图，避免正文 Canvas 与所有分页 Canvas 同时常驻。
-    pageCanvas.width = 1
-    pageCanvas.height = 1
-    if (cjkReady && chrome) {
-      paintChromeText(pdf, headerForPage(chrome, pageIndex + 1 + pageOffset), marginLeft, 6)
-      const footerLine = [
-        footerForPage(chrome, pageIndex + 1 + pageOffset),
-        formatPageNumber(chrome.pageNumber, pageIndex + 1 + pageOffset, total + pageOffset),
-      ]
-        .filter(Boolean)
-        .join('    ')
-      paintChromeText(pdf, footerLine, marginLeft, pageHeight - 6)
-    } else {
-      drawStrip(pdf, headerImgs[pageIndex] || null, marginLeft, Math.max(1, (marginTop - 6) / 2), usableW)
-      const footer = footerImgs[pageIndex]
-      if (footer) {
-        const footerHmm = (footer.height / footer.width) * usableW
-        drawStrip(pdf, footer, marginLeft, pageHeight - marginBottom + Math.max(1, (marginBottom - footerHmm) / 2), usableW)
-      }
-    }
-    offset += sliceH
-    report('render', pageIndex + 1, total, 50 + Math.round(((pageIndex + 1) / total) * 40))
-  }
-
-  // 防御性完整性校验：任何未来的分页改动若留下正文，都不能再静默返回成功。
-  if (offset > canvas.height || canvas.height - offset > 2) {
-    throw new Error(`PDF 分页不完整：正文高度 ${canvas.height}，已导出高度 ${offset}`)
-  }
-  await addSelectableLayer(pdf, el, canvas, slices, marginLeft, marginTop, imgWmm, signal, pageOffset)
-  report('finalize', 0, 1, 95)
-  await yieldToExportMainThread(signal)
-  const blob = pdf.output('blob')
-  throwIfExportAborted(signal)
-  report('finalize', 1, 1, 100)
-  return blob
 }
 
-/** 在截图之上铺一层可选中的正文，并把外链做成可点击区域。 */
-async function addSelectableLayer(
-  pdf: jsPDF,
-  el: HTMLElement,
-  canvas: HTMLCanvasElement,
+/** 一条带内的强制分页点与跨页表格续表头位置（坐标为位图像素）。 */
+function bandPageMarks(surface: HTMLElement, canvasHeight: number, scale: number) {
+  const root = surface.getBoundingClientRect()
+  const breaks: number[] = []
+  surface.querySelectorAll('.rte-page-break').forEach((node) => {
+    if (!(node instanceof HTMLElement)) return
+    const at = (node.getBoundingClientRect().top - root.top) * scale
+    if (at > 40 && at < canvasHeight - 40) breaks.push(Math.round(at))
+  })
+  const headers: TableHeadMark[] = []
+  surface.querySelectorAll('table').forEach((table) => {
+    const row = table.querySelector('tr')
+    const cells = row ? [...row.children] : []
+    if (!row || !cells.length || !cells.every((cell) => cell.tagName === 'TH')) return
+    if (cells.some((cell) => (cell as HTMLTableCellElement).rowSpan > 1)) return
+    const tableRect = table.getBoundingClientRect()
+    const rowRect = row.getBoundingClientRect()
+    headers.push({
+      top: (rowRect.top - root.top) * scale,
+      height: Math.max(1, rowRect.height * scale),
+      tableTop: (tableRect.top - root.top) * scale,
+      tableBottom: (tableRect.bottom - root.top) * scale,
+    })
+  })
+  return { breaks: breaks.sort((a, b) => a - b), headers }
+}
+
+/** 带内标题 → 全局页码（正文页，1 起）。 */
+function bandOutlineEntries(
+  surface: HTMLElement,
   slices: number[],
-  marginLeft: number,
-  marginTop: number,
-  imgWmm: number,
-  signal?: AbortSignal,
-  pageOffset = 0,
-) {
-  const root = el.getBoundingClientRect()
-  const scaleX = canvas.width / Math.max(1, el.scrollWidth)
-  const scaleY = canvas.height / Math.max(1, el.scrollHeight)
+  scale: number,
+  pageBase: number,
+): PdfOutlineEntry[] {
+  const root = surface.getBoundingClientRect()
+  const entries: PdfOutlineEntry[] = []
+  for (const node of [...surface.querySelectorAll('h1, h2, h3, h4, h5, h6')]) {
+    if (!(node instanceof HTMLElement)) continue
+    const title = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim()
+    if (!title) continue
+    const yPx = (node.getBoundingClientRect().top - root.top) * scale
+    entries.push({
+      level: Number(node.tagName.slice(1)) || 1,
+      title: title.slice(0, 120),
+      page: pageBase + pageIndexOfY(yPx, slices),
+    })
+  }
+  return entries
+}
+
+/** 可选中文字与可点击外链，坐标已换算到页面毫米。 */
+interface BandTextItem {
+  page: number
+  xMm: number
+  yMm: number
+  maxWidthMm: number
+  fontSizePt: number
+  /** 行距（毫米）：文字层按行绘制，选中高亮才与位图里的行对齐。 */
+  lineHeightMm: number
+  text: string
+}
+
+/**
+ * 把一个块级元素按浏览器实际排版拆成「行」。
+ *
+ * 文字层要能对齐位图里的行，选中高亮才不会错位。
+ * 浏览器自己知道换行在哪（Range.getClientRects 每个行盒一个矩形），
+ * 这里先取行盒，再用二分查找把「行的字符区间」求出来，
+ * 最后按全局偏移顺序拼回原文，阅读顺序与原文一致。
+ */
+export function splitElementIntoLines(
+  node: HTMLElement,
+): { text: string; rect: DOMRect; fontSizePx: number }[] {
+  interface Segment {
+    node: Text
+    start: number
+    end: number
+    text: string
+    /** 该文本节点所属元素的字号（行内混排时不同片段字号可能不同）。 */
+    fontSizePx: number
+  }
+  const segments: Segment[] = []
+  let flat = ''
+  const collect = (current: Node) => {
+    for (const child of Array.from(current.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const value = child.nodeValue || ''
+        if (value.trim()) {
+          segments.push({
+            node: child as Text,
+            start: flat.length,
+            end: flat.length + value.length,
+            text: value,
+            fontSizePx:
+              Number.parseFloat(
+                getComputedStyle(child.parentElement ?? node).fontSize,
+              ) || 16,
+          })
+          flat += value
+        }
+        continue
+      }
+      collect(child)
+    }
+  }
+  collect(node)
+  if (!segments.length || !flat.trim()) return []
+
+  const doc = node.ownerDocument
+  const range = doc.createRange()
+
+  // 行盒：Range.getClientRects 按行盒返回矩形。
+  // 元素自身的盒子会横跨多行（高度远大于行高），必须剔掉，否则行数算错。
+  const lineHeightPx =
+    Number.parseFloat(getComputedStyle(node).lineHeight) ||
+    Number.parseFloat(getComputedStyle(node).fontSize) * 1.5 || 24
+  const bands: { top: number; bottom: number }[] = []
+  try {
+    range.selectNodeContents(node)
+    for (const rect of Array.from(range.getClientRects())) {
+      if (rect.height <= 0 || rect.width <= 0) continue
+      if (rect.height > lineHeightPx * 1.8) continue
+      const existing = bands.find(
+        band => Math.abs(band.top - rect.top) <= Math.max(2, lineHeightPx * 0.4),
+      )
+      if (existing) {
+        existing.top = Math.min(existing.top, rect.top)
+        existing.bottom = Math.max(existing.bottom, rect.bottom)
+      } else {
+        bands.push({ top: rect.top, bottom: rect.bottom })
+      }
+    }
+  } catch {
+    /* happy-dom 等环境没有完整 Range 实现时退回单行 */
+  }
+  bands.sort((a, b) => a.top - b.top)
+  if (!bands.length) {
+    const rect = node.getBoundingClientRect()
+    return [
+      {
+        text: flat.replace(/\s+/g, ' ').trim(),
+        rect,
+        fontSizePx:
+          Number.parseFloat(getComputedStyle(node).fontSize) || 16,
+      },
+    ]
+  }
+
+  // 每行：由「每个文本片段落在哪些行」二分得到片段内的行区间，
+  // 再按行聚合、片段按文档顺序拼接，阅读顺序即原文顺序。
+  interface BandFragment {
+    bandIndex: number
+    text: string
+    left: number
+    right: number
+    fontSizePx: number
+  }
+  const bandFragments: BandFragment[][] = bands.map(() => [])
+
+  for (const segment of segments) {
+    const segmentTop = (local: number): number | null => {
+      try {
+        range.setStart(segment.node, local)
+        range.setEnd(segment.node, Math.min(local + 1, segment.text.length))
+        const rect = range.getBoundingClientRect()
+        return rect.height > 0 ? rect.top : null
+      } catch {
+        return null
+      }
+    }
+    const bounds: number[] = []
+    for (let bandIndex = 0; bandIndex < bands.length; bandIndex += 1) {
+      const band = bands[bandIndex]!
+      const threshold = band.top - lineHeightPx * 0.4
+      // 二分找该片段里第一个「顶边不小于 threshold」的字符下标。
+      let low = 0
+      let high = segment.text.length
+      while (low < high) {
+        const mid = (low + high) >> 1
+        const top = segmentTop(mid)
+        if (top !== null && top >= threshold) high = mid
+        else low = mid + 1
+      }
+      bounds.push(low)
+    }
+    for (let bandIndex = 0; bandIndex < bands.length; bandIndex += 1) {
+      const start = bounds[bandIndex]!
+      const end = bandIndex + 1 < bounds.length ? bounds[bandIndex + 1]! : segment.text.length
+      if (end <= start) continue
+      const slice = segment.text.slice(start, end)
+      if (!slice.trim()) continue
+      try {
+        range.setStart(segment.node, start)
+        range.setEnd(segment.node, end)
+        const rect = range.getBoundingClientRect()
+        bandFragments[bandIndex]!.push({
+          bandIndex,
+          text: slice,
+          left: rect.left,
+          right: rect.right,
+          fontSizePx: segment.fontSizePx,
+        })
+      } catch {
+        /* 忽略单个片段的测量失败 */
+      }
+    }
+  }
+
+  const lines: { text: string; rect: DOMRect; fontSizePx: number }[] = []
+  for (let bandIndex = 0; bandIndex < bands.length; bandIndex += 1) {
+    const bucket = bandFragments[bandIndex]!
+    if (!bucket.length) continue
+    const band = bands[bandIndex]!
+    const text = bucket
+      .map(fragment => fragment.text)
+      .join('')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!text) continue
+    const left = Math.min(...bucket.map(fragment => fragment.left))
+    const right = Math.max(...bucket.map(fragment => fragment.right))
+    lines.push({
+      text,
+      rect: new DOMRect(left, band.top, Math.max(1, right - left), band.bottom - band.top),
+      fontSizePx: bucket[0]!.fontSizePx,
+    })
+  }
+  return lines
+}
+
+interface BandLinkItem {
+  page: number
+  xMm: number
+  yMm: number
+  wMm: number
+  hMm: number
+  url: string
+}
+
+/**
+ * 收集一条带里的可选中文字与可点击外链。
+ *
+ * 全部换算到「页面毫米」，与图片层共用同一套比例，文字才会落在图上正确的位置。
+ */
+function collectBandTextItems(
+  surface: HTMLElement,
+  slices: number[],
+  scale: number,
+  geom: { imgXmm: number; marginTop: number; mmPerCssPx: number; mmPerCanvasPx: number },
+): { texts: BandTextItem[]; links: BandLinkItem[] } {
+  const root = surface.getBoundingClientRect()
+  const texts: BandTextItem[] = []
+  const links: BandLinkItem[] = []
   const pageOf = (yPx: number) => {
     let cursor = 0
     for (let page = 0; page < slices.length; page += 1) {
@@ -753,54 +1198,78 @@ async function addSelectableLayer(
     }
     return null
   }
-  const toMm = (px: number) => (px * imgWmm) / Math.max(1, canvas.width)
-  const textNodes = [...el.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li')]
-  for (let index = 0; index < textNodes.length; index += 1) {
-    // 大量段落时文字层也可能成为长任务，按小批次让出主线程并检查取消。
-    if (index % 20 === 0) await yieldToExportMainThread(signal)
-    const node = textNodes[index]!
+  const textSelector = 'p, h1, h2, h3, h4, h5, h6, li, td, th, blockquote, figcaption'
+  for (const node of [...surface.querySelectorAll(textSelector)]) {
     if (!(node instanceof HTMLElement)) continue
-    const text = (node.innerText || '').replace(/\s+/g, ' ').trim()
-    if (!text) continue
-    const rect = node.getBoundingClientRect()
-    const yPx = (rect.top - root.top) * scaleY
-    const found = pageOf(yPx)
-    if (!found) continue
-    pdf.setPage(found.page + 1 + pageOffset)
-    try {
-      pdf.setFont('DroidSansFallback', 'normal')
-    } catch {
-      /* 字体没载入时用默认字体 */
+    // 只取叶子块：li > p 这类嵌套由最内层负责，避免同一段文字被写两遍。
+    if (node.querySelector(textSelector)) continue
+    const lineHeightPx =
+      Number.parseFloat(getComputedStyle(node).lineHeight) ||
+      Math.round((Number.parseFloat(getComputedStyle(node).fontSize) || 16) * 1.5)
+    for (const line of splitElementIntoLines(node)) {
+      const found = pageOf((line.rect.top - root.top) * scale)
+      if (!found) continue
+      const fontSizePx = line.fontSizePx
+      texts.push({
+        page: found.page,
+        xMm: geom.imgXmm + (line.rect.left - root.left) * geom.mmPerCssPx,
+        yMm: geom.marginTop + found.y * geom.mmPerCanvasPx + 1,
+        maxWidthMm: Math.max(10, line.rect.width * geom.mmPerCssPx),
+        fontSizePt: Math.max(6, fontSizePx * geom.mmPerCssPx * (72 / 25.4)),
+        lineHeightMm: Math.max(1.5, lineHeightPx * geom.mmPerCssPx),
+        text: line.text.slice(0, 500),
+      })
     }
-    pdf.setFontSize(Math.max(8, Math.min(16, rect.height * 0.45)))
-    pdf.text(text.slice(0, 500), marginLeft + toMm((rect.left - root.left) * scaleX), marginTop + toMm(found.y) + 4, {
-      renderingMode: 'invisible',
-      maxWidth: Math.max(10, toMm(rect.width * scaleX)),
-    })
   }
-
-  const linkNodes = [...el.querySelectorAll('a[href]')]
-  for (let index = 0; index < linkNodes.length; index += 1) {
-    if (index % 20 === 0) await yieldToExportMainThread(signal)
-    const node = linkNodes[index]!
+  for (const node of [...surface.querySelectorAll('a[href]')]) {
     if (!(node instanceof HTMLAnchorElement)) continue
     const href = node.href
     if (!/^https?:|^mailto:|^tel:/i.test(href)) continue
     const rect = node.getBoundingClientRect()
-    const yPx = (rect.top - root.top) * scaleY
-    const found = pageOf(yPx)
+    const found = pageOf((rect.top - root.top) * scale)
     if (!found) continue
-    pdf.setPage(found.page + 1 + pageOffset)
-    pdf.link(
-      marginLeft + toMm((rect.left - root.left) * scaleX),
-      marginTop + toMm(found.y),
-      Math.max(4, toMm(rect.width * scaleX)),
-      Math.max(3, toMm(rect.height * scaleY)),
-      { url: href },
-    )
+    links.push({
+      page: found.page,
+      xMm: geom.imgXmm + (rect.left - root.left) * geom.mmPerCssPx,
+      yMm: geom.marginTop + found.y * geom.mmPerCanvasPx,
+      wMm: Math.max(4, rect.width * geom.mmPerCssPx),
+      hMm: Math.max(3, rect.height * geom.mmPerCssPx),
+      url: href,
+    })
   }
+  return { texts, links }
 }
 
+/** 把一条带的文字层与链接层写到指定页上。 */
+function drawBandTextLayer(
+  pdf: jsPDF,
+  items: { texts: BandTextItem[]; links: BandLinkItem[] },
+  pageIndex: number,
+  pageNumber: number,
+  measurer: PdfTextMeasurer,
+  coverage?: Set<number>,
+): void {
+  const texts = items.texts.filter(item => item.page === pageIndex)
+  const links = items.links.filter(item => item.page === pageIndex)
+  if (!texts.length && !links.length) return
+  pdf.setPage(pageNumber)
+  if (texts.length) {
+    for (const item of texts) {
+      // 按字体分流成多段再逐段绘制：整串交给单一字体时，
+      // 遇到该字体没有的码位（ASCII 数字落在 CJK 子集之外）会被整串截断，
+      // 于是「第 30 章」只剩「第」。逐段绘制后拉丁字符走 Helvetica，汉字走随包字体。
+      const runs = splitPdfTextRuns(item.text, coverage)
+      if (!runs.length) continue
+      drawPdfRuns(pdf, measurer, runs, item.xMm, item.yMm, {
+        fontSizePt: item.fontSizePt,
+        renderingMode: 'invisible',
+      })
+    }
+  }
+  for (const link of links) {
+    pdf.link(link.xMm, link.yMm, link.wMm, link.hMm, { url: link.url })
+  }
+}
 /** html2canvas 按需加载，进程内只加载一次。 */
 let html2canvasLoader: Promise<typeof html2canvasType> | null = null
 function loadHtml2Canvas(): Promise<typeof html2canvasType> {

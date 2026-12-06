@@ -10,8 +10,10 @@ import type html2canvas from 'html2canvas'
 import {
   ExportPixelBudgetError,
   assertRasterPixelBudget,
+  buildFallbackHost,
   planPdfSlices,
   rasterizeElementForExport,
+  splitElementIntoLines,
   type ExportProgress,
 } from './rteExportPdf'
 
@@ -145,5 +147,84 @@ describe('PNG / PDF 栅格化预算与取消', () => {
     )
     expect(progress.map(value => value.phase)).toEqual(['prepare', 'rasterize', 'rasterize'])
     expect(progress.at(-1)).toMatchObject({ completed: 1, percent: 90 })
+  })
+})
+
+describe('零宽兜底宿主', () => {
+  it('保留正文所在的排版链路，不会退化成裸 div', () => {
+    const root = document.createElement('div')
+    root.className = 'rte-root'
+    root.setAttribute('data-v-8f9639ab', '')
+    const prose = document.createElement('div')
+    prose.className = 'tiptap ProseMirror rte-prose'
+    prose.innerHTML = '<p>正文</p>'
+    root.appendChild(prose)
+    document.body.appendChild(root)
+
+    const host = buildFallbackHost(prose, 794, 600)
+    try {
+      // 兜底宿主必须仍然带 .rte-root 与 scoped 标记，
+      // 否则排版规则失效，标题会退回浏览器默认字号。
+      expect(host.querySelector('.rte-root[data-v-8f9639ab]')).toBeTruthy()
+      expect(host.querySelector('.ProseMirror')).toBeTruthy()
+      expect(host.querySelector('.ProseMirror')!.textContent).toContain('正文')
+    } finally {
+      host.remove()
+    }
+  })
+})
+
+describe('文字层按行拆分', () => {
+  it('把多行段落拆成行，且阅读顺序与原文一致', () => {
+    const para = document.createElement('p')
+    para.textContent = '第一行内容\n第二行内容\n第三行内容'
+    document.body.appendChild(para)
+    try {
+      const lines = splitElementIntoLines(para)
+      expect(lines.length).toBeGreaterThan(0)
+      expect(lines.map(line => line.text).join('')).toContain('第一行内容')
+      // 拆分不得丢字，也不得打乱顺序（行与行之间允许有空白分隔）。
+      const joined = lines.map(line => line.text).join('')
+      expect(joined.replace(/\s+/g, '')).toBe('第一行内容第二行内容第三行内容')
+    } finally {
+      para.remove()
+    }
+  })
+
+  it('空段落不产生行', () => {
+    const para = document.createElement('p')
+    para.textContent = '   '
+    document.body.appendChild(para)
+    try {
+      expect(splitElementIntoLines(para)).toEqual([])
+    } finally {
+      para.remove()
+    }
+  })
+
+  it('行内混排（加粗 + 代码）时文字不丢、不乱序', () => {
+    const para = document.createElement('p')
+    const strong = document.createElement('strong')
+    strong.textContent = '强调'
+    const code = document.createElement('code')
+    code.textContent = 'code'
+    para.append('前文', strong, '中间', code, '后文')
+    document.body.appendChild(para)
+    try {
+      const joined = splitElementIntoLines(para)
+        .map(line => line.text)
+        .join('')
+      expect(joined).toContain('前文')
+      expect(joined).toContain('强调')
+      expect(joined).toContain('中间')
+      expect(joined).toContain('code')
+      expect(joined).toContain('后文')
+      expect(joined.indexOf('前文')).toBeLessThan(joined.indexOf('强调'))
+      expect(joined.indexOf('强调')).toBeLessThan(joined.indexOf('中间'))
+      expect(joined.indexOf('中间')).toBeLessThan(joined.indexOf('code'))
+      expect(joined.indexOf('code')).toBeLessThan(joined.indexOf('后文'))
+    } finally {
+      para.remove()
+    }
   })
 })

@@ -52,6 +52,7 @@
 | [kb-rte-link-preview-server-fetch.md](./kb-rte-link-preview-server-fetch.md) | 链接卡片预览改由服务端抓取（清单 v5 #81 收口）：走 netguard 拒绝内网/元数据地址，封面图转存附件库，前端不再直连第三方 |
 | [rte-video-embed.md](./rte-video-embed.md) | 视频链接直接嵌入播放器：插入链接弹层识别哔哩哔哩 / YouTube / Vimeo / 腾讯视频 / 爱奇艺 / 优酷播放页，一键换成官方播放器 iframe（白名单 + sandbox + 全屏权限） |
 | [rte-selection-bubble-redesign.md](./rte-selection-bubble-redesign.md) | 选区浮动工具条深度改版：自研避让定位（不压吸顶工具栏、不被右侧大纲遮挡）+ 挂 body 不被裁剪 + 按钮图标化 + 次要操作收进「更多」面板 + Telegram Web K 皮肤 |
+| [rte-pdf-export-fidelity.md](./rte-pdf-export-fidelity.md) | 富文本 PDF 导出保真修复：保留编辑器排版链路（`.rte-root[data-v]` 祖先链）+ 分带位图渲染 + 文字层按字体分流与按行对齐 + 导出前排版保真自检 |
 | [share-lifecycle-states.md](./share-lifecycle-states.md) | 分享链接的四种状态（清单 v3 #61）：撤销改软撤销并区分「已撤销 / 已过期 / 已使用 / 不存在」，失效原因码与访客说明页 |
 | [base-engine-多维表格技术方案.md](./base-engine-多维表格技术方案.md) | 多维表格 Base Engine 技术方案：领域模型、字段注册表、查询/公式引擎、实时协同与富文本融合路径 |
 | [base-engine-多维表格验收报告.md](./base-engine-多维表格验收报告.md) | 多维表格 Base Engine 重构验收报告：交付清单、逐项证据、门禁结果与已知限制 |

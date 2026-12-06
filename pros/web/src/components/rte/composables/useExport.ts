@@ -291,7 +291,7 @@ async function exportAsPng() {
   try {
     // 重型栅格化与 PDF 模块仅在真正导出时加载，保持编辑器首屏的动态拆包策略。
     const {
-      rasterizeElementForExport,
+      rasterizeSurfaceForExport,
       throwIfExportAborted,
       yieldToExportMainThread,
     } = await import('../../../utils/rteExportPdf')
@@ -304,7 +304,7 @@ async function exportAsPng() {
     }
     // 栅格化期间注入一次性剔除样式：协作光标、修订高亮、评论底色不进画面。
     const canvas = await withExportCleanStyles(exportCleanOptions.value, () =>
-      rasterizeElementForExport(el, {
+      rasterizeSurfaceForExport(el, {
         scale: 2,
         signal: controller.signal,
         onProgress: updateExportProgress,
