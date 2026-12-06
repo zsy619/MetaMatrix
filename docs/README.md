@@ -44,6 +44,7 @@
 | [kb-rte-security-p0-batch.md](./kb-rte-security-p0-batch.md) | 安全与健壮性 P0 批次：访问日志 token 脱敏、上传 magic bytes + 读取侧内联白名单、SSRF 守卫与外链图片转存、载荷嵌套深度上限、越权测试用例库、序列化往返幂等、客户端时钟、超大文档前端预检、正文版本记录不跨文档污染、未知节点降级、关联表结构变更对内嵌块的影响 |
 | [knowledge-embedded-row-permission.md](./knowledge-embedded-row-permission.md) | 分享链路与内嵌多维表格的行数据边界（清单 v5 #34 Stage 1）：禁止复制时剥离内嵌表格行数据与行指纹、保留字段与视图结构、分享页占位提示；附 Stage 2 行级权限任务单 |
 | [kb-rte-optimization-v5-status.md](./kb-rte-optimization-v5-status.md) | 清单 v5 的 P0 逐条落地状态、门禁结果、部署阻塞说明与下一批建议顺序 |
+| [share-export-whitelist.md](./share-export-whitelist.md) | 分享页导出白名单真正生效：按白名单提供导出入口、导出前服务端报备、导出动作必留痕（无项目时写活动日志兜底） |
 | [base-engine-多维表格技术方案.md](./base-engine-多维表格技术方案.md) | 多维表格 Base Engine 技术方案：领域模型、字段注册表、查询/公式引擎、实时协同与富文本融合路径 |
 | [base-engine-多维表格验收报告.md](./base-engine-多维表格验收报告.md) | 多维表格 Base Engine 重构验收报告：交付清单、逐项证据、门禁结果与已知限制 |
 | [base-engine-多维表格-三方对照复盘.md](./base-engine-多维表格-三方对照复盘.md) | 多维表格三方对照复盘：ChatGPT 文档编辑器方案 ↔ 多维表格原始规范 ↔ 本项目实现，含写路径前后性能实测与后续计划 |

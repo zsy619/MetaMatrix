@@ -16,6 +16,10 @@ import SheetPreview from '../components/knowledge/SheetPreview.vue'
 import AppLoading from '../components/common/AppLoading.vue'
 import { sanitizeShareHtml } from '../utils/rteHtmlSanitize'
 import { formatDateTime, formatDate } from '../utils/formatDate'
+import { reportShareExportAttempt } from '../api/shareExportPolicy'
+import type { ShareExportFormat } from '../api/shareExportPolicy'
+import { shareExportFormats, shareExportLabel } from '../utils/shareExportOptions'
+import { downloadBlob, runShareExport } from '../utils/shareExportRunner'
 
 const route = useRoute()
 const doc = ref<SharedDoc | null>(null)
@@ -26,6 +30,7 @@ const needsPassword = ref(false)
 const commentText = ref('')
 const comments = ref<{ id: string; content: string; createdAt: string }[]>([])
 const editing = ref(false)
+const contentRef = ref<HTMLElement | null>(null)
 const editHtml = ref('')
 const saving = ref(false)
 
@@ -63,6 +68,42 @@ const sharePolicy = computed(
 )
 const exportsBlocked = computed(() => sharePolicy.value?.exportsBlocked === true)
 const allowedExports = computed(() => sharePolicy.value?.allowedExports ?? [])
+/** 分享页真正展示的导出格式（白名单为空 / 完全禁止时不展示任何入口）。 */
+const exportFormats = computed(() => shareExportFormats(sharePolicy.value))
+const exporting = ref('')
+
+/**
+ * 访客导出：先向服务端报备并确认策略允许，再在浏览器里生成文件。
+ *
+ * 服务端每次导出动作都会留痕（share.export / share.export.blocked），
+ * 所以这里的上报不能省——它是「谁在什么时候把正文带走了」的唯一定位点。
+ */
+async function onExport(format: ShareExportFormat) {
+  if (exportsBlocked.value || !exportFormats.value.includes(format)) {
+    ElMessage.warning('该分享不允许导出')
+    return
+  }
+  const token = String(route.params.token || '')
+  const allowed = await reportShareExportAttempt(token, format)
+  if (!allowed) {
+    ElMessage.warning(`该分享不允许导出${shareExportLabel(format)}`)
+    return
+  }
+  exporting.value = format
+  try {
+    const { blob, filename } = await runShareExport({
+      html: safeHtml.value,
+      title: doc.value?.title || '未命名文档',
+      format,
+      element: contentRef.value,
+    })
+    downloadBlob(blob, filename)
+  } catch (error) {
+    ElMessage.error(`导出${shareExportLabel(format)}失败：${(error as Error)?.message || '未知错误'}`)
+  } finally {
+    exporting.value = ''
+  }
+}
 /** 内容类型：doc | canvas | mindmap | sheet。 */
 const kind = computed(() => doc.value?.kind ?? 'doc')
 /** 正文是否已解锁（导图 / 表格没有 HTML 正文）。 */
@@ -198,6 +239,22 @@ onMounted(() => {
         <el-tag v-else-if="allowedExports.length" size="small" type="info">
           可导出 {{ allowedExports.join(' / ') }}
         </el-tag>
+        <el-dropdown v-if="exportFormats.length" trigger="click" @command="onExport">
+          <el-button size="small" :loading="!!exporting">
+            导出 {{ exporting ? shareExportLabel(exporting as ShareExportFormat) : '' }}
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="item in exportFormats"
+                :key="item"
+                :command="item"
+              >
+                {{ shareExportLabel(item) }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button v-if="canEdit" size="small" @click="editing = !editing">
           {{ editing ? '预览' : '编辑' }}
         </el-button>
@@ -223,7 +280,12 @@ onMounted(() => {
           placeholder="直接编辑正文 HTML"
         />
       </div>
-      <div v-else-if="kind === 'doc'" class="rte-doc-surface share-view__content" v-html="safeHtml"></div>
+      <div
+        v-else-if="kind === 'doc'"
+        ref="contentRef"
+        class="rte-doc-surface share-view__content"
+        v-html="safeHtml"
+      ></div>
 
       <section v-if="canComment" class="share-view__comments">
         <h3>评论</h3>

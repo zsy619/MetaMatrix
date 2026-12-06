@@ -140,10 +140,51 @@ func (s *KnowledgeService) RecordShareExportAttempt(token, format string) (bool,
 	if !allowed {
 		eventType = "share.export.blocked"
 	}
-	if share.ProjectID != uuid.Nil && share.DocumentID != nil {
+	detail := maskShareToken(share.Token) + " " + format
+	if projectID := s.shareEventProjectID(share); projectID != uuid.Nil {
 		// 审计里不写 token：分享链接本身就是访问凭证，事件表会被导出。
-		_ = s.AppendEvent(s.db, share.ProjectID, eventType, nil, share.DocumentID, share.CreatedBy,
-			maskShareToken(share.Token)+" "+format)
+		_ = s.AppendEvent(s.db, projectID, eventType, nil, share.DocumentID, share.CreatedBy, detail)
+		return allowed, nil
 	}
+	// 文档与分享都不属于任何项目：事件表（project_id 非空）写不进去，
+	// 改写活动日志——**导出动作必须留痕**，哪怕只能记在分享创建者名下。
+	status := "success"
+	if !allowed {
+		status = "failure"
+	}
+	NewActivityService(s.db).Record(model.ActivityLog{
+		UserID:   share.CreatedBy,
+		Category: "operation",
+		Action:   eventType,
+		Status:   status,
+		Method:   "POST",
+		Path:     "/knowledge/shares/:token/export-attempt",
+		Detail:   detail,
+	})
 	return allowed, nil
+}
+
+// shareEventProjectID 找分享事件应该归属的项目。
+//
+// 分享记录上的 project_id 可能是空的（文档没挂在项目下时创建分享），
+// 这时事件表（project_id 非空 + 外键）写不进去，导出动作就**没有任何留痕**。
+// 兜底：回查文档所属项目。
+func (s *KnowledgeService) shareEventProjectID(share *model.KnowledgeShare) uuid.UUID {
+	if share == nil {
+		return uuid.Nil
+	}
+	if share.ProjectID != uuid.Nil {
+		return share.ProjectID
+	}
+	if share.DocumentID == nil {
+		return uuid.Nil
+	}
+	var doc model.CanvasDocument
+	if err := s.db.Select("id, project_id").Where("id = ?", *share.DocumentID).First(&doc).Error; err != nil {
+		return uuid.Nil
+	}
+	if doc.ProjectID == nil {
+		return uuid.Nil
+	}
+	return *doc.ProjectID
 }
