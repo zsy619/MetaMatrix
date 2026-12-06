@@ -37,6 +37,7 @@ import WriteAssist from './WriteAssist.vue'
 import MeetingMinutesDialog from './MeetingMinutesDialog.vue'
 import ShareDialog from './ShareDialog.vue'
 import DocPolicyPanel from './DocPolicyPanel.vue'
+import DocPerfPanel from './DocPerfPanel.vue'
 // 图标库按需加载。
 const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 import IconGlyph from '../common/IconGlyph.vue'
@@ -51,6 +52,7 @@ import {
   patchDocumentBlocks,
 } from '../../api/documents'
 import { diffBlockPatches, mergeDisjointBlockEdits } from '../../utils/rteBlockPatch'
+import { markPerfStage, startPerfSession } from '../../utils/rtePerfSession'
 import { neighborsForSurface } from '../../utils/docNav'
 import { apiRequestBlob, getToken } from '../../api/http'
 import { LiveCollabSession, collabLinkText, createCollabYDoc } from './collab/yDocCollab'
@@ -80,7 +82,7 @@ import { friendlyApiMessage } from '../../utils/apiMessage'
 import { htmlToMarkdown } from '../../utils/rteExportMd'
 import { addHighlight, getDocPolicy, getNeighbors, getReadingState, listDocPresence, putReadingState, type DocPerson } from '../../api/knowledgeExpand'
 import { plainSensitiveKinds } from '../../utils/sensitivePlain'
-import { recordSave } from '../../utils/rtePerfMetrics'
+import { recordSave, resetSaveMetrics } from '../../utils/rtePerfMetrics'
 import { createAutoFlush } from '../../utils/rteAutoFlush'
 import { clearUnsaved, stashUnsaved, takeUnsaved } from '../../utils/rteCrashRecovery'
 import { claimDocTab } from '../../utils/rteExpand'
@@ -432,6 +434,9 @@ function readSourceFile(raw: unknown) {
 
 async function load() {
   loading.value = true
+  // 关键路径指标会话：一次打开 = 一个会话（清单 v6 #86）
+  startPerfSession()
+  resetSaveMetrics()
   try {
     doc.value = await getDocument(props.documentId)
     const data = doc.value.currentData as { html?: string; sourceFile?: unknown }
@@ -456,6 +461,7 @@ async function load() {
   } finally {
     loading.value = false
     await nextTick()
+    markPerfStage('firstPaint')
     void probeLinkedSheets()
   }
 }
@@ -559,6 +565,8 @@ async function startLiveCollab(token: string, ydoc: YDoc): Promise<boolean> {
       const writable = isCollabWritable(info)
       const changed = collabWritable.value !== writable
       collabWritable.value = writable
+      // 协同握手完成 = 协同就绪（清单 v6 #86）
+      markPerfStage('collabReady')
       if (changed && !writable) {
         ElMessage.info('当前是只读协同，无法编辑正文')
       }
@@ -1759,6 +1767,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         @click="onEditorClick"
         @mouseup="onSelectionChange"
         @focusout="onEditorBlur"
+        @ready="markPerfStage('editable')"
       />
       <aside class="doc-view__sidebar">
         <el-tabs v-model="sidebarTab" class="doc-view__tabs">
@@ -1895,6 +1904,8 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
           </el-tab-pane>
         </el-tabs>
       </aside>
+      <!-- 关键路径指标看板（清单 v6 #86）：浮在正文与大纲之间，不遮挡大纲条目 -->
+      <DocPerfPanel />
     </div>
     <OfficePreviewDialog
       v-model="sourcePreviewOpen"
@@ -2120,6 +2131,8 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 .doc-view__body.is-focus .doc-view__sidebar { display: none; }
 .doc-view__body {
   position: relative;
+  /* 指标看板右偏移：让开 300px 的大纲侧栏（聚焦模式下侧栏隐藏，回到 18px） */
+  --doc-perf-right: 316px;
   border-top: 1px solid var(--glass-ring, rgba(15, 23, 42, 0.09));
   flex: 1;
   display: flex;
@@ -2127,6 +2140,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   overflow: auto;
   background: transparent;
 }
+.doc-view__body.is-focus { --doc-perf-right: 18px; }
 .doc-view__editor {
   flex: 1;
   min-width: 0;

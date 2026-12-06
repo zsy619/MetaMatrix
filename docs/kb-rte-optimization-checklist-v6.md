@@ -125,8 +125,12 @@
     `pros/web/src/components/rte/composables/useMediaLibrary.ts`。
 84. ⬜ 保存写入放大统计：同一文档多次保存的合并比例进埋点。
 85. ⬜ 会话健康提示：长时间编辑后节点数 / 装饰数膨胀提醒。
-86. 🟡 采集层已有（`rtePerfMetrics.ts` 的 `measureOpen`（firstPaint / editable / collabReady）
-    与保存成功 / 失败 / 冲突计数），缺的是把这些指标汇总成可看的面板。
+86. ✅ **关键路径指标看板**：新增会话层 `pros/web/src/utils/rtePerfSession.ts`
+    （`startPerfSession` / `markPerfStage` / `perfSessionSnapshot` / `subscribePerfSession`），
+    把 `rtePerfMetrics.ts` 已有的打开三段计时与保存计数收成「一次打开 = 一个会话」；
+    新增 `pros/web/src/components/knowledge/DocPerfPanel.vue`（右下角悬浮 chip，
+    展开显示首屏 / 可编辑 / 协同就绪耗时与保存成功 / 失败 / 冲突数）；
+    `DocView.vue` 在加载开始打首屏点、编辑器 `ready` 打可编辑点、协同 `onHello` 打就绪点。
 87. 🟡 前端错误上报服务端**已存在**（`pros/web/src/utils/errorReport.ts` + `POST /client-errors`），
     本清单原判定有误；缺口改为「按版本聚类与告警」。
 88. ⬜ 接口失败退避策略统一（429 / 5xx 指数退避 + 抖动）。
@@ -151,10 +155,10 @@
 
 ## 统计
 
-- 本批落地 5 条：#41 目录树筛选器组合状态持久化、#81 字数统计下沉 Worker、#83 图片压缩走 Worker、
-  #94 前后端接口契约测试、#96 一键回滚。
+- 本批落地 6 条：#41 目录树筛选器组合状态持久化、#81 字数统计下沉 Worker、#83 图片压缩走 Worker、
+  #86 关键路径指标看板、#94 前后端接口契约测试、#96 一键回滚。
 - 判定需要修订 6 条：#3（写协调已有）、#4（三态策略层已有）、#21（依赖跨表引用本身）、
   #24（错误码已有，缺可读化）、#31（块锁插件与提示已有）、#87（上报链路已存在）。
-- 待办 89 条，其中 P0 级 8 条：#1 #42 #82 #86 #91 #92 #93 #96→已完成，剩 #1 #42 #82 #86 #91 #92 #93。
-- 建议下一批先做：#82 块级流式渲染 → #86 关键路径埋点看板 → #42 目录树类型ahead → #92 视觉回归 → #76 Webhook。
+- 待办 88 条，其中 P0 级 8 条：#1 #42 #82 #86 #91 #92 #93 #96→已完成，剩 #1 #42 #82 #91 #92 #93。
+- 建议下一批先做：#82 块级流式渲染 → #42 目录树类型ahead → #92 视觉回归 → #76 Webhook → #91 黄金回归用例。
 

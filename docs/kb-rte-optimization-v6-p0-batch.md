@@ -100,11 +100,62 @@
 - 实测（服务器 `/tmp/mm-rb-test` 影子目录，未碰生产目录）：
   前端目录成功从 `web` 换回 `web.bak.20260101-000000`，当前版本存为 `web.failed.20261206-222112`。
 
-## 遗留
+## 遗留（第二批）
 
 - 筛选状态只存浏览器本地，未跨设备同步（对应 v6 #43）。
 - Worker 结果异步回来，面板上的「行数 / 汉字 / 英文词」比打开面板晚一个事件循环；
   首屏用同步值兜底，不出现空白。
 - 段落 / 标题计数仍在主线程遍历文档树（开销小），真正的大头（正则分词）已移出。
 - #82 块级流式渲染、#83 图片处理 Worker 尚未做，风险最高的一批仍待落地。
+
+---
+
+## 第三批：#86 关键路径指标看板
+
+### 改动
+
+- 新增 `pros/web/src/utils/rtePerfSession.ts`：
+  `startPerfSession()`（一次文档打开 = 一个会话）、`markPerfStage(stage)`（首屏 / 可编辑 /
+  协同就绪，重复打点以首次为准）、`perfSessionSnapshot()`、`subscribePerfSession(fn)`。
+  计时与保存计数仍复用 `rtePerfMetrics.ts`，不重复造采集层。
+- 新增 `pros/web/src/components/knowledge/DocPerfPanel.vue`：
+  右下角悬浮 chip「指标」，展开为 12px 圆角浮层，六行：
+  首屏可见 / 可编辑 / 协同就绪 / 保存次数 / 保存失败 / 版本冲突。
+  令牌全部取 `--tg-*`；右偏移由宿主给 `--doc-perf-right`，
+  `DocView.vue` 的 `.doc-view__body` 设为 `316px`（让开 300px 大纲侧栏），
+  聚焦模式（`.is-focus`）回落 `18px`；`bottom: 130px` 让开正文底部常驻的页面设置条。
+- `pros/web/src/components/RichTextEditor.vue`：`defineEmits` 增加 `ready`，
+  在 `editorReady` 变为 true 时广播（编辑器实例已可编辑）。
+- `pros/web/src/components/knowledge/DocView.vue`：
+  `load()` 开头 `startPerfSession()` + `resetSaveMetrics()`（切文档不串数据），
+  `finally` 里 `await nextTick()` 后打 `firstPaint`；模板 `@ready` 打 `editable`；
+  协同 `onHello` 回调打 `collabReady`；面板挂在 `.doc-view__body` 内。
+
+### 测试
+
+- `pros/web/src/utils/rtePerfSession.test.ts`（4 例）：打点可见、重复打点以首次为准、
+  订阅 / 退订、保存计数。
+- `pros/web/src/components/knowledge/DocPerfPanel.test.ts`（1 例）：默认收起，
+  展开后三段耗时与保存计数可见，未打点阶段显示占位符。
+
+### 活体验证（Playwright + 系统 Chrome，项目 `dc81685b-…` 文档 `0ba9737b-…`）
+
+- 指标 chip 文案「指标」，展开面板 `box {x:916, y:573, w:208, h:198}`；
+- 面板行实测：`首屏可见 77 ms` / `可编辑 427 ms` / `协同就绪 —`（未开协同）/
+  `保存次数 0` / `保存失败 0` / `版本冲突 0`；
+- 面板落在正文纸张与右侧大纲之间的空档（x 916~1124），不遮挡大纲条目与底部设置条；
+- 页面控制台错误 0 条。截图：`/tmp/v6-perf-panel.png`。
+
+### 门禁
+
+- `cd pros/web && npx vitest run` → 423 文件 / 3049 通过 / 1 跳过 / 0 失败。
+- `cd pros/web && npx vue-tsc -b --pretty false` → 0 error。
+- `cd pros/api && go build ./... && go test ./internal/service/...` → ok（本轮后端无改动）。
+
+## 遗留（第三批）
+
+- 指标只在本地内存，刷新即清零；要跨会话留存需落库或写 localStorage（下一批 #84 / #98）。
+- 「协同就绪」只有开启协同编辑才有值，单人编辑时恒为占位符。
+- 面板当前面向开发排障，未做「谁可见」的控制（生产对所有用户可见），
+  后续应接到权限或环境开关（对应 #97 特性开关审计）。
 

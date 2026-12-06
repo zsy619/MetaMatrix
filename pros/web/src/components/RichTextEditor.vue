@@ -370,6 +370,8 @@ const emit = defineEmits<{
   'update:title': [title: string]
   focus: []
   blur: []
+  /** 编辑器实例已就绪（可编辑）——宿主用来打「可编辑」关键路径指标点。 */
+  ready: []
 }>()
 
 const localTitle = ref(props.title ?? '')
@@ -1324,6 +1326,15 @@ const editor = useRteExtensions({
   mentionBaseEmbed: (nodeId: string) => resolveBaseEmbed(nodeId),
   reapplyTableFilter: (ed, transaction, appended) => reapplyTableFilter(ed as never, transaction, appended),
 })
+
+// 编辑器就绪广播：宿主据此打点「可编辑」耗时（清单 v6 #86）。
+watch(
+  editorReady,
+  (ready) => {
+    if (ready) emit('ready')
+  },
+  { immediate: true },
+)
 
 // 命令层：命令面板（⌘K）、快捷键自定义、多段选择（清单 #1 / #2 / #3 / #94）
 const commandLayer = useRteCommandLayer(editor)
