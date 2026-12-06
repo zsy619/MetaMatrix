@@ -1735,6 +1735,9 @@ watch(
   (value) => {
     const ed = editor.value
     if (!ed) return
+    // 分片挂载期间（清单 v6 #82）：正文还没挂完，
+    // 外部任何一次 setContent 都会把已挂载的片段冲掉。宁可等挂完再应用。
+    if (hydrating.value) return
     // 外部内容同样要先按 schema 处理「不认识的组件」：
     // 父级 / 服务端 / 协同回写的 HTML 里可能有当前版本不认识的块，
     // 直接 setContent 会被解析成普通段落，保存后原结构丢失。

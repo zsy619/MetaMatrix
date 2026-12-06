@@ -340,3 +340,54 @@
   因为组件测试需要 happy-dom 且大部分依赖真实浏览器环境。
 - 门禁目前是**手动执行**（`npm run test:coverage`），CI 里尚未加独立 job。
 - `@vitest/coverage-v8` 由 npm 安装（registry 直连可用），离线环境需预置缓存。
+
+---
+
+## 第八批：#82 超长文档分片挂载
+
+### 改动
+
+- 新增 `pros/web/src/utils/rteLongDoc.ts`（纯逻辑，7 条单测）
+  - `LONG_DOC_BLOCK_THRESHOLD = 1500`：顶层块超过这个数才启用分片，普通文档完全不受影响；
+  - `LONG_DOC_CHUNK_BLOCKS = 120`：单片最多 120 个顶层块；
+  - `splitTopLevelHtml(html)`：只切**顶层块**，段落 / 标题 / 表格 / 列表各成一片，
+    列表内部的 `<li>` 不会被切开（否则 HTML 结构会坏）；顶层注释直接跳过；
+  - `chunkTopLevelHtml(html, chunkSize)` / `countTopLevelBlocks(html)` / `needsChunkedHydration(html)`。
+- `pros/web/src/components/RichTextEditor.vue`
+  - `initialEditorContent()`：首片随初始内容交给编辑器，其余片进待挂载队列；
+    **协同文档（`props.collabDocument`）不参与分片**，全文由 Y.Doc 持有；
+  - `appendHydrationChunk()`：用 ProseMirror `parseSlice` + `tr.insert(doc.content.size, …)` 追加，
+    事务带 `setMeta('addToHistory', false)` —— 追加内容不进撤销历史，
+    用户按 ⌘Z 不会把正文撤没；
+  - `scheduleHydrationStep()`：优先 `requestIdleCallback`（超时 200ms），不可用时回落 `setTimeout`；
+  - 挂载期间：**不可编辑**（`setEditable(false)`）、**不向外发 HTML**（`scheduleHtmlEmit.flush` 直接 return）、
+    **不接受外部 `setContent`**（`props.modelValue` watch 在 `hydrating` 期间直接 return）；
+  - 挂完补尾段、把完整正文一次性交回宿主（`emit('update:modelValue')`）、恢复可编辑；
+  - 追加失败（结构不兼容等）时**回退整篇 `setContent`** —— 宁可慢，也不能丢正文；
+  - 模板新增 `.rte-boot` 进度提示：「正在载入长文档 2/14」。
+
+### 验证
+
+浏览器实测（Playwright + 系统 Chrome headless，临时文档 1600 段，测完已删除）：
+
+- 挂载过程：133ms 时编辑器 0 块 → 772ms 时 240 块（提示「正在载入长文档 2/14」，`contenteditable=false`）
+  → 894ms 时 1080 块（9/14）→ 1016ms 时 1600 块（`contenteditable=true`）；
+- 撤销安全：挂载完成后按 ⌘Z，块数保持 1600（追加内容不在撤销历史里）；
+  打字 `ZZTEST` 后按 ⌘Z 只撤销这一次输入，块数仍是 1600；
+- 服务端内容完整：挂载完成后自动保存的正文 1600 段（`<p` 计数 1600，`saveVersion=5`），
+  **没有出现半截正文被写进库**；
+- 控制台无 pageerror。
+
+### 门禁
+
+- `cd pros/web && npx vitest run` → 426 文件 / 3075 通过 / 1 跳过 / 0 失败。
+- `cd pros/web && npx vue-tsc -b --pretty false` → 0 error。
+- `cd pros/api && go build ./... && go test ./internal/...` → 全绿（本批前端改动，后端无改动）。
+
+### 遗留（第八批）
+
+- 分片只在**顶层块**维度切，块内超长内容（一张大图、一个巨型表格）仍会在首片里一次性解析；
+  要彻底解决需要块内再分片（块级懒加载），本批未做。
+- 阈值 1500 / 单片 120 是经验值，未做线上数据驱动的调优。
+- 挂载期间的进度只在编辑器内部提示，宿主（`DocView`）没有接 `hydration` 事件做全局进度条。
+- 未在真实「十万字」文档（>10 万段）上压测，只在 1600 段规模验证。
