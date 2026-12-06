@@ -10,7 +10,18 @@
 #   2) 构建：scripts/build-release.sh（前端 dist + 后端跨平台二进制）
 #   3) 前端：rsync 到 web.new/，再原子换目录（旧目录留时间戳备份）
 #   4) 后端：scp 新二进制，备份旧的，再 ./api.sh restart
-#   5) 验证：/health 200、首页引用的 bundle 已更新
+#   5) 验证：在**服务器内**用 --resolve 直连 Caddy，检查站点 /api/health 与首页 bundle
+#
+# 域名约定（2026-12-06 起）：Web 与 API 同域
+#   站点（Web + /api 反代）：https://metamatrix.api.yy24365.online
+#   前端产物以 VITE_API_BASE=/api 构建，因此 API 的实际基址是 <站点>/api
+#   旧域名保留为兼容别名，可用 DEPLOY_SITE_HOSTS 覆盖：
+#     DEPLOY_SITE_HOSTS="metamatrix.api.yy24365.online metamatrix.yy24365.online metamatrix.yy24365.com"
+#
+# 为什么验证放在服务器内：
+#   公网 443 曾被云侧入方向规则阻断（TCP 可连、TLS 握手读 0 字节），
+#   本机 curl 会误报「部署失败」，而服务器内 --resolve 127.0.0.1 的结果才是真实服务状态。
+#   域名尚未解析 / 没有证书时，脚本会给出警告但不会把已完成的替换判成失败。
 #
 # 服务器约定：/home/metamatrix/web（Caddy 静态托管）、/home/metamatrix/api（含 api.sh）
 # 不触碰服务器上的数据库与数据文件；失败时脚本直接退出，不做半成品替换。
@@ -20,6 +31,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/output"
 HOST="${DEPLOY_HOST:-root@101.132.237.173}"
+# 站点域名列表：第一个是主域，其余是兼容别名。至少要有一个域名通过校验。
+SITE_HOSTS="${DEPLOY_SITE_HOSTS:-metamatrix.api.yy24365.online metamatrix.yy24365.online metamatrix.yy24365.com}"
 # DEPLOY_SSH_OPTS 允许额外传 ssh 选项，例如走本地代理：
 #   DEPLOY_SSH_OPTS="-o ProxyCommand=nc -x 127.0.0.1:7897 -X connect %h %p"
 # 用数组承接，避免含空格的选项被拆散。
@@ -106,20 +119,37 @@ ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" "cd '${API_DIR}' && cp linux-amd64
 
 # ---------- 4) 验证 ----------
 sleep 3
-log "验证生产接口…"
-curl -fsS https://metamatrix.api.yy24365.com/health || die "生产 /health 未返回 200"
-# 站点域的 /api 必须反代到后端（去掉 /api 前缀），否则前端同源请求会拿到 SPA 的 index.html。
-if curl -fsS -o /dev/null "https://metamatrix.yy24365.com/api/health"; then
-  log "站点域 /api 反代正常"
+log "验证生产服务（在服务器内直连 Caddy）…"
+# 后端进程本身必须活着：这一条与域名、证书无关，失败就是真失败。
+ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" 'curl -fsS -o /dev/null http://127.0.0.1:3000/health' \
+  || die "后端 /health 未返回 200（服务未起来，请看 /home/metamatrix/api/logs/api.log）"
+log "后端 /health 200"
+
+# 逐个域名校验：/api/health（反代必须剥掉 /api 前缀）+ 首页 bundle。
+# 域名没解析或没证书时 curl 会失败，这里只警告——替换已经完成，不能因为域名问题判部署失败。
+OK_HOSTS=0
+for site in $SITE_HOSTS; do
+  api_code="$(ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" \
+    "curl -s -o /dev/null -w '%{http_code}' -m 8 --resolve '${site}:443:127.0.0.1' 'https://${site}/api/health'" 2>/dev/null || echo 000)"
+  bundle="$(ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" \
+    "curl -s -m 8 --resolve '${site}:443:127.0.0.1' 'https://${site}/' | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1" 2>/dev/null || true)"
+  if [ "$api_code" = "200" ] && [ -n "$bundle" ]; then
+    OK_HOSTS=$((OK_HOSTS + 1))
+    if [ -f "$OUT/web/assets/$(basename "$bundle")" ]; then
+      log "✔ ${site}：/api/health 200，bundle ${bundle}（与本地产物一致）"
+    else
+      log "✔ ${site}：/api/health 200，bundle ${bundle}（与本地产物不一致，检查 Caddy 缓存/目录）"
+    fi
+  else
+    log "⚠ ${site}：/api/health=${api_code} bundle='${bundle}'（域名未解析 / 无证书 / Caddy 未配置该站点）"
+  fi
+done
+
+if [ "$OK_HOSTS" -eq 0 ]; then
+  log "警告：没有任何站点域名通过校验。产物与后端均已更新，但对外访问可能仍不可用。"
+  log "  排查：1) 域名 A 记录是否指向本服务器；2) Caddy 是否已为该域名签出证书；"
+  log "        3) Caddyfile 是否包含 handle_path /api/* { reverse_proxy 127.0.0.1:3000 }"
 else
-  log "警告：站点域 /api 反代异常，请检查 Caddyfile 是否包含 handle /api/* { uri strip_prefix /api }"
-fi
-log "验证生产首页…"
-BUNDLE="$(curl -fsS https://metamatrix.yy24365.com/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1)"
-[ -n "${BUNDLE}" ] || die "首页未取到 bundle 文件名"
-if [ -f "$OUT/web/assets/$(basename "${BUNDLE}")" ]; then
-  log "生产 bundle：${BUNDLE}（与本地产物一致）"
-else
-  log "生产 bundle：${BUNDLE}（与本地产物不一致，请检查 Caddy 缓存/目录）"
+  log "通过校验的站点域名：${OK_HOSTS} 个"
 fi
 log "部署完成（备份时间戳 ${STAMP}）"

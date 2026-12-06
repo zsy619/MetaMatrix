@@ -11,9 +11,49 @@
 
 1. 前端：rsync 到 `/home/metamatrix/web.new/`，再原子换目录，旧目录留 `web.bak.<时间戳>` 备份；
 2. 后端：`metamatrix-api.new` 上传后备份成 `metamatrix-api.bak.<时间戳>`，替换并 `./api.sh restart`；
-3. 验证：`https://metamatrix.api.yy24365.com/health` 返回 200，首页引用的 bundle 与本次构建一致。
+3. 验证：**在服务器内**用 `curl --resolve <host>:443:127.0.0.1` 检查站点 `/api/health` 与首页 bundle
+   （公网 443 曾被云侧阻断，本机 curl 会误报；域名未解析 / 无证书时脚本只警告，不判失败）。
 
 不触碰服务器上的数据库与数据文件。
+
+## 一·补、域名与拓扑（2026-12-06 20:06 起）
+
+- **Web 与 API 同域**：主域 `https://metamatrix.api.yy24365.online`，
+  站点根路径给前端 SPA，`/api/*` 剥掉前缀后反代到 `127.0.0.1:3000`。
+  前端产物以 `VITE_API_BASE=/api` 构建（`scripts/build-release.sh` 已固定），
+  因此 **API 的实际基址是 `<站点>/api`**，不再需要跨域，也不再依赖独立的 API 域。
+- 兼容别名（同一条 Caddy 站点块）：`metamatrix.yy24365.online`、`metamatrix.yy24365.com`。
+- 旧 API 域 `metamatrix.api.yy24365.com` 保留为纯反代（根路径即 API），
+  供老 bundle 与第三方嵌入继续调用。
+- Caddy 站点块（`/home/cms/cmd/caddy/Caddyfile`，改动前已备份 `Caddyfile.bak.<时间戳>`）：
+
+  ```caddy
+  https://metamatrix.api.yy24365.online, https://metamatrix.yy24365.online, https://metamatrix.yy24365.com {
+  	encode zstd gzip
+  	root * /home/metamatrix/web
+
+  	handle_path /api/* {
+  		reverse_proxy 127.0.0.1:3000
+  	}
+
+  	handle {
+  		try_files {path} /index.html
+  		file_server
+  	}
+  }
+
+  https://metamatrix.api.yy24365.com {
+  	encode zstd gzip
+  	reverse_proxy http://[::1]:3000
+  }
+  ```
+
+- 部署脚本域名可通过 `DEPLOY_SITE_HOSTS` 覆盖，默认
+  `metamatrix.api.yy24365.online metamatrix.yy24365.online metamatrix.yy24365.com`。
+- **当前阻塞**：`yy24365.online` 在公共 DNS 是 **NXDOMAIN**（8.8.8.8 / 223.5.5.5 实测 Status 3），
+  域名未注册或未加解析，因此 Caddy 拿不到证书，`.online` 站点 TLS 握手直接失败。
+  需要先在域名服务商处把 `metamatrix.api.yy24365.online`（建议连同 `metamatrix.yy24365.online`）
+  的 A 记录指向 `101.132.237.173`，Caddy 会在下次握手时自动签发证书。
 
 ## 二、当前的网络现实（2026-12-06 实测，12:12 更新）
 
