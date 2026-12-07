@@ -132,3 +132,45 @@ gh secret set PROD_SSH_KNOWN_HOSTS --repo zsy619/MetaMatrix
 - `PROD_SSH_KNOWN_HOSTS` 不填时用 `ssh-keyscan`，理论上可被中间人替换；
 - 部署只替换前端目录与后端二进制，**不回滚数据库**；若本次发布带 schema 变更，必须先在本地演练（`scripts/migrate-drill.test.sh`）；
 - 旧目录/旧二进制备份保留在服务器上，需要手工清理。
+
+## 六、生产站点拓扑（2026-12-07 调整）
+
+Caddy 配置在服务器 `/home/cms/cmd/caddy/Caddyfile`（`admin off`，改完需 `killall caddy` +
+`nohup ./caddy run` 重启；改动前务必备份 Caddyfile）。
+
+四个站点现在都是「Web + API 同域」，前端产物以 `VITE_API_BASE=/api` 构建，
+因此 Caddy 只需把 `/api/*` 剥掉前缀后反代到后端（后端路由本身不带 `/api` 前缀）：
+
+- `https://metamatrix.api.yy24365.online`（**主域：用户指定的 Web 入口**）
+- `https://metamatrix.yy24365.online`
+- `https://metamatrix.api.yy24365.com`
+- `https://metamatrix.yy24365.com`
+
+每个站点的写法（其余为 SPA 静态托管）：
+
+```
+https://metamatrix.api.yy24365.online {
+	root * /home/metamatrix/web
+	encode zstd gzip
+	handle_path /api/* {
+		reverse_proxy http://[::1]:3000
+	}
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}
+```
+
+验证（**在服务器内直连**，公网 443 可能被云侧入方向规则阻断，本机 curl 会误报）：
+
+```bash
+for h in metamatrix.api.yy24365.online metamatrix.yy24365.online \
+         metamatrix.api.yy24365.com metamatrix.yy24365.com; do
+  echo "$h web=$(curl -s -o /dev/null -w '%{http_code}' --resolve $h:443:127.0.0.1 https://$h/)" \
+       "api=$(curl -s -o /dev/null -w '%{http_code}' --resolve $h:443:127.0.0.1 https://$h/api/health)"
+done
+```
+
+注意：主域改造前 `metamatrix.api.yy24365.online` 只反代 API，访问根路径会 404，
+`scripts/deploy-prod.sh` 的站点校验也会把它标为不通过；改造后四域名均为 `web=200 api=200`。
