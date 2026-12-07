@@ -15,6 +15,10 @@ type InlineMark = {
   strike?: boolean
   code?: boolean
   footnoteId?: string
+  /** 超链接目标（外部 URL）。 */
+  link?: string
+  /** 高亮颜色（Word 的荧光笔）。 */
+  highlight?: string
 }
 
 type Run = { text: string; marks: InlineMark }
@@ -39,6 +43,33 @@ function mergeMarks(a: InlineMark, b: InlineMark): InlineMark {
   return { ...a, ...b }
 }
 
+/**
+ * 一次 docx 构建期间的上下文（超链接关系表）。
+ *
+ * `runsToXml` 是纯函数，但超链接必须写进 `word/_rels/document.xml.rels`，
+ * 且关系 id 要和正文里的 `r:id` 对得上；用构建期上下文传递最直接。
+ */
+type DocxContext = {
+  /** 外部超链接关系：id → target。 */
+  linkRels: Array<{ id: string; target: string }>
+  /** 自增序号，避免和 styles / numbering / footnotes 的 id 撞车。 */
+  linkSeq: number
+}
+
+let activeContext: DocxContext | null = null
+
+/** 登记一个外部超链接，返回关系 id（同一个 URL 复用同一个关系）。 */
+function registerLink(href: string): string {
+  const target = href.trim()
+  if (!target || !activeContext) return ''
+  const existing = activeContext.linkRels.find((item) => item.target === target)
+  if (existing) return existing.id
+  activeContext.linkSeq += 1
+  const id = `rIdL${activeContext.linkSeq}`
+  activeContext.linkRels.push({ id, target })
+  return id
+}
+
 function runsToXml(runs: Run[]): string {
   if (!runs.length) {
     return '<w:r><w:t xml:space="preserve"></w:t></w:r>'
@@ -54,11 +85,20 @@ function runsToXml(runs: Run[]): string {
         pr.push('<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>')
         pr.push('<w:sz w:val="20"/>')
       }
+      if (r.marks.highlight) {
+        pr.push(`<w:highlight w:val="${r.marks.highlight}"/>`)
+      }
+      const rid = r.marks.link ? registerLink(r.marks.link) : ''
+      if (rid) {
+        if (!r.marks.underline) pr.push('<w:u w:val="single"/>')
+        pr.push('<w:color w:val="3390EC"/>')
+      }
       if (r.marks.footnoteId) {
         return `<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="${r.marks.footnoteId}"/></w:r>`
       }
       const rPr = pr.length ? `<w:rPr>${pr.join('')}</w:rPr>` : ''
-      return `<w:r>${rPr}<w:t xml:space="preserve">${xmlEscape(r.text)}</w:t></w:r>`
+      const run = `<w:r>${rPr}<w:t xml:space="preserve">${xmlEscape(r.text)}</w:t></w:r>`
+      return rid ? `<w:hyperlink r:id="${rid}">${run}</w:hyperlink>` : run
     })
     .join('')
 }
@@ -96,6 +136,11 @@ function collectRuns(node: Node, inherited: InlineMark = {}): Run[] {
     if (tag === 'u') next = mergeMarks(next, { underline: true })
     if (tag === 's' || tag === 'strike' || tag === 'del') next = mergeMarks(next, { strike: true })
     if (tag === 'code') next = mergeMarks(next, { code: true })
+    if (tag === 'mark') next = mergeMarks(next, { highlight: 'yellow' })
+    if (tag === 'a') {
+      const href = el.getAttribute('href') || ''
+      if (href) next = mergeMarks(next, { link: href })
+    }
     if (tag === 'br') {
       out.push({ text: '\n', marks })
       return
@@ -523,6 +568,60 @@ function dataUrlToMedia(src: string): MediaData | null {
   }
 }
 
+/** 远程图片 → data URL（供 docx 内嵌）。失败返回 null，调用方退回 alt 文字。 */
+async function fetchRemoteImageAsDataUrl(src: string, timeoutMs = 8000): Promise<string | null> {
+  if (!/^https?:\/\//i.test(src)) return null
+  if (typeof fetch !== 'function') return null
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetch(src, { signal: controller.signal, mode: 'cors' })
+    if (!response.ok) return null
+    const blob = await response.blob()
+    if (!blob.size || blob.size > 12 * 1024 * 1024) return null
+    const buffer = new Uint8Array(await blob.arrayBuffer())
+    let binary = ''
+    const chunk = 0x8000
+    for (let index = 0; index < buffer.length; index += chunk) {
+      binary += String.fromCharCode(...buffer.subarray(index, index + chunk))
+    }
+    const mime = (blob.type || 'image/png').split(';')[0] || 'image/png'
+    return `data:${mime};base64,${btoa(binary)}`
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * 把正文里的外链图片换成 data URL，让 docx 能真正内嵌图片。
+ *
+ * 抓取失败（跨域、无权限、超时）时保留原 src，导出时退化成 alt 文字，不中断整篇导出。
+ */
+export async function inlineRemoteImages(
+  root: HTMLElement,
+  options: { limit?: number; timeoutMs?: number } = {},
+): Promise<{ inlined: number; failed: number }> {
+  const limit = options.limit ?? 24
+  const images = Array.from(root.querySelectorAll('img'))
+  let inlined = 0
+  let failed = 0
+  for (const img of images) {
+    if (inlined >= limit) break
+    const src = img.getAttribute('src') || ''
+    if (!/^https?:\/\//i.test(src)) continue
+    const dataUrl = await fetchRemoteImageAsDataUrl(src, options.timeoutMs)
+    if (dataUrl) {
+      img.setAttribute('src', dataUrl)
+      inlined += 1
+    } else {
+      failed += 1
+    }
+  }
+  return { inlined, failed }
+}
+
 /** 内嵌图片的 OOXML（w:drawing → a:blip r:embed）。 */
 function imageXml(opts: {
   rid: string
@@ -680,61 +779,68 @@ export async function buildDocxBlob(opts: {
   const mediaFiles: { name: string; bytes: Uint8Array; ext: string }[] = []
   const mediaRels: { id: string; target: string }[] = []
   let footnotesXml = ''
-
-  if (opts.bodyHtml && typeof DOMParser !== 'undefined') {
-    try {
-      const doc = new DOMParser().parseFromString(
-        `<div id="rte-docx-root">${opts.bodyHtml}</div>`,
-        'text/html',
-      )
-      const root = doc.getElementById('rte-docx-root') || doc.body
-      const footnotes: Array<{ id: string; text: string }> = []
-      root.querySelectorAll('[data-fn-text]').forEach((el) => {
-        if (el.getAttribute('data-fn-place') === 'end') return
-        const id = String(footnotes.length + 1)
-        el.setAttribute('data-fn-export-id', id)
-        footnotes.push({ id, text: el.getAttribute('data-fn-text') || '' })
-      })
-      const endnotes: string[] = []
-      root.querySelectorAll('[data-fn-place="end"]').forEach((el, index) => {
-        endnotes.push(`${index + 1}. ${el.getAttribute('data-fn-text') || ''}`)
-      })
-      const blocks = parseBlocks(root as HTMLElement)
-      if (footnotes.length) {
-        const notesXml = footnotes
-          .map(
-            (note) =>
-              `<w:footnote w:id="${note.id}"><w:p><w:r><w:t>${xmlEscape(note.text)}</w:t></w:r></w:p></w:footnote>`,
-          )
-          .join('')
-        footnotesXml =
-          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-          `<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
-          `<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>` +
-          `<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>` +
-          notesXml +
-          `</w:footnotes>`
+  const context: DocxContext = { linkRels: [], linkSeq: 0 }
+  activeContext = context
+  try {
+    if (opts.bodyHtml && typeof DOMParser !== 'undefined') {
+      try {
+        const doc = new DOMParser().parseFromString(
+          `<div id="rte-docx-root">${opts.bodyHtml}</div>`,
+          'text/html',
+        )
+        const root = doc.getElementById('rte-docx-root') || doc.body
+        // 外链图片先转成 data URL，docx 才能内嵌（失败则退回 alt 文字）。
+        await inlineRemoteImages(root as HTMLElement)
+        const footnotes: Array<{ id: string; text: string }> = []
+        root.querySelectorAll('[data-fn-text]').forEach((el) => {
+          if (el.getAttribute('data-fn-place') === 'end') return
+          const id = String(footnotes.length + 1)
+          el.setAttribute('data-fn-export-id', id)
+          footnotes.push({ id, text: el.getAttribute('data-fn-text') || '' })
+        })
+        const endnotes: string[] = []
+        root.querySelectorAll('[data-fn-place="end"]').forEach((el, index) => {
+          endnotes.push(`${index + 1}. ${el.getAttribute('data-fn-text') || ''}`)
+        })
+        const blocks = parseBlocks(root as HTMLElement)
+        if (footnotes.length) {
+          const notesXml = footnotes
+            .map(
+              (note) =>
+                `<w:footnote w:id="${note.id}"><w:p><w:r><w:t>${xmlEscape(note.text)}</w:t></w:r></w:p></w:footnote>`,
+            )
+            .join('')
+          footnotesXml =
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+            `<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+            `<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>` +
+            `<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>` +
+            notesXml +
+            `</w:footnotes>`
+        }
+        // 图片块 → media 关系（rId3 起，避开 styles / numbering）
+        let mediaSeq = 0
+        const resolveImage = (block: Extract<Block, { kind: 'image' }>) => {
+          const data = dataUrlToMedia(block.src)
+          if (!data) return null
+          mediaSeq += 1
+          const rid = `rId${2 + mediaSeq}`
+          const fileName = `image${mediaSeq}.${data.ext}`
+          mediaFiles.push({ name: fileName, bytes: data.bytes, ext: data.ext })
+          mediaRels.push({ id: rid, target: `media/${fileName}` })
+          return { rid }
+        }
+        bodyXml = blocksToBodyXml(blocks, resolveImage)
+        if (endnotes.length) {
+          bodyXml += paraXml([{ text: '尾注', marks: { bold: true } }])
+          bodyXml += endnotes.map((line) => paraXml([{ text: line, marks: {} }])).join('')
+        }
+      } catch {
+        bodyXml = ''
       }
-      // 图片块 → media 关系（rId3 起，避开 styles / numbering）
-      let mediaSeq = 0
-      const resolveImage = (block: Extract<Block, { kind: 'image' }>) => {
-        const data = dataUrlToMedia(block.src)
-        if (!data) return null
-        mediaSeq += 1
-        const rid = `rId${2 + mediaSeq}`
-        const fileName = `image${mediaSeq}.${data.ext}`
-        mediaFiles.push({ name: fileName, bytes: data.bytes, ext: data.ext })
-        mediaRels.push({ id: rid, target: `media/${fileName}` })
-        return { rid }
-      }
-      bodyXml = blocksToBodyXml(blocks, resolveImage)
-      if (endnotes.length) {
-        bodyXml += paraXml([{ text: '尾注', marks: { bold: true } }])
-        bodyXml += endnotes.map((line) => paraXml([{ text: line, marks: {} }])).join('')
-      }
-    } catch {
-      bodyXml = ''
     }
+  } finally {
+    activeContext = null
   }
 
   if (!bodyXml) {
@@ -792,12 +898,22 @@ export async function buildDocxBlob(opts: {
     )
     .join('')
 
+  const linkRelXml = context.linkRels
+    .map(
+      (item) =>
+        `<Relationship Id="${item.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEscape(
+          item.target,
+        )}" TargetMode="External"/>`,
+    )
+    .join('')
+
   const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
   ${footnotesXml ? '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>' : ''}
   ${mediaRelXml}
+  ${linkRelXml}
 </Relationships>`
 
   const zip = new JSZip()

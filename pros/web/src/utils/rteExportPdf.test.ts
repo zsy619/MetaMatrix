@@ -11,11 +11,27 @@ import {
   ExportPixelBudgetError,
   assertRasterPixelBudget,
   buildFallbackHost,
+  pickSafeRasterScale,
   planPdfSlices,
   rasterizeElementForExport,
   splitElementIntoLines,
   type ExportProgress,
 } from './rteExportPdf'
+
+describe('栅格化缩放比例挑选', () => {
+  it('预算内保持原比例', () => {
+    expect(pickSafeRasterScale(800, 600, 2, 64_000_000)).toBe(2)
+  })
+
+  it('超预算时降到 1 倍', () => {
+    // 2 倍需要 66677760 像素，超过 64M 预算；1 倍只有 16669440 像素。
+    expect(pickSafeRasterScale(4000, 10417, 2, 64_000_000)).toBe(1)
+  })
+
+  it('1 倍也放不下时返回 null', () => {
+    expect(pickSafeRasterScale(20_000, 20_000, 2, 64_000_000)).toBeNull()
+  })
+})
 
 function fakeElement(width = 100, height = 100): HTMLElement {
   return {
@@ -66,10 +82,22 @@ describe('PDF 分页完整性', () => {
 })
 
 describe('PNG / PDF 栅格化预算与取消', () => {
-  it('预栅格化超预算时明确报错且不调用重型栅格化', async () => {
+  it('预栅格化超预算时先降到 1 倍而不是直接失败', async () => {
+    const rasterize = vi.fn(async (_element: HTMLElement, _options?: unknown) => fakeCanvas())
+    await rasterizeElementForExport(
+      fakeElement(1_000, 1_000),
+      { scale: 2, maxPixels: 1_000_000 },
+      rasterize as unknown as typeof html2canvas,
+    )
+    expect(rasterize).toHaveBeenCalledTimes(1)
+    const usedOptions = rasterize.mock.calls[0]?.[1] as { scale: number } | undefined
+    expect(usedOptions?.scale).toBe(1)
+  })
+
+  it('1 倍仍超预算时明确报错且不调用重型栅格化', async () => {
     const rasterize = vi.fn(async () => fakeCanvas())
     const promise = rasterizeElementForExport(
-      fakeElement(1_000, 1_000),
+      fakeElement(2_000, 2_000),
       { scale: 2, maxPixels: 1_000_000 },
       rasterize as unknown as typeof html2canvas,
     )

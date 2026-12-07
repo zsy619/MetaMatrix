@@ -18,6 +18,7 @@ import { buildWordStatsPanelData } from '../../utils/rteWordStats'
 import { formatExportStats } from '../../utils/rteExportStats'
 import IconGlyph from '../common/IconGlyph.vue'
 import { EXPORT_MENU_ICONS, IMPORT_MENU_ICONS } from '../../utils/rteExportMenuIcons'
+import { EXPORT_IMAGE_MARGIN_PRESETS } from '../../utils/rteExportImageMargin'
 
 const injected = inject(RTE_BINDINGS)
 if (!injected) throw new Error('RteToolbar 必须放在 RichTextEditor 里')
@@ -1699,6 +1700,30 @@ function toggleChartGroupMenu(key: string) {
                   />
                   <span data-rte-own>PDF 插入目录页</span>
                 </label>
+                <div data-rte-own class="rte-export-margin">
+                  <span data-rte-own class="rte-export-margin__label">图片边距</span>
+                  <div
+                    data-rte-own
+                    class="rte-export-margin__group"
+                    role="radiogroup"
+                    aria-label="导出图片边距"
+                  >
+                    <button
+                      v-for="preset in EXPORT_IMAGE_MARGIN_PRESETS"
+                      :key="preset.id"
+                      data-rte-own
+                      type="button"
+                      role="radio"
+                      class="rte-export-margin__item"
+                      :class="{ 'is-active': rte.exportImageMargin === preset.id }"
+                      :aria-checked="rte.exportImageMargin === preset.id"
+                      :title="`图片边距：${preset.label}（${preset.px}px）`"
+                      @click.stop="rte.setExportImageMargin?.(preset.id)"
+                    >
+                      {{ preset.label }}
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </Teleport>

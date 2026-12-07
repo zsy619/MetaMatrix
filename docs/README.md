@@ -39,6 +39,7 @@
 | [kb-rte-optimization-checklist-v4.md](./kb-rte-optimization-checklist-v4.md) | 知识库 / 富文本 深度优化知识点清单 v4（100 条，本轮落地 7 条，其余未做） |
 | [kb-rte-optimization-checklist-v6.md](./kb-rte-optimization-checklist-v6.md) | 知识库 / 富文本 深度优化知识点清单 v6（100 条，避开 v1–v5；本批落地 #41 筛选器状态持久化、#81 字数统计 Worker） |
 | [rte-export-menu-icons.md](./rte-export-menu-icons.md) | 富文本导入 / 导出菜单改用系统图标库的彩色字符图标（12 项，无背景底板） |
+| [rte-export-format-fidelity.md](./rte-export-format-fidelity.md) | 富文本导出 9 种格式保真核对与修复：html2canvas 现代 CSS 消毒（PNG / PDF 不再整篇失败）、长文档 PNG 自动降采样、Word 超链接 / 荧光笔 / 外链图内嵌、导出图片四档边距设置 |
 | [kb-rte-optimization-v6-p0-batch.md](./kb-rte-optimization-v6-p0-batch.md) | 清单 v6 首批落地记录：#41 目录树筛选器状态持久化、#81 字数统计下沉 Worker，含活体验证数据与遗留 |
 | [kb-rte-optimization-p0p1-batch.md](./kb-rte-optimization-p0p1-batch.md) | 知识库 / 富文本 P0+P1 批次落地记录：8 模块 30+ 功能点、TipTap v3 命令 API 迁移修复、活体验证数据与下一批任务单 |
 | [kb-rte-optimization-p0p1-batch-2.md](./kb-rte-optimization-p0p1-batch-2.md) | 知识库 / 富文本 第二批落地：清单 v2 的 9 条 P0（8 条完成 + 1 条分阶段）、块级增量保存新接口、引用重映射、检索与分享权限二次校验、迁移演练与体积门禁进 CI |

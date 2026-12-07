@@ -14,7 +14,7 @@ import {
   RTE_AFTER_EXPORT_EVENT,
   RTE_BEFORE_EXPORT_EVENT,
 } from '../../../extensions/echartsBlock'
-import { pickExportSurface } from '../../../utils/rteExportPdf'
+import { DEFAULT_EXPORT_PIXEL_BUDGET, pickExportSurface } from '../../../utils/rteExportPdf'
 import { exportFileBasename } from '../../../utils/rteExportName'
 import {
   applyExportCleanOptions,
@@ -26,6 +26,13 @@ import {
 } from '../../../utils/rteExportPrep'
 import { exportSingleFileHtml } from '../../../utils/rteExportHtmlSingle'
 import { exportEpub } from '../../../utils/rteExportEpub'
+import {
+  DEFAULT_EXPORT_IMAGE_MARGIN,
+  exportImageMarginPx,
+  fitMarginToBudget,
+  padCanvasWithMargin,
+  type ExportImageMarginId,
+} from '../../../utils/rteExportImageMargin'
 
 /** 导出菜单与 HTML / 文本 / Markdown / PNG / PDF / Word。 */
 export function useExport(deps: {
@@ -53,6 +60,8 @@ const exportCleanOptions = ref<Required<ExportCleanOptions>>({ ...DEFAULT_EXPORT
 const exportPdfOutline = ref(true)
 /** PDF 是否在正文前插入一页带页码的目录。 */
 const exportPdfToc = ref(false)
+/** 导出图片（PNG）的边距档位。 */
+const exportImageMargin = ref<ExportImageMarginId>(DEFAULT_EXPORT_IMAGE_MARGIN)
 /** PNG / PDF 的真实阶段进度；工具栏或其他调用方可直接订阅，不使用计时器伪造百分比。 */
 const exportProgress = ref(0)
 const exportPhase = ref('')
@@ -98,6 +107,11 @@ function closeExportMenu() {
 /** 改一项导出剔除开关。 */
 function setExportCleanOption(key: keyof ExportCleanOptions, value: boolean) {
   exportCleanOptions.value = { ...exportCleanOptions.value, [key]: value }
+}
+
+/** 设置导出图片的边距档位。 */
+function setExportImageMargin(id: ExportImageMarginId) {
+  exportImageMargin.value = id
 }
 
 function onExportMenu() {
@@ -303,19 +317,30 @@ async function exportAsPng() {
       el.appendChild(filterNote)
     }
     // 栅格化期间注入一次性剔除样式：协作光标、修订高亮、评论底色不进画面。
+    const paper = exportPaperColor(!!deps.rootEl.value?.classList.contains('is-dark-editor'))
     const canvas = await withExportCleanStyles(exportCleanOptions.value, () =>
       rasterizeSurfaceForExport(el, {
         scale: 2,
         signal: controller.signal,
         onProgress: updateExportProgress,
-        backgroundColor: exportPaperColor(!!deps.rootEl.value?.classList.contains('is-dark-editor')),
+        backgroundColor: paper,
       }),
     )
     filterNote?.remove()
     filterNote = null
+    // 边距按栅格化的实际比例换算成位图像素；预算不够时自动收窄，不因此让导出失败。
+    const cssWidth = Math.max(160, Math.round(el.getBoundingClientRect?.().width || 0))
+    const rasterScale = cssWidth > 0 && canvas.width > 0 ? canvas.width / cssWidth : 1
+    const marginPx = fitMarginToBudget(
+      canvas.width,
+      canvas.height,
+      Math.round(exportImageMarginPx(exportImageMargin.value) * (rasterScale || 1)),
+      DEFAULT_EXPORT_PIXEL_BUDGET,
+    )
+    const output = padCanvasWithMargin(canvas, marginPx, paper)
     updateExportProgress({ phase: 'render', percent: 92 })
     await yieldToExportMainThread(controller.signal)
-    const dataUrl = canvas.toDataURL('image/png')
+    const dataUrl = output.toDataURL('image/png')
     if (!dataUrl.startsWith('data:image/png')) throw new Error('PNG 图像编码失败，未生成文件')
     throwIfExportAborted(controller.signal)
     // 编码完成后仍让出一次主线程，确保此时发出的取消也不会落入成功下载分支。
@@ -532,6 +557,10 @@ async function exportAsEpub() {
     exportPdfOutline,
     /** PDF 是否插入目录页。 */
     exportPdfToc,
+    /** 导出图片（PNG）的边距档位。 */
+    exportImageMargin,
+    /** 设置导出图片的边距档位。 */
+    setExportImageMargin,
     cancelExport,
     closeExportMenu,
     onExportMenu,

@@ -6688,6 +6688,8 @@ const {
   setExportCleanOption,
   exportPdfOutline,
   exportPdfToc,
+  exportImageMargin,
+  setExportImageMargin,
 } = useExport({
   editor,
   title: localTitle,
@@ -8817,6 +8819,8 @@ provideRteBindings({
   setExportCleanOption,
   exportPdfOutline,
   exportPdfToc,
+  exportImageMargin,
+  setExportImageMargin,
   exportAsMarkdown,
   openMarkdownPreviewDialog: () => {
     const ed = editor.value

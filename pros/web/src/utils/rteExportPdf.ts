@@ -20,6 +20,7 @@ import {
   NEUTRAL_STYLE,
   planExportBands,
 } from './rteExportSurface'
+import { installComputedStyleSanitizer } from './rteExportCssSanitize'
 
 /**
  * 单个正文 Canvas 的像素预算。
@@ -102,6 +103,28 @@ export function assertRasterPixelBudget(
   }
 }
 
+/**
+ * 在像素预算内挑一个可用的缩放比例。
+ *
+ * 长文档按 2 倍缩放整篇栅格化会直接超出预算（曾经 64M 上限下 2.4 万字文档导出失败），
+ * 这里退而求其次：先降到 1 倍（DPI 打印级），只有 1 倍仍然超预算才报错。
+ * 返回 null 表示 1 倍也放不下，调用方应给出明确失败提示。
+ */
+export function pickSafeRasterScale(
+  width: number,
+  height: number,
+  requestedScale: number,
+  maxPixels = DEFAULT_EXPORT_PIXEL_BUDGET,
+): number | null {
+  const safeWidth = Math.max(1, Math.ceil(width))
+  const safeHeight = Math.max(1, Math.ceil(height))
+  const requested = Math.max(0.01, requestedScale)
+  const fits = (scale: number) => Math.ceil(safeWidth * scale) * Math.ceil(safeHeight * scale) <= maxPixels
+  if (fits(requested)) return requested
+  if (fits(1)) return 1
+  return null
+}
+
 /** 把分页、文字层等长循环切成宏任务，让取消点击和进度绘制有机会进入主线程。 */
 export async function yieldToExportMainThread(signal?: AbortSignal): Promise<void> {
   throwIfExportAborted(signal)
@@ -162,7 +185,7 @@ export async function rasterizeElementForExport(
 ): Promise<HTMLCanvasElement> {
   // html2canvas 约 1MB，按需加载：只有真的导出时才拉进来。
   const rasterize = rasterizeImpl ?? (await loadHtml2Canvas())
-  const scale = options.scale ?? 2
+  const requestedScale = options.scale ?? 2
   const maxPixels = options.maxPixels ?? DEFAULT_EXPORT_PIXEL_BUDGET
   const signal = options.signal
   const report = (phase: ExportProgressPhase, completed: number, percent: number) => {
@@ -174,7 +197,13 @@ export async function rasterizeElementForExport(
   const box = exportLayoutBox(el)
   const width = box.width
   const height = Math.max(box.height, Math.ceil(el.scrollHeight || 0))
-  assertRasterPixelBudget(width, height, scale, maxPixels)
+  // 预算内自动降采样：长文档整篇 2 倍栅格化会超预算，先退到 1 倍再试。
+  const scale = pickSafeRasterScale(width, height, requestedScale, maxPixels)
+  if (scale == null) {
+    // 1 倍也放不下：抛出带具体数字的预算错误（此处必然抛出）。
+    assertRasterPixelBudget(width, height, requestedScale, maxPixels)
+    throw new ExportPixelBudgetError(width * height, maxPixels)
+  }
 
   const windowWidth = options.windowWidth && options.windowWidth >= MIN_EXPORT_WIDTH ? options.windowWidth : width
   const windowHeight = options.windowHeight && options.windowHeight >= 24 ? options.windowHeight : height
@@ -190,10 +219,22 @@ export async function rasterizeElementForExport(
   }
 
   report('rasterize', 0, 10)
-  let canvas = await rasterize(el, rasterOptions)
+  // 栅格化期间接管计算样式：把 html2canvas 解析不了的现代 CSS 换成等价写法。
+  const restoreStyles = installComputedStyleSanitizer()
+  let canvas: HTMLCanvasElement
+  try {
+    canvas = await rasterize(el, rasterOptions)
+  } finally {
+    restoreStyles()
+  }
   throwIfExportAborted(signal)
   if (canvas.width < 2 || canvas.height < 2) {
-    canvas = await rasterizeOnPaper(el, width, height, rasterize, rasterOptions)
+    const restoreStyles = installComputedStyleSanitizer()
+    try {
+      canvas = await rasterizeOnPaper(el, width, height, rasterize, rasterOptions)
+    } finally {
+      restoreStyles()
+    }
     throwIfExportAborted(signal)
   }
   if (canvas.width < 2 || canvas.height < 2) {

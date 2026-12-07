@@ -119,3 +119,26 @@ describe('图片组导出到 Word', () => {
     expect(xml?.match(/<w:tr>/g)?.length).toBe(1)
   })
 })
+
+describe('超链接与荧光笔导出到 Word', () => {
+  it('超链接写成可点击的 w:hyperlink 并登记外部关系', async () => {
+    const html = '<p>看 <a href="https://www.bilibili.com/video/BV1xx">哔哩哔哩视频</a></p>'
+    const blob = await buildDocxBlob({ title: '链', bodyHtml: html })
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const doc = await zip.file('word/document.xml')?.async('string')
+    const rels = await zip.file('word/_rels/document.xml.rels')?.async('string')
+    expect(doc).toContain('<w:hyperlink r:id="rIdL1">')
+    expect(doc).toContain('哔哩哔哩视频')
+    expect(rels).toContain('TargetMode="External"')
+    expect(rels).toContain('https://www.bilibili.com/video/BV1xx')
+  })
+
+  it('mark 标签导出成荧光笔高亮', async () => {
+    const html = '<p><mark>重点</mark>内容</p>'
+    const blob = await buildDocxBlob({ title: '亮', bodyHtml: html })
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const doc = await zip.file('word/document.xml')?.async('string')
+    expect(doc).toContain('<w:highlight w:val="yellow"/>')
+    expect(doc).toContain('重点')
+  })
+  })
