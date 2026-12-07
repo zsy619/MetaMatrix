@@ -189,19 +189,24 @@ log "后端 /health 200"
 # 域名没解析或没证书时 curl 会失败，这里只警告——替换已经完成，不能因为域名问题判部署失败。
 OK_HOSTS=0
 for site in $SITE_HOSTS; do
-  api_code="$(ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" \
-    "curl -s -o /dev/null -w '%{http_code}' -m 8 --resolve '${site}:443:127.0.0.1' 'https://${site}/api/health'" 2>/dev/null || echo 000)"
+  # 状态码不够：SPA 回退也会给 200（返回 index.html），
+  # 必须连 Content-Type 一起看，/api/health 必须是 JSON 才算反代生效。
+  api_meta="$(ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" \
+    "curl -s -o /dev/null -w '%{http_code} %{content_type}' -m 8 --resolve '${site}:443:127.0.0.1' 'https://${site}/api/health'" 2>/dev/null || echo "000 text/html")"
+  api_code="${api_meta%% *}"
+  api_type="${api_meta#* }"
   bundle="$(ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" \
     "curl -s -m 8 --resolve '${site}:443:127.0.0.1' 'https://${site}/' | grep -o 'assets/index-[A-Za-z0-9_-]*\.js' | head -1" 2>/dev/null || true)"
-  if [ "$api_code" = "200" ] && [ -n "$bundle" ]; then
+  if [ "$api_code" = "200" ] && [ -n "$bundle" ] && [[ "$api_type" == *"json"* ]]; then
     OK_HOSTS=$((OK_HOSTS + 1))
     if [ -f "$OUT/web/assets/$(basename "$bundle")" ]; then
-      log "✔ ${site}：/api/health 200，bundle ${bundle}（与本地产物一致）"
+      log "✔ ${site}：/api/health 200 (JSON)，bundle ${bundle}（与本地产物一致）"
     else
-      log "✔ ${site}：/api/health 200，bundle ${bundle}（与本地产物不一致，检查 Caddy 缓存/目录）"
+      log "✔ ${site}：/api/health 200 (JSON)，bundle ${bundle}（与本地产物不一致，检查 Caddy 缓存/目录）"
     fi
   else
-    log "⚠ ${site}：/api/health=${api_code} bundle='${bundle}'（域名未解析 / 无证书 / Caddy 未配置该站点）"
+    log "⚠ ${site}：/api/health=${api_code} type='${api_type}' bundle='${bundle}'"
+    log "    （域名未解析 / 无证书 / Caddy 未配置该站点 / 该站点缺 handle_path /api/* 反代，API 被 SPA 回退成 HTML）"
   fi
 done
 
@@ -209,6 +214,7 @@ if [ "$OK_HOSTS" -eq 0 ]; then
   log "警告：没有任何站点域名通过校验。产物与后端均已更新，但对外访问可能仍不可用。"
   log "  排查：1) 域名 A 记录是否指向本服务器；2) Caddy 是否已为该域名签出证书；"
   log "        3) Caddyfile 是否包含 handle_path /api/* { reverse_proxy 127.0.0.1:3000 }"
+  log "        4) 直接修复：在服务器执行 bash scripts/ensure-metamatrix-caddy.sh（幂等：校验 + 重启 + 验证）"
 else
   log "通过校验的站点域名：${OK_HOSTS} 个"
 fi

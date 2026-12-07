@@ -174,3 +174,29 @@ done
 
 注意：主域改造前 `metamatrix.api.yy24365.online` 只反代 API，访问根路径会 404，
 `scripts/deploy-prod.sh` 的站点校验也会把它标为不通过；改造后四域名均为 `web=200 api=200`。
+
+## 七、同域配置保证脚本（幂等）
+
+`scripts/ensure-metamatrix-caddy.sh` 用来把四个站点统一改成「静态前端 + `/api/*` 剥前缀反代后端」，
+并在改完后 `caddy validate` → 重启 Caddy → 在服务器内验证。服务器上执行：
+
+```bash
+bash scripts/ensure-metamatrix-caddy.sh            # 检查 + 修复 + 重启 + 验证
+bash scripts/ensure-metamatrix-caddy.sh --check    # 只检查，不改
+```
+
+脚本要点：
+
+- 只在缺失 `handle_path /api/*` 时重写站点块，**幂等**，可重复执行；
+- 服务器是 Python 3.6，脚本内不能出现 `re.Pattern` 等 3.7+ 注解；
+- 重启用 `setsid` 让 Caddy 脱离脚本进程组，否则脚本会一直等 Caddy 退出；
+- 验证会同时看状态码与 `Content-Type`：`/api/health` 必须是 `application/json`。
+
+## 八、为什么必须看 Content-Type（真实事故）
+
+`https://metamatrix.yy24365.online/api/auth/captcha` 曾返回 **HTML**（200 但 Content-Type 是 text/html）：
+该站点块只有静态托管，`/api/*` 被 `try_files` 回退成 `/index.html`，
+前端把 HTML 当验证码 JSON 解析 → 登录页报「服务端异常」。
+
+**只看状态码会被骗**：SPA 回退同样返回 200。此后
+`scripts/deploy-prod.sh` 的站点校验已改为「状态码 + Content-Type 必须是 JSON」双条件。
