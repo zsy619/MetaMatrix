@@ -29,11 +29,13 @@ import PmCompetencyCanvas from './PmCompetencyCanvas.vue'
 import PmSensitivity6dCanvas from './PmSensitivity6dCanvas.vue'
 import PmSolutionTriangleCanvas from './PmSolutionTriangleCanvas.vue'
 import ProductFeatures5dCanvas from './ProductFeatures5dCanvas.vue'
+import ManjuTeardown5dCanvas from './ManjuTeardown5dCanvas.vue'
 import type {
   PmCompetencyDocumentJSON,
   PmSensitivity6dDocumentJSON,
   PmSolutionTriangleDocumentJSON,
   ProductFeatures5dDocumentJSON,
+  ManjuTeardown5dDocumentJSON,
 } from '../../types/canvas'
 
 describe('雷达备注在窄屏写成卡片', () => {
@@ -76,6 +78,16 @@ describe('雷达备注在窄屏写成卡片', () => {
     expect(wrapper.text()).toContain('开放性')
     expect(wrapper.text()).toContain('创新性')
     wrapper.unmount()
+  })
+
+  it('漫剧五维五张备注卡都在', () => {
+    const store = useDocumentStore()
+    store.loadFromTemplate('manju-teardown-5d')
+    const wrapper = mount(ManjuTeardown5dCanvas, {
+      props: { doc: store.current_data as ManjuTeardown5dDocumentJSON },
+    })
+    expect(wrapper.findAll('.mt5d-card')).toHaveLength(5)
+    expect(wrapper.text()).toContain('角色')
   })
 
   it('方案三角三张备注卡都在', () => {

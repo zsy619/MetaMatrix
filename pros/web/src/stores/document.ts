@@ -98,6 +98,9 @@ import type {
   ProductFeatures5dDocumentJSON,
   ProductFeatures5dAxisId,
   ProductFeatures5dScores,
+  ManjuTeardown5dDocumentJSON,
+  ManjuTeardown5dAxisId,
+  ManjuTeardown5dScores,
   PmSolutionTriangleDocumentJSON,
   PmSolutionTriangleAxisId,
   PmSolutionTriangleScores,
@@ -165,6 +168,7 @@ import {
   isPmCompetencyDoc,
   isScientificMeeting10pDoc,
   isProductFeatures5dDoc,
+  isManjuTeardown5dDoc,
   isPmSolutionTriangleDoc,
   isIpoDoc,
   isDualTriangleDoc,
@@ -261,6 +265,7 @@ import pmSensitivity6dTemplate from '../templates/pm-sensitivity-6d-v1.json'
 import pmCompetencyTemplate from '../templates/pm-competency-v1.json'
 import scientificMeeting10pTemplate from '../templates/scientific-meeting-10p-v1.json'
 import productFeatures5dTemplate from '../templates/product-features-5d-v1.json'
+import manjuTeardown5dTemplate from '../templates/manju-teardown-5d-v1.json'
 import pmSolutionTriangleTemplate from '../templates/pm-solution-triangle-v1.json'
 import growthAssumptionsTemplate from '../templates/growth-assumptions-v1.json'
 import businessFormulaTemplate from '../templates/business-formula-v1.json'
@@ -354,6 +359,7 @@ export type TemplateId =
   | 'pm-competency'
   | 'scientific-meeting-10p'
   | 'product-features-5d'
+  | 'manju-teardown-5d'
   | 'pm-solution-triangle'
   | 'growth-assumptions'
   | 'business-formula'
@@ -444,6 +450,7 @@ export const TEMPLATES: Record<TemplateId, CanvasDocumentJSON> = {
   'pm-competency': pmCompetencyTemplate as PmCompetencyDocumentJSON,
   'scientific-meeting-10p': scientificMeeting10pTemplate as ScientificMeeting10pDocumentJSON,
   'product-features-5d': productFeatures5dTemplate as ProductFeatures5dDocumentJSON,
+  'manju-teardown-5d': manjuTeardown5dTemplate as ManjuTeardown5dDocumentJSON,
   'pm-solution-triangle': pmSolutionTriangleTemplate as PmSolutionTriangleDocumentJSON,
   'growth-assumptions': growthAssumptionsTemplate as GrowthAssumptionsDocumentJSON,
   'business-formula': businessFormulaTemplate as BusinessFormulaDocumentJSON,
@@ -911,6 +918,12 @@ export const TEMPLATE_META: Record<
     name: '产品内容5维特征',
     badge: '5维特征 · MVP',
     description: '开放性 × 投入性 × 易错性 × 迭代性 × 创新性五维雷达，0–100 拖拽评分刻画产品内容特征。',
+    category: 'growth',
+  },
+  'manju-teardown-5d': {
+    name: '漫剧五维拆解',
+    badge: '漫剧拆解 · MVP',
+    description: '角色 × 分镜 × 图文视频 × 配音音效 × 剪辑包装五维雷达，0–100 拖拽评分拆解爆款漫剧内容结构。',
     category: 'growth',
   },
   'pm-solution-triangle': {
@@ -4140,6 +4153,129 @@ export const useDocumentStore = defineStore('document', () => {
     return false
   }
 
+
+
+  function asManjuTeardown5d(): ManjuTeardown5dDocumentJSON | null {
+    return isManjuTeardown5dDoc(current_data.value) ? current_data.value : null
+  }
+
+  function updateManjuTeardown5dScore(
+    axis: ManjuTeardown5dAxisId,
+    value: number,
+  ): boolean {
+    const d = asManjuTeardown5d()
+    if (!d) return false
+    const raw = Number(value)
+    if (!Number.isFinite(raw)) return false
+    const v = Math.min(100, Math.max(0, raw))
+    d.scores = { ...d.scores, [axis]: v }
+    markDirty()
+    return true
+  }
+
+  function updateManjuTeardown5dScores(
+    patch: Partial<ManjuTeardown5dScores>,
+  ): boolean {
+    const d = asManjuTeardown5d()
+    if (!d) return false
+    const next = { ...d.scores }
+    for (const key of Object.keys(patch) as ManjuTeardown5dAxisId[]) {
+      const raw = patch[key]
+      if (raw == null) continue
+      const n = Number(raw)
+      if (!Number.isFinite(n)) continue
+      next[key] = Math.min(100, Math.max(0, n))
+    }
+    d.scores = next
+    markDirty()
+    return true
+  }
+
+  const MANJU_TEARDOWN_5D_AXIS_ORDER: ManjuTeardown5dAxisId[] = [
+    'role',
+    'storyboard',
+    'rhythm',
+    'audio',
+    'packaging',
+  ]
+
+  const MANJU_TEARDOWN_5D_DEFAULT_TITLE: Record<ManjuTeardown5dAxisId, string> = {
+    role: '角色',
+    storyboard: '分镜',
+    rhythm: '图文视频',
+    audio: '配音音效',
+    packaging: '剪辑包装',
+  }
+
+  function ensureManjuTeardown5dBlocks(): boolean {
+    const d = asManjuTeardown5d()
+    if (!d) return false
+    if (!Array.isArray(d.blocks)) {
+      d.blocks = []
+    }
+    if (!d.axes || typeof d.axes !== 'object') {
+      d.axes = {} as ManjuTeardown5dDocumentJSON['axes']
+    }
+    if (!d.scores || typeof d.scores !== 'object') {
+      d.scores = {} as ManjuTeardown5dScores
+    }
+    for (const axis of MANJU_TEARDOWN_5D_AXIS_ORDER) {
+      if (!d.axes[axis]) {
+        d.axes[axis] = {
+          id: axis,
+          title: MANJU_TEARDOWN_5D_DEFAULT_TITLE[axis],
+        }
+      }
+      if (d.scores[axis] == null || !Number.isFinite(Number(d.scores[axis]))) {
+        const defaults: ManjuTeardown5dScores = {
+          role: 80,
+          storyboard: 70,
+          rhythm: 65,
+          audio: 55,
+          packaging: 75,
+        }
+        d.scores = { ...d.scores, [axis]: defaults[axis] }
+      }
+    }
+    const byId = new Map(d.blocks.map((b) => [b.id, b]))
+    let changed = false
+    const next = MANJU_TEARDOWN_5D_AXIS_ORDER.map((axis) => {
+      const existing = byId.get(axis)
+      const title =
+        d.axes[axis]?.title || MANJU_TEARDOWN_5D_DEFAULT_TITLE[axis] || axis
+      if (existing) {
+        if (existing.title !== title) {
+          changed = true
+          return { ...existing, title }
+        }
+        return existing
+      }
+      changed = true
+      return {
+        id: axis,
+        title,
+        items: [
+          {
+            id: createItemId(),
+            text: '',
+            style: { color: '#3c4043', fontSize: 14, fontWeight: '500' as const },
+          },
+        ],
+      }
+    })
+    if (
+      changed ||
+      d.blocks.length !== next.length ||
+      d.blocks.some((b, i) => b.id !== next[i].id)
+    ) {
+      d.blocks = next
+      markDirty()
+      return true
+    }
+    return false
+  }
+
+
   function asPmSolutionTriangle(): PmSolutionTriangleDocumentJSON | null {
     return isPmSolutionTriangleDoc(current_data.value) ? current_data.value : null
   }
@@ -4982,6 +5118,9 @@ export const useDocumentStore = defineStore('document', () => {
     updateProductFeatures5dScore,
     updateProductFeatures5dScores,
     ensureProductFeatures5dBlocks,
+    updateManjuTeardown5dScore,
+    updateManjuTeardown5dScores,
+    ensureManjuTeardown5dBlocks,
     updatePmSolutionTriangleScore,
     updatePmSolutionTriangleScores,
     ensurePmSolutionTriangleBlocks,

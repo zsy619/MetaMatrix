@@ -1037,6 +1037,38 @@ withDefaults(
         <text x="38.0" y="52.0" text-anchor="end" font-size="5.5" font-weight="700" fill="#3c4043">创新性</text>
       </svg>
 
+
+      <!-- 漫剧五维拆解：五边形雷达 -->
+      <svg
+        v-else-if="templateId === 'manju-teardown-5d'"
+        class="thumb-svg"
+        viewBox="0 0 200 140"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <rect width="200" height="140" rx="10" fill="#f7f7f7" />
+        <polygon points="100.0,24.0 145.7,57.2 128.2,110.8 71.8,110.8 54.3,57.2" fill="none" stroke="#d0d4d9" stroke-width="1" />
+        <polygon points="100.0,33.6 136.5,60.1 122.6,103.1 77.4,103.1 63.5,60.1" fill="none" stroke="#d0d4d9" stroke-width="0.8" />
+        <polygon points="100.0,43.2 127.4,63.1 116.9,95.3 83.1,95.3 72.6,63.1" fill="none" stroke="#d0d4d9" stroke-width="0.8" />
+        <polygon points="100.0,52.8 118.3,66.1 111.3,87.5 88.7,87.5 81.7,66.1" fill="none" stroke="#d0d4d9" stroke-width="0.8" />
+        <polygon points="100.0,62.4 109.1,69.0 105.6,79.8 94.4,79.8 90.9,69.0" fill="none" stroke="#d0d4d9" stroke-width="0.8" />
+        <line x1="100.0" y1="72.0" x2="100.0" y2="24.0" stroke="#c5c9ce" stroke-width="0.8" />
+        <line x1="100.0" y1="72.0" x2="145.7" y2="57.2" stroke="#c5c9ce" stroke-width="0.8" />
+        <line x1="100.0" y1="72.0" x2="128.2" y2="110.8" stroke="#c5c9ce" stroke-width="0.8" />
+        <line x1="100.0" y1="72.0" x2="71.8" y2="110.8" stroke="#c5c9ce" stroke-width="0.8" />
+        <line x1="100.0" y1="72.0" x2="54.3" y2="57.2" stroke="#c5c9ce" stroke-width="0.8" />
+        <polygon points="100.0,24.0 127.4,63.1 111.3,87.5 85.9,91.4 54.3,57.2" fill="rgba(42,100,159,0.28)" stroke="#2A649F" stroke-width="1.3" />
+        <rect x="97.0" y="21.0" width="6" height="6" rx="1" fill="#2A649F" />
+        <rect x="124.4" y="60.1" width="6" height="6" rx="1" fill="#2A649F" />
+        <rect x="108.3" y="84.5" width="6" height="6" rx="1" fill="#2A649F" />
+        <rect x="82.9" y="88.4" width="6" height="6" rx="1" fill="#2A649F" />
+        <rect x="51.3" y="54.2" width="6" height="6" rx="1" fill="#2A649F" />
+        <text x="100.0" y="14.0" text-anchor="middle" font-size="5.5" font-weight="700" fill="#3c4043">角色</text>
+        <text x="162.0" y="52.0" text-anchor="start" font-size="5.5" font-weight="700" fill="#3c4043">分镜</text>
+        <text x="148.0" y="124.0" text-anchor="start" font-size="5.5" font-weight="700" fill="#3c4043">图文视频</text>
+        <text x="52.0" y="124.0" text-anchor="end" font-size="5.5" font-weight="700" fill="#3c4043">配音音效</text>
+        <text x="38.0" y="52.0" text-anchor="end" font-size="5.5" font-weight="700" fill="#3c4043">剪辑包装</text>
+      </svg>
+
       <!-- 项目管理方案评估三角形：等边三角雷达 -->
       <svg
         v-else-if="templateId === 'pm-solution-triangle'"

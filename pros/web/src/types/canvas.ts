@@ -1555,6 +1555,41 @@ export interface ProductFeatures5dDocumentJSON {
   blocks: ProductFeatures5dBlock[]
 }
 
+/** 漫剧五维拆解 · 轴 id */
+export type ManjuTeardown5dAxisId =
+  | 'role'
+  | 'storyboard'
+  | 'rhythm'
+  | 'audio'
+  | 'packaging'
+
+export interface ManjuTeardown5dAxisMeta {
+  id: ManjuTeardown5dAxisId
+  title: string
+}
+
+/** 分值连续 0–100（外缘=100） */
+export type ManjuTeardown5dScores = Record<ManjuTeardown5dAxisId, number>
+
+export interface ManjuTeardown5dBlock {
+  /** 与雷达轴一一对应 */
+  id: ManjuTeardown5dAxisId
+  title: string
+  items: QuadrantItem[]
+}
+
+/** 漫剧五维拆解画布文档 */
+export interface ManjuTeardown5dDocumentJSON {
+  id: string
+  type: 'manju_teardown_5d'
+  schemaVersion: number
+  theme: CanvasTheme
+  axes: Record<ManjuTeardown5dAxisId, ManjuTeardown5dAxisMeta>
+  scores: ManjuTeardown5dScores
+  blocks: ManjuTeardown5dBlock[]
+}
+
+
 /** 项目管理方案评估三角形 · 轴 id */
 export type PmSolutionTriangleAxisId =
   | 'roi'
@@ -2865,6 +2900,7 @@ export type CanvasDocumentJSON = (
   | PmCompetencyDocumentJSON
   | ScientificMeeting10pDocumentJSON
   | ProductFeatures5dDocumentJSON
+  | ManjuTeardown5dDocumentJSON
   | PmSolutionTriangleDocumentJSON
   | GrowthAssumptionsDocumentJSON
   | BusinessFormulaDocumentJSON
@@ -2949,6 +2985,7 @@ export type BlockCanvasDocumentJSON =
   | PmCompetencyDocumentJSON
   | ScientificMeeting10pDocumentJSON
   | ProductFeatures5dDocumentJSON
+  | ManjuTeardown5dDocumentJSON
   | PmSolutionTriangleDocumentJSON
   | ThreeRingBasicsDocumentJSON
   | LeadershipTriangleDocumentJSON
@@ -3451,6 +3488,14 @@ export function isProductFeatures5dDoc(
   return !!doc && doc.type === 'product_features_5d'
 }
 
+
+export function isManjuTeardown5dDoc(
+  doc: CanvasDocumentJSON | null | undefined,
+): doc is ManjuTeardown5dDocumentJSON {
+  return !!doc && doc.type === 'manju_teardown_5d'
+}
+
+
 export function isPmSolutionTriangleDoc(
   doc: CanvasDocumentJSON | null | undefined,
 ): doc is PmSolutionTriangleDocumentJSON {
@@ -3738,6 +3783,7 @@ export function isBlockCanvasDoc(
     isPmCompetencyDoc(doc) ||
     isScientificMeeting10pDoc(doc) ||
     isProductFeatures5dDoc(doc) ||
+    isManjuTeardown5dDoc(doc) ||
     isPmSolutionTriangleDoc(doc) ||
     isThreeRingBasicsDoc(doc) ||
     isLeadershipTriangleDoc(doc) ||

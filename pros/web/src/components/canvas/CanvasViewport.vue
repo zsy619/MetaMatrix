@@ -38,6 +38,7 @@ import {
   isPmCompetencyDoc,
   isScientificMeeting10pDoc,
   isProductFeatures5dDoc,
+  isManjuTeardown5dDoc,
   isPmSolutionTriangleDoc,
   isGrowthAssumptionsDoc,
   isBusinessFormulaDoc,
@@ -126,6 +127,7 @@ const PmSensitivity6dCanvas = defineAsyncComponent(() => import('./PmSensitivity
 const PmCompetencyCanvas = defineAsyncComponent(() => import('./PmCompetencyCanvas.vue'))
 const ScientificMeeting10pCanvas = defineAsyncComponent(() => import('./ScientificMeeting10pCanvas.vue'))
 const ProductFeatures5dCanvas = defineAsyncComponent(() => import('./ProductFeatures5dCanvas.vue'))
+const ManjuTeardown5dCanvas = defineAsyncComponent(() => import('./ManjuTeardown5dCanvas.vue'))
 const PmSolutionTriangleCanvas = defineAsyncComponent(() => import('./PmSolutionTriangleCanvas.vue'))
 const GrowthAssumptionsCanvas = defineAsyncComponent(() => import('./GrowthAssumptionsCanvas.vue'))
 const BusinessFormulaCanvas = defineAsyncComponent(() => import('./BusinessFormulaCanvas.vue'))
@@ -283,6 +285,9 @@ const scientificMeeting10pDoc = computed(() =>
 )
 const productFeatures5dDoc = computed(() =>
   isProductFeatures5dDoc(current_data.value) ? current_data.value : null,
+)
+const manjuTeardown5dDoc = computed(() =>
+  isManjuTeardown5dDoc(current_data.value) ? current_data.value : null,
 )
 const pmSolutionTriangleDoc = computed(() =>
   isPmSolutionTriangleDoc(current_data.value) ? current_data.value : null,
@@ -483,6 +488,9 @@ const quadrantDoc = computed(() =>
         </template>
         <template v-else-if="productFeatures5dDoc">
           <ProductFeatures5dCanvas :doc="productFeatures5dDoc" />
+        </template>
+        <template v-else-if="manjuTeardown5dDoc">
+          <ManjuTeardown5dCanvas :doc="manjuTeardown5dDoc" />
         </template>
         <template v-else-if="pmSolutionTriangleDoc">
           <PmSolutionTriangleCanvas :doc="pmSolutionTriangleDoc" />

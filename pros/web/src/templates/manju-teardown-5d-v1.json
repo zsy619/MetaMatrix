@@ -1,0 +1,120 @@
+{
+  "id": "canvas_manju_teardown_5d",
+  "type": "manju_teardown_5d",
+  "schemaVersion": 1,
+  "theme": {
+    "background": {
+      "pattern": "none",
+      "color": "#f7f7f7"
+    },
+    "page": "#f7f7f7",
+    "frame": "#ececec",
+    "hairline": "rgba(60, 50, 20, 0.08)"
+  },
+  "axes": {
+    "role": {
+      "id": "role",
+      "title": "角色"
+    },
+    "storyboard": {
+      "id": "storyboard",
+      "title": "分镜"
+    },
+    "rhythm": {
+      "id": "rhythm",
+      "title": "图文视频"
+    },
+    "audio": {
+      "id": "audio",
+      "title": "配音音效"
+    },
+    "packaging": {
+      "id": "packaging",
+      "title": "剪辑包装"
+    }
+  },
+  "scores": {
+    "role": 80,
+    "storyboard": 70,
+    "rhythm": 65,
+    "audio": 55,
+    "packaging": 75
+  },
+  "blocks": [
+    {
+      "id": "role",
+      "title": "角色",
+      "items": [
+        {
+          "id": "item_mt5d_role_1",
+          "text": "",
+          "style": {
+            "color": "#3c4043",
+            "fontSize": 14,
+            "fontWeight": "500"
+          }
+        }
+      ]
+    },
+    {
+      "id": "storyboard",
+      "title": "分镜",
+      "items": [
+        {
+          "id": "item_mt5d_storyboard_1",
+          "text": "",
+          "style": {
+            "color": "#3c4043",
+            "fontSize": 14,
+            "fontWeight": "500"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rhythm",
+      "title": "图文视频",
+      "items": [
+        {
+          "id": "item_mt5d_rhythm_1",
+          "text": "",
+          "style": {
+            "color": "#3c4043",
+            "fontSize": 14,
+            "fontWeight": "500"
+          }
+        }
+      ]
+    },
+    {
+      "id": "audio",
+      "title": "配音音效",
+      "items": [
+        {
+          "id": "item_mt5d_audio_1",
+          "text": "",
+          "style": {
+            "color": "#3c4043",
+            "fontSize": 14,
+            "fontWeight": "500"
+          }
+        }
+      ]
+    },
+    {
+      "id": "packaging",
+      "title": "剪辑包装",
+      "items": [
+        {
+          "id": "item_mt5d_packaging_1",
+          "text": "",
+          "style": {
+            "color": "#3c4043",
+            "fontSize": 14,
+            "fontWeight": "500"
+          }
+        }
+      ]
+    }
+  ]
+}

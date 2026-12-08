@@ -21,6 +21,7 @@ import PmCompetencyCanvas from './PmCompetencyCanvas.vue'
 import PmSensitivity6dCanvas from './PmSensitivity6dCanvas.vue'
 import PmSolutionTriangleCanvas from './PmSolutionTriangleCanvas.vue'
 import ProductFeatures5dCanvas from './ProductFeatures5dCanvas.vue'
+import ManjuTeardown5dCanvas from './ManjuTeardown5dCanvas.vue'
 import SceneThreeHighCanvas from './SceneThreeHighCanvas.vue'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -80,6 +81,7 @@ describe('雷达图流动描边与刻度', () => {
       { id: 'pm-competency' as const, component: PmCompetencyCanvas, ticks: ['25', '50', '75'] },
       { id: 'pm-solution-triangle' as const, component: PmSolutionTriangleCanvas, ticks: ['25', '50', '75'] },
       { id: 'product-features-5d' as const, component: ProductFeatures5dCanvas, ticks: ['20', '40', '60', '80'] },
+      { id: 'manju-teardown-5d' as const, component: ManjuTeardown5dCanvas, ticks: ['20', '40', '60', '80'] },
     ]
     for (const item of cases) {
       const wrapper = mountTemplate(item.id, item.component)

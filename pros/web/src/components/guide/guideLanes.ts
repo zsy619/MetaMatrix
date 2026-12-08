@@ -55,7 +55,7 @@ export const GUIDE_LANES: Record<TemplateCategory, GuideLane[]> = {
       id: 'customer',
       title: '产品与客户',
       hint: '旅程、卡诺、同理心、营销 4P、AARRR、内核、转化取舍',
-      ids: ['customer-journey', 'kano', 'empathy-map', 'marketing-mix', 'aarr', 'product-content', 'product-features-5d', 'conversion-tradeoff'],
+      ids: ['customer-journey', 'kano', 'empathy-map', 'marketing-mix', 'aarr', 'product-content', 'product-features-5d', 'manju-teardown-5d', 'conversion-tradeoff'],
     },
     {
       id: 'model',
