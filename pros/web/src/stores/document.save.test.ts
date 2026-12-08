@@ -119,6 +119,22 @@ describe('保存可靠性', () => {
     expect(store.save_version).toBe(9)
   })
 
+  it('保存完成后 saving 标志回到 false（否则界面永远卡在「保存中…」）', async () => {
+    // 回归：保存队列曾经在「等待方醒来」之前才清掉在途标记，
+    // store 的 saving 因此永远为 true，后续所有保存都被前端守卫挡掉。
+    const store = useDocumentStore()
+    store.current_data = cloneTemplate('swot')
+    store.document_id = 'doc-1'
+    store.save_version = 3
+    store.markDirty()
+    vi.mocked(documentsApi.updateDocument).mockResolvedValue(fullDoc({ saveVersion: 4 }))
+
+    await store.save()
+
+    expect(store.saving).toBe(false)
+    expect(store.dirty).toBe(false)
+  })
+
   it('文档已不属于当前账号时（404），保存会新建一份属于自己的副本', async () => {
     const store = useDocumentStore()
     store.loadFromTemplate('swot')

@@ -49,6 +49,20 @@ describe('保存请求在途合并队列', () => {
     expect(send).toHaveBeenCalledWith({ body: 'a' })
   })
 
+  it('等待方醒来时队列已空闲（isInFlight 为 false）', async () => {
+    // 结算顺序回归：等待方必须在 flight 清空之后才被放行。
+    // 否则调用方（如文档 store 的 saving 标志）在 await schedule() 醒来时
+    // 仍看到「有在途写」，标志永远回不到 false，界面就一直卡在「保存中…」。
+    const send = vi.fn(async () => undefined)
+    const queue = createSaveQueue<Payload>({ key: 'doc-1', send })
+    let inFlightWhenAwake: boolean | null = null
+    await queue.schedule({ body: 'a' }).then(() => {
+      inFlightWhenAwake = queue.isInFlight()
+    })
+    expect(inFlightWhenAwake).toBe(false)
+    expect(queue.pendingCount()).toBe(0)
+  })
+
   it('合并窗口内的多次排入只发一次，且发的是最新一版', async () => {
     const send = vi.fn(async () => undefined)
     const queue = createSaveQueue<Payload>({ key: 'doc-1', send, delayMs: 200 })

@@ -73,6 +73,9 @@ type Waiter = {
   reject: (error: unknown) => void
 }
 
+/** 一次写请求的结果：成功只带序号，失败带上原始错误。 */
+type AttemptOutcome = { seq: number; error?: unknown }
+
 const queues = new Map<string, SaveQueue<unknown>>()
 
 function buildQueue<T>(options: SaveQueueOptions<T>): SaveQueue<T> {
@@ -83,7 +86,7 @@ function buildQueue<T>(options: SaveQueueOptions<T>): SaveQueue<T> {
   let pending: QueueItem<T> | null = null
   let waiters: Waiter[] = []
   let timer: ReturnType<typeof setTimeout> | null = null
-  let flight: Promise<void> | null = null
+  let flight: Promise<AttemptOutcome> | null = null
   let seq = 0
   let disposed = false
   let lastError: unknown = null
@@ -114,18 +117,22 @@ function buildQueue<T>(options: SaveQueueOptions<T>): SaveQueue<T> {
     waiters = rest
   }
 
-  async function attempt(item: QueueItem<T>): Promise<void> {
+  /**
+   * 发一次写请求。**不在这里结算等待方**：
+   * 结算必须发生在 flight 清空之后，否则调用方（如文档 store 的 saving 标志）
+   * 在 await schedule() 醒来时仍看到「有在途写」，标志就再也回不到 false。
+   */
+  async function attempt(item: QueueItem<T>): Promise<AttemptOutcome> {
     try {
       await options.send(item.payload)
       options.onFlush?.(item.payload)
       lastError = null
-      settle(item.seq)
+      return { seq: item.seq }
     } catch (raw) {
       const error = isNonRetryableSaveError(raw) ? raw.originalError : raw
       if (!isNonRetryableSaveError(raw) && item.attempt < maxRetry) {
         item.attempt += 1
-        await attempt(item)
-        return
+        return attempt(item)
       }
       lastError = error
       options.onError?.(error, item.payload)
@@ -133,7 +140,7 @@ function buildQueue<T>(options: SaveQueueOptions<T>): SaveQueue<T> {
       if (!pending || pending.seq < item.seq) {
         pending = { ...item, hold: true }
       }
-      fail(item.seq, error)
+      return { seq: item.seq, error }
     }
   }
 
@@ -146,11 +153,18 @@ function buildQueue<T>(options: SaveQueueOptions<T>): SaveQueue<T> {
     pending = null
     const run = attempt(item)
     flight = run
-    const settleFlight = () => {
+    const settleFlight = (outcome: AttemptOutcome) => {
+      // 先清 flight，再放行等待方：等待方醒来时队列已经是「空闲」状态。
       flight = null
+      if (outcome.error !== undefined) fail(outcome.seq, outcome.error)
+      else settle(outcome.seq)
       if (pending && !pending.hold) startTimer(0)
     }
-    void run.then(settleFlight, settleFlight)
+    void run.then(settleFlight, (raw) => {
+      flight = null
+      fail(item.seq, raw)
+      if (pending && !pending.hold) startTimer(0)
+    })
   }
 
   function startTimer(delay: number): void {
