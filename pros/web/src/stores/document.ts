@@ -4207,6 +4207,36 @@ export const useDocumentStore = defineStore('document', () => {
     packaging: '剪辑包装',
   }
 
+  /**
+   * 漫剧五维：取模板里该轴的默认拆解文案（深拷贝，避免与模板共享引用）。
+   * 模板该轴本身为空时返回 []。
+   */
+  function manjuTeardown5dTemplateItems(axis: ManjuTeardown5dAxisId): QuadrantItem[] {
+    const tpl = manjuTeardown5dTemplate as ManjuTeardown5dDocumentJSON
+    const block = Array.isArray(tpl.blocks)
+      ? tpl.blocks.find((b) => b.id === axis)
+      : undefined
+    if (!block || !Array.isArray(block.items)) return []
+    if (blockItemsAreBlank(block.items)) return []
+    return cloneDoc(block.items)
+  }
+
+  /** 块内所有条目都没有可见文字（含 <p></p> 之类的空 HTML） */
+  function blockItemsAreBlank(items: QuadrantItem[] | undefined | null): boolean {
+    if (!Array.isArray(items) || items.length === 0) return true
+    return items.every((it) => {
+      const text = typeof it?.text === 'string' ? it.text : ''
+      // 图片 / 视频 / 嵌入等无文字内容也算「有内容」，不能被模板覆盖
+      if (/<(img|video|audio|iframe|svg|table|hr)\b|data-type=/i.test(text)) return false
+      const plain = text
+        .replace(/<br\s*\/?>/gi, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/<[^>]+>/g, '')
+        .trim()
+      return plain.length === 0
+    })
+  }
+
   function ensureManjuTeardown5dBlocks(): boolean {
     const d = asManjuTeardown5d()
     if (!d) return false
@@ -4244,23 +4274,35 @@ export const useDocumentStore = defineStore('document', () => {
       const title =
         d.axes[axis]?.title || MANJU_TEARDOWN_5D_DEFAULT_TITLE[axis] || axis
       if (existing) {
-        if (existing.title !== title) {
+        // 旧文档（模板填充前创建）该轴只有空条目：从模板回填默认拆解文案。
+        // 只要该轴已有任何文字就不覆盖，避免冲掉用户自己写的内容。
+        const blank = blockItemsAreBlank(existing.items)
+        const seed = blank ? manjuTeardown5dTemplateItems(axis) : []
+        if (existing.title !== title || seed.length > 0) {
           changed = true
-          return { ...existing, title }
+          return {
+            ...existing,
+            title,
+            ...(seed.length > 0 ? { items: seed } : {}),
+          }
         }
         return existing
       }
       changed = true
+      const seeded = manjuTeardown5dTemplateItems(axis)
       return {
         id: axis,
         title,
-        items: [
-          {
-            id: createItemId(),
-            text: '',
-            style: { color: '#3c4043', fontSize: 14, fontWeight: '500' as const },
-          },
-        ],
+        items:
+          seeded.length > 0
+            ? seeded
+            : [
+                {
+                  id: createItemId(),
+                  text: '',
+                  style: { color: '#3c4043', fontSize: 14, fontWeight: '500' as const },
+                },
+              ],
       }
     })
     if (
