@@ -246,4 +246,55 @@ describe('Markdown 导入导出往返与边界', () => {
     expect(again).toContain('data-type="footnote"')
     expect(again).toContain('原始出处')
   })
+
+  it('字符样式（字号 / 颜色 / 下划线）往返后不丢', () => {
+    const html =
+      '<p><span style="font-size: 18px; color: #ff0000">大字红字</span>' +
+      '<span style="font-family: KaiTi">楷体</span>' +
+      '<u>下划线</u><sub>下标</sub><sup>上标</sup></p>'
+    const md = htmlToMarkdown(html)
+    expect(md).toContain('font-size: 18px')
+    expect(md).toContain('color: #ff0000')
+    expect(md).toContain('font-family: KaiTi')
+    expect(md).toContain('<u>下划线</u>')
+    expect(md).toContain('<sub>下标</sub>')
+    expect(md).toContain('<sup>上标</sup>')
+    const again = markdownToHtml(md)
+    expect(again).toContain('font-size: 18px')
+    expect(again).toContain('color: #ff0000')
+    expect(again).toContain('font-family: KaiTi')
+    expect(again).toContain('<u>下划线</u>')
+    expect(again).toContain('<sub>下标</sub>')
+    expect(again).toContain('<sup>上标</sup>')
+  })
+
+  it('白名单之外的行内标签仍然按文本转义（安全回归）', () => {
+    const html = markdownToHtml('<img src=x onerror=alert(1)> 与 <script>alert(1)</script>')
+    expect(html).not.toMatch(/<script/i)
+    expect(html).not.toMatch(/<img/i)
+    expect(html).toContain('&lt;script')
+  })
+
+  it('流程图围栏与编辑器里的流程图块往返都还在', () => {
+    const md = ['```mermaid', 'flowchart TD', '  A[开始] --> B[结束]', '```'].join('\n')
+    const html = markdownToHtml(md)
+    expect(html).toContain('data-type="mermaid-block"')
+    expect(html).toContain('flowchart TD')
+    const back = htmlToMarkdown(html)
+    expect(back).toContain('```mermaid')
+    expect(back).toContain('flowchart TD')
+    expect(back).toContain('A[开始] --> B[结束]')
+  })
+
+  it('编辑器里的流程图块导出成围栏，导回来仍是流程图块', () => {
+    const html =
+      '<div data-type="mermaid-block" class="rte-mermaid-block" data-code="flowchart LR&#10;  C --&gt; D">' +
+      '<pre class="rte-mermaid-code">flowchart LR\n  C --&gt; D</pre></div>'
+    const md = htmlToMarkdown(html)
+    expect(md).toContain('```mermaid')
+    expect(md).toContain('flowchart LR')
+    const again = markdownToHtml(md)
+    expect(again).toContain('data-type="mermaid-block"')
+    expect(again).toContain('flowchart LR')
+  })
 })

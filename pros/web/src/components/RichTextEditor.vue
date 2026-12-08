@@ -273,6 +273,7 @@ import { useRteCommandLayer } from './rte/composables/useRteCommandLayer'
 import RteCommandPalette from './rte/RteCommandPalette.vue'
 import RteShortcutsPanel from './rte/RteShortcutsPanel.vue'
 import RteMultiSelectBar from './rte/RteMultiSelectBar.vue'
+import RteMarkdownPreview from './rte/RteMarkdownPreview.vue'
 import { useDirectoryPeople } from './rte/composables/useDirectoryPeople'
 import { useKnowledgeDocs } from './rte/composables/useKnowledgeDocs'
 import { useCrossDoc } from './rte/composables/useCrossDoc'
@@ -6652,6 +6653,7 @@ const {
   markdownStats,
   markdownView,
   markdownMode,
+  markdownMatchesSource,
   openMarkdownImport,
   openMarkdownPreview,
   closeMarkdownImport,
@@ -9545,7 +9547,18 @@ defineExpose({ focusEditor, editor, onDraftBackup, openRtePrompt, openRteConfirm
                 源码
               </button>
             </div>
-            <span class="rte-md-import-stats">{{ markdownStats }}</span>
+            <div class="rte-md-import-meta">
+              <span class="rte-md-import-stats">{{ markdownStats }}</span>
+              <span
+                v-if="markdownMode === 'preview'"
+                class="rte-md-import-hint"
+                :title="markdownMatchesSource()
+                  ? '未改动源码：右侧直接渲染正文原样，所见即所得'
+                  : '源码已改动：右侧按 Markdown 源码渲染'"
+              >
+                {{ markdownMatchesSource() ? '预览 = 正文原样' : '预览 = 按源码渲染' }}
+              </span>
+            </div>
           </div>
 
           <div class="rte-md-import-body" :data-view="markdownView">
@@ -9556,13 +9569,11 @@ defineExpose({ focusEditor, editor, onDraftBackup, openRtePrompt, openRteConfirm
               aria-label="Markdown 源码，可直接编辑，右侧实时预览"
               v-model="markdownSource"
             />
-            <div class="rte-root rte-md-import-preview-root">
-              <div
-                class="ProseMirror rte-md-import-preview"
-                v-show="markdownView !== 'source'"
-                v-html="markdownHtml"
-              />
-            </div>
+            <RteMarkdownPreview
+              v-show="markdownView !== 'source'"
+              :html="markdownHtml"
+              :schema="editor?.schema"
+            />
           </div>
 
           <div class="rte-modal-actions rte-md-import-actions">

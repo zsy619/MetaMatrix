@@ -26,16 +26,35 @@ const markdownStats = ref('')
 const markdownView = ref<'split' | 'preview' | 'source'>('split')
 /** import=导入 .md 文件；preview=对当前正文做 Markdown 实时预览。 */
 const markdownMode = ref<'import' | 'preview'>('import')
+/** 当前正文的原始 HTML（preview 模式 1:1 渲染用）。 */
+const markdownBaseHtml = ref('')
+/** 打开时的源码快照：用来判断用户有没有改过源码。 */
+const markdownInitialSource = ref('')
 
 /*
- * 实时预览：源码每改一个字就重新解析并刷新右侧预览。
- * 解析器与粘贴路径共用 utils/rteMarkdown，所见即所得与粘贴结果一致。
+ * 实时预览：
+ * - 导入 .md 文件：源码每改一个字就重新解析，预览与粘贴结果一致；
+ * - 当前正文（preview 模式）：源码没动时直接渲染正文原 HTML，做到 1:1；
+ *   用户改了源码才切到 Markdown 解析结果（Markdown 表达不了的块级属性会丢）。
+ * 解析器与粘贴路径共用 utils/rteMarkdown。
  */
 watch(markdownSource, (src) => {
   if (!markdownImportOpen.value) return
-  markdownHtml.value = markdownToHtml(src)
+  markdownHtml.value = previewHtmlFor(src)
   markdownStats.value = describeMarkdown(markdownHtml.value)
 })
+
+/** 当前该渲染哪一份 HTML。 */
+function previewHtmlFor(src: string): string {
+  const edited = src !== markdownInitialSource.value
+  if (markdownMode.value === 'preview' && !edited) return markdownBaseHtml.value
+  return markdownToHtml(src)
+}
+
+/** 预览与正文是否一致（未改源码时是 1:1）。 */
+function markdownMatchesSource(): boolean {
+  return markdownMode.value === 'preview' && markdownSource.value === markdownInitialSource.value
+}
 
 function closeImportMenu() {
   importMenuOpen.value = false
@@ -43,6 +62,8 @@ function closeImportMenu() {
 
 function openMarkdownImport(source: string, fileName: string) {
   markdownSource.value = source
+  markdownInitialSource.value = source
+  markdownBaseHtml.value = ''
   markdownFileName.value = fileName
   markdownMode.value = 'import'
   markdownHtml.value = markdownToHtml(source)
@@ -53,13 +74,17 @@ function openMarkdownImport(source: string, fileName: string) {
 
 /**
  * 打开当前正文的 Markdown 实时预览。
- * 源码可编辑，改动即时反映到右侧预览；确认后可整篇写回正文。
+ * 源码可编辑；不改源码时右侧直接渲染正文原 HTML（1:1），
+ * 改了源码才按 Markdown 解析结果渲染；确认后可整篇写回正文。
  */
 function openMarkdownPreview(html: string, title = '当前正文') {
-  markdownSource.value = htmlToMarkdown(html || '')
+  const source = htmlToMarkdown(html || '')
+  markdownSource.value = source
+  markdownInitialSource.value = source
+  markdownBaseHtml.value = html || ''
   markdownFileName.value = title
   markdownMode.value = 'preview'
-  markdownHtml.value = markdownToHtml(markdownSource.value)
+  markdownHtml.value = markdownBaseHtml.value
   markdownStats.value = describeMarkdown(markdownHtml.value)
   markdownView.value = 'split'
   markdownImportOpen.value = true
@@ -72,6 +97,8 @@ function closeMarkdownImport() {
   markdownFileName.value = ''
   markdownStats.value = ''
   markdownMode.value = 'import'
+  markdownBaseHtml.value = ''
+  markdownInitialSource.value = ''
 }
 
 /**
@@ -83,8 +110,9 @@ function closeMarkdownImport() {
 function confirmMarkdownImport(mode: 'cursor' | 'replace' | 'append') {
   const ed = deps.editor.value
   if (!ed) return
-  // 以源码为准重新解析一次：用户可能刚改完源码就点了确认，不等 watch 刷新。
-  const html = markdownToHtml(markdownSource.value)
+  // 以当前状态为准算一次 HTML：用户可能刚改完源码就点了确认，不等 watch 刷新。
+  // preview 模式且没改源码时用正文原 HTML，避免把块级格式（对齐、缩进）洗掉。
+  const html = previewHtmlFor(markdownSource.value)
   if (!html || html === '<p></p>') return
   markdownHtml.value = html
   markdownStats.value = describeMarkdown(html)
@@ -314,6 +342,7 @@ async function confirmImportLink() {
     markdownStats,
     markdownView,
     markdownMode,
+    markdownMatchesSource,
     closeImportMenu,
     onImport,
     pickImportDocument,

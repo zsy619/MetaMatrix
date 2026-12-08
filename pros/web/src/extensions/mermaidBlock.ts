@@ -15,6 +15,7 @@ import {
   type FlowModel,
   type FlowShape,
 } from './mermaidFlow'
+import { loadMermaid, mermaidErrorText } from '../utils/rteMermaid'
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -26,22 +27,6 @@ declare module '@tiptap/core' {
 
 const DEFAULT_MERMAID = MERMAID_FLOW_LR
 const SHAPE_LABEL: Record<FlowShape, string> = { rect: '方', round: '圆', diamond: '菱' }
-
-let mermaidLoader: Promise<typeof import('mermaid')> | null = null
-function loadMermaid() {
-  if (!mermaidLoader) {
-    mermaidLoader = import('mermaid').then(async (m) => {
-      const mermaid = m.default
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        theme: 'neutral',
-      })
-      return m
-    })
-  }
-  return mermaidLoader
-}
 
 export const MermaidBlock = Node.create({
   name: 'mermaidBlock',
@@ -175,7 +160,10 @@ export const MermaidBlock = Node.create({
           const { svg } = await mod.default.render(id, code)
           preview.innerHTML = svg
         } catch (err) {
-          preview.innerHTML = `<pre class="rte-mermaid-error">${String((err as Error)?.message || err)}</pre>`
+          const box = document.createElement('pre')
+          box.className = 'rte-mermaid-error'
+          box.textContent = mermaidErrorText(err)
+          preview.replaceChildren(box)
         }
       }
 

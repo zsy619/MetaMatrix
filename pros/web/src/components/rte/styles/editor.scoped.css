@@ -5668,6 +5668,20 @@ html.rte-toolbar-dragging .rte-root:not(.expanded) .rte-toolbar-tools > .rte-too
   font-size: 12px;
   color: var(--tg-text-3, #86909c);
 }
+.rte-md-import-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rte-md-import-hint {
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgba(51, 144, 236, 0.1);
+  color: var(--tg-blue, #3390ec);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .rte-md-import-body {
   display: grid;
   gap: 12px;
@@ -5711,23 +5725,6 @@ textarea.rte-md-import-source {
 textarea.rte-md-import-source:focus {
   border-color: var(--tg-blue, #3390ec);
   box-shadow: 0 0 0 3px rgba(51, 144, 236, 0.12);
-}
-.rte-md-import-preview-root {
-  overflow: auto;
-  max-height: 58vh;
-  padding: 18px 20px;
-  border-radius: 10px;
-  background: #f7f8fa;
-  border: 1px solid rgba(15, 23, 42, 0.06);
-}
-/* 预览沿用正文排版，但不要块手柄列留白 */
-.rte-md-import-preview {
-  padding-left: 0 !important;
-  min-height: 0;
-  background: #fff;
-  border-radius: 8px;
-  padding: 20px 22px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 /* 动作区右对齐（弹窗规范：主次按钮最小宽度 88px） */
 .rte-md-import-actions {

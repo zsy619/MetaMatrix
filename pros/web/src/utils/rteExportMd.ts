@@ -3,6 +3,7 @@
  */
 import { imageLinkHref } from './rteImageLayout'
 import { isPendingMediaUrl, PENDING_MEDIA_NOTE } from './rteExportPrep'
+import { sanitizeInlineStyle } from './rteInlineHtml'
 /** 导出的 HTML 里，外链补上 rel，已有 rel 的不改。 */
 export function withExternalLinkRel(html: string): string {
   return String(html || '').replace(/<a\b([^>]*?)>/gi, (full, attrs: string) => {
@@ -80,6 +81,10 @@ function nodeToMd(root: HTMLElement, notes: Map<string, string>): string {
         parts.push('<!-- page-break -->\n\n')
       } else if (e.getAttribute('data-type') === 'echarts-block') {
         parts.push(chartToMd(e))
+      } else if (e.getAttribute('data-type') === 'mermaid-block') {
+        // 流程图：导出成 mermaid 围栏，导回来还能渲染成图
+        const code = (e.getAttribute('data-code') || e.querySelector('pre')?.textContent || '').trim()
+        if (code) parts.push(`\`\`\`mermaid\n${code}\n\`\`\`\n\n`)
       } else if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') {
         const n = Number(tag[1])
         parts.push(`${'#'.repeat(n)} ${inlineMd(e, notes)}\n\n`)
@@ -226,6 +231,19 @@ function inlineMd(el: HTMLElement, notes: Map<string, string>, skipLists = false
     else if (e.getAttribute('data-type') === 'footnote' || e.hasAttribute('data-fn-id')) {
       out += `[^${footnoteLabel(e, notes)}]`
     }
+    // 字符样式（字号 / 字体 / 颜色 / 下划线 / 上下标）：
+    // 标准 Markdown 表达不了，原样以白名单行内 HTML 带出去，
+    // Markdown 预览才能和编辑器正文保持 1:1（详见 utils/rteInlineHtml.ts）。
+    // 放在 status-chip / footnote 之后：这两种带 data-type 的标记有自己的语义。
+    else if (tag === 'span') {
+      const style = sanitizeInlineStyle(e.getAttribute('style') || '')
+      out += style
+        ? `<span style="${style.replace(/"/g, '&quot;')}">${inlineMd(e, notes)}</span>`
+        : inlineMd(e, notes)
+    }
+    else if (tag === 'u') out += `<u>${inlineMd(e, notes)}</u>`
+    else if (tag === 'sub') out += `<sub>${inlineMd(e, notes)}</sub>`
+    else if (tag === 'sup') out += `<sup>${inlineMd(e, notes)}</sup>`
     else out += inlineMd(e, notes, skipLists)
   }
   return out.trim()

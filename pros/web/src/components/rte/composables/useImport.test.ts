@@ -10,6 +10,7 @@ import { TableRow } from '@tiptap/extension-table-row'
 import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
+import TextAlign from '@tiptap/extension-text-align'
 import { useImport } from './useImport'
 
 const fixture = readFileSync(resolve(process.cwd(), 'src/utils/__fixtures__/markdown-sample.md'), 'utf8')
@@ -27,6 +28,7 @@ function createEditor() {
       TableCell,
       TaskList,
       TaskItem,
+      TextAlign.configure({ types: ['paragraph', 'heading'] }),
     ],
     content: '<p>原有正文</p><p>第二段</p>',
   })
@@ -119,6 +121,36 @@ describe('导入 Markdown：所见即所得预览', () => {
     api.confirmMarkdownImport('replace')
     expect(editor.value!.getText()).toContain('预览写回')
     expect(editor.value!.getText()).not.toContain('原正文')
+    editor.value!.destroy()
+  })
+
+  it('当前正文预览不改源码时按正文原 HTML 渲染（1:1）', async () => {
+    const { editor, api } = setup()
+    const html =
+      '<p style="text-align: center">居中段落</p>' +
+      '<div data-type="mermaid-block" class="rte-mermaid-block" data-code="flowchart TD&#10;  A --&gt; B"></div>'
+    api.openMarkdownPreview(html, '当前正文')
+    expect(api.markdownMatchesSource()).toBe(true)
+    // 预览直接用正文原 HTML：块级属性（对齐）和流程图都不丢
+    expect(api.markdownHtml.value).toContain('text-align: center')
+    expect(api.markdownHtml.value).toContain('data-type="mermaid-block"')
+
+    // 改了源码才切到 Markdown 解析结果
+    api.markdownSource.value = '## 改过'
+    await nextTick()
+    expect(api.markdownMatchesSource()).toBe(false)
+    expect(api.markdownHtml.value).toContain('改过')
+    expect(api.markdownHtml.value).not.toContain('text-align: center')
+    editor.value!.destroy()
+  })
+
+  it('当前正文预览不改源码时「替换全文」不洗掉块级格式', () => {
+    const { editor, api } = setup()
+    api.openMarkdownPreview('<p style="text-align: center">居中段落</p>', '当前正文')
+    api.confirmMarkdownImport('replace')
+    // 落库用的是正文原 HTML（对齐属性还在），不是 Markdown 往返后的结果
+    expect(editor.value!.getHTML()).toContain('text-align: center')
+    expect(editor.value!.getText()).toContain('居中段落')
     editor.value!.destroy()
   })
 })

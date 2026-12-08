@@ -14,17 +14,21 @@
  *
  * 安全约定：
  * - 危险协议（javascript: / data:）的链接按纯文本输出；
- * - 原始 HTML 一律转义成文本（script / style / iframe 整块丢弃），
- *   不会把 Markdown 文件里的标签变成可执行内容。
+ * - 除白名单行内标签（span / u / mark / sub / sup / br，且 span 只放行
+ *   字号、字体、颜色、高亮底色、对齐等字符样式）外，原始 HTML 一律转义成文本
+ *   （script / style / iframe 整块丢弃），不会把 Markdown 文件里的标签变成可执行内容。
  */
 
 import { isSafeMarkdownHref } from './rteMarkdownLinks'
+import { matchInlineHtml } from './rteInlineHtml'
 
 export type SoftBreakMode = 'br' | 'space'
 
 export type MarkdownToHtmlOptions = {
   /** 段落内软换行的处理：br 保留换行（默认），space 折成空格。 */
   softBreak?: SoftBreakMode
+  /** ```mermaid 围栏的处理：block 转成流程图块（默认），code 仍输出代码块。 */
+  mermaid?: 'block' | 'code'
 }
 
 type LinkDef = { url: string; title?: string }
@@ -36,6 +40,7 @@ type Ctx = {
   footnotes: Map<string, FootnoteDef>
   footnoteSeq: number
   softBreak: SoftBreakMode
+  mermaid: 'block' | 'code'
 }
 
 const BLOCK_TAGS_TO_DROP = /^(script|style|iframe|object|embed|noscript|template)$/i
@@ -262,6 +267,14 @@ export function renderInlineMarkdown(source: string, ctx: Ctx): string {
         i += match[0].length
         continue
       }
+      // 白名单行内标签：字号 / 颜色 / 下划线等字符样式原样穿过，
+      // 让 Markdown 预览与编辑器正文长得一样（详见 utils/rteInlineHtml.ts）。
+      const inline = matchInlineHtml(text, i)
+      if (inline) {
+        out += inline.html
+        i = inline.end
+        continue
+      }
     }
 
     // 高亮 ==文字==
@@ -404,6 +417,14 @@ function isTableDelimiter(line: string): boolean {
 }
 
 const RE_FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/
+
+/** 视为流程图的围栏语言。 */
+const MERMAID_FENCE_LANGS = new Set(['mermaid', 'flowchart', 'flow'])
+
+/** 判断代码围栏的语言标记是否表示流程图（Mermaid flowchart）。 */
+export function isMermaidFenceLang(lang: string): boolean {
+  return MERMAID_FENCE_LANGS.has(String(lang || '').trim().toLowerCase())
+}
 
 function fenceMeta(info: string): { lang: string; filename: string; lineNumbers: boolean } {
   const parts = info.trim().split(/\s+/).filter(Boolean)
@@ -559,7 +580,13 @@ function parseBlocks(lines: string[], ctx: Ctx): string[] {
       const cls = lang ? ` class="language-${escapeAttr(lang)}"` : ''
       const filename = meta.filename ? ` data-filename="${escapeAttr(meta.filename)}"` : ''
       const numbers = meta.lineNumbers ? ' data-line-numbers="true"' : ''
-      out.push(`<pre${filename}${numbers}><code${cls}>${escapeText(body.join('\n'))}</code></pre>`)
+      const code = body.join('\n')
+      if (ctx.mermaid === 'block' && isMermaidFenceLang(lang)) {
+        // 流程图：转成编辑器里的 mermaid 块，源码进 data-code，预览与写回都能渲染成图。
+        out.push(`<div data-type="mermaid-block" data-code="${escapeAttr(code)}"></div>`)
+        continue
+      }
+      out.push(`<pre${filename}${numbers}><code${cls}>${escapeText(code)}</code></pre>`)
       continue
     }
 
@@ -680,7 +707,16 @@ function parseBlocks(lines: string[], ctx: Ctx): string[] {
 
     // 原始 HTML 块：危险标签整块丢弃，其余按文本转义
     // （自动链接 <https://...> 不是 HTML 块，走段落分支）
-    if (/^ {0,3}</.test(line) && !/^ {0,3}<(?:https?|mailto|tel):[^>\s]+>/.test(line)) {
+    // 以白名单行内标签开头的行按段落处理（字号/颜色等字符样式要保留），
+    // 否则整段会被当成原始 HTML 块转义掉。
+    const inlineHead = matchInlineHtml(line, 0)
+    const startsWithSafeInline =
+      !!inlineHead && /^<(?:span|u|mark|sub|sup|br)\b/i.test(inlineHead.html)
+    if (
+      /^ {0,3}</.test(line) &&
+      !/^ {0,3}<(?:https?|mailto|tel):[^>\s]+>/.test(line) &&
+      !startsWithSafeInline
+    ) {
       const body: string[] = []
       let dropped = false
       while (i < lines.length) {
@@ -837,7 +873,13 @@ function parseList(lines: string[], start: number, ctx: Ctx): ListResult {
 export function markdownToHtml(md: string, options: MarkdownToHtmlOptions = {}): string {
   const src = normalizeSource(md)
   if (!src.trim()) return '<p></p>'
-  const ctx: Ctx = { refs: new Map(), footnotes: new Map(), footnoteSeq: 0, softBreak: options.softBreak ?? 'br' }
+  const ctx: Ctx = {
+    refs: new Map(),
+    footnotes: new Map(),
+    footnoteSeq: 0,
+    softBreak: options.softBreak ?? 'br',
+    mermaid: options.mermaid ?? 'block',
+  }
   // 引用式链接和脚注定义可以出现在文档任意位置，先全量收集再解析正文。
   const lines = collectReferenceDefinitions(src.split('\n'), ctx)
   const html = parseBlocks(lines, ctx).join('\n')
