@@ -923,7 +923,7 @@ export const TEMPLATE_META: Record<
   'manju-teardown-5d': {
     name: '漫剧五维拆解',
     badge: '漫剧拆解 · MVP',
-    description: '角色 × 分镜 × 图文视频 × 配音音效 × 剪辑包装五维雷达，0–100 拖拽评分拆解爆款漫剧内容结构。',
+    description: '角色 × 分镜 × 图文视频 × 配音音效 × 剪辑包装五维雷达；新建即加载各维不同结构的拆解模板与爆款示例，0–100 拖拽评分。',
     category: 'growth',
   },
   'pm-solution-triangle': {
