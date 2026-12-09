@@ -208,6 +208,7 @@ import { bindAskMore, useAskDialog } from './rte/composables/useAskDialog'
 import { useRtePageLayout } from './rte/composables/useRtePageLayout'
 import { usePageChrome } from './rte/composables/usePageChrome'
 import { EMPTY_PAGE_CHROME, PAGE_NUMBER_OPTIONS, normalizePageChrome, type PanelPageChrome } from '../utils/rtePageChrome'
+import type { PanelSettingsBridge } from '../utils/rtePanelSettings'
 import {
   pageSetupDraftDirty,
   pageSetupDraftOf,
@@ -320,6 +321,12 @@ const props = withDefaults(
     showMarkdownHint?: boolean
     /** 与最大化 key / 相关资料 panelId 对齐，页面大小写入画布 JSON。 */
     panelId?: string
+    /**
+     * 页面设置（大小 / 页边距 / 页眉页脚）的读写源。
+     * 不传时回落到 documentStore（画布页）；知识库文档页传自己的桥，
+     * 把设置写进文档自身的 current_data，否则设置会被静默丢弃。
+     */
+    panelSettings?: PanelSettingsBridge | null
     /** 知识库项目 id：提供后 @ 菜单可 @ 当前项目知识库里的文档。 */
     knowledgeProjectId?: string
     /**
@@ -371,6 +378,7 @@ const props = withDefaults(
     showPublishActions: false,
     showMarkdownHint: true,
     panelId: '',
+    panelSettings: null,
     knowledgeProjectId: '',
     pageSheet: true,
     scrollMemoryKey: '',
@@ -994,8 +1002,12 @@ const {
 } = usePageChrome({
   pageChrome,
   panelId: () => props.panelId,
-  chromeMap: () => current_data.value?.pageChromeByPanelId,
-  setPanelPageChrome: (panelId, chrome) => documentStore.setPanelPageChrome(panelId, chrome),
+  chromeMap: () =>
+    props.panelSettings?.chromeMap() ?? current_data.value?.pageChromeByPanelId,
+  setPanelPageChrome: (panelId, chrome) =>
+    props.panelSettings
+      ? props.panelSettings.setChrome(panelId, chrome)
+      : documentStore.setPanelPageChrome(panelId, chrome),
   viewMode: () => viewMode.value,
   editor: () => editor.value,
   rootEl: rteRootEl,
@@ -1024,10 +1036,16 @@ const {
   disarmMarginUndo,
 } = useRtePageLayout({
   panelId: () => props.panelId,
-  pageSizeMap: () => current_data.value?.pageSizeByPanelId,
-  pageMarginMap: () => current_data.value?.pageMarginByPanelId,
-  setPanelPageSize: (panelId, size) => documentStore.setPanelPageSize(panelId, size),
-  setPanelPageMargin: (panelId, margin, paper) => documentStore.setPanelPageMargin(panelId, margin, paper),
+  pageSizeMap: () => props.panelSettings?.pageSizeMap() ?? current_data.value?.pageSizeByPanelId,
+  pageMarginMap: () => props.panelSettings?.pageMarginMap() ?? current_data.value?.pageMarginByPanelId,
+  setPanelPageSize: (panelId, size) =>
+    props.panelSettings
+      ? props.panelSettings.setPageSize(panelId, size)
+      : documentStore.setPanelPageSize(panelId, size),
+  setPanelPageMargin: (panelId, margin, paper) =>
+    props.panelSettings
+      ? props.panelSettings.setPageMargin(panelId, margin, paper)
+      : documentStore.setPanelPageMargin(panelId, margin, paper),
   viewMode: () => viewMode.value,
   closePageMenus: () => {
     viewExtrasOpen.value = false

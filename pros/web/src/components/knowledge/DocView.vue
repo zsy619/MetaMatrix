@@ -52,6 +52,14 @@ import {
   patchDocumentBlocks,
 } from '../../api/documents'
 import { diffBlockPatches, mergeDisjointBlockEdits } from '../../utils/rteBlockPatch'
+import {
+  panelSettingsMaps,
+  writePanelPageChrome,
+  writePanelPageMargin,
+  writePanelPageSize,
+  type PanelSettingsBridge,
+  type PanelSettingsMaps,
+} from '../../utils/rtePanelSettings'
 import { markPerfStage, startPerfSession } from '../../utils/rtePerfSession'
 import { neighborsForSurface } from '../../utils/docNav'
 import { apiRequestBlob, getToken } from '../../api/http'
@@ -298,6 +306,38 @@ async function probeLinkedSheets() {
 }
 
 const panelId = computed(() => `doc:${props.documentId}`)
+
+/**
+ * 页面设置（大小 / 页边距 / 页眉页脚）。
+ *
+ * 知识库文档页不托管 documentStore，设置必须写回文档自身的 current_data，
+ * 否则会写进一个没人持有的 store，刷新即丢（页面设置“点了没反应”的根因）。
+ */
+const panelSettings = ref<PanelSettingsMaps>({})
+const panelSettingsDirty = ref(false)
+
+function markPanelSettingsDirty() {
+  panelSettingsDirty.value = true
+  scheduleSave()
+}
+
+const panelSettingsBridge: PanelSettingsBridge = {
+  pageSizeMap: () => panelSettings.value.pageSizeByPanelId,
+  pageMarginMap: () => panelSettings.value.pageMarginByPanelId,
+  chromeMap: () => panelSettings.value.pageChromeByPanelId,
+  setPageSize: (id, size) => {
+    panelSettings.value = writePanelPageSize(panelSettings.value, id, size)
+    markPanelSettingsDirty()
+  },
+  setPageMargin: (id, margin, pageIsPaper) => {
+    panelSettings.value = writePanelPageMargin(panelSettings.value, id, margin, pageIsPaper)
+    markPanelSettingsDirty()
+  },
+  setChrome: (id, chrome) => {
+    panelSettings.value = writePanelPageChrome(panelSettings.value, id, chrome)
+    markPanelSettingsDirty()
+  },
+}
 /** 面包屑去掉最后一级：右侧已经有大标题，重复显示没有意义。 */
 const crumbTrail = computed(() => {
   const list = props.breadcrumb ?? []
@@ -444,6 +484,8 @@ async function load() {
     // 上一次服务端认可的正文快照：块级增量保存以它为基线做差分。
     savedHtml.value = html.value
     sourceFile.value = readSourceFile(data.sourceFile)
+    panelSettings.value = panelSettingsMaps(doc.value.currentData)
+    panelSettingsDirty.value = false
     title.value = doc.value.title
     dirty.value = false
     void loadExpandState()
@@ -1153,6 +1195,33 @@ function scheduleSave() {
   saveTimer.value = setTimeout(save, 1200)
 }
 
+/**
+ * 构造保存用的 current_data。
+ *
+ * 除了正文（html / markdown），还要带上页面设置三张表，
+ * 否则整篇保存会把它们从文档里抹掉。
+ */
+type DocPayload = { type: string; html: string; markdown?: string } & Record<string, unknown>
+
+function buildDocPayload(nextHtml: string, base?: unknown): DocPayload {
+  const root = (
+    base && typeof base === 'object' && !Array.isArray(base)
+      ? { ...(base as Record<string, unknown>) }
+      : {}
+  ) as DocPayload
+  const settings = panelSettings.value
+  root.type = 'doc'
+  root.html = nextHtml
+  root.markdown = htmlToMarkdown(nextHtml)
+  if (settings.pageSizeByPanelId) root.pageSizeByPanelId = settings.pageSizeByPanelId
+  else delete root.pageSizeByPanelId
+  if (settings.pageMarginByPanelId) root.pageMarginByPanelId = settings.pageMarginByPanelId
+  else delete root.pageMarginByPanelId
+  if (settings.pageChromeByPanelId) root.pageChromeByPanelId = settings.pageChromeByPanelId
+  else delete root.pageChromeByPanelId
+  return root
+}
+
 /** 失焦立即保存：编辑器内的防抖保存有 1.2s 延迟，切走时不该留下未保存内容。 */
 function onEditorBlur() {
   if (!dirty.value) return
@@ -1173,8 +1242,10 @@ const sensitiveNoted = ref(false)
  */
 async function saveWithBlockPatch(
   fullPayload: { type: string; html: string; markdown?: string },
+  forceWhole = false,
 ): Promise<DocumentFull> {
-  const patches = diffBlockPatches(savedHtml.value, fullPayload.html)
+  // 页面设置只在 current_data 里，块级补丁通道不携带它：这时必须整篇保存。
+  const patches = forceWhole ? null : diffBlockPatches(savedHtml.value, fullPayload.html)
   // 没有块级差异（正文没动）或无法安全差分 → 整篇保存。
   if (!patches || !patches.length) {
     const saved = await updateDocument(props.documentId, {
@@ -1219,7 +1290,7 @@ async function save() {
   try {
     // 正文仍然以 HTML 为事实源，同时把 Markdown 源码一起存进库（content_markdown 列）
     const payload = attachRestoredYjsState(
-      { type: 'doc', html: html.value, markdown: htmlToMarkdown(html.value) },
+      buildDocPayload(html.value, doc.value.currentData),
       restoredSnapshot.value,
     )
     // 服务端对 current_data 有 2MB 上限：先在本地算一次字节数，
@@ -1230,9 +1301,10 @@ async function save() {
       recordSave('failure', performance.now() - startedAt)
       return false
     }
-    const updated = await saveWithBlockPatch(payload)
+    const updated = await saveWithBlockPatch(payload, panelSettingsDirty.value)
     doc.value = updated
     dirty.value = false
+    panelSettingsDirty.value = false
     void draftKeeper.clear(draftKey())
     // 保存成功后清掉崩溃残留草稿（恢复流程会提示用户，不留脏数据）。
     clearUnsaved(props.documentId)
@@ -1276,7 +1348,7 @@ async function saveDisjointMerge(): Promise<boolean> {
     const merged = mergeDisjointBlockEdits(base, mine, theirs)
     if (!merged) return false
     const payload = attachRestoredYjsState(
-      { type: 'doc', html: merged, markdown: htmlToMarkdown(merged) },
+      buildDocPayload(merged, latest.currentData),
       restoredSnapshot.value,
     )
     doc.value = await updateDocument(props.documentId, {
@@ -1323,7 +1395,7 @@ async function applyConflictChoice(choice: SaveConflictChoice, blockChoices?: Re
   }
   html.value = next
   try {
-    const payload = { type: 'doc', html: next }
+    const payload = buildDocPayload(next, doc.value?.currentData)
     if (choice === 'mine') {
       doc.value = await updateDocument(props.documentId, {
         title: title.value.trim() || '无标题',
@@ -1747,6 +1819,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         ref="editorRef"
         class="doc-view__editor"
         :panel-id="panelId"
+        :panel-settings="panelSettingsBridge"
         :scroll-memory-key="scrollMemoryKey"
         :document-id="documentId"
         revision-host-scope="session"
