@@ -79,6 +79,49 @@ describe('PDF 分页完整性', () => {
     expect(slices).toEqual([80, 90, 90])
     expect(slices.reduce((sum, height) => sum + height, 0)).toBe(260)
   })
+
+  it('页边界落在图片内部时把整图挪到下一页，不切开', () => {
+    const slices = planPdfSlices({
+      canvasHeight: 1000,
+      pagePx: 200,
+      // 图片从第 1 页中段（y=120）开始，到 y=320 结束，跨过了 200 的页边界。
+      keepTogether: [{ top: 120, bottom: 320 }],
+    })
+    // 第 1 页在图片上沿（120）断开 → 整图落在第 2 页。
+    expect(slices[0]).toBe(120)
+    expect(slices.reduce((sum, height) => sum + height, 0)).toBe(1000)
+  })
+
+  it('图片在本页放得下时切到图片下沿，整图留在本页', () => {
+    const slices = planPdfSlices({
+      canvasHeight: 1000,
+      pagePx: 400,
+      // 软分页把边界提前到 250，落在图片（100~260）内部。
+      softBreak: () => 250,
+      keepTogether: [{ top: 100, bottom: 260 }],
+    })
+    expect(slices[0]).toBe(260)
+    expect(slices.reduce((sum, height) => sum + height, 0)).toBe(1000)
+  })
+
+  it('高于一页的图片照常切开（放不下时无法避免）', () => {
+    const slices = planPdfSlices({
+      canvasHeight: 1000,
+      pagePx: 200,
+      keepTogether: [{ top: 50, bottom: 600 }],
+    })
+    expect(slices[0]).toBe(200)
+    expect(slices.reduce((sum, height) => sum + height, 0)).toBe(1000)
+  })
+
+  it('图片不在边界附近时不影响分页', () => {
+    const slices = planPdfSlices({
+      canvasHeight: 600,
+      pagePx: 200,
+      keepTogether: [{ top: 10, bottom: 90 }],
+    })
+    expect(slices).toEqual([200, 200, 200])
+  })
 })
 
 describe('PNG / PDF 栅格化预算与取消', () => {

@@ -141,6 +141,13 @@ export function planPdfSlices(options: {
   pagePx: number
   forcedBreaks?: number[]
   softBreak?: (startY: number, preferredEndY: number) => number
+  /**
+   * 需要「不切开」的纵向区间（位图像素）：图片的 top / bottom。
+   *
+   * 分页边界落在图片内部时，图片会被切成两半。这里把边界挪到图片上沿，
+   * 让整张图挪到下一页；图片本身高于一页时无法避免，只能照常切开。
+   */
+  keepTogether?: Array<{ top: number; bottom: number }>
 }): number[] {
   const canvasHeight = Math.max(0, Math.floor(options.canvasHeight))
   const pagePx = Math.max(1, Math.floor(options.pagePx))
@@ -153,10 +160,14 @@ export function planPdfSlices(options: {
     let sliceH = Math.min(pagePx, canvasHeight - y)
     const forced = forcedBreaks.find((at) => at > y + 40 && at < y + sliceH)
     if (forced) {
+      // 显式分页符是用户的硬意图，即使落在图片上也不改。
       sliceH = forced - y
     } else if (options.softBreak && sliceH >= pagePx && y + sliceH < canvasHeight) {
       const softEnd = options.softBreak(y, y + sliceH)
       sliceH = Math.max(40, softEnd - y)
+      sliceH = applyImageKeepTogether(y, sliceH, options.keepTogether || [], pagePx, canvasHeight)
+    } else {
+      sliceH = applyImageKeepTogether(y, sliceH, options.keepTogether || [], pagePx, canvasHeight)
     }
 
     // 外部软分页回调若返回非法位置，必须中止而不是让循环原地踏步或丢弃后续内容。
@@ -172,6 +183,45 @@ export function planPdfSlices(options: {
     throw new Error(`分页不完整：正文高度 ${canvasHeight}，已规划高度 ${consumedHeight}`)
   }
   return slices
+}
+
+/**
+ * 让分页边界避开图片。
+ *
+ * 图片被页边界横切是导出 PDF 最刺眼的问题：读者看到的是半张图。
+ * 处理顺序：
+ * 1. 图片高于一页 → 放不下，只能切开（不做任何调整）；
+ * 2. 图片从本页开始、且整张图在本页放得下 → 把本页切到图片下沿，整图留在本页；
+ * 3. 否则 → 把本页切到图片上沿，整图挪到下一页。
+ */
+function applyImageKeepTogether(
+  y: number,
+  sliceH: number,
+  images: Array<{ top: number; bottom: number }>,
+  pagePx: number,
+  canvasHeight: number,
+): number {
+  if (!images.length) return sliceH
+  const boundary = y + sliceH
+  for (const image of images) {
+    // 边界没落在图片内部，不用动。
+    if (image.top >= boundary - 1 || image.bottom <= boundary + 1) continue
+    const imageHeight = image.bottom - image.top
+    // 图比一页还高：怎么切都会断，只能照常切。
+    if (imageHeight > pagePx) continue
+    // 图片从上一页就开始了（跨页），本页无从补救。
+    if (image.top < y) continue
+    // 整图在本页放得下 → 切到图片下沿，图完整留在本页。
+    if (image.bottom - y <= pagePx) {
+      return Math.min(canvasHeight - y, image.bottom - y)
+    }
+    // 放不下 → 本页切到图片上沿，整图挪到下一页。
+    const pushToNext = image.top - y
+    // 图片几乎贴着页首（挪过去只剩几像素）→ 切出一个空白页没有意义，保持原样。
+    if (pushToNext < 40) return sliceH
+    return pushToNext
+  }
+  return sliceH
 }
 
 /**
@@ -373,6 +423,26 @@ function skipBlankMedia(node: Element): boolean {
   if (node instanceof HTMLCanvasElement) return node.width < 1 || node.height < 1
   if (node instanceof HTMLVideoElement) return node.videoWidth < 1 || node.offsetWidth < 1
   return false
+}
+
+/**
+ * 等带内的图片解码完成。
+ *
+ * 分页要按图片的真实高度避让；高度没量出来（0）就等于没避让，
+ * 图片照样会被页边界横切。失败不阻塞导出。
+ */
+async function waitForImagesReady(root: HTMLElement): Promise<void> {
+  const images = Array.from(root.querySelectorAll('img'))
+  await Promise.all(
+    images.map(async (img) => {
+      if (img.complete && img.naturalWidth) return
+      try {
+        await img.decode()
+      } catch {
+        /* 加载失败按 0 高度处理 */
+      }
+    }),
+  )
 }
 
 /** 在接近分页处向上寻找「偏白」行，避免切到文字中间 */
@@ -832,6 +902,9 @@ export async function buildPdfFromElement(
       const bandHost = createBandHost(surface, band)
       let canvas: HTMLCanvasElement | null = null
       try {
+        // 图片先解码完成：分页要按图片真实高度避让，
+        // 高度量不出来（0）就等于没避让，图片照样被页边界横切。
+        await waitForImagesReady(bandHost.host)
         report('rasterize', bandIndex, bands.length, Math.round(5 + (bandIndex / bands.length) * 40))
         const raster = await rasterizeElementForExport(bandHost.host, {
           scale,
@@ -852,6 +925,7 @@ export async function buildPdfFromElement(
           canvasHeight: raster.height,
           pagePx,
           forcedBreaks: marks.breaks,
+          keepTogether: marks.images,
           softBreak: ctx
             ? (startY, preferredEndY) => findSoftBreakY(ctx, raster.width, startY, preferredEndY, preferredEndY)
             : undefined,
@@ -1001,7 +1075,17 @@ function bandPageMarks(surface: HTMLElement, canvasHeight: number, scale: number
       tableBottom: (tableRect.bottom - root.top) * scale,
     })
   })
-  return { breaks: breaks.sort((a, b) => a - b), headers }
+  // 图片的纵向区间：分页时用来避免把一张图切成两半。
+  const images: Array<{ top: number; bottom: number }> = []
+  surface.querySelectorAll('img').forEach((node) => {
+    const rect = node.getBoundingClientRect()
+    if (!rect.height) return
+    const top = (rect.top - root.top) * scale
+    const bottom = (rect.bottom - root.top) * scale
+    if (bottom <= top) return
+    images.push({ top, bottom })
+  })
+  return { breaks: breaks.sort((a, b) => a - b), headers, images }
 }
 
 /** 带内标题 → 全局页码（正文页，1 起）。 */
