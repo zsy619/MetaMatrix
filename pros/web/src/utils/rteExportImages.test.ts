@@ -24,10 +24,12 @@ describe('导出图片地址解析', () => {
   it('会话缓存里有 blob 地址时直接取字节', async () => {
     const blobCache = new Map([['/media/asset-2', 'blob:fake']])
     const getMeta = vi.fn(async () => ({ previewUrl: '' }))
-    const fetchImpl = vi.fn(async () => ({
-      ok: true,
-      blob: async () => new Blob([new Uint8Array([9])], { type: 'image/jpeg' }),
-    }))
+    const fetchImpl = vi.fn(async () => {
+      return {
+        ok: true,
+        blob: async () => new Blob([new Uint8Array([9])], { type: 'image/jpeg' }),
+      } as unknown as Response
+    })
 
     const dataUrl = await resolveImageDataUrl('/media/asset-2', { blobCache, getMeta, fetchImpl })
 
