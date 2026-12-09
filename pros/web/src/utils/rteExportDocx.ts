@@ -1,4 +1,5 @@
 import JSZip from 'jszip'
+import { inlineExportImages } from './rteExportImages'
 
 function xmlEscape(s: string): string {
   return s
@@ -568,58 +569,18 @@ function dataUrlToMedia(src: string): MediaData | null {
   }
 }
 
-/** 远程图片 → data URL（供 docx 内嵌）。失败返回 null，调用方退回 alt 文字。 */
-async function fetchRemoteImageAsDataUrl(src: string, timeoutMs = 8000): Promise<string | null> {
-  if (!/^https?:\/\//i.test(src)) return null
-  if (typeof fetch !== 'function') return null
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const response = await fetch(src, { signal: controller.signal, mode: 'cors' })
-    if (!response.ok) return null
-    const blob = await response.blob()
-    if (!blob.size || blob.size > 12 * 1024 * 1024) return null
-    const buffer = new Uint8Array(await blob.arrayBuffer())
-    let binary = ''
-    const chunk = 0x8000
-    for (let index = 0; index < buffer.length; index += chunk) {
-      binary += String.fromCharCode(...buffer.subarray(index, index + chunk))
-    }
-    const mime = (blob.type || 'image/png').split(';')[0] || 'image/png'
-    return `data:${mime};base64,${btoa(binary)}`
-  } catch {
-    return null
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 /**
- * 把正文里的外链图片换成 data URL，让 docx 能真正内嵌图片。
+ * 把正文里的图片换成 data URL，让 docx 能真正内嵌图片。
  *
+ * 素材库路径（/media/{id}）与外链都要处理：只处理 http(s) 的话，
+ * 文档里绝大多数图片会退化成 alt 文字，Word 里就「没有图」。
  * 抓取失败（跨域、无权限、超时）时保留原 src，导出时退化成 alt 文字，不中断整篇导出。
  */
 export async function inlineRemoteImages(
   root: HTMLElement,
   options: { limit?: number; timeoutMs?: number } = {},
 ): Promise<{ inlined: number; failed: number }> {
-  const limit = options.limit ?? 24
-  const images = Array.from(root.querySelectorAll('img'))
-  let inlined = 0
-  let failed = 0
-  for (const img of images) {
-    if (inlined >= limit) break
-    const src = img.getAttribute('src') || ''
-    if (!/^https?:\/\//i.test(src)) continue
-    const dataUrl = await fetchRemoteImageAsDataUrl(src, options.timeoutMs)
-    if (dataUrl) {
-      img.setAttribute('src', dataUrl)
-      inlined += 1
-    } else {
-      failed += 1
-    }
-  }
-  return { inlined, failed }
+  return inlineExportImages(root, options)
 }
 
 /** 内嵌图片的 OOXML（w:drawing → a:blip r:embed）。 */
