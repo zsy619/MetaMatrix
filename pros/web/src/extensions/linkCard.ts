@@ -221,16 +221,22 @@ export async function refreshLinkCard(editor: Editor, href: string): Promise<'ok
   let mode: 'card' | 'iframe' = 'card'
   // 重新抓标题时不能把播放器地址丢了。
   let embedSrc = ''
+  let previousTitle = ''
   editor.state.doc.descendants((node, at) => {
     if (found >= 0) return false
     if (node.type.name === 'linkCard' && String(node.attrs.href || '') === href) {
       found = at
       mode = node.attrs.mode === 'iframe' ? 'iframe' : 'card'
       embedSrc = String(node.attrs.embedSrc || '')
+      previousTitle = String(node.attrs.title || '')
       return false
     }
   })
   if (found < 0) return status
+  // 没抓到标题时，保留插入时写好的标题（如「飞书文档」），不要退化成一串网址。
+  if ((!title || title === href) && previousTitle && previousTitle !== href) {
+    title = previousTitle
+  }
   editor.view.dispatch(
     editor.state.tr.setNodeMarkup(found, undefined, {
       href,

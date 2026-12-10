@@ -74,6 +74,7 @@ import { createWordStatsClient, type WordStatsExtra } from '../utils/rteWordStat
 import { focusDialogRoot, rememberDialogReturnFocus, restoreDialogReturnFocus } from '../utils/rteRound8'
 import { normalizeLinkHref } from '../utils/rteLinkHref'
 import { detectVideoEmbed } from '../utils/rteVideoEmbed'
+import { detectPlatformLinkCard } from '../utils/rtePlatformLinkCard'
 import {
   embedIframeSrc,
 } from '../utils/rteRound6'
@@ -5705,6 +5706,27 @@ const linkEmbedMode = ref<'link' | 'embed'>('link')
 /** 当前地址是不是视频播放页；不是则为 null。 */
 const linkVideoInfo = computed(() => detectVideoEmbed(normalizeLinkHref(linkHref.value)))
 
+/**
+ * 链接弹窗里的「插入链接卡片」。
+ * 视频号 / 公众号文章 / 飞书文档等大厂内容页禁止第三方 iframe，识别出来后默认插成链接卡片
+ * （标题 + 能抓到的封面，点击打开原站）。视频播放页不走这里，仍是播放器。
+ */
+const linkPlatformInfo = computed(() =>
+  linkVideoInfo.value ? null : detectPlatformLinkCard(normalizeLinkHref(linkHref.value)),
+)
+/** 用户是否手动切换过；null = 没切换，按默认（新插入默认卡片，编辑已有链接默认普通链接）。 */
+const linkPlatformCardChoice = ref<boolean | null>(null)
+const linkPlatformCardOn = computed(() => {
+  if (!linkPlatformInfo.value) return false
+  if (linkPlatformCardChoice.value != null) return linkPlatformCardChoice.value
+  return !linkDialogEditing.value
+})
+
+function toggleLinkPlatformCard() {
+  if (!linkPlatformInfo.value) return
+  linkPlatformCardChoice.value = !linkPlatformCardOn.value
+}
+
 /** 在「普通链接」与「嵌入播放器」之间切换。 */
 function toggleLinkEmbedMode() {
   if (!linkVideoInfo.value) return
@@ -5746,6 +5768,7 @@ function resetLinkDialog() {
   linkHref.value = ''
   linkDialogEditing.value = false
   linkEmbedMode.value = 'link'
+  linkPlatformCardChoice.value = null
 }
 
 function openLinkDialog() {
@@ -5845,6 +5868,25 @@ function confirmInsertLink() {
     // 播放器地址没过白名单：退回普通链接，不丢内容。
     ElMessage.warning('该视频地址无法嵌入，已按普通链接插入')
     linkEmbedMode.value = 'link'
+  }
+  // 大厂内容链接：插成链接卡片，随后异步抓标题与封面。
+  const platform = linkPlatformInfo.value
+  if (linkPlatformCardOn.value && platform) {
+    const ok = ed
+      .chain()
+      .focus()
+      .insertLinkCard({
+        href: platform.pageUrl,
+        mode: 'card',
+        title: text || platform.fallbackTitle,
+      })
+      .run()
+    if (ok) {
+      ElMessage.success(`已插入${platform.label}链接卡片`)
+      void refreshLinkCard(ed, platform.pageUrl)
+      closeLinkDialog()
+      return
+    }
   }
   const { empty } = ed.state.selection
   if (!empty) {
@@ -8993,6 +9035,9 @@ provideRteBindings({
   linkEmbedMode,
   linkVideoInfo,
   toggleLinkEmbedMode,
+  linkPlatformInfo,
+  linkPlatformCardOn,
+  toggleLinkPlatformCard,
   linkHref,
   linkHrefInputRef,
   linkImportBusy,

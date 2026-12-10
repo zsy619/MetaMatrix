@@ -2105,6 +2105,31 @@ const echartsDialogTemplates = computed(() => {
               {{ rte.linkEmbedMode === 'embed' ? '普通链接' : '嵌入播放器' }}
             </button>
           </div>
+          <!-- 大厂内容链接（视频号 / 公众号 / 飞书文档 …）：默认插成链接卡片，点卡片打开原站 -->
+          <div
+            v-if="rte.linkPlatformInfo"
+            data-rte-own
+            class="rte-link-embed-row"
+            :class="{ 'is-on': rte.linkPlatformCardOn }"
+          >
+            <span data-rte-own class="rte-link-embed-badge">{{ rte.linkPlatformInfo.label }}</span>
+            <span data-rte-own class="rte-link-embed-hint">
+              {{
+                rte.linkPlatformCardOn
+                  ? '将插入链接卡片（标题与封面，点击打开原站）'
+                  : `检测到${rte.linkPlatformInfo.label}链接，可插入链接卡片`
+              }}
+            </span>
+            <button
+              data-rte-own
+              type="button"
+              class="rte-link-text-btn is-strong"
+              :title="rte.linkPlatformCardOn ? '改为只放一个普通链接' : '插入带标题与封面的链接卡片'"
+              @click="rte.toggleLinkPlatformCard()"
+            >
+              {{ rte.linkPlatformCardOn ? '普通链接' : '链接卡片' }}
+            </button>
+          </div>
           <div data-rte-own class="rte-link-actions">
             <button data-rte-own
               v-if="rte.linkDialogEditing"
@@ -2138,7 +2163,7 @@ const echartsDialogTemplates = computed(() => {
               关闭
             </button>
             <button data-rte-own type="button" class="rte-link-primary" :title="rte.linkDialogEditing ? '按上面的文字和地址更新链接' : '把链接套到选中的文字上'" @click="rte.confirmInsertLink">
-              {{ rte.linkEmbedMode === 'embed' ? '插入播放器' : rte.linkDialogEditing ? '更新' : '确认' }}
+              {{ rte.linkEmbedMode === 'embed' ? '插入播放器' : rte.linkPlatformCardOn ? '插入卡片' : rte.linkDialogEditing ? '更新' : '确认' }}
             </button>
           </div>
         </div>

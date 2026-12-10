@@ -1,6 +1,7 @@
 import { nextTick } from 'vue'
 import { shortcutBlockedByIme } from '../../../utils/rteIme'
 import { refreshLinkCard } from '../../../extensions/linkCard'
+import { pastedPlatformLinkCard } from '../../../utils/rtePlatformLinkCard'
 import { ElMessage } from 'element-plus'
 import { Extension } from '@tiptap/core'
 import { useEditor } from '@tiptap/vue-3'
@@ -667,6 +668,32 @@ const editor = useEditor({
         if (!ed) return true
         ed.chain().focus().insertContent(tsvToTableHtml(plain)).run()
         return true
+      }
+      /*
+       * 大厂内容链接（视频号 / 公众号文章 / 飞书文档 …）粘贴成链接卡片。
+       * 这些站点禁止第三方 iframe，所以不嵌页面，只插一张可点开原站的卡片，
+       * 再异步去服务端抓标题与封面。哔哩哔哩等视频站不在识别范围，行为不变。
+       * 剪贴板带 HTML（浏览器复制链接常带一个 <a>）时，只要可见文字就是网址本身也算。
+       */
+      if (plain && !pastePlainTextMode.value && pasteFormatMode.value !== 'plain' && !forceMarkdownPaste) {
+        const platformCard = pastedPlatformLinkCard(plain, html)
+        const ed = editor.value
+        if (platformCard && ed && ed.state.selection.empty) {
+          event.preventDefault()
+          const ok = ed
+            .chain()
+            .focus()
+            .insertLinkCard({
+              href: platformCard.pageUrl,
+              mode: 'card',
+              title: platformCard.fallbackTitle,
+            })
+            .run()
+          if (ok) {
+            void refreshLinkCard(ed, platformCard.pageUrl)
+            return true
+          }
+        }
       }
       if (plain && isBareHttpUrl(plain) && !html.trim()) {
         event.preventDefault()
