@@ -1,3 +1,10 @@
+/**
+ * 文档内嵌附件（DataURL 形式写进文档）的大小上限：3MB。
+ *
+ * 这条限制针对「把文件内容写进文档」的入口（例如画布面板附件），
+ * 因为 DataURL 会整份进文档体积；上传到素材库的附件不受它约束，
+ * 统一走 src/utils/uploadLimits.ts 的 100MB 上限。
+ */
 export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024
 
 const ALLOWED_EXT = new Set([

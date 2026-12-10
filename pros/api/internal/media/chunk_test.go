@@ -156,3 +156,29 @@ func TestCleanupExpiredChunksRejectsUploadsSymlink(t *testing.T) {
 		t.Fatalf("cleanup followed uploads symlink: %v", err)
 	}
 }
+
+func TestPrepareChunkRejectsOverAttachmentCap(t *testing.T) {
+	svc, user, _ := testService(t)
+	_, err := svc.PrepareChunk(context.Background(), user, PrepareInput{
+		OriginalName: "big.bin",
+		MediaType:    "file",
+		SizeBytes:    MaxAttachmentUploadBytes + 1,
+		PartSize:     DefaultPartSize,
+	})
+	if !errors.Is(err, ErrAttachmentTooLarge) {
+		t.Fatalf("expected ErrAttachmentTooLarge, got %v", err)
+	}
+	// 上限之内照常建会话。
+	status, err := svc.PrepareChunk(context.Background(), user, PrepareInput{
+		OriginalName: "ok.bin",
+		MediaType:    "file",
+		SizeBytes:    MaxAttachmentUploadBytes,
+		PartSize:     DefaultPartSize,
+	})
+	if err != nil {
+		t.Fatalf("at cap should be allowed: %v", err)
+	}
+	if status.PartCount == 0 {
+		t.Fatalf("status %+v", status)
+	}
+}

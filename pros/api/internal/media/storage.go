@@ -14,11 +14,19 @@ const (
 	// MaxUploadBytes is a safety cap for a single streamed write. Chunked
 	// resume is a later change; this only stops an unbounded reader.
 	MaxUploadBytes int64 = 2 << 30
+	// MaxAttachmentUploadBytes is the system-wide cap for a single attachment
+	// upload: 100MB. It matches the frontend limit (src/utils/uploadLimits.ts)
+	// so knowledge-base imports, rich-text attachments and base attachment
+	// fields all share one number.
+	MaxAttachmentUploadBytes int64 = 100 << 20
 )
 
 var (
 	ErrPathEscape = errors.New("media path escapes storage root")
 	ErrTooLarge   = errors.New("media file exceeds size cap")
+	// ErrAttachmentTooLarge is returned when a user upload exceeds
+	// MaxAttachmentUploadBytes.
+	ErrAttachmentTooLarge = errors.New("文件超过 100MB 上限，请压缩后再上传")
 )
 
 // RelPath is the on-disk layout relative to the storage root:

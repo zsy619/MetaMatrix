@@ -13,6 +13,7 @@ import { Delete, Document, Paperclip, Picture, Upload } from '@element-plus/icon
 import { importKnowledgeFiles, importKnowledgeMediaNode, previewImport } from '../../api/knowledge_v5'
 import { importFeishuDocs, importFeishuSpace } from '../../api/knowledge'
 import { uploadMediaFile } from '../../api/mediaUpload'
+import { attachmentUploadTooLarge } from '../../utils/uploadLimits'
 import type { FeishuImportResult, KnowledgeNode } from '../../api/knowledge'
 import {
   analyzeImportLoss,
@@ -60,6 +61,8 @@ type ImportItem = {
   previewing?: boolean
   status?: 'pending' | 'running' | 'done' | 'failed'
   message?: string
+  /** 超过系统统一的 100MB 附件上限：直接标红，不发请求。 */
+  oversized?: boolean
   /** 导入成功后的溯源信息（来源文件 / 解析器版本 / 导入时间）。 */
   provenance?: ImportProvenance
 }
@@ -131,11 +134,14 @@ function onDrop(event: DragEvent) {
 
 function addFiles(files: File[]) {
   for (const file of files) {
+    const tooLarge = attachmentUploadTooLarge(file.size)
     items.value.push({
       id: `${file.name}-${file.size}-${file.lastModified}-${items.value.length}`,
       file,
       mode: defaultMode(file.name),
-      status: 'pending',
+      status: tooLarge ? 'failed' : 'pending',
+      message: tooLarge || undefined,
+      oversized: Boolean(tooLarge),
     })
   }
   void loadPreviews()
@@ -280,8 +286,10 @@ async function run() {
   if (!items.value.length || busy.value) return
   busy.value = true
   const created: KnowledgeNode[] = []
-  const docItems = items.value.filter((item) => item.mode === 'document')
-  const fileItems = items.value.filter((item) => item.mode === 'file')
+  // 超过 100MB 的文件已在选文件时标红，这里不再发请求。
+  const usable = items.value.filter((item) => !item.oversized)
+  const docItems = usable.filter((item) => item.mode === 'document')
+  const fileItems = usable.filter((item) => item.mode === 'file')
 
   if (docItems.length) {
     docItems.forEach((item) => (item.status = 'running'))

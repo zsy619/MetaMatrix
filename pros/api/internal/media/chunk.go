@@ -58,6 +58,10 @@ func (s *Service) PrepareChunk(ctx context.Context, userID uuid.UUID, in Prepare
 	if in.SizeBytes <= 0 || in.SizeBytes > MaxUploadBytes {
 		return ChunkStatus{}, ErrTooLarge
 	}
+	// 系统统一的附件上传上限：100MB。
+	if in.SizeBytes > MaxAttachmentUploadBytes {
+		return ChunkStatus{}, ErrAttachmentTooLarge
+	}
 	mediaType, err := normalizeType(in.MediaType, in.MimeType, in.OriginalName)
 	if err != nil {
 		return ChunkStatus{}, err

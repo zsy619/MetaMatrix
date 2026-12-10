@@ -152,6 +152,11 @@ func (h *MediaHandler) Upload(ctx context.Context, c *app.RequestContext) {
 		BadRequest(c, "file is required")
 		return
 	}
+	// 系统统一的附件上传上限：100MB（与前端一致）。
+	if fh.Size > media.MaxAttachmentUploadBytes {
+		BadRequest(c, media.ErrAttachmentTooLarge.Error())
+		return
+	}
 	f, err := fh.Open()
 	if err != nil {
 		Internal(c, "open upload failed")
@@ -485,6 +490,8 @@ func (h *MediaHandler) fail(c *app.RequestContext, err error) {
 		BadRequest(c, "文件内容是可执行程序或脚本，已拒绝上传")
 	case errors.Is(err, media.ErrContentMismatch):
 		BadRequest(c, "文件内容与声明的类型不一致，请确认文件没有损坏或被改名")
+	case errors.Is(err, media.ErrAttachmentTooLarge):
+		BadRequest(c, err.Error())
 	case errors.Is(err, media.ErrBadMediaType), errors.Is(err, media.ErrTooLarge), errors.Is(err, media.ErrPathEscape), errors.Is(err, media.ErrCategoryCycle), errors.Is(err, media.ErrExtensionBlocked):
 		BadRequest(c, err.Error())
 	default:

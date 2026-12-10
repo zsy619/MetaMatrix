@@ -1,5 +1,5 @@
 import { getToken } from '../api/http'
-import { MAX_ATTACHMENT_BYTES } from './attachmentPolicy'
+import { attachmentUploadTooLarge } from './uploadLimits'
 import { mediaApiBase, mediaFetchUrl } from './mediaPath'
 import { previewDocx } from './rteOfficePreview'
 
@@ -231,9 +231,9 @@ const DANGEROUS_ATTACHMENT_EXT = new Set(['svg', 'html', 'htm', 'js', 'mjs', 'xh
 
 /** 编辑器里上传附件：超大文件和网页脚本不收，Word、Excel、PDF、图片和文本可以。 */
 export function rteAttachmentUploadReject(name: string, mime: string, size: number): string | null {
-  if (size > MAX_ATTACHMENT_BYTES) {
-    return `文件超过 3MB（当前 ${(size / 1024 / 1024).toFixed(1)}MB），请压缩后重试。`
-  }
+  // 上传到素材库的附件走系统统一的 100MB 上限。
+  const tooLarge = attachmentUploadTooLarge(size)
+  if (tooLarge) return tooLarge
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : ''
   const type = mime.toLowerCase()
   if (

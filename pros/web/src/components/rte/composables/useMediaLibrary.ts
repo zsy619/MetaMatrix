@@ -6,6 +6,7 @@ import {
   attachmentRejectReason,
   dataUrlExceedsAttachmentLimit,
 } from '../../../utils/attachmentPolicy'
+import { attachmentUploadTooLarge } from '../../../utils/uploadLimits'
 import { insertImagesBeside } from '../../../extensions/imageGroupOps'
 import { compressImageFileFast } from '../../../utils/rteImageCompress'
 import { dialogHasDraft, maskShouldDismiss } from '../../../utils/rteDialogMask'
@@ -317,6 +318,12 @@ function imageFilesFromClipboard(
 
 /** 已登录时走素材库（内部 /media/{id}）。未登录仍用原来的 DataURL，避免把磁盘路径写进文档。 */
 async function imageSrcWithinPolicy(file: File): Promise<string | null> {
+  // 上传到素材库的图片走系统统一的 100MB 上限；超了直接提示，不回落成 DataURL。
+  const tooLarge = attachmentUploadTooLarge(file.size)
+  if (tooLarge) {
+    rteToast('warning', tooLarge)
+    return null
+  }
   if (getToken()) {
     try {
       const stored = await uploadMediaFile(file, { mediaType: 'image' })

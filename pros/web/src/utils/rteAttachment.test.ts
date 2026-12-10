@@ -118,7 +118,9 @@ describe('附件链接', () => {
   it('超大文件和网页脚本不能上传，Word 可以', () => {
     expect(rteAttachmentUploadReject('说明.docx', '', 1024)).toBeNull()
     expect(rteAttachmentUploadReject('页.html', 'text/html', 100)).toMatch(/SVG|脚本/)
-    expect(rteAttachmentUploadReject('大.zip', 'application/zip', 4 * 1024 * 1024)).toMatch(/3MB/)
+    // 上传到素材库的附件走系统统一的 100MB 上限。
+    expect(rteAttachmentUploadReject('大.zip', 'application/zip', 13 * 1024 * 1024)).toBeNull()
+    expect(rteAttachmentUploadReject('大.zip', 'application/zip', 100 * 1024 * 1024 + 1)).toMatch(/100MB/)
   })
 
   it('CSV 预览成表格，引号里的逗号留在单元格里', () => {
