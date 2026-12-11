@@ -463,6 +463,39 @@ export function synthesizeEditorChain(source: HTMLElement): HTMLElement[] {
   return [root, prose]
 }
 
+/**
+ * 正文横向内容的真实宽度。
+ *
+ * 元素自己的边框盒（getBoundingClientRect）只是可视宽度；图片、表格等比它更宽时，
+ * 多出来的部分在 scrollWidth 和子节点的右边缘上。导出如果只按边框盒钉宽度，
+ * 右侧会被裁掉。这里取三者最大值。
+ */
+export function measureHorizontalContentWidth(root: HTMLElement): number {
+  const rootRect = typeof root.getBoundingClientRect === 'function'
+    ? root.getBoundingClientRect()
+    : { left: 0, right: 0, width: 0 }
+  let width = Math.max(
+    root.scrollWidth || 0,
+    root.offsetWidth || 0,
+    root.clientWidth || 0,
+    rootRect.width || 0,
+  )
+  const rootLeft = rootRect.left || 0
+  const nodes = root.querySelectorAll('*')
+  for (const node of Array.from(nodes)) {
+    if (!(node instanceof HTMLElement)) continue
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) continue
+    const rect = node.getBoundingClientRect()
+    if (!rect || rect.width <= 0) continue
+    const extent = rect.right - rootLeft
+    if (extent > width) width = extent
+    const scrollExtent = Math.max(0, rect.left - rootLeft) + (node.scrollWidth || 0)
+    if (scrollExtent > width) width = scrollExtent
+  }
+  return Math.ceil(width)
+}
+
 /** 测量正文顶层块的位置。 */
 export function measureBlocks(surface: HTMLElement): ExportBlockBox[] {
   const surfaceTop = surface.getBoundingClientRect().top

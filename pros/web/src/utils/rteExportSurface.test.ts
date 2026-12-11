@@ -16,6 +16,7 @@ import {
   compareSurfaceTypography,
   findEditorScopeAttribute,
   findEditorRoot,
+  measureHorizontalContentWidth,
   planExportBands,
   synthesizeEditorChain,
 } from './rteExportSurface'
@@ -185,5 +186,20 @@ describe('导出宿主里的正文排版', () => {
     expect(document.body.contains(surface.host)).toBe(true)
     surface.dispose()
     expect(document.body.contains(surface.host)).toBe(false)
+  })
+})
+
+describe('横向内容宽度', () => {
+  it('子节点向右溢出时取子节点右缘，而不是边框盒宽度', () => {
+    const root = document.createElement('div')
+    const child = document.createElement('div')
+    root.appendChild(child)
+    document.body.appendChild(root)
+    root.getBoundingClientRect = () => ({ width: 400, height: 20, top: 0, left: 0, right: 400, bottom: 20, x: 0, y: 0, toJSON() { return {} } })
+    child.getBoundingClientRect = () => ({ width: 900, height: 20, top: 0, left: 0, right: 900, bottom: 20, x: 0, y: 0, toJSON() { return {} } })
+    Object.defineProperty(root, 'scrollWidth', { configurable: true, get: () => 400 })
+    Object.defineProperty(child, 'scrollWidth', { configurable: true, get: () => 900 })
+    expect(measureHorizontalContentWidth(root)).toBe(900)
+    root.remove()
   })
 })

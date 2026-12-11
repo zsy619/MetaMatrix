@@ -16,6 +16,7 @@ import {
   buildExportSurface,
   collectAncestorChain,
   createBandHost,
+  measureHorizontalContentWidth,
   mmToPx,
   NEUTRAL_STYLE,
   planExportBands,
@@ -55,6 +56,11 @@ export type RasterizeExportOptions = {
   /** 兼容 html2canvas 的文档渲染尺寸，PDF 会传入正文完整尺寸。 */
   windowWidth?: number
   windowHeight?: number
+  /**
+   * 输出位图的 CSS 宽度。不传时 html2canvas 只用元素边框盒，
+   * 向右溢出的内容会被画布右缘裁掉。PNG 导出会传入完整内容宽。
+   */
+  captureWidth?: number
   /** 画布底色。暗色编辑区导出图片时跟纸色，不要再被改成白。 */
   backgroundColor?: string
 }
@@ -245,7 +251,9 @@ export async function rasterizeElementForExport(
   throwIfExportAborted(signal)
   report('prepare', 0, 0)
   const box = exportLayoutBox(el)
-  const width = box.width
+  const width = options.captureWidth && options.captureWidth >= MIN_EXPORT_WIDTH
+    ? Math.max(box.width, Math.round(options.captureWidth))
+    : box.width
   const height = Math.max(box.height, Math.ceil(el.scrollHeight || 0))
   // 预算内自动降采样：长文档整篇 2 倍栅格化会超预算，先退到 1 倍再试。
   const scale = pickSafeRasterScale(width, height, requestedScale, maxPixels)
@@ -257,8 +265,18 @@ export async function rasterizeElementForExport(
 
   const windowWidth = options.windowWidth && options.windowWidth >= MIN_EXPORT_WIDTH ? options.windowWidth : width
   const windowHeight = options.windowHeight && options.windowHeight >= 24 ? options.windowHeight : height
+  const captureWidth = width
   const paper = options.backgroundColor || '#ffffff'
-  const rasterOptions = {
+  const rasterOptions: {
+    backgroundColor: string
+    scale: number
+    useCORS: boolean
+    logging: boolean
+    windowWidth: number
+    windowHeight: number
+    ignoreElements: typeof skipBlankMedia
+    width?: number
+  } = {
     backgroundColor: paper,
     scale,
     useCORS: true,
@@ -266,6 +284,10 @@ export async function rasterizeElementForExport(
     windowWidth,
     windowHeight,
     ignoreElements: skipBlankMedia,
+  }
+  // 只有 PNG 显式要求完整横向内容时才钉画布宽度；PDF 仍让 html2canvas 按元素边框盒出图。
+  if (options.captureWidth && options.captureWidth >= MIN_EXPORT_WIDTH) {
+    rasterOptions.width = captureWidth
   }
 
   report('rasterize', 0, 10)
@@ -399,18 +421,34 @@ export async function rasterizeSurfaceForExport(
   options: RasterizeExportOptions & { contentWidth?: number } = {},
   rasterizeImpl?: typeof html2canvasType,
 ): Promise<HTMLCanvasElement> {
-  const liveWidth = Math.round(source.getBoundingClientRect?.().width || source.scrollWidth || 0)
-  const contentWidth = Math.max(160, Math.round(options.contentWidth || liveWidth || 794))
+  const liveWidth = Math.max(
+    Math.round(source.getBoundingClientRect?.().width || 0),
+    Math.round(source.scrollWidth || 0),
+    measureHorizontalContentWidth(source),
+  )
+  let contentWidth = Math.max(160, Math.round(options.contentWidth || liveWidth || 794))
   const surface = buildExportSurface(source, {
     contentWidth,
     background: options.backgroundColor || '#ffffff',
   })
   try {
+    // 克隆后的排版可能仍比宿主宽（图片、不换行文字向右溢出）。
+    // 再量一次克隆，把宿主和 html2canvas 的画布都扩到完整横向内容。
+    const clonedWidth = Math.max(
+      surface.host.scrollWidth || 0,
+      measureHorizontalContentWidth(surface.host),
+      measureHorizontalContentWidth(surface.surface),
+    )
+    if (clonedWidth > contentWidth + 1) {
+      contentWidth = Math.ceil(clonedWidth)
+      surface.host.style.width = `${contentWidth}px`
+    }
     return await rasterizeElementForExport(
       surface.host,
       {
         ...options,
         windowWidth: options.windowWidth ?? contentWidth,
+        captureWidth: contentWidth,
       },
       rasterizeImpl,
     )

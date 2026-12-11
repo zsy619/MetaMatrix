@@ -221,6 +221,19 @@ describe('PNG / PDF 栅格化预算与取消', () => {
   })
 })
 
+describe('PNG 横向完整宽度', () => {
+  it('传入的内容宽会写进 html2canvas 的画布宽度', async () => {
+    const rasterize = vi.fn(async () => fakeCanvas(1800, 200))
+    await rasterizeElementForExport(
+      fakeElement(700, 200),
+      { scale: 1, captureWidth: 900 },
+      rasterize as unknown as typeof html2canvas,
+    )
+    const used = rasterize.mock.calls[0]?.[1] as { width?: number } | undefined
+    expect(used?.width).toBe(900)
+  })
+})
+
 describe('零宽兜底宿主', () => {
   it('保留正文所在的排版链路，不会退化成裸 div', () => {
     const root = document.createElement('div')
