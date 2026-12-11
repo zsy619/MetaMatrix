@@ -229,7 +229,7 @@ describe('PNG 横向完整宽度', () => {
       { scale: 1, captureWidth: 900 },
       rasterize as unknown as typeof html2canvas,
     )
-    const used = rasterize.mock.calls[0]?.[1] as { width?: number } | undefined
+    const used = (rasterize.mock.calls[0] as unknown as [unknown, { width?: number }] | undefined)?.[1]
     expect(used?.width).toBe(900)
   })
 })
