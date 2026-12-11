@@ -186,6 +186,65 @@ function stylePx(el: HTMLElement, prop: 'width' | 'height'): number {
   return Number.isFinite(value) && value > 0 ? value : 0
 }
 
+
+/** 从图片字节读出像素宽高。读不出时返回 null，不猜尺寸。 */
+function imagePixelSize(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    const width = (bytes[16]! << 24) | (bytes[17]! << 16) | (bytes[18]! << 8) | bytes[19]!
+    const height = (bytes[20]! << 24) | (bytes[21]! << 16) | (bytes[22]! << 8) | bytes[23]!
+    return width > 0 && height > 0 ? { width, height } : null
+  }
+  if (bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+    const width = bytes[6]! | (bytes[7]! << 8)
+    const height = bytes[8]! | (bytes[9]! << 8)
+    return width > 0 && height > 0 ? { width, height } : null
+  }
+  if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2
+    while (i + 8 < bytes.length) {
+      if (bytes[i] !== 0xff) { i += 1; continue }
+      const marker = bytes[i + 1]!
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue }
+      const len = (bytes[i + 2]! << 8) | bytes[i + 3]!
+      const sof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
+      if (sof && i + 8 < bytes.length) {
+        const height = (bytes[i + 5]! << 8) | bytes[i + 6]!
+        const width = (bytes[i + 7]! << 8) | bytes[i + 8]!
+        return width > 0 && height > 0 ? { width, height } : null
+      }
+      if (len < 2) break
+      i += 2 + len
+    }
+  }
+  if (bytes.length >= 30 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    const tag = String.fromCharCode(bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!)
+    if (tag === 'VP8X') {
+      const width = 1 + (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16))
+      const height = 1 + (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16))
+      return width > 0 && height > 0 ? { width, height } : null
+    }
+    if (tag === 'VP8 ' && bytes.length >= 30) {
+      const width = (bytes[26]! | (bytes[27]! << 8)) & 0x3fff
+      const height = (bytes[28]! | (bytes[29]! << 8)) & 0x3fff
+      return width > 0 && height > 0 ? { width, height } : null
+    }
+    if (tag === 'VP8L' && bytes.length >= 25) {
+      const b0 = bytes[21]!, b1 = bytes[22]!, b2 = bytes[23]!, b3 = bytes[24]!
+      const width = 1 + (((b1 & 0x3f) << 8) | b0)
+      const height = 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6))
+      return width > 0 && height > 0 ? { width, height } : null
+    }
+  }
+  return null
+}
+
+function intrinsicImageSize(el: HTMLElement): { width: number; height: number } | null {
+  const media = dataUrlToMedia(el.getAttribute('src') || '')
+  if (!media) return null
+  return imagePixelSize(media.bytes)
+}
+
 /** 造一个图片块（宽度超出版心时等比缩放）。 */
 function imageBlockFrom(el: HTMLElement): Block {
   const src = el.getAttribute('src') || ''
@@ -194,8 +253,26 @@ function imageBlockFrom(el: HTMLElement): Block {
     const raw = Number(el.getAttribute(name) || '')
     return Number.isFinite(raw) && raw > 0 ? raw : 0
   }
-  let width = attrNum('data-width') || stylePx(el, 'width') || MAX_IMAGE_WIDTH_PX
-  let height = attrNum('data-height') || stylePx(el, 'height') || Math.round((width / MAX_IMAGE_WIDTH_PX) * 320)
+  const intrinsic = intrinsicImageSize(el)
+  const explicitWidth = attrNum('data-width') || stylePx(el, 'width') || attrNum('width')
+  const explicitHeight = attrNum('data-height') || stylePx(el, 'height') || attrNum('height')
+  let width = explicitWidth
+  let height = explicitHeight
+  if (!width && !height && intrinsic) {
+    width = intrinsic.width
+    height = intrinsic.height
+  } else if (width && !height) {
+    height = intrinsic
+      ? Math.max(1, Math.round(width * intrinsic.height / intrinsic.width))
+      : Math.round((width / MAX_IMAGE_WIDTH_PX) * 320)
+  } else if (!width && height) {
+    width = intrinsic
+      ? Math.max(1, Math.round(height * intrinsic.width / intrinsic.height))
+      : MAX_IMAGE_WIDTH_PX
+  } else if (!width && !height) {
+    width = MAX_IMAGE_WIDTH_PX
+    height = 320
+  }
   if (width > MAX_IMAGE_WIDTH_PX) {
     const ratio = MAX_IMAGE_WIDTH_PX / width
     width = MAX_IMAGE_WIDTH_PX

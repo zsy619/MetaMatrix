@@ -421,6 +421,12 @@ export async function rasterizeSurfaceForExport(
   options: RasterizeExportOptions & { contentWidth?: number } = {},
   rasterizeImpl?: typeof html2canvasType,
 ): Promise<HTMLCanvasElement> {
+  await waitForImagesReady(source)
+  const liveImages = Array.from(source.querySelectorAll('img'))
+  const liveImageSizes = liveImages.map((img) => {
+    const rect = img.getBoundingClientRect()
+    return { width: rect.width, height: rect.height }
+  })
   const liveWidth = Math.max(
     Math.round(source.getBoundingClientRect?.().width || 0),
     Math.round(source.scrollWidth || 0),
@@ -432,6 +438,17 @@ export async function rasterizeSurfaceForExport(
     background: options.backgroundColor || '#ffffff',
   })
   try {
+    await waitForImagesReady(surface.surface)
+    // 克隆进导出宿主后，百分比 max-width 可能失效，图片会按固有像素铺开，
+    // 画布仍按编辑器可视宽度出图，右侧就被切掉。按编辑器里实际显示的尺寸钉住克隆图。
+    const clonedImages = Array.from(surface.surface.querySelectorAll('img'))
+    clonedImages.forEach((img, index) => {
+      const live = liveImageSizes[index]
+      if (!live || live.width < 1 || live.height < 1) return
+      img.style.setProperty('width', `${live.width}px`, 'important')
+      img.style.setProperty('height', `${live.height}px`, 'important')
+      img.style.setProperty('max-width', 'none', 'important')
+    })
     // 克隆后的排版可能仍比宿主宽（图片、不换行文字向右溢出）。
     // 再量一次克隆，把宿主和 html2canvas 的画布都扩到完整横向内容。
     const clonedWidth = Math.max(
