@@ -4,8 +4,8 @@ import {
   staticSiteFiles,
   STATIC_SITE_WARN_BYTES,
   type ExportDoc,
-  type KbState,
 } from './kbExport'
+import type { KbState } from './kbHundred'
 
 describe('estimateStaticSiteBytes', () => {
   it('grows with doc html', () => {
