@@ -60,6 +60,17 @@
   --tg-dur: 160ms;
   --tg-ease: cubic-bezier(0.2, 0.8, 0.3, 1);
 
+  /* ---------------- 弹窗尺寸阶梯 ----------------
+   * 语义宽度（清单 001）：弹窗不再手写像素，改用 tg-dialog--sm/md/lg/xl。
+   * 这些值是「目标宽度」，实际渲染宽度取 min(阶梯值, 视口 - 32px)，
+   * 因此窄屏永远不会溢出。 */
+  --tg-dialog-sm: 420px;
+  --tg-dialog-md: 560px;
+  --tg-dialog-lg: 760px;
+  --tg-dialog-xl: 1080px;
+  /* 窄屏断点：弹窗在比这个窄的视口下自动全屏（清单 002） */
+  --tg-dialog-mobile-bp: 640px;
+
   /* ---------------- 尺寸 ---------------- */
   --tg-btn-h-sm: 32px;
   --tg-btn-h-md: 36px;
@@ -118,6 +129,74 @@ body .ng-ce-overlay {
 /* Telegram 弹窗是实心白底，不叠顶部反光 */
 .el-dialog::before {
   display: none !important;
+}
+
+/* ---- 清单 001：宽度兜底与语义阶梯 ----
+ *
+ * 背景：全项目 40 个 el-dialog 里只有 12 个写了 width，取值散落在
+ * 380/420/480/520/620/640px 六档；而本文件原先没有任何 max-width 规则。
+ * 后果：375px 窄屏下 width="640px" 的弹窗直接溢出视口，
+ * 用户看不到底部的「确定」按钮，也没有任何途径滚动过去。
+ *
+ * 这里的 max-width 是全局兜底，与是否写了 width 无关，
+ * 因此新写弹窗的人即使忘了写宽度、忘了挂 class，也不会溢出。
+ */
+.el-dialog {
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+}
+
+/* 语义阶梯：tg-dialog--sm/md/lg/xl。
+ * 用 min() 保证「目标宽度」与「视口余量」取小者，两者同时生效。 */
+.el-dialog.tg-dialog--sm {
+  width: min(var(--tg-dialog-sm), calc(100vw - 32px)) !important;
+}
+.el-dialog.tg-dialog--md {
+  width: min(var(--tg-dialog-md), calc(100vw - 32px)) !important;
+}
+.el-dialog.tg-dialog--lg {
+  width: min(var(--tg-dialog-lg), calc(100vw - 32px)) !important;
+}
+.el-dialog.tg-dialog--xl {
+  width: min(var(--tg-dialog-xl), calc(100vw - 32px)) !important;
+}
+
+/* ---- 清单 002：窄屏自动全屏 ----
+ *
+ * 背景：全项目 fullscreen 出现 0 次。
+ * 后果：手机上 560px 弹窗被压到 375px 宽，正文列宽极窄、几乎不可读。
+ *
+ * 做法：窄屏时强制占满视口、去掉圆角与外边距。
+ * 注意 !important 是必要的——EP 的 .el-dialog 自带 width 内联样式。
+ */
+@media (max-width: 640px) {
+  .el-dialog {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100%;
+    max-height: 100%;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    border: 0;
+    /* 全屏时内容区自己滚，避免弹窗整体被撑出视口 */
+    display: flex;
+    flex-direction: column;
+  }
+  .el-dialog__body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .el-dialog__header,
+  .el-dialog__footer {
+    flex: none;
+  }
+  /* 全屏下关闭按钮回到顶部常规位置 */
+  .el-dialog__headerbtn {
+    top: 14px;
+    right: 14px;
+  }
 }
 /* 标题：16px/600，无竖条 */
 .el-dialog__header {
@@ -572,6 +651,19 @@ body .ng-ce-overlay .ng-ce-card {
 /* ============================================================================
  * 11. 无障碍：减少动效
  * ========================================================================== */
+
+/* ---- 清单 005：弹窗开合时页面横向抖动 ----
+ *
+ * 背景：EP 弹窗会给 body 加 overflow:hidden，滚动条消失后
+ * 可视区域变宽，内容整体右移约 15px；关闭后又移回，视觉上「抖一下」。
+ *
+ * 做法：给 html 预留固定滚动条槽位，滚动条消失时槽位仍在。
+ * 只改 scrollbar-gutter，不碰 html/body/#app 的背景分层，
+ * 不会影响 glass.css 的极光底与 backdrop-filter。
+ */
+html {
+  scrollbar-gutter: stable;
+}
 @media (prefers-reduced-motion: reduce) {
   .el-dialog,
   .el-message-box,
@@ -579,5 +671,26 @@ body .ng-ce-overlay .ng-ce-card {
   .el-input__wrapper,
   .el-dialog__headerbtn {
     transition: none !important;
+  }
+}
+
+/* ---- 清单 051：全局兜底 ----
+ *
+ * 背景：原先只有 6 个样式文件各自处理 prefers-reduced-motion，
+ * 而项目里有 157 处 @media、动画散布在各处自绘组件（canvas / rte / guide），
+ * 漏掉的地方对前庭敏感用户仍会动。
+ *
+ * 这里做全局兜底：把动画与过渡压到不可感知的时长。
+ * 特意不禁用 animation，而是把时长压到 .01ms ——
+ * 完全禁用会破坏依赖 animationend / transitionend 的组件逻辑。
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
