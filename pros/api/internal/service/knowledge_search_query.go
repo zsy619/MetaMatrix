@@ -65,6 +65,13 @@ const (
 	SearchFieldFrom SearchField = "from"
 	// SearchFieldTo 是更新时间上界。
 	SearchFieldTo SearchField = "to"
+	// SearchFieldActive 是「活跃区间」：在该时间窗内有过更新即命中。
+	//
+	// 与 from/to 的区别：from/to 编译成严格的 updated_at 区间，
+	// 只能匹配「最后更新时间落在窗内」的文档；而活跃区间要的是
+	// 「文档在该窗内存在过更新」，因此需要 updated_at >= 下界
+	// 且 created_at <= 上界的重叠判定。
+	SearchFieldActive SearchField = "active"
 )
 
 // SearchNode 是条件树的一个节点。
@@ -322,7 +329,8 @@ func cutSearchFieldAny(tok string) (key, val string, ok bool) {
 	}
 	switch SearchField(key) {
 	case SearchFieldTitle, SearchFieldTag, SearchFieldType,
-		SearchFieldAuthor, SearchFieldSpace, SearchFieldFrom, SearchFieldTo:
+		SearchFieldAuthor, SearchFieldSpace, SearchFieldFrom, SearchFieldTo,
+		SearchFieldActive:
 		return key, val, true
 	}
 	return "", "", false
@@ -347,6 +355,8 @@ func searchFieldAlias(key string) string {
 		return string(SearchFieldFrom)
 	case "截止时间", "结束时间", "到":
 		return string(SearchFieldTo)
+	case "活跃时间", "活跃区间", "活跃":
+		return string(SearchFieldActive)
 	}
 	return key
 }
@@ -496,6 +506,13 @@ func (c *searchCompiler) compileLeaf(node *SearchNode) (string, []any) {
 			return c.rangeClause(t, false)
 		}
 		return "", nil
+	case SearchFieldActive:
+		start, end, ok := parseSearchRange(node.Value)
+		if !ok {
+			// 区间写不合法时不报错，按无此条件处理。
+			return "", nil
+		}
+		return c.activeClause(start, end)
 	}
 	return "", nil
 }
@@ -623,6 +640,21 @@ func (c *searchCompiler) rangeClause(t time.Time, lower bool) (string, []any) {
 	return "(updated_at <= ?)", []any{t}
 }
 
+// activeClause 编译「活跃区间」：文档在该时间窗内存在过更新即命中。
+//
+// 为什么不能直接用 updated_at BETWEEN：
+// 系统只存「创建时间」与「最后更新时间」，没有逐次编辑历史。
+// 一篇 8 个月前创建、2 个月前又被改过的文档，如果只按
+// updated_at BETWEEN [4 个月前, 7 个月前] 过滤，会被静默排除 ——
+// 但它在「4–7 个月前这段窗口内」确实有过更新，用户本应搜到。
+//
+// 因此用重叠判定：updated_at >= 下界 AND created_at <= 上界。
+// 代价是可能多召回「窗口之前建、窗口之后才第一次改」的文档，
+// 这是缺少编辑历史下无法消除的误差，取「宁可多召回」的方向。
+func (c *searchCompiler) activeClause(start, end time.Time) (string, []any) {
+	return "(updated_at >= ? AND created_at <= ?)", []any{start, end}
+}
+
 // resolveAuthors 把作者名解析成用户 ID 列表。
 //
 // 先精确匹配（显示名 / 邮箱 / 邮箱前缀），匹配不到再退一步做模糊匹配。
@@ -691,6 +723,87 @@ func splitSearchList(value string) []string {
 		}
 	}
 	return out
+}
+
+// parseSearchRange 解析「活跃区间」的值，格式为 起..止。
+//
+// 两种写法都认：
+//
+//	活跃:2026-04-01..2026-07-01
+//	活跃:2026-04-01,2026-07-01
+//
+// 上下界的边界处理与 parseSearchDate 不同：这里下界取当天零点、
+// 上界取当天最后一刻（只给到月/年时取该月/年的最后一天）。
+// parseSearchDate 是给「单一时间点」用的，它把日期值一律当「当天结束」，
+// 拿来做区间下界会把第一天整天漏掉。
+func parseSearchRange(value string) (time.Time, time.Time, bool) {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return time.Time{}, time.Time{}, false
+	}
+	sep := ".."
+	if !strings.Contains(v, sep) {
+		sep = ","
+	}
+	parts := strings.SplitN(v, sep, 2)
+	if len(parts) != 2 {
+		return time.Time{}, time.Time{}, false
+	}
+	start, ok := parseSearchRangeBound(parts[0], false)
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	end, ok := parseSearchRangeBound(parts[1], true)
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	if end.Before(start) {
+		return time.Time{}, time.Time{}, false
+	}
+	return start, end, true
+}
+
+// parseSearchRangeBound 解析区间的一个端点。
+//
+// end=true 时把「只给日期」的值补到当天最后一刻，
+// 「只给月/年」的值补到该月/年的最后一天。
+func parseSearchRangeBound(value string, end bool) (time.Time, bool) {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return time.Time{}, false
+	}
+	layouts := []struct {
+		layout   string
+		dayFirst bool
+		dayLast  bool
+	}{
+		{"2006-01-02", true, true},
+		{"2006-01-02 15:04", true, false},
+		{"2006-01-02 15:04:05", true, false},
+		{"2006-01", true, true},
+		{"2006", true, true},
+		{time.RFC3339, false, false},
+	}
+	for _, l := range layouts {
+		t, err := time.Parse(l.layout, v)
+		if err != nil {
+			continue
+		}
+		if end {
+			switch {
+			case l.layout == "2006-01":
+				// 月末：下个月第一天减一纳秒。
+				t = t.AddDate(0, 1, 0).Add(-time.Nanosecond)
+			case l.layout == "2006":
+				// 年末：次年一月一日减一纳秒。
+				t = t.AddDate(1, 0, 0).Add(-time.Nanosecond)
+			case l.dayLast:
+				t = t.Add(24*time.Hour - time.Nanosecond)
+			}
+		}
+		return t, true
+	}
+	return time.Time{}, false
 }
 
 // parseSearchDate 解析日期类条件值。
