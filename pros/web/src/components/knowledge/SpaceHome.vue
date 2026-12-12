@@ -1038,29 +1038,32 @@ watch(() => props.spaceId, load)
         </div>
       </div>
 
+      <div class="kn-home__ops" aria-label="空间运维入口">
+        <button
+          v-if="summary.health.some((h) => h.kind === 'dangling_ref')"
+          type="button"
+          class="kn-home__ops-btn"
+          @click="repairDeadLinks"
+        >一键修复死链</button>
+        <button type="button" class="kn-home__ops-btn" @click="previewAndPurgeOrphans">清理孤儿节点</button>
+        <button type="button" class="kn-home__ops-btn" @click="previewAndPurgeMediaOrphans">清理媒体孤儿</button>
+        <button type="button" class="kn-home__ops-btn" @click="showAttachmentDownloadLogs">附件下载日志</button>
+        <button type="button" class="kn-home__ops-btn" @click="showPermissionEvents">权限变更日志</button>
+        <button type="button" class="kn-home__ops-btn" @click="showDocWatches">我的订阅</button>
+        <button type="button" class="kn-home__ops-btn" @click="showAccessRequests">访问申请</button>
+        <button type="button" class="kn-home__ops-btn" @click="showSpaceQuota">空间配额</button>
+        <button type="button" class="kn-home__ops-btn" @click="showReadingReport">阅读报表</button>
+        <button type="button" class="kn-home__ops-btn" @click="showPermMatrix">权限矩阵</button>
+        <button type="button" class="kn-home__ops-btn" @click="createMeetingMinutesDoc">新建会议纪要</button>
+        <button type="button" class="kn-home__ops-btn" @click="purgeExpiredShares">清理过期分享</button>
+      </div>
+
       <div ref="gridRef" class="kn-home__grid">
         <!-- 健康度检查 -->
         <section v-show="panelVisible('health')" class="ent-card ent-card--tg-red" :style="panelOrderStyle('health')">
           <div class="ent-card__head">
             <span class="ent-card__icon"><el-icon><Warning /></el-icon></span>
             <span class="ent-card__title">健康度检查</span>
-            <button
-              v-if="summary.health.some((h) => h.kind === 'dangling_ref')"
-              type="button"
-              class="ent-card__action"
-              @click="repairDeadLinks"
-            >一键修复死链</button>
-            <button type="button" class="ent-card__action" @click="previewAndPurgeOrphans">清理孤儿节点</button>
-            <button type="button" class="ent-card__action" @click="previewAndPurgeMediaOrphans">清理媒体孤儿</button>
-            <button type="button" class="ent-card__action" @click="showAttachmentDownloadLogs">附件下载日志</button>
-            <button type="button" class="ent-card__action" @click="showPermissionEvents">权限变更日志</button>
-            <button type="button" class="ent-card__action" @click="showDocWatches">我的订阅</button>
-            <button type="button" class="ent-card__action" @click="showAccessRequests">访问申请</button>
-            <button type="button" class="ent-card__action" @click="showSpaceQuota">空间配额</button>
-            <button type="button" class="ent-card__action" @click="showReadingReport">阅读报表</button>
-            <button type="button" class="ent-card__action" @click="showPermMatrix">权限矩阵</button>
-            <button type="button" class="ent-card__action" @click="createMeetingMinutesDoc">新建会议纪要</button>
-            <button type="button" class="ent-card__action" @click="purgeExpiredShares">清理过期分享</button>
             <span v-if="summary.health.length" class="ent-card__count">{{ summary.health.length }}</span>
           </div>
           <div class="ent-card__body">
@@ -1349,6 +1352,33 @@ watch(() => props.spaceId, load)
   padding: 0 14px;
   border-radius: 999px;
   font-size: 13px;
+}
+
+/* 空间运维入口：横向换行，避免塞进卡片头被挤成竖排字 */
+.kn-home__ops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.kn-home__ops-btn {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ent-border, #e6e9ef);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ent-text, #1f2733);
+  font-size: 13px;
+  line-height: 28px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.kn-home__ops-btn:hover {
+  border-color: var(--tg-blue, #3390ec);
+  background: #fff;
 }
 
 /* KPI 区 */

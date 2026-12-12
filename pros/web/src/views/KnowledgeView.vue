@@ -653,6 +653,13 @@ loadSpaces()
             @icon-change="(icon) => treeRef?.setDocIcon(activeDocumentId, icon)"
             @editor-template-applied="pendingEditorTemplate = ''"
           />
+          <SpaceHome
+            v-else
+            :project-id="projectId"
+            :space-id="currentSpaceId"
+            @open-doc="openDocById"
+          />
+          <!-- split DocView outside main v-else-if chain -->
           <DocView
             v-if="splitDocumentId && splitDocumentId !== activeDocumentId"
             :key="`split-${splitDocumentId}`"
@@ -662,12 +669,6 @@ loadSpaces()
             :viewer-can-comment="viewerCanComment"
             @back="splitDocumentId = ''"
             @open-related="openDocById"
-          />
-          <SpaceHome
-            v-else
-            :project-id="projectId"
-            :space-id="currentSpaceId"
-            @open-doc="openDocById"
           />
         </main>
       </el-splitter-panel>
