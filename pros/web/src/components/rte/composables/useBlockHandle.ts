@@ -6,6 +6,7 @@ import { Fragment } from '@tiptap/pm/model'
 import { reorderIndexes } from '../../../utils/rteBatch3'
 import { moveHeadingAt } from '../../../utils/rteHeadingSection'
 import { blockHandleLeft, proseContentLeft } from '../../../utils/rteGutter'
+import { createRafScheduler } from '../../../utils/rteRafSchedule'
 
 /** 指针离开「+」/面板后的宽限期：够跨过两者之间的空隙，又不至于赖着不走。 */
 const BLOCK_MENU_CLOSE_DELAY_MS = 200
@@ -133,6 +134,8 @@ const blockHandle = ref({ visible: false, top: 0, left: 0, index: -1 })
 const blockDropLine = ref<number | null>(null)
 let blockDragFrom = -1
 let blockDropGap = 0
+const blockDragRaf = createRafScheduler()
+let pendingDragOver: { canvas: HTMLElement; clientY: number } | null = null
 /** 刚拖完块时忽略紧接着的 click，避免松手又把块菜单打开。 */
 let gripDragged = false
 
@@ -495,6 +498,8 @@ function onBlockDragStart(event: DragEvent) {
 }
 
 function onBlockDragEnd() {
+  blockDragRaf.cancel()
+  pendingDragOver = null
   blockDragFrom = -1
   blockDropLine.value = null
   window.setTimeout(() => {
@@ -502,17 +507,32 @@ function onBlockDragEnd() {
   }, 50)
 }
 
-function onCanvasBlockDragOver(event: DragEvent) {
-  if (blockDragFrom < 0) return
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  const metrics = blockGapAt(event.currentTarget as HTMLElement, event.clientY)
+function flushBlockDragOver() {
+  const pending = pendingDragOver
+  pendingDragOver = null
+  if (!pending || blockDragFrom < 0) return
+  const metrics = blockGapAt(pending.canvas, pending.clientY)
   blockDropGap = metrics.gap
   blockDropLine.value = metrics.line
 }
 
+function onCanvasBlockDragOver(event: DragEvent) {
+  if (blockDragFrom < 0) return
+  // preventDefault 必须同步，否则浏览器不给 drop。
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  pendingDragOver = {
+    canvas: event.currentTarget as HTMLElement,
+    clientY: event.clientY,
+  }
+  blockDragRaf.schedule(flushBlockDragOver)
+}
+
 function onCanvasBlockDrop(event: DragEvent) {
   if (blockDragFrom < 0) return
+  // 先落到最后一帧指标，再清调度，避免松手时 gap 还停在上一格。
+  flushBlockDragOver()
+  blockDragRaf.cancel()
   event.preventDefault()
   event.stopPropagation()
   const from = blockDragFrom

@@ -94,6 +94,8 @@ function blockTypeLabel(type?: string): string {
     tabsBlock: '标签页',
     echartsBlock: '图表',
     mermaidBlock: '流程图',
+    diagramBlock: '图',
+    queryBlock: '查询',
     timeline: '时间轴',
     syncBlock: '同步块',
   }

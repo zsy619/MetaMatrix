@@ -8,6 +8,7 @@ import { useParentScopeStamp } from './inheritScope'
 import { BLOCK_MENU } from './rteBlockMenu'
 import { alignChoiceTitle, blockMenuTitle } from '../../utils/rteToolbarOptimize'
 import { computeBubblePlacement } from '../../utils/rteBubblePlacement'
+import { createRafScheduler } from '../../utils/rteRafSchedule'
 import RteColorBoard from './RteColorBoard.vue'
 
 /**
@@ -59,7 +60,7 @@ function bubbleAppendTarget(): HTMLElement {
 
 /** 真正的滚动容器（.rte-canvas）：浮条要跟着正文滚动实时重算。 */
 let scrollHost: HTMLElement | null = null
-let scrollTimer: ReturnType<typeof setTimeout> | null = null
+const bubbleScrollRaf = createRafScheduler()
 
 function resolveScrollHost(): HTMLElement | null {
   const dom = rte.editor?.view?.dom as HTMLElement | undefined
@@ -73,42 +74,56 @@ function bubbleElement(): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-rte-bubble="${bubbleId}"]`)
 }
 
-/** 滚动时重算位置：60ms 节流，滚动停止后一定补上最后一次。 */
-function requestReposition() {
-  if (scrollTimer) return
-  scrollTimer = setTimeout(() => {
-    scrollTimer = null
-    const editor = rte.editor
-    if (!editor || editor.isDestroyed) return
-    const view = editor.view
-    const { from, to } = view.state.selection
-    if (from !== to) {
-      const host = resolveScrollHost()
-      const hostRect = host?.getBoundingClientRect()
-      if (hostRect) {
-        let selRect: DOMRect
-        try {
-          selRect = posToDOMRect(view, from, to)
-        } catch {
-          selRect = null as unknown as DOMRect
-        }
-        // 选区被滚出正文可视区时直接收起浮条，避免它孤零零挂在边缘。
-        if (selRect && (selRect.bottom < hostRect.top || selRect.top > hostRect.bottom)) {
-          view.dispatch(view.state.tr.setMeta(bubblePluginKey, 'hide'))
-          return
-        }
+/** 滚动时按帧重算位置（与飞书文档一致：跟手，不按 60ms 节流抖动）。 */
+function repositionBubbleNow() {
+  const editor = rte.editor
+  if (!editor || editor.isDestroyed) return
+  const view = editor.view
+  const { from, to } = view.state.selection
+  if (from !== to) {
+    const host = resolveScrollHost()
+    const hostRect = host?.getBoundingClientRect()
+    if (hostRect) {
+      let selRect: DOMRect
+      try {
+        selRect = posToDOMRect(view, from, to)
+      } catch {
+        selRect = null as unknown as DOMRect
+      }
+      // 选区被滚出正文可视区时直接收起浮条，避免它孤零零挂在边缘。
+      // 画布可能比窗口高，外层页面滚动时选区会离开窗口或被吸顶工具栏盖住。
+      // 只拿画布盒子判断会漏掉这两种情况，浮条就会停在工具栏下沿不收起。
+      const toolbar = document.querySelector('.rte-toolbar')
+      const toolbarBottom = toolbar ? toolbar.getBoundingClientRect().bottom : 0
+      const visibleTop = Math.max(hostRect.top, 0, toolbarBottom)
+      const visibleBottom = Math.min(hostRect.bottom, window.innerHeight)
+      if (selRect && (selRect.bottom <= visibleTop || selRect.top >= visibleBottom)) {
+        view.dispatch(view.state.tr.setMeta(bubblePluginKey, 'hide'))
+        return
       }
     }
-    view.dispatch(view.state.tr.setMeta(bubblePluginKey, 'updatePosition'))
-  }, 60)
+    // hide 会把浮条从 DOM 拿掉；选区滚回可视区后要主动 show，否则要重新选一次才出现。
+    if (!bubbleElement()) {
+      view.dispatch(view.state.tr.setMeta(bubblePluginKey, 'show'))
+      return
+    }
+  }
+  view.dispatch(view.state.tr.setMeta(bubblePluginKey, 'updatePosition'))
+}
+
+function requestReposition() {
+  bubbleScrollRaf.schedule(repositionBubbleNow)
 }
 
 function syncScrollHost() {
   const host = resolveScrollHost()
   if (host === scrollHost) return
   scrollHost?.removeEventListener('scroll', requestReposition)
+  window.removeEventListener('scroll', requestReposition, true)
   scrollHost = host
   scrollHost?.addEventListener('scroll', requestReposition, { passive: true })
+  // 预览页或外层页面滚动时，.rte-canvas 自己不一定滚。捕获阶段听 window，浮条才能跟着选区走。
+  window.addEventListener('scroll', requestReposition, { passive: true, capture: true })
 }
 
 /**
@@ -193,9 +208,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   scrollHost?.removeEventListener('scroll', requestReposition)
+  window.removeEventListener('scroll', requestReposition, true)
   scrollHost = null
-  if (scrollTimer) clearTimeout(scrollTimer)
-  scrollTimer = null
+  bubbleScrollRaf.cancel()
 })
 
 /** 工具条里展开的下拉面板（字体 / 字号 / 对齐）。 */

@@ -30,6 +30,8 @@ html.rte-toolbar-dragging * {
   box-shadow: 0 8px 24px rgba(18, 18, 18, 0.12);
   border: 1px solid #ebebeb;
   background: #fff;
+  contain: layout style;
+  backface-visibility: hidden;
 }
 .rte-float-menu.rte-menu,
 .rte-float-menu.rte-import-menu,
@@ -602,6 +604,8 @@ html.rte-toolbar-dragging * {
 }
 .rte-selection-bubble {
   animation: rte-bubble-in var(--tg-dur, 160ms) var(--tg-ease, cubic-bezier(0.2, 0.8, 0.3, 1));
+  contain: layout style;
+  backface-visibility: hidden;
 }
 .rte-selection-bubble .rte-bubble-panel,
 .rte-selection-bubble .rte-bubble-swatches {
@@ -2528,6 +2532,9 @@ html.rte-toolbar-dragging * {
   overflow: hidden;
   transform-origin: top left;
   animation: rte-slash-in 140ms ease-out;
+  /* 打开后滚动跟随只改 left/top，避免整层重绘闪烁 */
+  contain: layout style;
+  backface-visibility: hidden;
 }
 @keyframes rte-slash-in {
   from {

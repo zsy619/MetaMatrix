@@ -1,5 +1,6 @@
 import { nextTick, onBeforeUnmount, onMounted, type Directive } from 'vue'
 import { isToolbarMenuTrigger, MENU_CLOSE_DELAY_MS, menuFocusStep, menuTypeaheadIndex, toolbarMenuKeyAction } from '../../../utils/rteToolbarOptimize'
+import { createRafScheduler } from '../../../utils/rteRafSchedule'
 
 /** 工具条浮层定位与点击外部关闭。pointerdown 监听在本组合式内成对注册。 */
 export function useFloatMenus(deps: {
@@ -292,17 +293,19 @@ const vRteFloat: Directive<HTMLElement, string> = {
     })
     const ro = new ResizeObserver(() => placeFloatMenuEl(node, key))
     ro.observe(node)
+    const placeRaf = createRafScheduler()
     const onWin = (event: Event) => {
       // 字号等长列表在菜单内部滚动时，不能当成页面滚动去重排。
       if (event.type === 'scroll') {
         const target = event.target
         if (target instanceof Node && (target === node || node.contains(target))) return
       }
-      placeFloatMenuEl(node, key)
+      placeRaf.schedule(() => placeFloatMenuEl(node, key))
     }
     window.addEventListener('resize', onWin)
     window.addEventListener('scroll', onWin, true)
     node.__rteFloatCleanup = () => {
+      placeRaf.cancel()
       ro.disconnect()
       window.removeEventListener('resize', onWin)
       window.removeEventListener('scroll', onWin, true)

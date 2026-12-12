@@ -9,6 +9,7 @@ import {
 import { orderSlashForMenu, pushRecentSlash } from '../../../utils/rteRound6'
 import { stepMenuIndex } from '../../../utils/rteRound7'
 import type { RteSlashItem } from '../../rteSlashItems'
+import { createRafScheduler } from '../../../utils/rteRafSchedule'
 
 /** 「/」命令菜单。模板绑定名与原先一致，resize/scroll 监听在本组合式内成对注册。 */
 export function useSlashMenu(deps: {
@@ -45,13 +46,17 @@ function placeSlashMenuFromRect(rect: DOMRect | null) {
   const vh = window.innerHeight
   const pad = 8
   const gap = 4
-  // 先显隐测量
-  el.style.visibility = 'hidden'
-  el.style.left = '0px'
-  el.style.top = '0px'
-  el.style.maxHeight = 'none'
+  // 已可见时不要先 visibility:hidden / 归零坐标，否则滚动跟随会闪一下。
+  const alreadyOpen = slashMenuStyle.value.visibility === 'visible'
+  if (!alreadyOpen) {
+    el.style.visibility = 'hidden'
+    el.style.left = '0px'
+    el.style.top = '0px'
+    el.style.maxHeight = 'none'
+  }
   const mw = Math.max(el.offsetWidth, 280)
-  const mh = Math.max(el.offsetHeight, 1)
+  // 已打开时用 scrollHeight，避免临时去掉 maxHeight 造成高度闪一下。
+  const mh = Math.max(alreadyOpen ? el.scrollHeight : el.offsetHeight, 1)
   const spaceBelow = vh - rect.bottom - pad
   const spaceAbove = rect.top - pad
   const preferBelow = spaceBelow >= Math.min(mh, 240) || spaceBelow >= spaceAbove
@@ -101,6 +106,18 @@ function rememberSlash(id: string) {
   }
 }
 
+
+/** 只滚动斜杠列表自身，避免 scrollIntoView 把页面或外层容器一起带走。 */
+function scrollSlashItemIntoList(active: HTMLElement | null) {
+  if (!active) return
+  const list = active.closest('.rte-slash-list') as HTMLElement | null
+  if (!list) return
+  const listRect = list.getBoundingClientRect()
+  const itemRect = active.getBoundingClientRect()
+  if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top
+  else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom
+}
+
 function syncSlashFromProps(props: RteSlashRenderProps) {
   slashItems.value = orderSlashForMenu(props.items, props.query, loadRecentSlash())
   slashQuery.value = props.query
@@ -114,7 +131,7 @@ function syncSlashFromProps(props: RteSlashRenderProps) {
     placeSlashMenuFromRect(rect)
     // 选中项滚入视野
     const active = slashMenuEl.value?.querySelector?.('.rte-slash-item.is-active') as HTMLElement | null
-    active?.scrollIntoView?.({ block: 'nearest' })
+    scrollSlashItemIntoList(active)
   })
 }
 
@@ -152,7 +169,7 @@ const slashUi: RteSlashUiHandlers = {
       if (slashNext != null) slashIndex.value = slashNext
       nextTick(() => {
         const active = slashMenuEl.value?.querySelector?.('.rte-slash-item.is-active') as HTMLElement | null
-        active?.scrollIntoView?.({ block: 'nearest' })
+        scrollSlashItemIntoList(active)
       })
       return true
     }
@@ -189,19 +206,27 @@ function pickSlashItem(item: RteSlashItem) {
   else deps.applySlashCommandItem(item)
 }
 
+const slashRepositionRaf = createRafScheduler()
+
 function repositionSlashMenu() {
   if (!slashOpen.value) return
   placeSlashMenuFromRect(slashClientRectFn?.() ?? null)
 }
 
+function scheduleSlashReposition() {
+  if (!slashOpen.value) return
+  slashRepositionRaf.schedule(repositionSlashMenu)
+}
+
 
   onMounted(() => {
-    window.addEventListener('resize', repositionSlashMenu)
-    window.addEventListener('scroll', repositionSlashMenu, true)
+    window.addEventListener('resize', scheduleSlashReposition)
+    window.addEventListener('scroll', scheduleSlashReposition, true)
   })
   onBeforeUnmount(() => {
-    window.removeEventListener('resize', repositionSlashMenu)
-    window.removeEventListener('scroll', repositionSlashMenu, true)
+    window.removeEventListener('resize', scheduleSlashReposition)
+    window.removeEventListener('scroll', scheduleSlashReposition, true)
+    slashRepositionRaf.cancel()
   })
 
   return {
