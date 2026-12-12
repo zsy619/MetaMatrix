@@ -8,6 +8,7 @@
  */
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import TgDialog from '../../../components/ui/TgDialog.vue'
 import type { ViewScope, ViewType } from '../types'
 
 const emit = defineEmits<{
@@ -62,13 +63,13 @@ function submit() {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="true"
+  <TgDialog
+    :open="true"
     title="新建视图"
-    width="440px"
-    append-to-body
+    size="sm"
     modal-class="be-modal"
-    destroy-on-close
+    :loading="saving"
+    @cancel="emit('close')"
     @close="emit('close')"
   >
     <div class="be-vc">
@@ -96,11 +97,11 @@ function submit() {
         </el-radio>
       </el-radio-group>
     </div>
-    <template #footer>
-      <el-button @click="emit('close')">取消</el-button>
+    <template #footer="{ cancel }">
+      <el-button @click="cancel()">取消</el-button>
       <el-button type="primary" :loading="saving" @click="submit">创建</el-button>
     </template>
-  </el-dialog>
+  </TgDialog>
 </template>
 
 <style scoped>
