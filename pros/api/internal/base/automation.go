@@ -12,6 +12,7 @@ type AutomationRule struct {
 	Equals    string `json:"equals"`
 	SetField  string `json:"setField"`
 	SetValue  string `json:"setValue"`
+	Webhook   string `json:"webhook,omitempty"`
 }
 
 func applyAutomations(settings []byte, data map[string]any) int {

@@ -203,13 +203,23 @@ func (h *Handler) AddRecordComment(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	var body struct {
-		Body string `json:"body"`
+		Body    string `json:"body"`
+		FieldID string `json:"fieldId"`
 	}
 	if err := c.BindAndValidate(&body); err != nil {
 		fail(c, http.StatusBadRequest, "invalid body", "40001", err.Error())
 		return
 	}
-	item, err := h.svc.AddRecordComment(ctx, uid, projectID, recordID, body.Body)
+	var fieldID *uuid.UUID
+	if strings.TrimSpace(body.FieldID) != "" {
+		parsed, err := uuid.Parse(body.FieldID)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid fieldId", "40001", "fieldId")
+			return
+		}
+		fieldID = &parsed
+	}
+	item, err := h.svc.AddRecordComment(ctx, uid, projectID, recordID, body.Body, fieldID)
 	if err != nil {
 		handleErr(c, err)
 		return

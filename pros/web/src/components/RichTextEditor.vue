@@ -3290,6 +3290,16 @@ async function insertTabsBlockAtCursor() {
   ElMessage.success('已插入标签页')
 }
 
+function insertDiagramAtCursor() {
+  editor.value?.chain().focus().insertDiagramBlock().run()
+  ElMessage.success('已插入图块')
+}
+
+function insertQueryAtCursor() {
+  editor.value?.chain().focus().insertQueryBlock().run()
+  ElMessage.success('已插入查询块')
+}
+
 function insertMermaidAtCursor(id?: string) {
   editor.value?.chain().focus().insertMermaidBlock(mermaidTemplate(id)).run()
   moreOpen.value = false
@@ -5914,6 +5924,8 @@ function confirmInsertLink() {
 /** —— 插入图片 —— */
 const {
   imageDialogOpen,
+  imageRefDocs,
+  imageRefsLoading,
   imageDialogTab,
   imageSidebarKey,
   imageCategories,
@@ -5966,6 +5978,7 @@ const {
   imageCompressOnInsert,
   onOpened: () => noteDialogOpened(),
   onClosed: () => noteDialogClosed(),
+  projectId: () => props.knowledgeProjectId,
 })
 void imageFileInputRef
 void videoFileInputRef
@@ -6593,7 +6606,7 @@ async function onLocalAttachFilesChange(event: Event) {
       continue
     }
     try {
-      const src = attachmentInsertHref((await uploadMediaFile(file, { mediaType: 'file' })).insertedPath)
+      const src = attachmentInsertHref((await uploadMediaFile(file, { mediaType: 'file', projectId: props.knowledgeProjectId })).insertedPath)
       if (!src) continue
       added.push({
         id: uid(),
@@ -8242,6 +8255,22 @@ const allTools = computed((): ToolItem[] => {
       applyPreset: (id: string) => insertMermaidAtCursor(id),
     },
     {
+      key: 'diagramBlock',
+      label: '图',
+      title: '嵌入 draw.io，或放一组可定位的图形',
+      icon: '◻',
+      iconComp: ic('code'),
+      run: () => { void insertDiagramAtCursor() },
+    },
+    {
+      key: 'queryBlock',
+      label: '查询',
+      title: '按标题列出知识库页面',
+      icon: '⌕',
+      iconComp: ic('find'),
+      run: () => { void insertQueryAtCursor() },
+    },
+    {
       key: 'xref',
       label: '交叉引用',
       title: '引用文中的标题、图或表',
@@ -8972,6 +9001,8 @@ provideRteBindings({
   stepImagePreview,
   imageSelectAll,
   imageSelectedIds,
+  imageRefDocs,
+  imageRefsLoading,
   imageSidebarKey,
   importMenuOpen,
   indentBlock,
@@ -9675,3 +9706,4 @@ defineExpose({ focusEditor, editor, onDraftBackup, openRtePrompt, openRteConfirm
 <style src="./rte/styles/editor.global.css"></style>
 <style src="./rte/styles/telegram.ui.css"></style>
 <style src="./rte/styles/telegram.dialogs.css"></style>
+<style src="./rte/styles/linkCardRetry.css"></style>

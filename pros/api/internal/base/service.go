@@ -1816,6 +1816,10 @@ func (s *Service) UpdateRecord(ctx context.Context, userID, projectID, recordID 
 	started := time.Now()
 	row, err := s.updateRecord(ctx, userID, projectID, recordID, in)
 	ObserveOperation(OpUpdateRecord, time.Since(started), err)
+	if err == nil {
+		s.noteStatusSpans(ctx, projectID, recordID, in.Fields)
+		go s.fireAutomationWebhooks(projectID, recordID, in.Fields)
+	}
 	return row, err
 }
 
@@ -1860,6 +1864,9 @@ func (s *Service) updateRecord(ctx context.Context, userID, projectID, recordID 
 		return nil, err
 	}
 	if err := s.validateLinkRefs(ctx, table.BaseID, projectID, userID, idx, patch); err != nil {
+		return nil, err
+	}
+	if err := s.assertUniqueFields(ctx, rec.TableID, rec.ID, idx, patch); err != nil {
 		return nil, err
 	}
 	// 条件可见字段：按「旧值 + 本次提交」合并后的记录判断可见性。
@@ -3060,8 +3067,13 @@ func viewPersonalKey(userID uuid.UUID) string { return userID.String() }
 //	calendar—— 日历视图
 //	gallery —— 画廊视图
 //	form    —— 表单视图（一次填一条记录）
-//	gantt   —— 甘特视图（按开始 / 结束日期排布）
-var ValidViewTypes = []string{"grid", "kanban", "calendar", "gallery", "form", "gantt", "hierarchy"}
+//	gantt     —— 甘特视图（按开始 / 结束日期排布）
+//	hierarchy —— 父子记录树
+//	pivot     —— 透视汇总
+//	timeline  —— 时间线
+//	chart     —— 计数图
+//	map       —— 地理点
+var ValidViewTypes = []string{"grid", "kanban", "calendar", "gallery", "form", "gantt", "hierarchy", "pivot", "timeline", "chart", "map"}
 
 // IsValidViewType 判断视图类型是否受支持。
 func IsValidViewType(t string) bool {

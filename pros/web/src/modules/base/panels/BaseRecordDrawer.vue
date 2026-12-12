@@ -18,6 +18,8 @@ import {
   listRecordRelations,
   listRecordComments,
   addRecordComment,
+  issueRecordShare,
+  fillRecordSummary,
   listAudit,
   listSpaceDepartments,
   type RecordDocReference,
@@ -101,6 +103,7 @@ async function loadRelations(recordId: string) {
 const comments = ref<Array<{ id: string; body: string; createdAt: string }>>([])
 const activity = ref<Array<{ id: string; operation: string; createdAt: string }>>([])
 const commentDraft = ref('')
+const commentFieldId = ref('')
 
 async function loadComments(recordId: string) {
   if (!props.projectId) return
@@ -123,11 +126,27 @@ async function loadComments(recordId: string) {
   }
 }
 
+async function shareRecord() {
+  const id = props.row?.id
+  if (!props.projectId || !id) return
+  const row = await issueRecordShare(props.projectId, id)
+  await navigator.clipboard.writeText(`${location.origin}/public/base/records/${row.token}`)
+  ElMessage.success('已复制记录分享链接')
+}
+
+async function fillSummary() {
+  const id = props.row?.id
+  const field = props.fields.find((item) => item.type === 'text' && !item.isPrimary)
+  if (!props.projectId || !id || !field) return
+  await fillRecordSummary(props.projectId, id, field.id)
+  ElMessage.success('已写入字段摘要')
+}
+
 async function submitComment() {
   const id = props.row?.id
   const text = commentDraft.value.trim()
   if (!props.projectId || !id || !text) return
-  await addRecordComment(props.projectId, id, text)
+  await addRecordComment(props.projectId, id, text, commentFieldId.value || undefined)
   commentDraft.value = ''
   await loadComments(id)
 }
@@ -745,6 +764,9 @@ function clearGrants() {
       <p v-for="item in activity" :key="item.id" class="be-embedders__hint">{{ item.operation }} · {{ item.createdAt }}</p>
       <div class="be-record__scope-head"><span class="be-record__scope-title">评论</span></div>
       <p v-for="item in comments" :key="item.id">{{ item.body }}</p>
+      <el-select v-model="commentFieldId" clearable placeholder="挂到字段（可选）" size="small">
+        <el-option v-for="field in fields" :key="field.id" :label="field.name" :value="field.id" />
+      </el-select>
       <textarea v-model="commentDraft" rows="2" placeholder="写一条评论" />
       <el-button size="small" @click="submitComment">发送</el-button>
     </section>
@@ -759,6 +781,8 @@ function clearGrants() {
       >
         删除记录
       </el-button>
+      <el-button v-if="row" @click="shareRecord">分享</el-button>
+      <el-button v-if="row" @click="fillSummary">摘要</el-button>
       <el-button @click="emit('close')">关闭</el-button>
     </template>
 

@@ -31,6 +31,10 @@ const TYPE_OPTIONS: Array<{ value: ViewType; label: string; hint: string }> = [
   { value: 'form', label: '表单视图', hint: '一次填一条记录，适合信息收集' },
   { value: 'gantt', label: '甘特视图', hint: '按开始 / 结束日期排布，看排期' },
   { value: 'hierarchy', label: '层级视图', hint: '按父记录收成树' },
+  { value: 'pivot', label: '透视', hint: '按行、列汇总当前可见记录' },
+  { value: 'timeline', label: '时间线', hint: '按日期字段排开' },
+  { value: 'chart', label: '图表', hint: '按字段计数' },
+  { value: 'map', label: '地图', hint: '按经纬度列出点' },
 ]
 
 const SCOPE_OPTIONS: Array<{ value: ViewScope; label: string; hint: string }> = [

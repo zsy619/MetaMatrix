@@ -2632,6 +2632,14 @@ const echartsDialogTemplates = computed(() => {
             />
           </div>
 
+          <div data-rte-own v-if="rte.imageDialogTab === 'personal'" class="rte-image-refs" style="margin:8px 20px;font-size:12px;opacity:.9">
+            <div data-rte-own style="font-weight:600;margin-bottom:4px">引用文档</div>
+            <div data-rte-own v-if="rte.imageRefsLoading">加载引用…</div>
+            <div data-rte-own v-else-if="!(rte.imageRefDocs && rte.imageRefDocs.length)">选中素材后显示被哪些文档引用</div>
+            <ul data-rte-own v-else style="margin:0;padding-left:18px">
+              <li data-rte-own v-for="d in rte.imageRefDocs" :key="d.nodeId || d.docId || d.title">{{ d.title || d.docId || d.nodeId }}</li>
+            </ul>
+          </div>
           <div data-rte-own class="rte-modal-actions rte-image-actions">
             <button data-rte-own type="button" class="rte-modal-cancel" title="不插入图片" @click="rte.closeImageDialog">
               取消

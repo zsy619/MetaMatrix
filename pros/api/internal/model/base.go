@@ -432,9 +432,10 @@ type BaseRecordComment struct {
 	TenantID  uuid.UUID `gorm:"type:uuid;not null;default:'00000000-0000-0000-0000-000000000000';index" json:"tenantId"`
 	ProjectID uuid.UUID `gorm:"type:uuid;not null;index" json:"projectId"`
 	TableID   uuid.UUID `gorm:"type:uuid;not null;index" json:"tableId"`
-	RecordID  uuid.UUID `gorm:"type:uuid;not null;index:idx_base_record_comment_record" json:"recordId"`
-	AuthorID  uuid.UUID `gorm:"type:uuid;not null" json:"authorId"`
-	Body      string    `gorm:"type:text;not null;default:''" json:"body"`
+	RecordID  uuid.UUID  `gorm:"type:uuid;not null;index:idx_base_record_comment_record" json:"recordId"`
+	FieldID   *uuid.UUID `gorm:"type:uuid;index" json:"fieldId,omitempty"`
+	AuthorID  uuid.UUID  `gorm:"type:uuid;not null" json:"authorId"`
+	Body      string     `gorm:"type:text;not null;default:''" json:"body"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`
 }
 

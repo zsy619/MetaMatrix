@@ -13,6 +13,7 @@ import { ElMessage } from 'element-plus'
 import BaseFieldCell from '../fields/BaseFieldCell.vue'
 import { issueFormLink } from '../api'
 import { missingRequiredFields } from '../required'
+import { visibleFormFields, type FormBranch } from '../insight'
 import type { FieldMeta, RecordRow, ViewConfig } from '../types'
 
 const props = defineProps<{
@@ -42,12 +43,20 @@ const missingNames = ref<string[]>([])
 /** 表单里显示哪些字段：优先取视图配置，否则取全部非计算字段。 */
 const formFields = computed<FieldMeta[]>(() => {
   const configured = (props.viewConfig?.layout as { formFieldIds?: string[] } | undefined)?.formFieldIds
+  let base: FieldMeta[]
   if (Array.isArray(configured) && configured.length) {
-    return configured
+    base = configured
       .map((id) => props.fields.find((f) => f.id === id))
       .filter((f): f is FieldMeta => Boolean(f))
+  } else {
+    base = props.fields.filter((f) => f.type !== 'formula' && f.type !== 'lookup' && f.type !== 'rollup')
   }
-  return props.fields.filter((f) => f.type !== 'formula' && f.type !== 'lookup' && f.type !== 'rollup')
+  const branches = (props.viewConfig?.layout as { formBranches?: FormBranch[] } | undefined)?.formBranches ?? []
+  if (!branches.length) return base
+  const answers: Record<string, string> = {}
+  for (const [key, value] of Object.entries(draft.value)) answers[key] = value == null ? '' : String(value)
+  const visible = new Set(visibleFormFields(base.map((field) => field.id), answers, branches))
+  return base.filter((field) => visible.has(field.id))
 })
 
 const current = computed<RecordRow | undefined>(() =>

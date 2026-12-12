@@ -10,11 +10,12 @@ import (
 
 // RecordComment 是返回给界面的一条评论。
 type RecordComment struct {
-	ID        uuid.UUID `json:"id"`
-	RecordID  uuid.UUID `json:"recordId"`
-	AuthorID  uuid.UUID `json:"authorId"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID        uuid.UUID  `json:"id"`
+	RecordID  uuid.UUID  `json:"recordId"`
+	FieldID   *uuid.UUID `json:"fieldId,omitempty"`
+	AuthorID  uuid.UUID  `json:"authorId"`
+	Body      string     `json:"body"`
+	CreatedAt time.Time  `json:"createdAt"`
 }
 
 func (s *Service) ListRecordComments(ctx context.Context, userID, projectID, recordID uuid.UUID) ([]RecordComment, error) {
@@ -30,12 +31,12 @@ func (s *Service) ListRecordComments(ctx context.Context, userID, projectID, rec
 	}
 	out := make([]RecordComment, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, RecordComment{ID: row.ID, RecordID: row.RecordID, AuthorID: row.AuthorID, Body: row.Body, CreatedAt: row.CreatedAt})
+		out = append(out, RecordComment{ID: row.ID, RecordID: row.RecordID, FieldID: row.FieldID, AuthorID: row.AuthorID, Body: row.Body, CreatedAt: row.CreatedAt})
 	}
 	return out, nil
 }
 
-func (s *Service) AddRecordComment(ctx context.Context, userID, projectID, recordID uuid.UUID, body string) (*RecordComment, error) {
+func (s *Service) AddRecordComment(ctx context.Context, userID, projectID, recordID uuid.UUID, body string, fieldID *uuid.UUID) (*RecordComment, error) {
 	if err := s.assertAccess(userID, projectID, RoleViewer); err != nil {
 		return nil, err
 	}
@@ -49,10 +50,10 @@ func (s *Service) AddRecordComment(ctx context.Context, userID, projectID, recor
 	}
 	row := BaseRecordComment{
 		ID: uuid.New(), TenantID: projectID, ProjectID: projectID, TableID: rec.TableID,
-		RecordID: recordID, AuthorID: userID, Body: body, CreatedAt: time.Now(),
+		RecordID: recordID, FieldID: fieldID, AuthorID: userID, Body: body, CreatedAt: time.Now(),
 	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
 	}
-	return &RecordComment{ID: row.ID, RecordID: row.RecordID, AuthorID: row.AuthorID, Body: row.Body, CreatedAt: row.CreatedAt}, nil
+	return &RecordComment{ID: row.ID, RecordID: row.RecordID, FieldID: row.FieldID, AuthorID: row.AuthorID, Body: row.Body, CreatedAt: row.CreatedAt}, nil
 }

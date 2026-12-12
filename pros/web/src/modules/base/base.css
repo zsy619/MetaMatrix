@@ -511,6 +511,22 @@
   font-weight: 600;
 }
 
+.be-legacy__hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.be-legacy__vis {
+  width: 132px;
+  white-space: nowrap;
+}
+
+.be-legacy__table tr.is-restricted td {
+  background: rgba(245, 108, 108, 0.06);
+}
+
+
 /* —— VXE Table 主题覆写 —— */
 
 .be-grid .vxe-table {

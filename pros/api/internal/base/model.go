@@ -27,3 +27,7 @@ type BaseImportJob = model.BaseImportJob
 // BaseUserGroup 是通讯录分组模型。
 type BaseUserGroup = model.BaseUserGroup
 type BaseRecordComment = model.BaseRecordComment
+type BaseRecordShare = model.BaseRecordShare
+type BaseStatusSpan = model.BaseStatusSpan
+type BaseExternalSource = model.BaseExternalSource
+type BaseCellPresence = model.BaseCellPresence

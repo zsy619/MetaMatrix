@@ -203,23 +203,65 @@ export type AuditPage = {
 }
 
 /** 列出操作记录（分页 + 筛选）。 */
-export type RecordComment = { id: string; recordId: string; authorId: string; body: string; createdAt: string }
+export type RecordComment = { id: string; recordId: string; fieldId?: string; authorId: string; body: string; createdAt: string }
 
 export function listRecordComments(projectId: string, recordId: string) {
   return apiRequest<{ items: RecordComment[] }>(`${baseUrl(projectId)}/records/${recordId}/comments`)
 }
 
-export function addRecordComment(projectId: string, recordId: string, body: string) {
+export function addRecordComment(projectId: string, recordId: string, body: string, fieldId?: string) {
   return apiRequest<RecordComment>(`${baseUrl(projectId)}/records/${recordId}/comments`, {
     method: 'POST',
-    body: { body },
+    body: { body, fieldId },
+  })
+}
+
+export function aggregateTable(
+  projectId: string,
+  tableId: string,
+  body: { rowField: string; colField: string; valField: string; agg: string },
+) {
+  return apiRequest<{ cells: Array<{ row: string; col: string; value: number }> }>(
+    `${baseUrl(projectId)}/tables/${tableId}/aggregate`,
+    { method: 'POST', body },
+  )
+}
+
+export function saveExternalSource(projectId: string, tableId: string, url: string, mapping: string) {
+  return apiRequest(`${baseUrl(projectId)}/tables/${tableId}/external-source`, {
+    method: 'POST',
+    body: { url, mapping },
+  })
+}
+
+export function pullExternalSource(projectId: string, tableId: string) {
+  return apiRequest<{ created: number }>(`${baseUrl(projectId)}/tables/${tableId}/external-source/pull`, {
+    method: 'POST',
+  })
+}
+
+export function touchCellPresence(projectId: string, tableId: string, recordId: string, fieldId: string) {
+  return apiRequest(`${baseUrl(projectId)}/tables/${tableId}/cell-presence`, {
+    method: 'POST',
+    body: { recordId, fieldId, name: '' },
+  })
+}
+
+export function issueRecordShare(projectId: string, recordId: string) {
+  return apiRequest<{ token: string }>(`${baseUrl(projectId)}/records/${recordId}/share`, { method: 'POST' })
+}
+
+export function fillRecordSummary(projectId: string, recordId: string, fieldId: string) {
+  return apiRequest(`${baseUrl(projectId)}/records/${recordId}/fill-summary`, {
+    method: 'POST',
+    body: { fieldId },
   })
 }
 
 export function saveAutomations(
   projectId: string,
   tableId: string,
-  rules: Array<{ whenField: string; equals: string; setField: string; setValue: string }>,
+  rules: Array<{ whenField: string; equals: string; setField: string; setValue: string; webhook?: string }>,
 ) {
   return apiRequest<{ saved: number }>(`${baseUrl(projectId)}/tables/${tableId}/automations`, {
     method: 'POST',

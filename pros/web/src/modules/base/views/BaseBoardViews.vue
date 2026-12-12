@@ -20,6 +20,7 @@ import {
   shiftCalendarAnchor,
   type CalendarMode,
 } from "../boardLayout";
+import { laneKey } from "../insight";
 import type { FieldMeta, RecordRow, ViewConfig, ViewType } from "../types";
 import { isComputedField } from "../fields/registry";
 
@@ -152,6 +153,23 @@ const groups = computed(() => {
   }
   return [...map.entries()].map(([key, rows]) => ({ key, rows }));
 });
+
+const swimlaneFieldId = computed(() => {
+  const id = (props.viewConfig?.layout as { swimlaneFieldId?: string } | undefined)?.swimlaneFieldId;
+  return id || "";
+});
+
+function lanesOf(rows: RecordRow[]) {
+  const fieldId = swimlaneFieldId.value;
+  if (!fieldId) return [{ key: "", rows }];
+  const map = new Map<string, RecordRow[]>();
+  for (const row of rows) {
+    const key = laneKey(cellValue(row, fieldId));
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(row);
+  }
+  return [...map.entries()].map(([key, laneRows]) => ({ key, rows: laneRows }));
+}
 
 /** 拖拽落列：把记录的分组字段改成目标列的值。 */
 function onDragStart(row: RecordRow, event?: DragEvent) {
@@ -375,8 +393,10 @@ const rowsByDay = computed(() => {
           >{{ group.rows.length }}<template v-if="kanbanLimit">/{{ kanbanLimit }}</template></span>
         </header>
         <div class="base-board__cards">
+          <template v-for="lane in lanesOf(group.rows)" :key="lane.key || 'all'">
+          <div v-if="lane.key" class="base-board__lane">{{ lane.key }}</div>
           <article
-            v-for="row in group.rows"
+            v-for="row in lane.rows"
             :key="row.id"
             class="base-board__card"
             :class="{
@@ -431,6 +451,7 @@ const rowsByDay = computed(() => {
               />
             </div>
           </article>
+          </template>
           <el-button
             text
             size="small"

@@ -1,6 +1,6 @@
 import { nextTick } from 'vue'
 import { shortcutBlockedByIme } from '../../../utils/rteIme'
-import { refreshLinkCard } from '../../../extensions/linkCard'
+import { isLinkCardRetrying, linkCardPosFromDom, refreshLinkCard } from '../../../extensions/linkCard'
 import { pastedPlatformLinkCard } from '../../../utils/rtePlatformLinkCard'
 import { ElMessage } from 'element-plus'
 import { Extension } from '@tiptap/core'
@@ -104,6 +104,8 @@ import { ProgressBar } from '../../../extensions/progressBar'
 import { Timeline, TimelineItem } from '../../../extensions/timeline'
 import { TabsBlock, TabPane } from '../../../extensions/tabsBlock'
 import { MermaidBlock } from '../../../extensions/mermaidBlock'
+import { DiagramBlock } from '../../../extensions/diagramBlock'
+import { QueryBlock } from '../../../extensions/queryBlock'
 import { EchartsBlock } from '../../../extensions/echartsBlock'
 import { CrossRef, findCrossRefPos } from '../../../extensions/crossRef'
 import { CanvasEmbed } from '../../../extensions/canvasEmbed'
@@ -438,6 +440,8 @@ const editorExtensions = [
     TabsBlock,
     TabPane,
     MermaidBlock,
+    DiagramBlock,
+    QueryBlock,
     EchartsBlock,
     CrossRef,
     CanvasEmbed,
@@ -809,14 +813,24 @@ const editor = useEditor({
       }
       return true
     },
-    handleClick(_view, _pos, event) {
+    handleClick(view, _pos, event) {
       const target = event.target as HTMLElement | null
       const retry = target?.closest?.('[data-link-retry]')
       if (retry) {
         event.preventDefault()
-        const href = retry.closest('[data-type="link-card"]')?.getAttribute('data-href') || ''
+        const card = retry.closest('[data-type="link-card"]') as HTMLElement | null
+        const href = card?.getAttribute('data-href') || ''
         const ed = editor.value
-        if (href && ed) void refreshLinkCard(ed, href)
+        if (card && href && ed) {
+          // 点的是哪张卡片就刷新哪张，同一链接有多张卡片时不会改错。
+          const at = linkCardPosFromDom(view, card)
+          // 正在获取中：忽略重复点击。
+          if (at >= 0 && isLinkCardRetrying(ed, at)) return true
+          const done = at >= 0 ? refreshLinkCard(ed, href, at) : refreshLinkCard(ed, href)
+          void done.then((status) => {
+            if (status === 'failed') ElMessage.warning('这次没有取到网页标题，可以稍后再试')
+          })
+        }
         return true
       }
       if (event.altKey && target) {

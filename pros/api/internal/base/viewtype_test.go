@@ -9,12 +9,12 @@ import (
 // D3：视图类型白名单 —— form / gantt 是新增的两种，必须允许；
 // 未在白名单里的类型必须被拒绝（40001 语义的 ErrQueryInvalid）。
 func TestValidViewTypesAllowFormAndGantt(t *testing.T) {
-	for _, vt := range []string{"grid", "kanban", "calendar", "gallery", "form", "gantt"} {
+	for _, vt := range []string{"grid", "kanban", "calendar", "gallery", "form", "gantt", "pivot", "timeline", "chart", "map"} {
 		if !IsValidViewType(vt) {
 			t.Fatalf("view type %q should be valid", vt)
 		}
 	}
-	for _, vt := range []string{"timeline", "tree", "pivot", "FORM", ""} {
+	for _, vt := range []string{"tree", "FORM", ""} {
 		if IsValidViewType(vt) {
 			t.Fatalf("view type %q should be invalid", vt)
 		}
@@ -26,7 +26,7 @@ func TestCreateViewRejectsUnknownType(t *testing.T) {
 	svc, adminID, _, _, projectID, tableID := newViewPrefFixture(t)
 	ctx := context.Background()
 
-	if _, err := svc.CreateView(ctx, adminID, projectID, tableID, "坏类型", "timeline", map[string]any{}, ViewScopeShared); !errors.Is(err, ErrQueryInvalid) {
+	if _, err := svc.CreateView(ctx, adminID, projectID, tableID, "坏类型", "tree", map[string]any{}, ViewScopeShared); !errors.Is(err, ErrQueryInvalid) {
 		t.Fatalf("expected ErrQueryInvalid, got %v", err)
 	}
 	for _, vt := range []string{"form", "gantt"} {
@@ -51,7 +51,7 @@ func TestUpdateViewRejectsUnknownType(t *testing.T) {
 	if _, err := svc.UpdateView(ctx, adminID, projectID, view.ID, nil, nil, map[string]any{}, 0); err != nil {
 		t.Fatalf("update view without type should be ok: %v", err)
 	}
-	bad := "timeline"
+	bad := "tree"
 	if _, err := svc.UpdateView(ctx, adminID, projectID, view.ID, nil, &bad, map[string]any{}, 0); !errors.Is(err, ErrQueryInvalid) {
 		t.Fatalf("expected ErrQueryInvalid, got %v", err)
 	}

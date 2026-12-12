@@ -49,6 +49,7 @@ import BaseBoardViews from "./views/BaseBoardViews.vue";
 import BaseFormView from "./views/BaseFormView.vue";
 import BaseGanttView from "./views/BaseGanttView.vue";
 import BaseHierarchyView from "./views/BaseHierarchyView.vue";
+import BaseInsightViews from "./views/BaseInsightViews.vue";
 import type { FormatRule } from "./conditionalFormat";
 import BaseBatchDialog from "./panels/BaseBatchDialog.vue";
 import BaseFieldManager from "./panels/BaseFieldManager.vue";
@@ -76,10 +77,15 @@ import {
   type QueryCombine,
 } from "./viewQuery";
 import { useAuthStore } from "../../stores/auth";
-import { getKnowledgeTree, getNodeData } from "../../api/knowledge";
+import ShareDialog from "../../components/knowledge/ShareDialog.vue";
+import { getKnowledgeTree, getNodeData, setSheetRowVisibility } from "../../api/knowledge";
+import { listSpaceMembers } from "../../api/knowledge_v6";
+import { canEditSheetBySpaceMember } from "../../utils/kbSheetNodeAccess";
 import {
   migrateSheet,
+  sheetSupportsRowVisibilityKeys,
   type SheetData,
+  type SheetRow,
 } from "../../components/knowledge/sheetModel";
 import {
   createRecord,
@@ -105,6 +111,9 @@ import {
   recalcLookupRollup,
   reviseTable,
   saveAutomations,
+  saveExternalSource,
+  pullExternalSource,
+  touchCellPresence,
   type BaseEmbedder,
 } from "./api";
 import type {
@@ -159,6 +168,7 @@ const definitions = ref<FieldTypeDefinition[]>([]);
 const total = ref(0);
 const cursor = ref<string | undefined>(undefined);
 const loading = ref(false);
+const shareVisible = ref(false);
 /** 正在加载下一页（游标分页）。 */
 const loadingMore = ref(false);
 const keyword = ref("");
@@ -232,6 +242,15 @@ const linkOptions = ref<Record<string, Array<{ id: string; title: string }>>>(
 /** 迁移失败时的只读降级数据。 */
 const legacy = ref<SheetData | null>(null);
 const legacyReason = ref("");
+/** 条 56：旧版数组行无稳定 id，不提供行可见入口。 */
+const legacySupportsRowVisibility = ref(false);
+/** 条 56：仅编辑者/管理员/所有者可见设置入口。 */
+const canSetPureRowVisibility = ref(false);
+const rowVisibilitySaving = ref("");
+const pureRowVisVisible = ref(false);
+const pureRowVisLoading = ref(false);
+const pureRowVisRows = ref<SheetRow[]>([]);
+const pureRowVisUnsupported = ref(false);
 
 const realtimeStatus = ref<"connecting" | "open" | "closed">("closed");
 let realtime: BaseRealtime | null = null;
@@ -342,7 +361,24 @@ const groupFieldId = computed(() => groups.value[0]?.fieldId);
 const primaryField = computed(
   () => fields.value.find((item) => item.isPrimary) ?? fields.value[0],
 );
-const canEdit = computed(() => true);
+/** 条 96：多维表编辑/分享权限跟空间角色走（浏览者只读）。 */
+const canEdit = ref(false);
+
+async function resolveCanEditSheet() {
+  try {
+    const auth = useAuthStore();
+    const me = auth.currentUserId || auth.user?.id || "";
+    if (!me) {
+      canEdit.value = false;
+      return;
+    }
+    const members = await listSpaceMembers(props.projectId);
+    const mine = members.find((item) => item.userId === me);
+    canEdit.value = canEditSheetBySpaceMember(mine);
+  } catch {
+    canEdit.value = false;
+  }
+}
 
 const viewIcon = (type: ViewType) =>
   type === "grid"
@@ -382,6 +418,7 @@ async function retryLegacyMigration() {
 async function bootstrap() {
   loading.value = true;
   try {
+    await resolveCanEditSheet();
     base.value = await ensureBase(props.projectId, props.nodeId, props.title);
     await loadDocIndex();
     // 迁移失败不挡门：回落到旧 JSONB 的只读模式。
@@ -400,8 +437,13 @@ async function bootstrap() {
     }
     if (activeTableId.value) await loadTable();
     await loadEmbedders();
+    await resolveCanEditSheet();
+    await resolveCanSetPureRowVisibility();
   } catch (err) {
     ElMessage.error((err as Error).message || "多维表格加载失败");
+    // 条 56：Base 加载失败时仍展示纯知识表 JSON，便于编辑者设置行可见范围。
+    legacyReason.value = (err as Error).message || "多维表格加载失败";
+    await loadLegacyFallback();
   } finally {
     loading.value = false;
   }
@@ -445,13 +487,105 @@ async function loadDocIndex() {
   }
 }
 
-/** 只读降级：读取旧 JSONB 表格。 */
+/** 只读降级：读取旧 JSONB 表格；编辑者可设行可见范围。 */
+async function resolveCanSetPureRowVisibility() {
+  try {
+    const auth = useAuthStore();
+    const me = auth.currentUserId || auth.user?.id || "";
+    if (!me) {
+      canSetPureRowVisibility.value = false;
+      return;
+    }
+    const members = await listSpaceMembers(props.projectId);
+    const mine = members.find((item) => item.userId === me);
+    canSetPureRowVisibility.value = !!mine && (mine.isOwner || mine.role === "admin" || mine.role === "editor");
+  } catch {
+    canSetPureRowVisibility.value = false;
+  }
+}
+
 async function loadLegacyFallback() {
   try {
     const raw = await getNodeData(props.projectId, props.nodeId);
-    legacy.value = migrateSheet(raw?.data ?? (raw as unknown));
+    const payload = raw?.data ?? (raw as unknown);
+    legacySupportsRowVisibility.value = sheetSupportsRowVisibilityKeys(payload);
+    legacy.value = migrateSheet(payload);
+    await resolveCanSetPureRowVisibility();
   } catch (err) {
     ElMessage.error((err as Error).message || "旧版表格读取失败");
+  }
+}
+
+
+/** 条 56：打开纯知识表行可见范围面板（Base 正常时也可设置 JSON 行标记）。 */
+async function openPureRowVisibilityPanel() {
+  await resolveCanSetPureRowVisibility();
+  if (!canSetPureRowVisibility.value) {
+    ElMessage.warning("仅编辑者可设置行可见范围");
+    return;
+  }
+  pureRowVisVisible.value = true;
+  pureRowVisLoading.value = true;
+  pureRowVisUnsupported.value = false;
+  pureRowVisRows.value = [];
+  try {
+    const raw = await getNodeData(props.projectId, props.nodeId);
+    const payload = raw?.data ?? (raw as unknown);
+    if (!sheetSupportsRowVisibilityKeys(payload)) {
+      pureRowVisUnsupported.value = true;
+      return;
+    }
+    pureRowVisRows.value = migrateSheet(payload).rows;
+  } catch (err) {
+    ElMessage.error((err as Error).message || "读取纯知识表失败");
+    pureRowVisVisible.value = false;
+  } finally {
+    pureRowVisLoading.value = false;
+  }
+}
+
+async function onPureRowVisibilityChange(row: SheetRow, visibility: "space" | "restricted") {
+  await onLegacyRowVisibilityChange(row, visibility);
+  // 同步面板列表
+  if (legacy.value) {
+    pureRowVisRows.value = legacy.value.rows.map((item) => ({ ...item, cells: { ...item.cells } }));
+  } else {
+    const raw = await getNodeData(props.projectId, props.nodeId);
+    pureRowVisRows.value = migrateSheet(raw?.data ?? (raw as unknown)).rows;
+  }
+}
+
+/** 条 56：纯知识表行「空间可见 / 受限」。浏览者看不到入口；旧版数组行不支持。 */
+async function onLegacyRowVisibilityChange(row: SheetRow, visibility: "space" | "restricted") {
+  if (!canSetPureRowVisibility.value) return;
+  const rowKey = String(row.id || "").trim();
+  if (!rowKey) {
+    ElMessage.warning("该行没有稳定标识，无法设置可见范围");
+    return;
+  }
+  const previous = row.visibility === "restricted" ? "restricted" : "space";
+  if (previous === visibility) return;
+  row.visibility = visibility === "restricted" ? "restricted" : undefined;
+  rowVisibilitySaving.value = rowKey;
+  try {
+    const saved = await setSheetRowVisibility(props.projectId, props.nodeId, rowKey, visibility);
+    const next = migrateSheet(saved?.data ?? saved);
+    if (legacy.value) {
+      legacy.value = next;
+      legacySupportsRowVisibility.value = true;
+    }
+    // 同步面板中的同一行
+    const idx = pureRowVisRows.value.findIndex((item) => item.id === rowKey);
+    if (idx >= 0) {
+      const copy = { ...next.rows.find((item) => item.id === rowKey)! };
+      pureRowVisRows.value[idx] = copy;
+    }
+    ElMessage.success(visibility === "restricted" ? "已设为受限（浏览者不可见）" : "已恢复空间可见");
+  } catch (err) {
+    row.visibility = previous === "restricted" ? "restricted" : undefined;
+    ElMessage.error((err as Error).message || "修改行可见范围失败");
+  } finally {
+    rowVisibilitySaving.value = "";
   }
 }
 
@@ -1018,6 +1152,9 @@ async function writeCell(payload: {
     );
     Object.assign(row, saved);
     window.dispatchEvent(new CustomEvent("base:record-changed", { detail: { tableId: activeTableId.value } }));
+    if (activeTableId.value) {
+      void touchCellPresence(props.projectId, activeTableId.value, payload.recordId, payload.fieldId).catch(() => undefined);
+    }
   } catch (err) {
     row.fields[payload.fieldId] = previous;
     const status = (err as { status?: number }).status;
@@ -1503,6 +1640,25 @@ function hasPersonalQuery(view: BaseView): boolean {
   return !!view.config?.personal?.[uid]?.query;
 }
 
+async function syncExternal() {
+  const tableId = activeTable.value?.id
+  if (!tableId) return
+  try {
+    const { value } = await ElMessageBox.prompt("外部 JSON 数组地址", "外部同步", {
+      confirmButtonText: "拉取",
+      cancelButtonText: "取消",
+    })
+    const url = String(value || "").trim()
+    if (!url) return
+    await saveExternalSource(props.projectId, tableId, url, "{}")
+    const res = await pullExternalSource(props.projectId, tableId)
+    ElMessage.success(`已写入 ${res.created ?? 0} 条`)
+    await runQuery()
+  } catch {
+    /* 取消 */
+  }
+}
+
 async function editAutomation() {
   const tableId = activeTable.value?.id
   if (!tableId) return
@@ -1512,13 +1668,13 @@ async function editAutomation() {
       "自动化",
       { confirmButtonText: "保存", cancelButtonText: "取消" },
     )
-    const matched = String(value || "").match(/^(\S+)=(.+?)\s*=>\s*(\S+)=(.*)$/)
+    const matched = String(value || "").match(/^(\S+)=(.+?)\s*=>\s*(\S+)=(.*?)(?:\s+webhook=(\S+))?$/)
     if (!matched) {
-      ElMessage.warning("格式应为 字段ID=值 => 目标字段ID=要写入的值")
+      ElMessage.warning("格式应为 字段ID=值 => 目标字段ID=要写入的值，可选 webhook=https://")
       return
     }
     await saveAutomations(props.projectId, tableId, [
-      { whenField: matched[1], equals: matched[2].trim(), setField: matched[3], setValue: matched[4] },
+      { whenField: matched[1], equals: matched[2].trim(), setField: matched[3], setValue: matched[4].trim(), webhook: matched[5] },
     ])
     ElMessage.success("已保存自动化")
   } catch {
@@ -2013,6 +2169,12 @@ onBeforeUnmount(() => {
             <el-dropdown-item :icon="Download" divided @click="openExport"
               >导出数据</el-dropdown-item
             >
+            <el-dropdown-item
+              v-if="canSetPureRowVisibility"
+              :icon="Lock"
+              @click="openPureRowVisibilityPanel"
+              >行可见范围（纯知识表）</el-dropdown-item
+            >
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -2161,6 +2323,13 @@ onBeforeUnmount(() => {
           <el-button size="small" :icon="Download" @click="openExport"
             >导出</el-button
           >
+          <el-button
+            size="small"
+            :icon="Share"
+            :disabled="!canEdit"
+            @click="shareVisible = true"
+            >分享</el-button
+          >
           <el-button size="small" :icon="Upload" @click="openImport"
             >导入</el-button
           >
@@ -2182,9 +2351,10 @@ onBeforeUnmount(() => {
               内嵌{{ embedders.length ? ` ${embedders.length}` : "" }}
             </el-button>
           </el-tooltip>
-          <el-tooltip content="当某个字段等于指定值时，自动改另一个字段" placement="bottom">
+          <el-tooltip content="当某个字段等于指定值时，自动改另一个字段。可附加 webhook=https://" placement="bottom">
             <el-button size="small" @click="editAutomation">自动化</el-button>
           </el-tooltip>
+          <el-button size="small" @click="syncExternal">外部同步</el-button>
           <el-tooltip content="谁在什么时候改了什么" placement="bottom">
             <el-button size="small" :icon="Clock" @click="showAudit = true"
               >操作记录</el-button
@@ -2261,9 +2431,15 @@ onBeforeUnmount(() => {
             :closable="false"
             show-icon
             :title="`迁移到新版表格失败，已进入只读模式：${legacyReason}`"
-            description="旧版数据仍完整保留。可以重试迁移；在成功之前这张表只读。"
+            description="旧版数据仍完整保留。可以重试迁移；在成功之前单元格只读。编辑者仍可设置行可见范围（空间可见 / 受限）。"
           />
           <el-button type="primary" :loading="retryingMigration" @click="retryLegacyMigration">重新迁移</el-button>
+          <p
+            v-if="canSetPureRowVisibility && !legacySupportsRowVisibility"
+            class="be-legacy__hint"
+          >
+            旧版数组行没有稳定行标识，不支持设置行可见范围。
+          </p>
           <div class="be-legacy__table">
             <table>
               <thead>
@@ -2271,12 +2447,37 @@ onBeforeUnmount(() => {
                   <th v-for="field in legacy.fields" :key="field.id">
                     {{ field.name }}
                   </th>
+                  <th
+                    v-if="canSetPureRowVisibility && legacySupportsRowVisibility"
+                    class="be-legacy__vis"
+                  >
+                    可见范围
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in legacy.rows" :key="row.id">
+                <tr
+                  v-for="row in legacy.rows"
+                  :key="row.id"
+                  :class="{ 'is-restricted': row.visibility === 'restricted' }"
+                >
                   <td v-for="field in legacy.fields" :key="field.id">
                     {{ row.cells?.[field.id] ?? "" }}
+                  </td>
+                  <td
+                    v-if="canSetPureRowVisibility && legacySupportsRowVisibility"
+                    class="be-legacy__vis"
+                  >
+                    <el-select
+                      size="small"
+                      :model-value="row.visibility === 'restricted' ? 'restricted' : 'space'"
+                      :disabled="rowVisibilitySaving === row.id"
+                      style="width: 120px"
+                      @change="(v: 'space' | 'restricted') => onLegacyRowVisibilityChange(row, v)"
+                    >
+                      <el-option label="空间可见" value="space" />
+                      <el-option label="受限" value="restricted" />
+                    </el-select>
                   </td>
                 </tr>
               </tbody>
@@ -2358,8 +2559,17 @@ onBeforeUnmount(() => {
           @open-record="onOpenRecord"
           @open-record-ref="onOpenRecordRef"
         />
+        <BaseInsightViews
+          v-else-if="(viewType === 'pivot' || viewType === 'timeline' || viewType === 'chart' || viewType === 'map') && !legacy"
+          :type="viewType"
+          :fields="fields"
+          :rows="rows"
+          :view-config="activeView?.config"
+          :project-id="projectId"
+          :table-id="activeTableId"
+        />
         <BaseBoardViews
-          v-else-if="!legacy"
+          v-else-if="!legacy && (viewType === 'kanban' || viewType === 'calendar' || viewType === 'gallery')"
           :type="boardType"
           :fields="fields"
           :rows="rows"
@@ -2716,6 +2926,56 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
   </div>
+
+    
+    <el-dialog
+      v-model="pureRowVisVisible"
+      title="纯知识表 · 行可见范围"
+      width="520px"
+      class="pure-row-vis"
+      destroy-on-close
+    >
+      <p class="be-legacy__hint">
+        仅两档：空间可见 / 受限（浏览者与公开分享不可见）。不支持按人或部门授权。旧版数组行不支持。
+      </p>
+      <div v-loading="pureRowVisLoading">
+        <el-alert
+          v-if="pureRowVisUnsupported"
+          type="info"
+          :closable="false"
+          title="当前表是旧版数组行，没有稳定行标识，无法设置可见范围。"
+        />
+        <el-table v-else :data="pureRowVisRows" size="small" max-height="360">
+          <el-table-column label="行 ID" prop="id" width="140" />
+          <el-table-column label="预览">
+            <template #default="{ row }">
+              {{ Object.values(row.cells || {}).slice(0, 3).join(' · ') }}
+            </template>
+          </el-table-column>
+          <el-table-column label="可见范围" width="140">
+            <template #default="{ row }">
+              <el-select
+                size="small"
+                :model-value="row.visibility === 'restricted' ? 'restricted' : 'space'"
+                :disabled="rowVisibilitySaving === row.id"
+                @change="(v: 'space' | 'restricted') => onPureRowVisibilityChange(row, v)"
+              >
+                <el-option label="空间可见" value="space" />
+                <el-option label="受限" value="restricted" />
+              </el-select>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-dialog>
+
+<ShareDialog
+      :project-id="projectId"
+      :node-id="nodeId"
+      kind="sheet"
+      :visible="shareVisible"
+      @close="shareVisible = false"
+    />
 </template>
 
 <style scoped>
