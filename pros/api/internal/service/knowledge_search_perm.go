@@ -208,3 +208,95 @@ func (s *KnowledgeService) CheckReferencePermissions(ownerID uuid.UUID, docIDs [
 	}
 	return out
 }
+
+
+// filterAskDocsByPermission 问答语料的文档级过滤，与检索侧口径对齐（条 77）：
+//   1. secret 密级：仅文档所有者与空间 admin；
+//   2. 挂在私有节点（含父级继承）上的文档：对无权用户不可见；
+//   3. 无节点的散落文档：走 searchPermissionFilter（所有者或空间成员，secret 仍拦）。
+func (s *KnowledgeService) filterAskDocsByPermission(userID uuid.UUID, docs []model.CanvasDocument) []model.CanvasDocument {
+	if len(docs) == 0 {
+		return docs
+	}
+	ids := make([]uuid.UUID, 0, len(docs))
+	for _, d := range docs {
+		ids = append(ids, d.ID)
+	}
+	secret := map[uuid.UUID]bool{}
+	var classified []model.KnowledgeDocPolicy
+	if err := s.db.Select("doc_id", "classification").
+		Where("doc_id IN ? AND classification = ?", ids, "secret").
+		Find(&classified).Error; err == nil {
+		for _, row := range classified {
+			secret[row.DocID] = true
+		}
+	}
+	// 文档 → 挂接节点（可能多处）
+	var nodes []model.KnowledgeNode
+	_ = s.db.Where("document_id IN ? AND trashed_at IS NULL", ids).Find(&nodes)
+	nodesByDoc := map[uuid.UUID][]model.KnowledgeNode{}
+	for _, n := range nodes {
+		if n.DocumentID == nil {
+			continue
+		}
+		nodesByDoc[*n.DocumentID] = append(nodesByDoc[*n.DocumentID], n)
+	}
+	filter := s.newSearchPermissionFilter(userID)
+	out := make([]model.CanvasDocument, 0, len(docs))
+	for _, doc := range docs {
+		if !filter.allow(doc, secret[doc.ID]).readable {
+			continue
+		}
+		linked := nodesByDoc[doc.ID]
+		if len(linked) == 0 {
+			// 散落文档：成员级 allow 已通过即可
+			out = append(out, doc)
+			continue
+		}
+		visible := false
+		for _, n := range linked {
+			if s.nodeVisible(userID, n) {
+				visible = true
+				break
+			}
+		}
+		if !visible {
+			continue
+		}
+		out = append(out, doc)
+	}
+	return out
+}
+
+// filterAskAnswersByPermission 对已成答案再做一次文档级过滤（语义合并后兜底）。
+func (s *KnowledgeService) filterAskAnswersByPermission(userID uuid.UUID, answers []KnowledgeAnswer) []KnowledgeAnswer {
+	if len(answers) == 0 {
+		return answers
+	}
+	ids := make([]uuid.UUID, 0, len(answers))
+	for _, a := range answers {
+		id, err := uuid.Parse(a.DocumentID)
+		if err != nil {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var docs []model.CanvasDocument
+	if err := s.db.Where("id IN ?", ids).Find(&docs).Error; err != nil {
+		return nil
+	}
+	allowed := map[string]bool{}
+	for _, d := range s.filterAskDocsByPermission(userID, docs) {
+		allowed[d.ID.String()] = true
+	}
+	out := make([]KnowledgeAnswer, 0, len(answers))
+	for _, a := range answers {
+		if allowed[a.DocumentID] {
+			out = append(out, a)
+		}
+	}
+	return out
+}

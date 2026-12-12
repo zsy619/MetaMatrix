@@ -10,6 +10,8 @@ import (
 	"context"
 	"strings"
 
+	"metamatrix/api/internal/model"
+
 	"github.com/google/uuid"
 )
 
@@ -66,6 +68,9 @@ func (s *KnowledgeService) SearchSpaceDSL(
 // decorateSearchResults 给命中补上正文上下文。
 //
 // 正文一次批量取齐（一条查询），命中句在内存里切句定位。
+// 条 50 续 36：取正文不再限「搜索者本人拥有」——浏览者也能拿到上下文；
+// 但对非所有者/管理员，先按与 redactSearchHitsForHiddenBlocks 相同的角色规则
+// 剔除 hidden 块正文，再切句，避免用未剥离正文覆盖已脱敏摘要。
 func (s *KnowledgeService) decorateSearchResults(
 	ownerID uuid.UUID,
 	hits []KnowledgeSearchHit,
@@ -73,22 +78,62 @@ func (s *KnowledgeService) decorateSearchResults(
 ) ([]KnowledgeSearchResult, error) {
 	out := make([]KnowledgeSearchResult, 0, len(hits))
 	docIDs := make([]uuid.UUID, 0, len(hits))
+	seen := map[uuid.UUID]bool{}
 	for _, hit := range hits {
 		if hit.DocumentID == "" {
 			continue
 		}
 		parsed, err := uuid.Parse(hit.DocumentID)
-		if err != nil {
+		if err != nil || seen[parsed] {
 			continue
 		}
+		seen[parsed] = true
 		docIDs = append(docIDs, parsed)
 	}
-	bodies := s.docBodies(ownerID, docIDs)
+
+	type docBodyMeta struct {
+		body      string
+		ownerID   uuid.UUID
+		projectID *uuid.UUID
+	}
+	bodies := map[string]docBodyMeta{}
+	if len(docIDs) > 0 {
+		var rows []model.CanvasDocument
+		if err := s.db.Select("id", "owner_user_id", "project_id", "content_text").
+			Where("id IN ?", docIDs).Find(&rows).Error; err == nil {
+			for _, row := range rows {
+				bodies[row.ID.String()] = docBodyMeta{
+					body:      row.ContentText,
+					ownerID:   row.OwnerUserID,
+					projectID: row.ProjectID,
+				}
+			}
+		}
+	}
+	hiddenByDoc := loadHiddenBlockTextsByDoc(s.db, docIDs)
+	roleCache := map[uuid.UUID]string{}
+
 	for _, hit := range hits {
 		item := KnowledgeSearchResult{KnowledgeSearchHit: hit}
 		if hit.DocumentID != "" {
-			body, ok := bodies[hit.DocumentID]
+			meta, ok := bodies[hit.DocumentID]
 			if ok {
+				body := meta.body
+				role := "owner"
+				if meta.ownerID != ownerID {
+					role = ""
+					if meta.projectID != nil {
+						if r, cached := roleCache[*meta.projectID]; cached {
+							role = r
+						} else {
+							role = lookupSpaceRole(s.db, ownerID, *meta.projectID)
+							roleCache[*meta.projectID] = role
+						}
+					}
+				}
+				if !CanViewBlockContent(BlockPermHidden, role) {
+					body = stripHiddenBlockTexts(body, hiddenByDoc[hit.DocumentID])
+				}
 				found := buildSearchContext(body, terms)
 				if found.Snippet != "" {
 					item.Snippet = found.Snippet

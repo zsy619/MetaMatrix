@@ -2,10 +2,11 @@ export type TemplateFillInput = {
   title?: string
   author?: string
   date?: string
+  projectName?: string
 }
 
 /** 正文里可以一键填入的占位符，已被替换成正式内容的不会再出现。 */
-export const TEMPLATE_PLACEHOLDERS = ['{标题}', '{日期}', '{负责人}', '{作者}'] as const
+export const TEMPLATE_PLACEHOLDERS = ['{标题}', '{日期}', '{负责人}', '{作者}', '{项目名}'] as const
 
 function todayStamp(now = new Date()): string {
   const month = String(now.getMonth() + 1).padStart(2, '0')
@@ -18,11 +19,13 @@ export function fillTemplatePlaceholders(html: string, input: TemplateFillInput 
   const title = input.title || ''
   const author = input.author || ''
   const date = input.date || todayStamp()
+  const projectName = input.projectName || ''
   return String(html || '')
     .replaceAll('{标题}', title)
     .replaceAll('{日期}', date)
     .replaceAll('{负责人}', author)
     .replaceAll('{作者}', author)
+    .replaceAll('{项目名}', projectName)
 }
 
 /** 正文里还剩哪些占位符。空数组表示没有可填的内容，入口就该藏起来。 */

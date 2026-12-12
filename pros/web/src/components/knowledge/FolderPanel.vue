@@ -34,7 +34,7 @@ const TYPE_LABEL: Record<string, string> = {
 const TYPE_ICON: Record<string, string> = {
   folder: '📁',
   doc: '📄',
-  canvas: '🎨',
+  canvas: '🖼️',
   sheet: '📊',
   mindmap: '🧠',
   note: '📝',

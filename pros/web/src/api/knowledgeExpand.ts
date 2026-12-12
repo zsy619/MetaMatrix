@@ -10,6 +10,7 @@ export type ReadingState = {
 export type DocPolicy = {
   classification: string
   frozen: boolean
+  legalHold?: boolean
   retentionDays: number
   reviewStage: string
   minorEdit: boolean
@@ -53,16 +54,16 @@ export function listDocPresence(projectId: string, docId: string) {
   return apiRequest<DocPerson[]>(`/projects/${projectId}/knowledge/docs/${docId}/presence`, { cache: 'no-store' })
 }
 
-export type CatalogView = { id: string; name: string; query: string }
+export type CatalogView = { id: string; name: string; query: string; shared?: boolean; subscribed?: boolean }
 
 export function listCatalogViews(projectId: string) {
   return apiRequest<CatalogView[]>(`/projects/${projectId}/knowledge/catalog-views`, { cache: 'no-store' })
 }
 
-export function saveCatalogView(projectId: string, name: string, query: string) {
+export function saveCatalogView(projectId: string, name: string, query: string, shared = false, subscribed = false) {
   return apiRequest(`/projects/${projectId}/knowledge/catalog-views`, {
     method: 'PUT',
-    body: { name, query, layout: 'list' },
+    body: { name, query, layout: 'list', shared, subscribed },
   })
 }
 
@@ -85,7 +86,7 @@ export function addHighlight(projectId: string, docId: string, quote: string, st
 }
 
 export function getNeighbors(projectId: string, nodeId: string) {
-  return apiRequest<{ prevId: string; nextId: string }>(
+  return apiRequest<{ prevId: string; nextId: string; siblings?: { id: string; title: string; nodeType: string }[] }>(
     `/projects/${projectId}/knowledge/nodes/${nodeId}/neighbors`,
     { cache: 'no-store' },
   )

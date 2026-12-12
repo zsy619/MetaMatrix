@@ -16,6 +16,7 @@ const (
 	BlockPermEdit     = "edit"
 	BlockPermOwner    = "owner"
 	BlockPermReadonly = "readonly"
+	BlockPermHidden   = "hidden"
 )
 
 // ErrBlockPermission 表示当前用户不能改这块，或不能设置块级权限。
@@ -31,6 +32,8 @@ func NormalizeBlockPermission(raw string) (string, error) {
 		return BlockPermOwner, nil
 	case "readonly", "read", "view":
 		return BlockPermReadonly, nil
+	case "hidden", "hide", "confidential":
+		return BlockPermHidden, nil
 	default:
 		return "", ErrValidation
 	}
@@ -56,9 +59,32 @@ func CanEditBlockContent(permission, role string, canWrite bool) bool {
 		return r == "owner" || r == SpaceRoleAdmin
 	case BlockPermReadonly:
 		return false
+	case BlockPermHidden:
+		// 隐藏块：仅所有者/管理员可改；浏览者与普通编辑者都不可改正文。
+		r := strings.ToLower(strings.TrimSpace(role))
+		return r == "owner" || r == SpaceRoleAdmin
 	default:
 		return true
 	}
+}
+
+// CanViewBlockContent 条 50：hidden 对非所有者/管理员不可见（编辑器占位 / 分享剥离）。
+func CanViewBlockContent(permission, role string) bool {
+	switch NormalizeBlockPermissionOrInherit(permission) {
+	case BlockPermHidden:
+		r := strings.ToLower(strings.TrimSpace(role))
+		return r == "owner" || r == SpaceRoleAdmin
+	default:
+		return true
+	}
+}
+
+func NormalizeBlockPermissionOrInherit(raw string) string {
+	p, err := NormalizeBlockPermission(raw)
+	if err != nil {
+		return BlockPermInherit
+	}
+	return p
 }
 
 func actorDocAccess(db *gorm.DB, userID, docID uuid.UUID) (role string, canWrite bool, err error) {

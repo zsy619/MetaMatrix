@@ -3,6 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getKnowledgeGraph } from '../../api/knowledge'
 import type { KnowledgeGraph } from '../../api/knowledge'
+import {
+  buildGraphExportPayload,
+  findGraphNodeByDocumentId,
+  graphSelectionSearchTitle,
+  matchGraphNodeIdsByQuery,
+} from '../../utils/kbGraphLoop'
 import AppLoading from '../common/AppLoading.vue'
 
 const props = defineProps<{
@@ -13,7 +19,7 @@ const props = defineProps<{
    */
   spaceId?: string | null
 }>()
-const emit = defineEmits<{ 'open-node': [documentId: string] }>()
+const emit = defineEmits<{ 'open-node': [documentId: string]; 'search-title': [title: string] }>()
 
 const graph = ref<KnowledgeGraph>({ nodes: [], edges: [] })
 const loading = ref(false)
@@ -279,11 +285,7 @@ const labels = computed(() => {
 })
 
 /** 搜索命中的节点集合。 */
-const matchedIds = computed(() => {
-  const key = query.value.trim().toLowerCase()
-  if (!key) return null
-  return new Set(placed.value.filter((n) => n.title.toLowerCase().includes(key)).map((n) => n.id))
-})
+const matchedIds = computed(() => matchGraphNodeIdsByQuery(placed.value, query.value))
 
 /** 选中节点的邻居集合：用于高亮。 */
 const neighborIds = computed(() => {
@@ -312,6 +314,51 @@ function edgeDim(edge: { source: string; target: string }): boolean {
   }
   if (neighborIds.value && !(neighborIds.value.has(edge.source) && neighborIds.value.has(edge.target))) return true
   return false
+}
+
+
+/** 导出当前筛选后的图谱 JSON（条 75）。 */
+function exportGraphJson() {
+  const payload = buildGraphExportPayload(
+    placed.value,
+    graph.value.edges,
+    (n) => nodeDim(n as typeof placed.value[number]),
+  )
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json',
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `knowledge-graph-${props.spaceId || props.projectId}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+  ElMessage.success(`已导出 ${payload.nodes.length} 个节点`)
+}
+
+
+/** 按文档定位并选中（搜索→图谱闭环，条 75）。 */
+function focusByDocumentId(documentId: string) {
+  const hitId = findGraphNodeByDocumentId(placed.value, documentId)?.id
+  const hit = hitId ? placed.value.find((n) => n.id === hitId) : undefined
+  if (!hit) {
+    ElMessage.info('当前图谱中没有该文档节点')
+    return false
+  }
+  selectedId.value = hit.id
+  // 平移到节点附近
+  offsetX.value = size.value.w / 2 - hit.x * scale.value
+  offsetY.value = size.value.h / 2 - hit.y * scale.value
+  return true
+}
+
+function searchSelectedInTree() {
+  const title = graphSelectionSearchTitle(placed.value, selectedId.value)
+  if (!title) {
+    ElMessage.warning('请先选中一个节点')
+    return
+  }
+  emit('search-title', title)
 }
 
 async function load() {
@@ -489,6 +536,7 @@ onBeforeUnmount(() => {
   dragging.value = null
   panning.value = null
 })
+defineExpose({ focusByDocumentId, load })
 </script>
 
 <template>
@@ -500,8 +548,10 @@ onBeforeUnmount(() => {
       </div>
       <div class="kg__head-right">
         <el-input v-model="query" size="small" class="kg__search" placeholder="搜索节点标题" clearable />
+        <el-button size="small" @click="exportGraphJson">导出 JSON</el-button>
         <el-checkbox v-model="clustered" size="small">按类型聚类</el-checkbox>
         <el-button size="small" @click="fitView()">适应画布</el-button>
+        <el-button size="small" :disabled="!selectedId" @click="searchSelectedInTree">在检索中查找</el-button>
         <el-button size="small" :loading="loading" @click="load">刷新</el-button>
       </div>
     </header>

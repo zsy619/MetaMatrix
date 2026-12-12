@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { useAuthStore } from '../stores/auth'
+
 /**
  * 分享页（公开入口）。
  *
  * 角色决定访客能做什么：view 只读、comment 可评论、edit 可编辑并保存；
  * 禁止复制时屏蔽复制事件并隐藏导出入口；水印按访客标识生成（048）。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { addShareComment, fetchSharedDoc, updateShareContent } from '../api/knowledge'
+import { addShareComment, fetchSharedDoc, getNodeDataScoped, updateShareContent } from '../api/knowledge'
+import { applyHydratedSheetToBlock } from '../utils/shareDatabaseHydrate'
 import type { SharedDoc } from '../api/knowledge'
 import SharedCanvasView from '../components/knowledge/SharedCanvasView.vue'
 import MindmapPreview from '../components/knowledge/MindmapPreview.vue'
@@ -24,6 +27,7 @@ import { downloadBlob, runShareExport } from '../utils/shareExportRunner'
 const route = useRoute()
 const doc = ref<SharedDoc | null>(null)
 const error = ref('')
+const embedBlocked = ref('')
 const loading = ref(true)
 const password = ref('')
 const needsPassword = ref(false)
@@ -217,11 +221,155 @@ onMounted(() => {
   document.addEventListener('keydown', onKeyDown)
   void load()
 })
+
+watch(
+  () => [loading.value, doc.value?.html, doc.value?.projectId, doc.value?.embedOrigins] as const,
+  async ([isLoading]) => {
+    if (isLoading) return
+    await enforceEmbedPolicy(doc.value?.embedOrigins)
+    await nextTick()
+    if (!embedBlocked.value) await hydrateHiddenDatabaseBlocks(contentRef.value)
+  },
+)
+
+const FRAME_SHELL_PATH = /\/(?:api\/)?knowledge\/shares\/[^/]+\/frame\/?$/
+const EMBED_PROOF_MSG = 'mm-share-embed-proof'
+const EMBED_PROOF_READY = 'mm-share-embed-proof-ready'
+
+/** 壳可能同源（/api 反代）或在 VITE_API_BASE 绝对源上。 */
+function embedShellOrigins(): Set<string> {
+  const origins = new Set<string>([window.location.origin])
+  const apiBase = String(import.meta.env.VITE_API_BASE || '/api').trim()
+  try {
+    if (/^https?:\/\//i.test(apiBase)) origins.add(new URL(apiBase).origin)
+  } catch {
+    /* ignore */
+  }
+  return origins
+}
+
+/** 向 API 校验壳签发的短时 HMAC（ef/eexp）；无密钥无法伪造。 */
+async function verifyEmbedProof(token: string, ef: string, eexp: string): Promise<boolean> {
+  if (!token || !ef || !eexp) return false
+  try {
+    const q = new URLSearchParams({ ef, eexp })
+    const res = await fetch(
+      `/api/knowledge/shares/${encodeURIComponent(token)}/embed-check?${q.toString()}`,
+      { headers: { Accept: 'application/json' }, cache: 'no-store' },
+    )
+    if (!res.ok) return false
+    const body = (await res.json()) as { ok?: boolean }
+    return body?.ok === true
+  } catch {
+    return false
+  }
+}
+
+/** 等待壳页 postMessage 下发的 proof（校验 event.origin）；不接受 URL 上的 ef/eexp。 */
+function waitEmbedProofFromShell(token: string, timeoutMs = 8000): Promise<{ ef: string; eexp: string } | null> {
+  const allowed = embedShellOrigins()
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (v: { ef: string; eexp: string } | null) => {
+      if (done) return
+      done = true
+      window.removeEventListener('message', onMsg)
+      resolve(v)
+    }
+    const onMsg = (ev: MessageEvent) => {
+      if (!allowed.has(ev.origin)) return
+      const data = ev.data as { type?: string; token?: string; ef?: string; eexp?: string } | null
+      if (!data || data.type !== EMBED_PROOF_MSG) return
+      if (String(data.token || '') !== token) return
+      const ef = String(data.ef || '').trim()
+      const eexp = String(data.eexp || '').trim()
+      if (!ef || !eexp) return
+      finish({ ef, eexp })
+    }
+    window.addEventListener('message', onMsg)
+    try {
+      window.parent.postMessage({ type: EMBED_PROOF_READY, token }, '*')
+    } catch {
+      /* ignore */
+    }
+    window.setTimeout(() => finish(null), timeoutMs)
+  })
+}
+
+async function enforceEmbedPolicy(originsRaw?: string) {
+  embedBlocked.value = ''
+  if (window.top === window.self) return
+  const params = new URLSearchParams(window.location.search)
+  const embedded = params.get('embedded') === '1'
+  const pathToken = (window.location.pathname.split('/').filter(Boolean).pop() || '').trim()
+  // 经 API HTML 壳嵌入：同域可读父路径；跨域只接受壳源 postMessage 的 proof（不认 URL 参数，防抄壳 HTML）。
+  if (embedded) {
+    try {
+      const parentPath = window.parent.location.pathname || ''
+      if (
+        window.parent.location.origin === window.location.origin &&
+        FRAME_SHELL_PATH.test(parentPath)
+      ) {
+        return
+      }
+    } catch {
+      /* 跨域父页读不到 location */
+    }
+    const fromShell = await waitEmbedProofFromShell(pathToken)
+    if (fromShell && (await verifyEmbedProof(pathToken, fromShell.ef, fromShell.eexp))) return
+    // embedded=1 但无壳源 proof：不走 URL ef 旁路，也不走「白名单父源」旁路。
+    embedBlocked.value = '嵌入凭证无效或已过期，请通过官方嵌入代码打开。'
+    return
+  }
+  const allowed = String(originsRaw || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!allowed.length) {
+    embedBlocked.value = '此分享未允许嵌入第三方页面。'
+    return
+  }
+  let parentOrigin = ''
+  try {
+    if (document.referrer) parentOrigin = new URL(document.referrer).origin
+  } catch {
+    parentOrigin = ''
+  }
+  if (!parentOrigin || !allowed.includes(parentOrigin)) {
+    embedBlocked.value = '当前嵌入来源不在白名单内。'
+  }
+}
+
+/** Stage 2 切片（条 56）：已登录成员打开分享页时，对「行已剥离」的关联表块尝试按权限实时取数。 */
+async function hydrateHiddenDatabaseBlocks(root: HTMLElement | null) {
+  if (!root) return
+  const auth = useAuthStore()
+  if (!auth.token) return
+  const projectId = String(doc.value?.projectId || '')
+  if (!projectId) return
+  const blocks = root.querySelectorAll<HTMLElement>(
+    "[data-type='database-block'][data-rows-hidden='1'][data-sheet-node-id]",
+  )
+  for (const el of blocks) {
+    const nodeId = (el.getAttribute('data-sheet-node-id') || '').trim()
+    if (!nodeId) continue
+    try {
+      const row = await getNodeDataScoped(projectId, nodeId)
+      applyHydratedSheetToBlock(el, row?.data)
+    } catch {
+      el.dataset.liveHydrated = 'denied'
+      /* 无权或未关联 Base：保持剥行占位 */
+    }
+  }
+}
+
 </script>
 
 <template>
   <div class="share-view">
     <div v-if="loading" class="share-view__state"><AppLoading /></div>
+
+    <div v-else-if="embedBlocked" class="share-view__state"><p>{{ embedBlocked }}</p></div>
 
     <div v-else-if="needsPassword && !hasContent" class="share-view__state">
       <p>该分享需要访问口令。</p>
@@ -391,6 +539,29 @@ onMounted(() => {
 .share-view__content :deep([data-type='database-block'][data-rows-hidden='1'])::after {
   content: '内嵌表格数据未随分享提供（该分享已禁止复制）。';
 }
+.share-view__content :deep(.rte-database-block__live-table-wrap) {
+  margin-top: 8px;
+  overflow: auto;
+  max-width: 100%;
+}
+.share-view__content :deep(.rte-database-block__live-table) {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+.share-view__content :deep(.rte-database-block__live-table th),
+.share-view__content :deep(.rte-database-block__live-table td) {
+  border: 1px solid var(--mm-border, #e5e6eb);
+  padding: 6px 10px;
+  text-align: left;
+}
+.share-view__content :deep(.rte-database-block[data-live-hydrated='1']) {
+  display: block;
+  padding: 12px 16px;
+  border: 1px solid var(--mm-border, #e5e6eb);
+  border-radius: 12px;
+}
+
 .share-view__editor {
   display: block;
 }

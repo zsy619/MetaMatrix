@@ -14,8 +14,9 @@ describe('BlockPermissionPanel', () => {
       },
     })
     expect(wrapper.text()).toContain('块级权限')
+    expect(wrapper.text()).toContain('角色 × 档位')
     const radios = wrapper.findAll('input[type="radio"]')
-    expect(radios).toHaveLength(4)
+    expect(radios).toHaveLength(5)
     expect((radios[3]!.element as HTMLInputElement).disabled).toBe(false)
     await radios[3]!.setValue()
     expect(wrapper.emitted('change')?.[0]).toEqual(['readonly'])
@@ -87,4 +88,21 @@ describe('BlockPermissionPanel', () => {
     }
     wrapper.unmount()
   })
+
+  it('展示继承来源与隐藏档位', () => {
+    const wrapper = mount(BlockPermissionPanel, {
+      props: {
+        blockId: '11111111-1111-4111-8111-111111111111',
+        permission: 'hidden',
+        role: 'editor',
+        canWrite: true,
+        docRoleLabel: '编辑者',
+      },
+    })
+    expect(wrapper.text()).toContain('继承来源')
+    expect(wrapper.text()).toContain('对低权限隐藏')
+    expect(wrapper.text()).toContain('不可见')
+    wrapper.unmount()
+  })
+
 })

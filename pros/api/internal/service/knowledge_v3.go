@@ -42,7 +42,8 @@ func (s *KnowledgeService) GetNodeData(ownerID, projectID, nodeID uuid.UUID) (*m
 	var row model.KnowledgeNodeData
 	err = s.db.Where("node_id = ?", nodeID).First(&row).Error
 	if err == nil {
-		return &row, nil
+		// 条 56：纯知识表对非编辑者隐藏 restricted 行。
+		return s.scopePureSheetNodeData(ownerID, projectID, nodeID, &row), nil
 	}
 	if err != gorm.ErrRecordNotFound {
 		return nil, err
@@ -52,6 +53,27 @@ func (s *KnowledgeService) GetNodeData(ownerID, projectID, nodeID uuid.UUID) (*m
 		Kind:   dataKindForNodeType(node.NodeType),
 		Data:   datatypes.JSON(defaultNodeData(dataKindForNodeType(node.NodeType))),
 	}, nil
+}
+
+// GetNodeDataScoped 条 56：分享页实时取数专用。
+// 节点挂了 Base 时按记录级可见范围过滤后返回 live sheet；
+// 未挂 Base 时回落普通 GetNodeData（纯知识表无行级 ACL）。
+// 不影响 BaseEngineView / 编辑器等普通读取路径。
+func (s *KnowledgeService) GetNodeDataScoped(ownerID, projectID, nodeID uuid.UUID) (*model.KnowledgeNodeData, error) {
+	node, err := s.getOwnedNode(ownerID, projectID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node.NodeType == "sheet" {
+		if live, ok := s.liveBaseSheet(&ownerID, projectID, nodeID); ok {
+			return &model.KnowledgeNodeData{
+				NodeID: nodeID,
+				Kind:   "sheet",
+				Data:   datatypes.JSON(live),
+			}, nil
+		}
+	}
+	return s.GetNodeData(ownerID, projectID, nodeID)
 }
 
 // SaveNodeData 保存节点的结构化数据。
@@ -69,6 +91,13 @@ func (s *KnowledgeService) SaveNodeData(ownerID, projectID, nodeID uuid.UUID, ki
 	}
 	if len(data) == 0 || len(data) > maxNodeDataBytes {
 		return nil, ErrValidation
+	}
+	if want == "sheet" {
+		// 条 56：前端重建行对象可能丢掉 visibility，保存时按旧数据保留 restricted 行标记。
+		var prev model.KnowledgeNodeData
+		if err := s.db.Where("node_id = ?", nodeID).First(&prev).Error; err == nil {
+			data = preserveSheetRowVisibility(prev.Data, data)
+		}
 	}
 	now := time.Now().UTC()
 	row := model.KnowledgeNodeData{
@@ -159,6 +188,7 @@ func (s *KnowledgeService) ListShares(ownerID, docID uuid.UUID) ([]model.Knowled
 	err := s.db.Where("document_id = ? AND revoked_at IS NULL", docID).Order("created_at DESC").Find(&rows).Error
 	for i := range rows {
 		rows[i].HasPassword = rows[i].PasswordHash != ""
+		rows[i].Embed = EmbedCodeIfAllowed("/s/"+rows[i].Token, rows[i].EmbedOrigins)
 	}
 	return rows, err
 }
@@ -189,6 +219,9 @@ type SharedDoc struct {
 	Role      string     `json:"role"`
 	Kind      string     `json:"kind"`
 	Title     string     `json:"title"`
+	// ProjectID 供已登录成员在分享页对关联表块实时取数（条 56 Stage 2 切片）。
+	ProjectID string `json:"projectId,omitempty"`
+	EmbedOrigins string     `json:"embedOrigins,omitempty"`
 	HTML      string     `json:"html"`
 	ExpiresAt *time.Time `json:"expiresAt"`
 	// Canvas 是画布分享的模板与内容：前端按模板 id 渲染。
@@ -243,7 +276,7 @@ func (s *KnowledgeService) ResolveShareForViewer(token string, viewer *uuid.UUID
 	if err != nil {
 		return nil, err
 	}
-	if !shareAllowed(share, viewer) {
+	if !s.shareAllowed(share, viewer) {
 		return nil, ErrShareForbidden
 	}
 	doc, err := s.resolveShareContent(share, false)
@@ -278,6 +311,11 @@ func (s *KnowledgeService) consumeOneTime(share *model.KnowledgeShare) error {
 }
 
 // findShareByToken 按 token 取分享记录，顺带校验有效期。
+// FindShareByTokenPublic 供嵌入 HTML 壳读取白名单（不做口令解锁，不返回正文）。
+func (s *KnowledgeService) FindShareByTokenPublic(token string) (*model.KnowledgeShare, error) {
+	return s.findShareByToken(token)
+}
+
 func (s *KnowledgeService) findShareByToken(token string) (*model.KnowledgeShare, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
@@ -318,6 +356,8 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 	if share.PasswordHash != "" && !unlocked {
 		return &SharedDoc{
 			Token:            share.Token,
+			ProjectID:        share.ProjectID.String(),
+			EmbedOrigins:     share.EmbedOrigins,
 			Role:             share.Role,
 			Kind:             kind,
 			Title:            doc.Title,
@@ -331,8 +371,15 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 	// 画布不是富文本文档：正文是模板 JSON，分享页要按模板渲染。
 	if kind == "canvas" {
 		s.auditShareAccess(share)
+		canvasData := []byte(doc.CurrentData)
+		// 条 50：画布 JSON 若夹带富文本 html 字段，同样剥离 hidden 块。
+		if hidden, herr := loadHiddenBlockIDs(s.db, doc.ID); herr == nil && len(hidden) > 0 {
+			canvasData = RedactHiddenBlocksInPayload(canvasData, hidden)
+		}
 		return &SharedDoc{
 			Token:          share.Token,
+			ProjectID:      share.ProjectID.String(),
+			EmbedOrigins: share.EmbedOrigins,
 			Role:           share.Role,
 			Kind:           "canvas",
 			Title:          doc.Title,
@@ -342,17 +389,22 @@ func (s *KnowledgeService) resolveShareContent(share *model.KnowledgeShare, unlo
 			ExportsBlocked: ShareExportBlocked(share.AllowedExports),
 			Canvas: &SharedCanvas{
 				TemplateID: canvasTemplateID(&doc),
-				Data:       json.RawMessage(doc.CurrentData),
+				Data:       json.RawMessage(canvasData),
 			},
 		}, nil
 	}
 	html := documentHTML(&doc)
+	if redacted, err := redactShareOrPublicHTML(s.db, doc.ID, html); err == nil {
+		html = redacted
+	}
 	allowCopy := share.AllowCopy && s.docShareDownloadAllowed(doc.ID)
 	html = shareHTMLFor(html, share.Role, allowCopy)
 	// 分享访问审计：同一文档 5 分钟内只记一次，避免轮询刷事件。
 	s.auditShareAccess(share)
 	return &SharedDoc{
 		Token:          share.Token,
+		ProjectID:      share.ProjectID.String(),
+			EmbedOrigins: share.EmbedOrigins,
 		Role:           share.Role,
 		Kind:           kind,
 		Title:          doc.Title,
@@ -422,6 +474,25 @@ func (s *KnowledgeService) auditShareAccess(share *model.KnowledgeShare) {
 // VersionKeep 是每篇文档保留的历史版本条数：启动时按配置覆盖（111）。
 var VersionKeep = maxVersionKeep
 
+// versionKeepForDocument 读取文档所属空间的 versionRetainCount；没有空间或为 0 时用全局 VersionKeep。
+func versionKeepForDocument(tx *gorm.DB, docID uuid.UUID) int {
+	if tx == nil || docID == uuid.Nil {
+		return VersionKeep
+	}
+	var keep int
+	err := tx.Raw(`
+SELECT COALESCE(s.version_retain_count, 0)
+FROM kb_nodes n
+JOIN kb_spaces s ON s.id = n.space_id
+WHERE n.document_id = ? AND n.trashed_at IS NULL
+ORDER BY n.updated_at DESC
+LIMIT 1`, docID).Scan(&keep).Error
+	if err != nil || keep <= 0 {
+		return VersionKeep
+	}
+	return EffectiveVersionKeep(keep)
+}
+
 // SnapshotDocVersion 为文档追加一条历史快照；同一 saveVersion 只留一条。
 func SnapshotDocVersion(tx *gorm.DB, doc *model.CanvasDocument) error {
 	if doc == nil || doc.CanvasType != "doc" {
@@ -463,11 +534,12 @@ func SnapshotDocVersion(tx *gorm.DB, doc *model.CanvasDocument) error {
 	if err := tx.Create(version).Error; err != nil {
 		return err
 	}
-	// 只保留最近 keepVersionLimit 条，多余的旧快照删掉。
+	// 只保留最近 keep 条：空间 versionRetainCount > 0 时优先，否则全局 VersionKeep。
+	keep := versionKeepForDocument(tx, doc.ID)
 	var stale []uuid.UUID
 	if err := tx.Model(&model.KnowledgeDocVersion{}).
 		Where("document_id = ?", doc.ID).
-		Order("created_at DESC").Offset(VersionKeep).
+		Order("created_at DESC").Offset(keep).
 		Pluck("id", &stale).Error; err != nil {
 		return err
 	}
@@ -706,6 +778,10 @@ type KnowledgeSearchHit struct {
 	Words int `json:"words"`
 	// Degraded 为真表示这次检索超时降级过：只按标题类字段命中，正文没参与匹配。
 	Degraded bool `json:"degraded"`
+	// FolderPath 是目录面包屑，例如「手册 / 入门」。
+	FolderPath string `json:"folderPath,omitempty"`
+	// HiddenReason 在结果被权限过滤前不会出现；留给前端解释占位（当前仅空）。
+	HiddenReason string `json:"hiddenReason,omitempty"`
 }
 
 // KnowledgeSearchFilter 是检索条件。
@@ -958,16 +1034,25 @@ func (s *KnowledgeService) askSpace(ownerID uuid.UUID, projectID *uuid.UUID, que
 	if len(terms) == 0 {
 		return []KnowledgeAnswer{}, nil
 	}
-	q := s.db.Where("owner_user_id = ? AND canvas_type = 'doc'", ownerID)
+	q := s.db.Where("canvas_type = 'doc'")
 	if projectID != nil {
 		q = q.Where("project_id = ?", *projectID)
 	} else {
-		q = q.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
+		ids, err := s.accessibleProjectIDs(ownerID)
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) == 0 {
+			return []KnowledgeAnswer{}, nil
+		}
+		q = q.Where("project_id IN ?", ids)
 	}
 	var docs []model.CanvasDocument
 	if err := q.Find(&docs).Error; err != nil {
 		return nil, err
 	}
+	// 与检索一致：剔除私有节点挂接文档与 secret 密级（条 77）。
+	docs = s.filterAskDocsByPermission(ownerID, docs)
 	answers := make([]KnowledgeAnswer, 0, limit)
 	maxScore := 0.0
 	for _, doc := range docs {
@@ -1001,6 +1086,7 @@ func (s *KnowledgeService) askSpace(ownerID uuid.UUID, projectID *uuid.UUID, que
 	}
 	// 向量召回作为第二层：关键词没命中或命中太少时，语义相似的结果补进来。
 	answers = s.mergeSemanticAnswers(ownerID, projectID, question, answers, limit)
+	answers = s.filterAskAnswersByPermission(ownerID, answers)
 	return answers, nil
 }
 

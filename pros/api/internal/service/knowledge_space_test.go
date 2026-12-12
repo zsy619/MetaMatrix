@@ -21,9 +21,21 @@ type knowledgeSpaceSQLite struct {
 	Pinned     bool           `gorm:"not null;default:false"`
 	ArchivedAt        *time.Time `gorm:"index"`
 	DefaultTemplateID string     `gorm:"type:varchar(64);not null;default:''"`
-	CreatedAt  time.Time      `gorm:"not null"`
-	UpdatedAt time.Time      `gorm:"not null"`
-	DeletedAt gorm.DeletedAt `gorm:"index"`
+	IsPublic          bool       `gorm:"not null;default:false"`
+	TrashRetainDays   int        `gorm:"not null;default:0"`
+	CoverURL          string     `gorm:"type:varchar(512);not null;default:''"`
+	ThemeColor        string     `gorm:"type:varchar(32);not null;default:''"`
+	ViewerCanComment   bool           `gorm:"not null;default:false"`
+	VersionRetainCount int            `gorm:"not null;default:0"`
+	MaxDocs            int            `gorm:"not null;default:0"`
+	MaxAttachmentBytes int64          `gorm:"not null;default:0"`
+	WebhookURL         string         `gorm:"type:varchar(512);not null;default:''"`
+	HomeLayout         string         `gorm:"type:text;not null;default:''"`
+	PublicSiteSlug     string         `gorm:"type:varchar(64);not null;default:'';index"`
+	PublicDomain       string         `gorm:"type:varchar(255);not null;default:'';index"`
+	CreatedAt          time.Time      `gorm:"not null"`
+	UpdatedAt          time.Time      `gorm:"not null"`
+	DeletedAt          gorm.DeletedAt `gorm:"index"`
 }
 
 func (knowledgeSpaceSQLite) TableName() string { return "kb_spaces" }

@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
+	"io"
 	"regexp"
 	"sort"
 	"strings"
@@ -252,6 +254,27 @@ func SharePasswordDigest(password string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+const ShareScopeOrg = "__org__"
+
+func resolveShareAllowUsers(in CreateShareInput) (string, error) {
+	scope := strings.ToLower(strings.TrimSpace(in.Scope))
+	switch scope {
+	case "", "internet", "public":
+		return "", nil
+	case "org", "organization":
+		return ShareScopeOrg, nil
+	case "users", "allowlist":
+		users := strings.TrimSpace(in.AllowUsers)
+		if users == "" {
+			return "", fmt.Errorf("%w: 指定人分享需要填写 allowUsers", ErrValidation)
+		}
+		return users, nil
+	default:
+		return "", fmt.Errorf("%w: 无效的分享可见性档位", ErrValidation)
+	}
+}
+
+
 // CreateShareInput 是创建分享链接的入参。
 type CreateShareInput struct {
 	Role      string
@@ -259,8 +282,16 @@ type CreateShareInput struct {
 	Password  string
 	AllowCopy bool
 	OneTime   bool
+	// MaxViews 最大成功访问次数；0=不限。
+	MaxViews int
+	// PasswordFailLimit 口令失败上限；0=默认 5。
+	PasswordFailLimit int
 	// AllowedExports 是访客可导出的格式白名单，空表示不限制。
 	AllowedExports []string
+	// Scope 可见性三档：internet（任何人持链）/ org（需登录且为本项目成员）/ users（指定人）。
+	Scope string
+	// AllowUsers 指定人名单（逗号分隔用户 ID）；Scope=users 时必填。
+	AllowUsers string
 }
 
 // CreateShareWith 按新参数创建分享链接。
@@ -291,14 +322,21 @@ func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateSh
 		Kind:       shareKindForDoc(doc),
 		CreatedBy:  ownerID,
 		ExpiresAt:  in.ExpiresAt,
-		AllowCopy:  in.AllowCopy,
-		OneTime:    in.OneTime,
-		CreatedAt:  time.Now().UTC(),
+		AllowCopy:         in.AllowCopy,
+		OneTime:           in.OneTime,
+		MaxViews:          in.MaxViews,
+		PasswordFailLimit: in.PasswordFailLimit,
+		CreatedAt:         time.Now().UTC(),
 	}
 	share.AllowedExports = NormalizeAllowedExports(in.AllowedExports)
 	if doc.ProjectID != nil {
 		share.ProjectID = *doc.ProjectID
 	}
+	allow, err := resolveShareAllowUsers(in)
+	if err != nil {
+		return nil, err
+	}
+	share.AllowUsers = allow
 	if in.Password != "" {
 		// 口令最短 6 位：太短的口令在按 IP 限流下仍能被爆破，
 		// 而分享口令往往是「随手起一个」，必须挡住这种习惯。
@@ -319,6 +357,18 @@ func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateSh
 			return nil, err
 		}
 	}
+	if in.MaxViews > 0 || in.PasswordFailLimit > 0 {
+		upd := map[string]any{}
+		if in.MaxViews > 0 {
+			upd["max_views"] = in.MaxViews
+		}
+		if in.PasswordFailLimit > 0 {
+			upd["password_fail_limit"] = in.PasswordFailLimit
+		}
+		if err := s.db.Model(&model.KnowledgeShare{}).Where("id = ?", share.ID).Updates(upd).Error; err != nil {
+			return nil, err
+		}
+	}
 	return share, nil
 }
 
@@ -326,13 +376,36 @@ func (s *KnowledgeService) CreateShareWith(ownerID, docID uuid.UUID, in CreateSh
 //
 // 没带口令时只返回「需要口令」标记（不泄露正文）；口令不对返回 ErrValidation。
 func (s *KnowledgeService) ResolveShareWithPassword(token, password string, viewer *uuid.UUID) (*SharedDoc, error) {
+	return s.ResolveShareWithPasswordClient(token, password, viewer, "")
+}
+
+// ResolveShareWithPasswordClient 与 ResolveShareWithPassword 相同，额外带客户端键做口令失败限制。
+func (s *KnowledgeService) ResolveShareWithPasswordClient(token, password string, viewer *uuid.UUID, clientKey string) (*SharedDoc, error) {
 	// 白名单先校验（一次性分享的「消费」必须发生在鉴权之后）。
 	share, err := s.findShareByToken(token)
 	if err != nil {
 		return nil, err
 	}
-	if !shareAllowed(share, viewer) {
+	if !s.shareAllowed(share, viewer) {
 		return nil, ErrShareForbidden
+	}
+	if share.MaxViews > 0 && share.ViewCount >= share.MaxViews {
+		return nil, ErrShareMaxViews
+	}
+	// 密级：secret 不可经分享打开；internal 需登录成员满足门槛。
+	if share.DocumentID != nil {
+		class := DocClassificationOf(s.db, *share.DocumentID)
+		if class == "secret" {
+			return nil, ErrShareForbidden
+		}
+		if class != "public" {
+			if viewer == nil {
+				return nil, ErrShareForbidden
+			}
+			if err := AssertClassificationForDoc(s.db, *viewer, *share.DocumentID, false); err != nil {
+				return nil, ErrShareForbidden
+			}
+		}
 	}
 	doc, err := s.resolveShareContent(share, false)
 	if err != nil {
@@ -342,18 +415,28 @@ func (s *KnowledgeService) ResolveShareWithPassword(token, password string, view
 		if password == "" {
 			return doc, nil
 		}
-		if share.PasswordHash != SharePasswordDigest(password) {
-			return nil, ErrValidation
+		if err := s.assertSharePasswordNotLocked(share, clientKey); err != nil {
+			return nil, err
 		}
+		if share.PasswordHash != SharePasswordDigest(password) {
+			return nil, s.recordSharePasswordFailure(share, clientKey)
+		}
+		s.clearSharePasswordFailure(share.ID, clientKey)
 		// 口令正确：按分享类型取正文（文档 HTML / 画布模板 / 导图表格数据）。
 		opened, err := s.resolveShareContent(share, true)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.bumpShareViewCount(share); err != nil {
 			return nil, err
 		}
 		if err := s.consumeOneTime(share); err != nil {
 			return nil, err
 		}
 		return opened, nil
+	}
+	if err := s.bumpShareViewCount(share); err != nil {
+		return nil, err
 	}
 	if err := s.consumeOneTime(share); err != nil {
 		return nil, err
@@ -438,7 +521,7 @@ func (s *KnowledgeService) shareWithAccess(token, password string, viewer *uuid.
 	if share.PasswordHash != "" && share.PasswordHash != SharePasswordDigest(password) {
 		return nil, nil, ErrValidation
 	}
-	if !shareAllowed(&share, viewer) {
+	if !s.shareAllowed(&share, viewer) {
 		return nil, nil, ErrShareForbidden
 	}
 	// 导图 / 表格的分享没有文档正文，doc 返回 nil，调用方按只读处理。
@@ -960,6 +1043,220 @@ func (s *KnowledgeService) ExportSpaceZip(ownerID, projectID uuid.UUID, spaceID 
 	return buf.Bytes(), "knowledge-space.zip", nil
 }
 
+// ExportSpaceStaticSiteZip 条 32：服务端拼装静态站（index + 每篇 HTML），约超 128MB 拒绝，避免大库拖垮内存。
+func (s *KnowledgeService) ExportSpaceStaticSiteZip(ownerID, projectID uuid.UUID, spaceID *uuid.UUID) ([]byte, string, error) {
+	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleEditor); err != nil {
+		return nil, "", err
+	}
+	nodes, err := s.TreeInSpace(ownerID, projectID, spaceID)
+	if err != nil {
+		return nil, "", err
+	}
+	docIDs := make([]uuid.UUID, 0, len(nodes))
+	for _, node := range nodes {
+		if node.DocumentID != nil {
+			docIDs = append(docIDs, *node.DocumentID)
+		}
+	}
+	bodies, err := s.batchDocBodies(ownerID, docIDs)
+	if err != nil {
+		return nil, "", err
+	}
+	const siteCSS = `body{font:16px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:860px;margin:0 auto;padding:24px;color:#1f2329}nav{margin-bottom:24px}a{color:#3390ec}img{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #dee0e3;padding:6px 10px}`
+	page := func(title, body, rootPrefix string) string {
+		return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` +
+			html.EscapeString(title) + `</title><link rel="stylesheet" href="` + rootPrefix + `style.css"></head><body><nav><a href="` +
+			rootPrefix + `index.html">目录</a></nav><article><h1>` + html.EscapeString(title) + `</h1>` + body + `</article></body></html>`
+	}
+	type entry struct{ name, content string }
+	type binEntry struct {
+		name string
+		data []byte
+	}
+	entries := []entry{{name: "style.css", content: siteCSS}}
+	var bins []binEntry
+	var indexItems []string
+	used := map[string]int{}
+	mediaUsed := map[string]string{} // assetID -> relative path from pages/
+	estimated := len(siteCSS) + 4096
+	reExt := regexp.MustCompile(`(?i)((?:src|href)=["'])(https?://[^"']+)(["'])`)
+	const maxStaticSiteBytes = 128 * 1024 * 1024
+
+	const maxMediaFileBytes = int64(16 << 20)
+	var skippedMedia []string
+	rewriteHTML := func(htmlBody string) (string, []string) {
+		var extLinks []string
+		packOne := func(assetID string) (string, bool) {
+			if rel, ok := mediaUsed[assetID]; ok {
+				return rel, true
+			}
+			id, err := uuid.Parse(assetID)
+			if err != nil || s.mediaLib == nil {
+				skippedMedia = append(skippedMedia, assetID+"\t打开失败或无附件库")
+				return "", false
+			}
+			rc, err := s.mediaLib.OpenOwned(context.Background(), ownerID, id)
+			if err != nil {
+				var asset model.MediaAsset
+				if dbErr := s.db.Where("id = ?", id).First(&asset).Error; dbErr != nil {
+					skippedMedia = append(skippedMedia, assetID+"\t素材不存在")
+					return "", false
+				}
+				rc, err = s.mediaLib.OpenOwned(context.Background(), asset.UserID, id)
+				if err != nil {
+					skippedMedia = append(skippedMedia, assetID+"\t打开失败")
+					return "", false
+				}
+			}
+			if rc.Size > maxMediaFileBytes {
+				_ = rc.Body.Close()
+				skippedMedia = append(skippedMedia, fmt.Sprintf("%s\t单文件超过16MB（%dMB）", assetID, rc.Size/(1024*1024)))
+				return "", false
+			}
+			limited := io.LimitReader(rc.Body, maxMediaFileBytes+1)
+			raw, err := io.ReadAll(limited)
+			_ = rc.Body.Close()
+			if err != nil || len(raw) == 0 {
+				skippedMedia = append(skippedMedia, assetID+"\t读取失败或空文件")
+				return "", false
+			}
+			if int64(len(raw)) > maxMediaFileBytes {
+				skippedMedia = append(skippedMedia, assetID+"\t单文件超过16MB")
+				return "", false
+			}
+			if estimated+len(raw) > maxStaticSiteBytes {
+				skippedMedia = append(skippedMedia, assetID+"\t站点总上限128MB已满")
+				return "", false
+			}
+			ext := ".bin"
+			name := strings.TrimSpace(rc.Name)
+			if name != "" {
+				if dot := strings.LastIndex(name, "."); dot >= 0 && dot < len(name)-1 {
+					ext = strings.ToLower(name[dot:])
+					if len(ext) > 8 {
+						ext = ".bin"
+					}
+				}
+			}
+			relFromPages := "../media/" + assetID + ext
+			zipPath := "media/" + assetID + ext
+			mediaUsed[assetID] = relFromPages
+			bins = append(bins, binEntry{name: zipPath, data: raw})
+			estimated += len(raw)
+			return relFromPages, true
+		}
+		// 条 32：src/href 与 CSS url(/media/{id}) 一并打包改写。
+		out := rewriteStaticSiteMediaRefs(htmlBody, packOne)
+		for _, m := range reExt.FindAllStringSubmatch(out, -1) {
+			if len(m) >= 3 {
+				extLinks = append(extLinks, m[2])
+			}
+		}
+		return out, extLinks
+	}
+
+	var allExt []string
+	extSeen := map[string]struct{}{}
+	for _, node := range nodes {
+		if node.DocumentID == nil {
+			continue
+		}
+		doc, ok := bodies[*node.DocumentID]
+		if !ok {
+			continue
+		}
+		htmlBody := ""
+		if len(doc.CurrentData) > 0 {
+			var payload struct {
+				HTML string `json:"html"`
+			}
+			if err := json.Unmarshal(doc.CurrentData, &payload); err == nil {
+				htmlBody = payload.HTML
+			}
+		}
+		rewritten, extLinks := rewriteHTML(htmlBody)
+		for _, u := range extLinks {
+			if _, ok := extSeen[u]; ok {
+				continue
+			}
+			extSeen[u] = struct{}{}
+			allExt = append(allExt, u)
+		}
+		name := exportFileName(node.Title, node.ID.String(), used)
+		path := "pages/" + name + ".html"
+		content := page(node.Title, rewritten, "../")
+		entries = append(entries, entry{name: path, content: content})
+		estimated += len(content)
+		indexItems = append(indexItems, `<li><a href="`+path+`">`+html.EscapeString(node.Title)+`</a></li>`)
+	}
+	if estimated > maxStaticSiteBytes {
+		return nil, "", fmt.Errorf("%w: 静态站导出体积过大（约 %dMB），请缩小文档范围后再试", ErrExportTooLarge, estimated/(1024*1024))
+	}
+	indexBody := `<h1>知识库</h1><ul>` + strings.Join(indexItems, "") + `</ul>`
+	if len(indexItems) == 0 {
+		indexBody = `<h1>知识库</h1><p>暂无文档</p>`
+	}
+	entries = append(entries, entry{name: "index.html", content: page("知识库", indexBody, "")})
+	note := "MetaMatrix 静态站导出说明\n\n已尽量把正文中的 /media/{id}（含 img src 与 CSS url()）打进 media/ 并改写为相对路径。\n外链 http(s) 图片无法离线可达，仍保留原 URL。\n单文件 >16MB 会跳过（不截断）；整站约超 128MB 拒绝导出。\n\n已打包本库媒体数：" + fmt.Sprintf("%d", len(bins)) + "\n"
+	if len(skippedMedia) == 0 {
+		note += "\n跳过媒体：无\n"
+	} else {
+		limit := len(skippedMedia)
+		if limit > 200 {
+			limit = 200
+		}
+		note += "\n跳过媒体：\n" + strings.Join(skippedMedia[:limit], "\n") + "\n"
+	}
+	if len(allExt) == 0 {
+		note += "\n外链：无\n"
+	} else {
+		limit := len(allExt)
+		if limit > 500 {
+			limit = 500
+		}
+		note += "\n外链：\n" + strings.Join(allExt[:limit], "\n") + "\n"
+	}
+	entries = append(entries, entry{name: "media-links.txt", content: note})
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, item := range entries {
+		w, err := zw.Create(item.name)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := w.Write([]byte(item.content)); err != nil {
+			return nil, "", err
+		}
+	}
+	for _, item := range bins {
+		w, err := zw.Create(item.name)
+		if err != nil {
+			return nil, "", err
+		}
+		if _, err := w.Write(item.data); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), "knowledge-static-site.zip", nil
+}
+
+
+
+// staticSiteShouldSkipMediaFile 条 32：单文件超限或站点预算不够时跳过，避免截断残缺文件。
+func staticSiteShouldSkipMediaFile(fileSize, maxFile, estimated, maxSite int64) (skip bool, reason string) {
+	if fileSize > maxFile {
+		return true, "单文件超过上限"
+	}
+	if estimated+fileSize > maxSite {
+		return true, "站点总上限已满"
+	}
+	return false, ""
+}
+
 // exportFileName 把标题变成安全的文件名：去非法字符、限长、同名加序号。
 func exportFileName(title, fallback string, used map[string]int) string {
 	name := strings.TrimSpace(title)
@@ -1047,6 +1344,64 @@ func (s *KnowledgeService) PurgeAllExpiredTrash(keepDays int) (int, error) {
 		total += purged
 	}
 	return total, nil
+}
+
+// PurgeExpiredTrashInProject 按项目清理回收站：keepDaysOverride 非 nil 时统一用该天数；
+// 否则按各空间 TrashRetainDays（0→默认 30）分别裁剪；无 space_id 的节点用默认 30。
+func (s *KnowledgeService) PurgeExpiredTrashInProject(userID, projectID uuid.UUID, keepDaysOverride *int) (int, error) {
+	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleEditor); err != nil {
+		return 0, err
+	}
+	purged := 0
+	if keepDaysOverride != nil {
+		n, err := s.purgeTrashCutoff(userID, projectID, nil, true, *keepDaysOverride)
+		return n, err
+	}
+	var spaces []model.KnowledgeSpace
+	_ = s.db.Where("project_id = ?", projectID).Find(&spaces).Error
+	seen := map[uuid.UUID]bool{}
+	for _, sp := range spaces {
+		days := EffectiveTrashRetainDays(sp.TrashRetainDays)
+		n, err := s.purgeTrashCutoff(userID, projectID, &sp.ID, false, days)
+		if err != nil {
+			continue
+		}
+		purged += n
+		seen[sp.ID] = true
+	}
+	n, _ := s.purgeTrashCutoff(userID, projectID, nil, false, 30)
+	purged += n
+	return purged, nil
+}
+
+func (s *KnowledgeService) purgeTrashCutoff(userID, projectID uuid.UUID, spaceID *uuid.UUID, allSpaces bool, keepDays int) (int, error) {
+	if keepDays < 0 {
+		return 0, ErrValidation
+	}
+	cutoff := time.Now().UTC()
+	if keepDays > 0 {
+		cutoff = time.Now().UTC().AddDate(0, 0, -keepDays)
+	}
+	q := s.db.Where("project_id = ? AND trashed_at IS NOT NULL AND trashed_at < ?", projectID, cutoff)
+	if allSpaces {
+		// keepDaysOverride：清理整个项目回收站
+	} else if spaceID != nil {
+		q = q.Where("space_id = ?", *spaceID)
+	} else {
+		q = q.Where("space_id IS NULL")
+	}
+	var nodes []model.KnowledgeNode
+	if err := q.Find(&nodes).Error; err != nil {
+		return 0, err
+	}
+	purged := 0
+	for _, node := range nodes {
+		if err := s.PurgeNode(userID, node.ProjectID, node.ID); err != nil {
+			continue
+		}
+		purged++
+	}
+	return purged, nil
 }
 
 // PurgeExpiredTrash 清理超过保留期的回收站节点。

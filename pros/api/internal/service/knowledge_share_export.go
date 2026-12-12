@@ -136,8 +136,18 @@ func (s *KnowledgeService) RecordShareExportAttempt(token, format string, viewer
 	}
 	// 白名单先校验：不在名单里的访客既不该看到正文，也不该拿到
 	// 「allowed=true」这种策略反馈（否则等于一个分享策略探针）。
-	if !shareAllowed(share, viewer) {
+	if !s.shareAllowed(share, viewer) {
 		return false, ErrShareForbidden
+	}
+	// AllowCopy=false 时服务端强制禁止导出（与分享页禁复制策略对齐）。
+	if !share.AllowCopy {
+		format = strings.ToLower(strings.TrimSpace(format))
+		eventType := "share.export.blocked"
+		detail := maskShareToken(share.Token) + " " + format + " allowCopy=false"
+		if projectID := s.shareEventProjectID(share); projectID != uuid.Nil {
+			_ = s.AppendEvent(s.db, projectID, eventType, nil, share.DocumentID, share.CreatedBy, detail)
+		}
+		return false, nil
 	}
 	format = strings.ToLower(strings.TrimSpace(format))
 	allowed := ShareExportsAllowed(share.AllowedExports, format)

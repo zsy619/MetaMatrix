@@ -2,8 +2,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { DocumentSummary } from '../../api/documents'
-import { createKnowledgeNode, searchKnowledgeSpace, type KnowledgeSearchHit } from '../../api/knowledge'
-import { importKnowledgeFiles } from '../../api/knowledge_v5'
+import { createKnowledgeNode, searchAttachments, searchKnowledgeSpace, type KnowledgeSearchHit } from '../../api/knowledge'
+import {
+  buildKnowledgeSpaceSearchParams,
+  DEFAULT_ATTACHMENT_SEARCH_LIMIT,
+  mergeAttachmentSearchHits,
+} from '../../utils/knowledgeSpaceSearch'
+import { importKnowledgeFiles, preflightKnowledgeImportFiles } from '../../api/knowledge_v5'
 import { listOpenComments, type OpenComment } from '../../api/knowledgeWorkspace'
 import {
   listAssignedComments,
@@ -45,6 +50,8 @@ const props = defineProps<{
 const router = useRouter()
 
 const HISTORY_KEY = 'mm.kb.search-history.v1'
+const shareSavedView = ref(false)
+const subscribeSavedView = ref(false)
 const query = ref('')
 const hits = ref<KnowledgeSearchHit[]>([])
 const searching = ref(false)
@@ -122,7 +129,7 @@ async function keepSearch() {
   const name = query.value.trim()
   if (!name || !props.projectId) return
   try {
-    await saveCatalogView(props.projectId, name.slice(0, 32), name)
+    await saveCatalogView(props.projectId, name.slice(0, 32), name, shareSavedView.value, subscribeSavedView.value)
     importNote.value = `已保存检索「${name.slice(0, 32)}」`
     await loadSavedViews()
   } catch (err) {
@@ -136,7 +143,20 @@ async function runSearch() {
   searching.value = true
   searchError.value = ''
   try {
-    hits.value = await searchKnowledgeSpace(props.projectId, { q, limit: 30 })
+    const params = buildKnowledgeSpaceSearchParams({
+      q,
+      spaceId: props.spaceId || undefined,
+      limit: DEFAULT_ATTACHMENT_SEARCH_LIMIT,
+    })
+    let rows = await searchKnowledgeSpace(props.projectId, params)
+    try {
+      // 条 71：与目录树 / KbSearchPanel 共用 buildKnowledgeSpaceSearchParams + mergeAttachmentSearchHits。
+      const attHits = await searchAttachments(props.projectId, q, params.limit)
+      rows = mergeAttachmentSearchHits(rows, attHits, props.spaceId)
+    } catch {
+      /* 附件检索失败不阻断主检索 */
+    }
+    hits.value = rows
     suggestion.value = ''
     void rememberSearch(props.projectId, q).catch(() => undefined)
     if (!hits.value.length) {
@@ -258,6 +278,7 @@ async function importFolder(ev: Event) {
     try {
       const parentId = await ensureFolder(node.folders)
       const file = new File([node.body], `${node.title}.md`, { type: 'text/markdown' })
+      await preflightKnowledgeImportFiles([file])
       const [result] = await importKnowledgeFiles(props.projectId, [file], parentId, props.spaceId ?? null)
       p = advanceImport(p, node.path, result?.error || undefined)
     } catch (err) {
@@ -290,6 +311,8 @@ watch(() => props.projectId, loadComments)
         <option v-for="s in suggestions" :key="s" :value="s" />
       </datalist>
       <button type="submit" :disabled="searching">搜索</button>
+      <label class="kbw-share"><input v-model="shareSavedView" type="checkbox" /> 共享给成员</label>
+      <label class="kbw-share"><input v-model="subscribeSavedView" type="checkbox" /> 订阅变更通知</label>
       <button type="button" :disabled="!query.trim()" @click="keepSearch">保存搜索</button>
       <button type="button" class="kbw-ghost" @click="openPalette">转到</button>
     </form>

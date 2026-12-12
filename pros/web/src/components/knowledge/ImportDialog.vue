@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { formatKbImportJobLine, kbImportJobCancellable, kbImportJobResumable } from '../../utils/kbImportJobLabels'
+import { notifyKbImportBackground, trackKbImport } from '../../utils/kbImportBackground'
 /**
  * 知识库文件导入：一次选多个文件，逐个决定「转为在线文档」还是「保存为文件」。
  *
@@ -7,13 +9,20 @@
  * 保存为文件：原始文件进素材库，建成独立的附件节点（不创建任何文档），
  *   图片在右侧面板直接预览，PDF / 文本在应用内预览，其它格式可下载。
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Document, Paperclip, Picture, Upload } from '@element-plus/icons-vue'
-import { importKnowledgeFiles, importKnowledgeMediaNode, previewImport } from '../../api/knowledge_v5'
-import { importFeishuDocs, importFeishuSpace } from '../../api/knowledge'
+import { importKnowledgeFiles, importKnowledgeMediaNode, previewImport, preflightKnowledgeImportFiles } from '../../api/knowledge_v5'
+import { importFeishuDocs, importFeishuSpace, importNotionZip, createKbImportJob, updateKbImportJob, listKbImportJobs, resumeKbImportJob, cancelKbImportJob, createKnowledgeNode, saveNodeData, type KbImportJob } from '../../api/knowledge'
+import { ensureBase, listTables, createField, createRecord, listFields } from '../../modules/base/api'
 import { uploadMediaFile } from '../../api/mediaUpload'
 import { attachmentUploadTooLarge } from '../../utils/uploadLimits'
+import {
+  buildCsvSheetFields,
+  CSV_FIELD_TYPE_OPTIONS,
+  prefillCsvMappingTypes,
+  type CsvFieldMapping,
+} from '../../utils/csvFieldInfer'
 import type { FeishuImportResult, KnowledgeNode } from '../../api/knowledge'
 import {
   analyzeImportLoss,
@@ -51,7 +60,7 @@ const emit = defineEmits<{
 
 type ImportMode = 'document' | 'file'
 /** 导入来源：本地文件 / 飞书在线文档 / 飞书知识空间。 */
-type ImportSource = 'local' | 'feishuDoc' | 'feishuSpace'
+type ImportSource = 'local' | 'feishuDoc' | 'feishuSpace' | 'notionZip'
 
 type ImportItem = {
   id: string
@@ -78,12 +87,34 @@ const TEXT_COMPARE_EXT = ['.md', '.markdown', '.html', '.htm', '.xhtml', '.txt',
 
 const items = ref<ImportItem[]>([])
 const busy = ref(false)
+/** 条 37：关闭弹窗后导入仍继续；收尾走后台总线，不依赖弹窗 emit。 */
+const importDetached = ref(false)
+const activeImportJobId = ref('')
 const source = ref<ImportSource>('local')
 /** 飞书文档链接，一行一个。 */
 const feishuLinks = ref('')
 /** 飞书知识空间链接或 space token。 */
 const feishuSpace = ref('')
 const feishuResults = ref<FeishuImportResult[]>([])
+const importJobs = ref<KbImportJob[]>([])
+const csvAsSheet = ref(false)
+const feishuFailReport = computed(() => {
+  const fails = feishuResults.value.filter((r) => !!(r as { error?: string }).error || (r as { status?: string }).status === 'failed' || (r as { status?: string }).status === 'unsupported')
+  return {
+    total: feishuResults.value.length,
+    failed: fails.length,
+    rows: fails.map((r) => ({
+      title: r.title || r.token || '未命名',
+      error: (r as { error?: string }).error || (r as { status?: string }).status || '失败',
+      token: r.token || '',
+      link: (r as { link?: string }).link || '',
+    })),
+  }
+})
+const csvMapping = ref<CsvFieldMapping[]>([])
+const csvFieldTypeOptions = CSV_FIELD_TYPE_OPTIONS
+const csvPreviewFile = ref<File | null>(null)
+
 const dragging = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 
@@ -204,15 +235,71 @@ async function runFeishuDocs() {
     return
   }
   busy.value = true
-  try {
-    const res = await importFeishuDocs(props.projectId, links, props.parentId ?? null, props.spaceId ?? null)
-    feishuResults.value = res.results || []
-    finishImport(nodesFromFeishuResults(feishuResults.value), '已导入飞书文档')
-  } catch (err) {
-    ElMessage.error((err as Error).message || '飞书文档导入失败')
-  } finally {
-    busy.value = false
+  await trackKbImport(async () => {
+    await beginImportJob('feishu', links.length, { links, parentId: props.parentId ?? null, spaceId: props.spaceId ?? null })
+    try {
+      const res = await importFeishuDocs(props.projectId, links, props.parentId ?? null, props.spaceId ?? null)
+      feishuResults.value = res.results || []
+      const failed = feishuFailReport.value.failed
+      const done = Math.max(0, feishuResults.value.length - failed)
+      const status = failed <= 0 ? 'succeeded' : (failed >= feishuResults.value.length ? 'failed' : 'partial')
+      await finalizeImportJob(status, done, failed, { rows: feishuFailReport.value.rows })
+      finishImport(nodesFromFeishuResults(feishuResults.value), '已导入飞书文档')
+    } catch (err) {
+      await finalizeImportJob('failed', 0, links.length, { error: (err as Error).message || '飞书文档导入失败' })
+      ElMessage.error((err as Error).message || '飞书文档导入失败')
+      if (importDetached.value) {
+        notifyKbImportBackground({ type: 'error', projectId: props.projectId, message: (err as Error).message || '飞书文档导入失败' })
+      }
+    } finally {
+      busy.value = false
+    }
+  })
+}
+
+
+/** Notion / Markdown ZIP 整库导入。 */
+async function importNotionZipFile() {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = '.zip,application/zip'
+  input.onchange = async () => {
+    const file = input.files?.[0]
+    if (!file) return
+    busy.value = true
+    await trackKbImport(async () => {
+    await beginImportJob('notion', 1, { fileName: file.name, parentId: props.parentId ?? null, spaceId: props.spaceId ?? null })
+    try {
+      const res = await importNotionZip(
+        props.projectId,
+        file,
+        props.parentId,
+        props.spaceId,
+      )
+      const created = (res.results || [])
+        .filter((item) => item.nodeId && !item.error)
+        .map((item) => ({ id: item.nodeId, title: item.title }))
+      const failed = (res.results || []).filter((item) => item.error).length
+      if (failed) ElMessage.warning(`Notion ZIP：成功 ${created.length}，失败 ${failed}`)
+      finishImport(created as any, '已导入 Wiki/Markdown ZIP')
+      const status = failed <= 0 ? 'succeeded' : (created.length <= 0 ? 'failed' : 'partial')
+      await finalizeImportJob(status, created.length, failed, {
+        results: res.results || [],
+        parentId: props.parentId ?? null,
+        spaceId: props.spaceId ?? null,
+      })
+    } catch (err) {
+      await finalizeImportJob('failed', 0, 1, { error: (err as Error).message || 'Notion ZIP 导入失败' })
+      ElMessage.error((err as Error).message || 'Notion ZIP 导入失败')
+      if (importDetached.value) {
+        notifyKbImportBackground({ type: 'error', projectId: props.projectId, message: (err as Error).message || 'Notion ZIP 导入失败' })
+      }
+    } finally {
+      busy.value = false
+    }
+    })
   }
+  input.click()
 }
 
 /** 导入飞书知识空间：整棵树导入，目录在知识库里建成文件夹。 */
@@ -223,15 +310,26 @@ async function runFeishuSpace() {
     return
   }
   busy.value = true
-  try {
-    const res = await importFeishuSpace(props.projectId, value, props.parentId ?? null, props.spaceId ?? null)
-    feishuResults.value = res.results || []
-    finishImport(nodesFromFeishuResults(feishuResults.value), '已导入飞书文档')
-  } catch (err) {
-    ElMessage.error((err as Error).message || '飞书知识空间导入失败')
-  } finally {
-    busy.value = false
-  }
+  await trackKbImport(async () => {
+    await beginImportJob('feishu', 1, { space: value, parentId: props.parentId ?? null, spaceId: props.spaceId ?? null })
+    try {
+      const res = await importFeishuSpace(props.projectId, value, props.parentId ?? null, props.spaceId ?? null)
+      feishuResults.value = res.results || []
+      const failed = feishuFailReport.value.failed
+      const done = Math.max(0, feishuResults.value.length - failed)
+      const status = failed <= 0 ? 'succeeded' : (failed >= feishuResults.value.length ? 'failed' : 'partial')
+      await finalizeImportJob(status, done, failed, { rows: feishuFailReport.value.rows })
+      finishImport(nodesFromFeishuResults(feishuResults.value), '已导入飞书文档')
+    } catch (err) {
+      await finalizeImportJob('failed', 0, 1, { error: (err as Error).message || '飞书知识空间导入失败' })
+      ElMessage.error((err as Error).message || '飞书知识空间导入失败')
+      if (importDetached.value) {
+        notifyKbImportBackground({ type: 'error', projectId: props.projectId, message: (err as Error).message || '飞书知识空间导入失败' })
+      }
+    } finally {
+      busy.value = false
+    }
+  })
 }
 
 /** 把导入结果收成目录树能打开的节点摘要；完整字段在树刷新后由 nodeById 补齐。 */
@@ -259,20 +357,41 @@ function finishImport(created: KnowledgeNode[], successLabel: string) {
   const failed = source.value === 'local'
     ? items.value.filter((item) => item.status === 'failed').length
     : feishuResults.value.filter((item) => item.error).length
-  if (created.length) emit('imported', created)
+  const msg = failed
+    ? `导入完成：成功 ${created.length} 个，失败 ${failed} 个`
+    : (created.length ? `${successLabel}：${created.length} 个` : successLabel)
+  if (created.length) {
+    if (importDetached.value) {
+      notifyKbImportBackground({
+        type: 'imported',
+        projectId: props.projectId,
+        nodes: created.map((n) => ({ id: n.id, title: n.title, nodeType: n.nodeType })),
+        message: msg,
+      })
+    } else {
+      emit('imported', created)
+    }
+  }
   if (failed) {
-    ElMessage.warning(`导入完成：成功 ${created.length} 个，失败 ${failed} 个`)
+    ElMessage.warning(msg)
+    if (importDetached.value) {
+      notifyKbImportBackground({ type: 'done', projectId: props.projectId, message: msg })
+    }
     return
   }
-  ElMessage.success(created.length ? `${successLabel}：${created.length} 个` : successLabel)
-  emit('close')
+  ElMessage.success(msg)
+  if (importDetached.value) {
+    notifyKbImportBackground({ type: 'done', projectId: props.projectId, message: msg })
+  } else {
+    emit('close')
+  }
 }
 
 async function saveAsLibraryFile(item: ImportItem, created: KnowledgeNode[], doneMessage = '已保存到个人附件库，可在线预览') {
   item.status = 'running'
   try {
     // 先进个人附件库，再挂独立附件节点（不建文档）；删除左侧节点时不删库内原件。
-    const node = await importAsAttachment(item.file)
+    const node = await importAsAttachment(item.file, item)
     created.push(node)
     item.status = 'done'
     item.message = doneMessage
@@ -285,49 +404,96 @@ async function saveAsLibraryFile(item: ImportItem, created: KnowledgeNode[], don
 async function run() {
   if (!items.value.length || busy.value) return
   busy.value = true
+  await trackKbImport(async () => {
   const created: KnowledgeNode[] = []
   // 超过 100MB 的文件已在选文件时标红，这里不再发请求。
   const usable = items.value.filter((item) => !item.oversized)
   const docItems = usable.filter((item) => item.mode === 'document')
   const fileItems = usable.filter((item) => item.mode === 'file')
+  await beginImportJob('local', usable.length, { parentId: props.parentId ?? null, spaceId: props.spaceId ?? null })
 
   if (docItems.length) {
     docItems.forEach((item) => (item.status = 'running'))
     try {
-      const results = await importKnowledgeFiles(
-        props.projectId,
-        docItems.map((item) => item.file),
-        props.parentId ?? null,
-        props.spaceId ?? null,
-      )
-      results.forEach((result, index) => {
-        const item = docItems[index]
-        if (!item) return
-        if (result.error) {
-          item.status = 'failed'
-          item.message = result.error
-        } else {
+      const csvSheetItems = csvAsSheet.value
+        ? docItems.filter((item) => /\.csv$/i.test(item.file.name) || /\.tsv$/i.test(item.file.name))
+        : []
+      const normalDocs = docItems.filter((item) => !csvSheetItems.includes(item))
+      for (const item of csvSheetItems) {
+        try {
+          const node = await importCsvAsSheet(item.file)
           item.status = 'done'
-          item.message = '已转为在线文档'
-          if (result.nodeId) {
-            created.push(importedNode(result.nodeId, result.title || item.file.name, 'doc'))
-            // 记录导入溯源：来源文件名、解析器版本、导入时间。
-            const provenance = buildImportProvenance({
-              nodeId: result.nodeId,
-              fileName: item.file.name,
-              fileSize: item.file.size,
-              mimeType: item.file.type,
-              source: 'local-file',
-            })
-            saveImportProvenance(provenance)
-            item.provenance = provenance
-          }
+          item.message = '已按字段映射导入为表格节点'
+          created.push(node)
+        } catch (err) {
+          item.status = 'failed'
+          item.message = (err as Error).message || 'CSV 表格导入失败'
         }
+      }
+      if (normalDocs.length) {
+        await preflightKnowledgeImportFiles(normalDocs.map((item) => item.file))
+        const results = await importKnowledgeFiles(
+          props.projectId,
+          normalDocs.map((item) => item.file),
+          props.parentId ?? null,
+          props.spaceId ?? null,
+        )
+        results.forEach((result, index) => {
+          const item = normalDocs[index]
+          if (!item) return
+          if (result.error) {
+            item.status = 'failed'
+            item.message = result.error
+          } else {
+            item.status = 'done'
+            item.message = '已转为在线文档'
+            if (result.nodeId) {
+              created.push(importedNode(result.nodeId, result.title || item.file.name, 'doc'))
+              const provenance = buildImportProvenance({
+                nodeId: result.nodeId,
+                fileName: item.file.name,
+                fileSize: item.file.size,
+                mimeType: item.file.type,
+                source: 'local-file',
+              })
+              saveImportProvenance(provenance)
+              item.provenance = provenance
+            }
+          }
+        })
+      }
+      // 失败项先上传到素材库，写入 staged，便于 Resume 落成附件节点。
+      for (const it of docItems.filter((x) => x.status === 'failed' && !(x as any).mediaAssetId)) {
+        try {
+          const stored = await uploadMediaFile(it.file, { projectId: props.projectId })
+          ;(it as any).mediaAssetId = stored.id
+          ;(it as any).mediaMime = it.file.type || ''
+        } catch { /* 仍无 asset 则 resume 跳过 */ }
+      }
+      const staged = docItems
+        .filter((it) => !!(it as any).mediaAssetId)
+        .map((it) => ({
+          name: it.file.name,
+          assetId: (it as any).mediaAssetId,
+          mime: (it as any).mediaMime || it.file.type || '',
+        }))
+      const failedNames = docItems.filter((it) => it.status === 'failed').map((it) => it.file.name)
+      const doneCount = docItems.filter((it) => it.status === 'done').length
+      const status = failedNames.length || staged.length ? (failedNames.length ? 'pending' : 'succeeded') : 'succeeded'
+      await finalizeImportJob(status, doneCount, failedNames.length, {
+        csvSheet: csvSheetItems.length,
+        docs: normalDocs.length,
+        staged,
+        failedNames,
+        parentId: props.parentId ?? null,
+        spaceId: props.spaceId ?? null,
       })
     } catch (err) {
       docItems.forEach((item) => {
-        item.status = 'failed'
-        item.message = (err as Error).message || '导入失败'
+        if (item.status === 'running') {
+          item.status = 'failed'
+          item.message = (err as Error).message || '导入失败'
+        }
       })
     }
   }
@@ -344,16 +510,27 @@ async function run() {
     }
   }
 
+  if (activeImportJobId.value) {
+    const failedNames = items.value.filter((it) => it.status === 'failed').map((it) => it.file.name)
+    const doneCount = items.value.filter((it) => it.status === 'done').length
+    const status = failedNames.length ? (doneCount ? 'partial' : 'failed') : 'succeeded'
+    await finalizeImportJob(status, doneCount, failedNames.length, { parentId: props.parentId ?? null, spaceId: props.spaceId ?? null })
+  }
   busy.value = false
   finishImport(created, '导入完成')
+  })
 }
 
 /**
  * 文件 / 图片导入：先进个人附件库 → 服务端建一个「文件链接节点」。
  * 不创建文档，正文里也不会插入任何图片；删除左侧节点不会删掉附件库里的原件。
  */
-async function importAsAttachment(file: File): Promise<KnowledgeNode> {
-  const stored = await uploadMediaFile(file)
+async function importAsAttachment(file: File, item?: ImportItem): Promise<KnowledgeNode> {
+  const stored = await uploadMediaFile(file, { projectId: props.projectId })
+  if (item) {
+    ;(item as any).mediaAssetId = stored.id
+    ;(item as any).mediaMime = file.type || ''
+  }
   return importKnowledgeMediaNode(props.projectId, {
     parentId: props.parentId ?? null,
     spaceId: props.spaceId ?? null,
@@ -369,6 +546,232 @@ if (props.initialFiles?.length) addFiles(props.initialFiles)
 if (props.initialSource) source.value = props.initialSource
 if (props.initialFeishuLinks) feishuLinks.value = props.initialFeishuLinks
 if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
+
+
+async function retryFeishuFailures() {
+  const links = feishuFailReport.value.rows
+    .map((r) => r.link || r.token)
+    .filter(Boolean)
+  if (!links.length) {
+    ElMessage.warning('没有可重试的失败项')
+    return
+  }
+  busy.value = true
+  try {
+    const res = await importFeishuDocs(props.projectId, links, props.parentId ?? null, props.spaceId ?? null)
+    feishuResults.value = res.results || []
+    void createKbImportJob(props.projectId, 'feishu', feishuResults.value.length, {
+      status: feishuFailReport.value.failed <= 0
+        ? 'succeeded'
+        : (feishuFailReport.value.failed >= feishuResults.value.length ? 'failed' : 'partial'),
+      done: Math.max(0, feishuResults.value.length - feishuFailReport.value.failed),
+      failed: feishuFailReport.value.failed,
+      rows: feishuFailReport.value.rows,
+    }).catch(() => undefined)
+    finishImport(nodesFromFeishuResults(feishuResults.value), '已重试飞书导入')
+    void refreshImportJobs()
+  } catch (err) {
+    ElMessage.error((err as Error).message || '重试失败')
+  } finally {
+    busy.value = false
+  }
+}
+
+
+function csvDelimiterOf(fileName: string) {
+  return /\.tsv$/i.test(fileName) ? '\t' : ','
+}
+
+function splitCsvLine(line: string, delimiter: string) {
+  // 简易拆列：按分隔符，去掉首尾引号；不处理引号内嵌分隔符（与原 CSV 行为一致）。
+  return line.split(delimiter).map((h) => h.trim().replace(/^"|"$/g, ''))
+}
+
+async function prepareCsvMapping(file: File) {
+  const text = await file.text()
+  const delimiter = csvDelimiterOf(file.name)
+  const lines = text.split(/\r?\n/).filter((l) => l.trim())
+  const headers = splitCsvLine(lines[0] || '', delimiter)
+  const mapping: CsvFieldMapping[] = headers.map((h, i) => ({ csv: h, field: h || `col_${i + 1}`, type: '' }))
+  const sampleRows = lines.slice(1, 31).map((line) => {
+    const cols = splitCsvLine(line, delimiter)
+    const obj: Record<string, string> = {}
+    mapping.forEach((m, i) => { obj[m.field] = cols[i] || '' })
+    return obj
+  })
+  csvMapping.value = prefillCsvMappingTypes(mapping, sampleRows)
+  csvPreviewFile.value = file
+}
+
+async function resumeImportJob(jobId: string) {
+  try {
+    await resumeKbImportJob(props.projectId, jobId)
+    ElMessage.success('已继续导入任务')
+    await refreshImportJobs()
+  } catch (err) {
+    ElMessage.error((err as Error).message || '继续任务失败')
+  }
+}
+
+async function cancelImportJob(jobId: string) {
+  try {
+    await cancelKbImportJob(props.projectId, jobId)
+    ElMessage.success('已取消导入任务')
+    await refreshImportJobs()
+  } catch (err) {
+    ElMessage.error((err as Error).message || '取消任务失败')
+  }
+}
+
+
+async function beginImportJob(kind: string, total: number, report: Record<string, unknown> = {}) {
+  try {
+    const job = await createKbImportJob(props.projectId, kind, total, {
+      status: 'running',
+      done: 0,
+      failed: 0,
+      ...report,
+    })
+    activeImportJobId.value = job?.id || ''
+    void refreshImportJobs()
+    return job?.id || ''
+  } catch {
+    activeImportJobId.value = ''
+    return ''
+  }
+}
+
+async function finalizeImportJob(status: string, done: number, failed: number, report: Record<string, unknown> = {}) {
+  const jobId = activeImportJobId.value
+  if (!jobId) return
+  try {
+    await updateKbImportJob(props.projectId, jobId, { status, done, failed, report })
+  } catch {
+    /* 终态写回失败不阻断导入结果 */
+  }
+  activeImportJobId.value = ''
+  void refreshImportJobs()
+}
+
+/** 底部「取消」不经过 before-close；导入中点它同样转入后台继续（条 37）。 */
+function requestCloseImportDialog() {
+  if (busy.value && !importDetached.value) {
+    importDetached.value = true
+    ElMessage.info('导入在后台继续，可在历史任务查看进度；完成后目录会自动刷新')
+  }
+  emit('close')
+}
+
+function onImportDialogBeforeClose(done: (ok?: boolean) => void) {
+  if (!busy.value) {
+    done(true)
+    return
+  }
+  importDetached.value = true
+  ElMessage.info('导入在后台继续，可在历史任务查看进度；完成后目录会自动刷新')
+  done(true)
+}
+
+async function refreshImportJobs() {
+  try {
+    importJobs.value = await listKbImportJobs(props.projectId)
+  } catch {
+    importJobs.value = []
+  }
+}
+
+async function importCsvAsSheet(file: File) {
+  if (!csvMapping.value.length || csvPreviewFile.value !== file) {
+    await prepareCsvMapping(file)
+  }
+  const text = await file.text()
+  const delimiter = csvDelimiterOf(file.name)
+  const lines = text.split(/\r?\n/).filter((l) => l.trim())
+  if (!lines.length) throw new Error('CSV/TSV 为空')
+  const headers = splitCsvLine(lines[0], delimiter)
+  const mapping = csvMapping.value.length
+    ? csvMapping.value
+    : headers.map((h, i) => ({ csv: h, field: h || `col_${i + 1}` }))
+  const rows = lines.slice(1).map((line) => {
+    const cols = splitCsvLine(line, delimiter)
+    const obj: Record<string, string> = {}
+    mapping.forEach((m, i) => { obj[m.field] = cols[i] || '' })
+    return obj
+  })
+  const node = await createKnowledgeNode(props.projectId, {
+    title: file.name.replace(/\.(csv|tsv)$/i, '') || '表格',
+    nodeType: 'sheet',
+    parentId: props.parentId ?? null,
+    spaceId: props.spaceId ?? null,
+  })
+  const sheetPayload = {
+    fields: buildCsvSheetFields(mapping, rows),
+    rows,
+    fieldMapping: mapping,
+  }
+  await saveNodeData(props.projectId, node.id, 'sheet', sheetPayload)
+  // 对齐 Base 引擎：ensureBase 后写入字段与行（失败不阻断 sheet 节点）。
+  try {
+    const base = await ensureBase(props.projectId, node.id, node.title)
+    const tables = await listTables(props.projectId, base.id)
+    let table = tables[0]
+    if (!table) {
+      const { createTable } = await import('../../modules/base/api')
+      table = await createTable(props.projectId, base.id, node.title || 'CSV')
+    }
+    const existing = await listFields(props.projectId, table.id)
+    const have = new Set(existing.map((f) => f.name))
+    const fieldIds: Record<string, string> = {}
+    for (const f of sheetPayload.fields) {
+      const hit = existing.find((e) => e.name === f.name)
+      if (hit) {
+        fieldIds[f.id] = hit.id
+        continue
+      }
+      if (have.has(f.name)) continue
+      const created = await createField(props.projectId, table.id, { name: f.name, type: f.type || 'text' })
+      fieldIds[f.id] = created.id
+      have.add(f.name)
+    }
+    for (const row of sheetPayload.rows.slice(0, 500)) {
+      const fields: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(row)) {
+        const fid = fieldIds[k] || k
+        fields[fid] = v
+      }
+      await createRecord(props.projectId, table.id, fields)
+    }
+  } catch (baseErr) {
+    /* sheet 已落库；Base 同步失败 → 记 pending 任务便于 Resume 重建 sheet（条 37）。 */
+    void createKbImportJob(props.projectId, 'csv_sheet', 1, {
+      title: node.title,
+      parentId: props.parentId ?? null,
+      spaceId: props.spaceId ?? null,
+      sheet: sheetPayload,
+      nodeId: node.id,
+      baseSyncError: (baseErr as Error)?.message || 'base sync failed',
+      status: 'pending', done: 0, failed: 0,
+    }).catch(() => undefined)
+    return node
+  }
+  void createKbImportJob(props.projectId, 'csv_sheet', 1, {
+    title: node.title,
+    parentId: props.parentId ?? null,
+    spaceId: props.spaceId ?? null,
+    sheet: sheetPayload,
+    nodeId: node.id,
+    baseSynced: true,
+  }).catch(() => undefined)
+  return node
+}
+
+watch(csvAsSheet, async (on) => {
+  if (!on) return
+  const csv = items.value.find((it) => /\.csv$/i.test(it.file.name) || /\.tsv$/i.test(it.file.name))
+  if (csv) await prepareCsvMapping(csv.file)
+})
+onMounted(() => { void refreshImportJobs() })
+
 </script>
 
 <template>
@@ -378,15 +781,28 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
     width="720px"
     append-to-body
     destroy-on-close
+    :before-close="onImportDialogBeforeClose"
     @close="emit('close')"
   >
     <el-radio-group v-model="source" size="small" class="imp-source">
       <el-radio-button value="local">本地文件</el-radio-button>
       <el-radio-button value="feishuDoc">飞书在线文档</el-radio-button>
       <el-radio-button value="feishuSpace">飞书知识空间</el-radio-button>
+          <el-radio-button value="notionZip">Wiki ZIP</el-radio-button>
     </el-radio-group>
 
     <template v-if="source === 'local'">
+      <label class="imp-csv-sheet"><input v-model="csvAsSheet" type="checkbox" /> CSV/TSV 按字段映射导入为表格节点</label>
+      <div v-if="csvAsSheet && csvMapping.length" class="imp-csv-map">
+        <h4>字段映射（目标字段名 + 类型；类型可改，默认按样例推断）</h4>
+        <div v-for="(m, i) in csvMapping" :key="i" class="imp-csv-map__row">
+          <span>{{ m.csv }}</span>
+          <input v-model="m.field" type="text" aria-label="目标字段名" />
+          <select v-model="m.type" aria-label="字段类型">
+            <option v-for="opt in csvFieldTypeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+        </div>
+      </div>
     <div
       class="imp-drop"
       :class="{ 'imp-drop--active': dragging }"
@@ -439,6 +855,9 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
           <div v-if="item.preview" class="imp-item__preview">
             <span v-if="item.preview.headings.length">章节：{{ item.preview.headings.join(' / ') }}</span>
             <span v-if="item.preview.columns.length">表格列：{{ item.preview.columns.join('、') }}</span>
+            <div v-if="item.preview.columns.length" class="imp-item__map">
+              字段映射提示：第 1 行作为表头（{{ item.preview.columns.slice(0, 6).join('、') }}{{ item.preview.columns.length > 6 ? '…' : '' }}）→ 在线文档 HTML 表格的 &lt;th&gt;；其后每行→&lt;td&gt;。导入后可在表格节点中再改列名。
+            </div>
           </div>
           <div
             v-if="item.preview && item.preview.loss"
@@ -490,7 +909,7 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
       </div>
     </template>
 
-    <template v-else>
+    <template v-else-if="source === 'feishuSpace'">
       <div class="imp-form">
         <div class="imp-form__label">飞书知识空间链接或 space token</div>
         <el-input v-model="feishuSpace" placeholder="https://xxx.feishu.cn/wiki/spcxxxx" />
@@ -501,6 +920,45 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
       </div>
     </template>
 
+    <template v-else-if="source === 'notionZip'">
+      <div class="imp-form">
+        <div class="imp-form__label">Notion / Outline / Wiki.js / Confluence HTML / Markdown ZIP</div>
+        <div class="imp-form__hint">
+          支持 Notion Markdown ZIP、Outline（含 outline.json 标题/层级）、Wiki.js（含 pages.json 路径）、Confluence「导出为 HTML」以及 Confluence 空间 entities.xml。每篇 .md/.html 建成一篇在线文档；宏/复杂附件/评论不保证还原，不是各平台一键全量迁移。
+        </div>
+        <el-button type="primary" :loading="busy" @click="importNotionZipFile">选择 ZIP 并导入</el-button>
+      </div>
+    </template>
+
+    <div v-if="feishuFailReport.failed" class="imp-fail-report">
+      <h4>飞书失败报表（{{ feishuFailReport.failed }}/{{ feishuFailReport.total }}）</h4>
+      <ul>
+        <li v-for="(row, i) in feishuFailReport.rows" :key="i">{{ row.title }} — {{ row.error }}</li>
+      </ul>
+      <button type="button" :disabled="busy" @click="retryFeishuFailures">重试失败项</button>
+    </div>
+    <div v-if="importJobs.length" class="imp-jobs">
+      <h4>导入任务历史（关闭弹窗后可再打开继续）</h4>
+      <div v-for="job in importJobs" :key="job.id" class="imp-job-row">
+        <button
+          type="button"
+          class="imp-job"
+          :disabled="!kbImportJobResumable(job.status, job.kind)"
+          @click="kbImportJobResumable(job.status, job.kind) && resumeImportJob(job.id)"
+        >
+          {{ formatKbImportJobLine(job) }}
+        </button>
+        <button
+          v-if="kbImportJobCancellable(job.status)"
+          type="button"
+          class="imp-job-cancel"
+          :disabled="busy"
+          @click="cancelImportJob(job.id)"
+        >
+          取消
+        </button>
+      </div>
+    </div>
     <div v-if="feishuResults.length" class="imp-list">
       <div v-for="(result, index) in feishuResults" :key="`${result.token}-${index}`" class="imp-item">
         <div class="imp-item__main">
@@ -521,7 +979,7 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
         </template>
         <template v-else>导入内容会变成可编辑的在线文档</template>
       </span>
-      <el-button @click="emit('close')">取消</el-button>
+      <el-button @click="requestCloseImportDialog">{{ busy ? '后台继续' : '取消' }}</el-button>
       <el-button v-if="source === 'local'" type="primary" :loading="busy" :disabled="!hasItems" @click="run">
         开始导入
       </el-button>
@@ -674,4 +1132,19 @@ if (props.initialFeishuSpace) feishuSpace.value = props.initialFeishuSpace
   color: var(--tg-text-3, #64748b);
   line-height: 32px;
 }
+
+.imp-csv-map__row {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(100px, 1.2fr) 110px;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0;
+}
+.imp-csv-map__row select {
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+.imp-job-row { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.imp-job-cancel { flex: none; }
 </style>

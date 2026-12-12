@@ -23,7 +23,7 @@ import {
   Share,
   Upload,
 } from '@element-plus/icons-vue'
-import { getNodeData, saveNodeData } from '../../api/knowledge'
+import { getNodeData, saveNodeData, touchNodePresence } from '../../api/knowledge'
 import type { LayoutMode } from '../../components/canvas/nodeGraph/layout'
 import { NODE_COLORS } from '../../components/canvas/nodeGraph/colors'
 import ShareDialog from './ShareDialog.vue'
@@ -82,6 +82,7 @@ const doc = ref<MindmapDoc>(emptyMindmap())
 const loading = ref(false)
 const saving = ref(false)
 const dirty = ref(false)
+const savedStamp = ref('')
 const layoutMode = ref<LayoutMode>('mindmap')
 const selectedId = ref('')
 const editingId = ref('')
@@ -181,6 +182,7 @@ async function load() {
   try {
     const res = await getNodeData(props.projectId, props.nodeId)
     doc.value = migrateMindmap(res.data)
+    savedStamp.value = res.updatedAt || ''
     selectedId.value = doc.value.nodes[0]?.id ?? ''
     relayout()
     resetHistory()
@@ -204,8 +206,10 @@ async function save() {
   }
   saving.value = true
   try {
-    await saveNodeData(props.projectId, props.nodeId, 'mindmap', doc.value)
+    const saved = await saveNodeData(props.projectId, props.nodeId, 'mindmap', doc.value, savedStamp.value)
+    savedStamp.value = saved.updatedAt || savedStamp.value
     dirty.value = false
+    void touchNodePresence(props.projectId, props.nodeId, true)
   } catch {
     ElMessage.error('保存导图失败')
   } finally {

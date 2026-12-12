@@ -55,13 +55,22 @@ type KnowledgeShare struct {
 	// OneTime 为真时，正文被成功打开一次后链接即失效。
 	OneTime  bool `gorm:"not null;default:false" json:"oneTime"`
 	Consumed bool `gorm:"not null;default:false" json:"consumed"`
+	// MaxViews 最大成功访问次数；0=不限。
+	MaxViews int `gorm:"not null;default:0" json:"maxViews"`
+	// ViewCount 已成功打开正文的次数。
+	ViewCount int `gorm:"not null;default:0" json:"viewCount"`
+	// PasswordFailLimit 口令失败上限；0=默认 5。
+	PasswordFailLimit int `gorm:"not null;default:0" json:"passwordFailLimit"`
 	// RevokedAt 非空表示分享已被创建者撤销。
 	//
 	// 这里用「软撤销」而不是删行：删行之后分享页只能报「链接不存在」，
 	// 访客分不清「链接不存在」和「链接被撤销了」。保留这行还能给出准确提示，
 	// 也留了撤销时间这条审计线索。
 	RevokedAt *time.Time `gorm:"index" json:"revokedAt,omitempty"`
-	// Embed 是给调用方的 iframe 片段，不入库。
+	// EmbedOrigins 是允许嵌入本分享的父页面域名白名单（逗号分隔，如 https://a.com）。
+	// 空串表示禁止 iframe 嵌入（条 67）。
+	EmbedOrigins string `gorm:"type:varchar(512);not null;default:''" json:"embedOrigins"`
+	// Embed 是给调用方的 iframe 片段，不入库；仅当 EmbedOrigins 非空时生成。
 	Embed     string    `gorm:"-" json:"embed,omitempty"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`
 }

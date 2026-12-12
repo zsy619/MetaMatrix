@@ -7,6 +7,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { InfoFilled, Search } from '@element-plus/icons-vue'
 import * as knowledgeApi from '../../api/knowledge'
 import {
+  DEFAULT_KNOWLEDGE_SPACE_SEARCH_LIMIT,
+  buildKnowledgeSpaceSearchParams,
+  mergeAttachmentSearchHits,
+} from '../../utils/knowledgeSpaceSearch'
+import {
   KB_DSL_FIELDS,
   KB_DSL_OPERATORS,
   describeKbSearchDsl,
@@ -26,7 +31,7 @@ const props = withDefaults(
     /** 传入文档 id 时额外展示「相关文档」推荐。 */
     relatedDocId?: string | null
   }>(),
-  { modelValue: '', limit: 20, spaceId: null, relatedDocId: null },
+  { modelValue: '', limit: DEFAULT_KNOWLEDGE_SPACE_SEARCH_LIMIT, spaceId: null, relatedDocId: null },
 )
 
 const emit = defineEmits<{
@@ -116,14 +121,24 @@ async function runSearch() {
   searching.value = true
   errorMsg.value = ''
   try {
-    const rows = await knowledgeApi.searchKnowledgeSpace(props.projectId, {
+    const params = buildKnowledgeSpaceSearchParams({
       q: query,
       spaceId: props.spaceId,
       limit: props.limit,
+      includeArchived: false,
     })
+    const rows = await knowledgeApi.searchKnowledgeSpace(props.projectId, params)
     if (current !== seq) return
-    hits.value = rows
-    degraded.value = rows.some((row) => row.degraded === true)
+    let merged = rows
+    try {
+      const attHits = await knowledgeApi.searchAttachments(props.projectId, query, params.limit)
+      merged = mergeAttachmentSearchHits(rows, attHits, props.spaceId)
+    } catch {
+      /* 附件检索失败不阻断 */
+    }
+    if (current !== seq) return
+    hits.value = merged
+    degraded.value = merged.some((row) => row.degraded === true)
   } catch (err) {
     if (current !== seq) return
     hits.value = []
@@ -238,6 +253,7 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
     <div v-if="showHelp" class="kb-search__guide">
       <div class="kb-search__guide-col">
         <h4>字段</h4>
+    <p class="kb-search__perm-hint">与目录树共用 buildKnowledgeSpaceSearchParams（默认 limit 30）并合并附件正文命中；面板默认不含类型/作者筛选。</p>
         <ul>
           <li v-for="doc in KB_DSL_FIELDS" :key="doc.field">
             <button type="button" class="kb-search__guide-code" @click="applySnippet(doc.example)">
@@ -283,6 +299,7 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
       <li v-for="hit in hits" :key="hit.nodeId || hit.documentId" @click="emit('select', hit)">
         <div class="kb-search__result-head">
           <span class="kb-search__title">{{ hit.title }}</span>
+          <div v-if="hit.folderPath" class="kb-search__path">{{ hit.folderPath }}</div>
           <span v-if="hit.spaceName" class="kb-search__space">{{ hit.spaceName }}</span>
           <span v-if="hit.author" class="kb-search__author">{{ hit.author }}</span>
         </div>
@@ -655,4 +672,5 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
   font-size: 12px;
   color: var(--tg-text-3);
 }
+.kb-search__path{font-size:12px;opacity:.7;margin-top:2px}
 </style>

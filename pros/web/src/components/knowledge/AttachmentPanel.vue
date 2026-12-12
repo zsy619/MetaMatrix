@@ -21,7 +21,7 @@ import {
   ZoomOut,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { getNodeData } from '../../api/knowledge'
+import { getNodeData, listMediaReferenceView } from '../../api/knowledge'
 import type { KnowledgeNode } from '../../api/knowledge'
 import IconGlyph from '../common/IconGlyph.vue'
 import OfficeFilePreview from '../common/OfficeFilePreview.vue'
@@ -36,6 +36,7 @@ import {
   isMarkdownAttachment,
   loadAttachment,
 } from '../../utils/rteAttachment'
+import { recordAttachmentDownload } from '../../api/knowledge'
 import { ensureMediaThumb, mediaThumbState, retryMediaThumb } from '../../utils/mediaThumb'
 import { mediaFetchUrl } from '../../utils/mediaPath'
 import type { MediaThumbState } from '../../utils/mediaThumb'
@@ -53,6 +54,8 @@ const props = defineProps<{
 }>()
 
 const files = ref<AttachmentFile[]>([])
+const refDocs = ref<{ nodeId: string; docId?: string; title: string }[]>([])
+const refsLoading = ref(false)
 const loading = ref(false)
 const error = ref('')
 const activeIndex = ref(0)
@@ -108,6 +111,14 @@ const linkUrl = computed(() => {
   const url = mediaFetchUrl(file.path)
   if (!url) return file.path
   return url.startsWith('http') ? url : `${window.location.origin}${url}`
+})
+
+/** 预览水印：与分享页策略对齐（访客标识 · 日期）。 */
+const previewWatermark = computed(() => {
+  const who = (typeof localStorage !== 'undefined' && localStorage.getItem('mm-display-name')) || '预览'
+  const d = new Date()
+  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return `${who} · ${stamp}`
 })
 
 function formatSize(size?: number) {
@@ -235,6 +246,12 @@ async function download() {
   try {
     const loaded = await loadAttachment(file.path, file.name)
     downloadAttachment(loaded.blob, loaded.name)
+    if (props.projectId) {
+      void recordAttachmentDownload(props.projectId, {
+        nodeId: props.node?.id,
+        detail: JSON.stringify({ kind: 'panel', name: loaded.name }),
+      }).catch(() => {})
+    }
   } catch (err) {
     error.value = (err as Error).message || '下载失败'
   }
@@ -279,7 +296,32 @@ watch(
   { immediate: true },
 )
 
+
+function assetIdFromPath(path: string | undefined): string {
+  if (!path) return ''
+  const m = String(path).match(/\/media\/([0-9a-fA-F-]{36})/)
+  return m?.[1] || ''
+}
+
+async function loadRefDocs() {
+  refsLoading.value = true
+  refDocs.value = []
+  try {
+    const assetId = assetIdFromPath(files.value[activeIndex.value]?.path)
+    if (!assetId || !props.projectId) return
+    const rows = await listMediaReferenceView(props.projectId)
+    const hit = rows.find((r) => r.assetId === assetId)
+    refDocs.value = hit?.docs || []
+  } catch {
+    refDocs.value = []
+  } finally {
+    refsLoading.value = false
+  }
+}
+
 watch(() => props.node.id, load, { immediate: true })
+watch([() => props.node.id, activeIndex, () => files.value.length, () => files.value[0]?.path], () => { void loadRefDocs() })
+
 
 watch(
   () => props.node.id,
@@ -293,7 +335,9 @@ onBeforeUnmount(releaseBlob)
 </script>
 
 <template>
+  <!-- 入口说明：附件面板 / 个人媒体库 / 目录树附件节点，文件实体都在个人附件库；删树节点不删库内原件。 -->
   <section class="kn-att">
+    <p class="attach-entry-hint">与个人媒体库、目录树「附件节点」共用同一附件库；替换文件请用树菜单「替换附件文件」以保持节点 ID。</p>
     <header class="kn-att__head">
       <span class="kn-att__head-icon"><IconGlyph :char="node.icon || '📎'" :size="20" /></span>
       <div class="kn-att__head-main">
@@ -315,6 +359,15 @@ onBeforeUnmount(releaseBlob)
       <span class="kn-att__link-label">文件链接</span>
       <a class="kn-att__link-url" :href="linkUrl" target="_blank" rel="noopener">{{ linkUrl }}</a>
       <el-button size="small" text :icon="CopyDocument" @click="copyLink">复制</el-button>
+    </div>
+
+    <div class="kn-att__refs">
+      <div class="kn-att__refs-title">引用文档</div>
+      <p v-if="refsLoading" class="kn-att__hint">正在加载引用…</p>
+      <p v-else-if="!refDocs.length" class="kn-att__hint">暂无文档引用此附件</p>
+      <ul v-else class="kn-att__refs-list">
+        <li v-for="d in refDocs" :key="d.nodeId || d.docId || d.title">{{ d.title || d.docId || d.nodeId }}</li>
+      </ul>
     </div>
 
     <div class="kn-att__body">
@@ -406,6 +459,7 @@ onBeforeUnmount(releaseBlob)
 
     <!-- 最大化预览层：仅在用户点「最大化预览」后打开 -->
     <div v-if="previewOpen" class="kn-att__overlay" role="dialog" aria-modal="true">
+      <div class="kn-att__watermark" aria-hidden="true">{{ previewWatermark }}</div>
       <header class="kn-att__overlay-head">
         <span class="kn-att__overlay-icon"><IconGlyph :char="node.icon || '📎'" :size="18" /></span>
         <span class="kn-att__overlay-title">{{ activeFile ? activeFile.name : node.title }}</span>
@@ -542,6 +596,14 @@ onBeforeUnmount(releaseBlob)
   white-space: nowrap;
 }
 
+.kn-att__refs {
+  margin: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-lighter, #ebeef5);
+  border-radius: 8px;
+}
+.kn-att__refs-title { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.kn-att__refs-list { margin: 0; padding-left: 18px; font-size: 12px; }
 .kn-att__meta {
   display: flex;
   gap: 8px;
@@ -904,4 +966,20 @@ onBeforeUnmount(releaseBlob)
   border-radius: 12px;
   text-align: left;
 }
+
+.kn-att__watermark {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.12);
+  transform: rotate(-24deg);
+  user-select: none;
+  letter-spacing: 0.08em;
+}
+.kn-att__overlay { position: relative; }
 </style>

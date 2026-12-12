@@ -3,7 +3,7 @@ import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { isChangeOrigin } from '@tiptap/extension-collaboration'
-import { canEditBlockContent } from '../components/knowledge/blockPermission'
+import { canEditBlockContent, canViewBlockContent } from '../components/knowledge/blockPermission'
 import { readBlockId } from './blockIdentity'
 
 export const BLOCK_PERMISSION_GUARD = 'blockPermissionGuard'
@@ -138,7 +138,19 @@ export const BlockPermissionGuard = Extension.create({
             const decorations: Decoration[] = []
             state.doc.descendants((node, pos) => {
               const id = readBlockId(node)
-              if (!id || canEditStoredBlock(storage, id)) return true
+              if (!id) return true
+              const perm = storage.permissions[id] || ''
+              if (!canViewBlockContent(perm, storage.role)) {
+                decorations.push(
+                  Decoration.node(pos, pos + node.nodeSize, {
+                    class: 'is-block-hidden',
+                    'data-block-hidden': 'true',
+                    title: '该块对当前角色隐藏',
+                  }),
+                )
+                return true
+              }
+              if (canEditStoredBlock(storage, id)) return true
               decorations.push(
                 Decoration.node(pos, pos + node.nodeSize, {
                   class: 'is-block-readonly',

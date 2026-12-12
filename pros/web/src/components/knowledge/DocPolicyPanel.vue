@@ -5,6 +5,13 @@ import { actReview, getDocPolicy, putDocPolicy, type DocPolicy } from '../../api
 import { listSpaceMembers, type SpaceMember } from '../../api/knowledge_v6'
 import { ApiError } from '../../api/http'
 import { friendlyApiMessage } from '../../utils/apiMessage'
+import {
+  ARCHIVE_VS_PUBLISH_NOTE,
+  RETRACT_PUBLISH_HINT,
+  RETRACT_PUBLISH_LABEL,
+  RETRACT_PUBLISH_SUCCESS,
+  reviewActionLabel,
+} from '../../utils/kbArchiveVsPublish'
 
 const props = defineProps<{
   visible: boolean
@@ -31,6 +38,7 @@ const STAGES = [
   { value: 'approve', label: '已通过' },
   { value: 'published', label: '已发布' },
   { value: 'retracted', label: '已撤回' },
+  // 说明：归档=目录侧收起；撤回=发布策略回退，二者不同。
 ] as const
 
 /** 与服务端 AdvanceReview 的合法流转一一对应。 */
@@ -45,7 +53,7 @@ const REVIEW_ACTIONS: Record<string, { action: string; label: string }[]> = {
     { action: 'publish', label: '发布' },
     { action: 'back', label: '退回撰写' },
   ],
-  published: [{ action: 'retract', label: '撤回' }],
+  published: [{ action: 'retract', label: RETRACT_PUBLISH_LABEL }],
   retracted: [{ action: 'back', label: '退回撰写' }],
 }
 
@@ -56,6 +64,7 @@ const members = ref<SpaceMember[]>([])
 const form = ref<DocPolicy>({
   classification: 'public',
   frozen: false,
+  legalHold: false,
   retentionDays: 0,
   reviewStage: 'draft',
   minorEdit: false,
@@ -112,6 +121,7 @@ function applyPolicy(policy: DocPolicy) {
   form.value = {
     classification: policy.classification || 'public',
     frozen: !!policy.frozen,
+    legalHold: !!policy.legalHold,
     retentionDays: Number(policy.retentionDays) || 0,
     reviewStage: policy.reviewStage || 'draft',
     minorEdit: !!policy.minorEdit,
@@ -150,6 +160,7 @@ function policyBody(): Partial<DocPolicy> {
   return {
     classification: form.value.classification,
     frozen: form.value.frozen,
+    legalHold: form.value.legalHold,
     retentionDays: Math.max(0, Math.min(3650, Number(form.value.retentionDays) || 0)),
     reviewStage: form.value.reviewStage,
     minorEdit: form.value.minorEdit,
@@ -197,7 +208,7 @@ async function run(action: string) {
     const next = await actReview(props.projectId, props.documentId, action)
     applyPolicy(next)
     emit('changed', next)
-    ElMessage.success('评审阶段已推进')
+    ElMessage.success(action === 'retract' ? RETRACT_PUBLISH_SUCCESS : '评审阶段已推进')
   } catch (err) {
     if (err instanceof ApiError && err.code === 'review_blocked') {
       ElMessage.warning(action === 'publish' ? '发布被拦下：先填好责任人和标签并保存' : '当前阶段不允许这个动作')
@@ -258,10 +269,20 @@ async function run(action: string) {
 
       <div class="doc-policy__row">
         <label class="doc-policy__switch">
+          <el-switch v-model="form.legalHold" />
+          <span>
+            法律保留
+            <small>开启后禁止彻底删除（purge），用于合规留存</small>
+          </span>
+        </label>
+      </div>
+
+      <div class="doc-policy__row">
+        <label class="doc-policy__switch">
           <el-switch v-model="form.minorEdit" />
           <span>
             允许小改动
-            <small>发布后仍可做不改变结论的修订</small>
+            <small>发布后仍可做不改变结论的修订。</small>
           </span>
         </label>
       </div>
@@ -314,6 +335,11 @@ async function run(action: string) {
         <span class="doc-policy__hint">按本机时间选择，保存时换成 UTC</span>
       </div>
 
+      <div class="doc-policy__callout" role="note">
+        <strong>归档 ≠ 撤回发布</strong>
+        <p>{{ ARCHIVE_VS_PUBLISH_NOTE }}</p>
+      </div>
+
       <div v-if="actions.length" class="doc-policy__actions">
         <span class="doc-policy__label">评审流转</span>
         <div class="doc-policy__action-row">
@@ -321,15 +347,16 @@ async function run(action: string) {
             v-for="item in actions"
             :key="item.action"
             size="small"
-            :type="item.action === 'back' ? 'default' : 'primary'"
+            :type="item.action === 'back' ? 'default' : item.action === 'retract' ? 'warning' : 'primary'"
             :loading="acting === item.action"
             :disabled="saving || (item.action === 'publish' && publishBlocked)"
             @click="run(item.action)"
           >
-            {{ item.label }}
+            {{ reviewActionLabel(item.action, item.label) }}
           </el-button>
           <span v-if="publishBlocked" class="doc-policy__hint is-warn">发布前要先填责任人和标签</span>
         </div>
+        <p v-if="form.reviewStage === 'published'" class="doc-policy__hint">{{ RETRACT_PUBLISH_HINT }}</p>
       </div>
     </div>
 
@@ -341,6 +368,24 @@ async function run(action: string) {
 </template>
 
 <style scoped>
+.doc-policy__callout {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--el-color-warning-light-9, #fdf6ec);
+  border: 1px solid var(--el-color-warning-light-5, #f5dab1);
+  color: var(--el-text-color-regular, #606266);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.doc-policy__callout strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--el-color-warning-dark-2, #b88230);
+}
+.doc-policy__callout p {
+  margin: 0;
+}
 .doc-policy {
   display: flex;
   flex-direction: column;

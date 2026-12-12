@@ -27,8 +27,8 @@ func TestSpaceCopyNotesListsWhatStaysBehind(t *testing.T) {
 	if len(notes) < 2 {
 		t.Fatal(notes)
 	}
-	joined := notes[0] + notes[1]
-	for _, part := range []string{"目录", "评论", "阅读进度"} {
+	joined := strings.Join(notes, " ")
+	for _, part := range []string{"目录", "评论", "阅读进度", "物理"} {
 		if !strings.Contains(joined, part) {
 			t.Fatal(notes)
 		}

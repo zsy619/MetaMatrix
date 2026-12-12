@@ -19,9 +19,14 @@ import (
 )
 
 var (
-	ErrNodeNotFound   = errors.New("knowledge node not found")
-	ErrNodeCycle      = errors.New("knowledge node would form a cycle")
-	ErrProjectMissing = errors.New("project not found")
+	ErrNodeNotFound      = errors.New("knowledge node not found")
+	ErrNodeTitleConflict = errors.New("sibling title conflict")
+	// ErrNodeVersionConflict 是目录树重命名乐观锁冲突（多人同时改同一节点）。
+	ErrNodeVersionConflict = errors.New("node version conflict")
+	ErrNodeCycle         = errors.New("knowledge node would form a cycle")
+	ErrProjectMissing    = errors.New("project not found")
+	// ErrExportTooLarge 静态站/整库导出体积过大（条 32）。
+	ErrExportTooLarge    = errors.New("export too large")
 )
 
 const (
@@ -82,7 +87,8 @@ type KnowledgeNodeInput struct {
 	NodeType   string // folder | doc
 	Title      string
 	Icon       string
-	DocumentID *uuid.UUID
+	DocumentID   *uuid.UUID
+	TargetNodeID *uuid.UUID
 	// Pinyin 是标题的拼音与首字母（前端用 pinyin-pro 生成）：中文按拼音检索。
 	Pinyin string
 }
@@ -103,7 +109,7 @@ func validateNodeTitle(s string) (string, error) {
 func validateNodeType(t string) string {
 	t = strings.TrimSpace(t)
 	switch t {
-	case "folder", "doc", "canvas", "note", "sheet", "mindmap", "attachment":
+	case "folder", "doc", "canvas", "note", "sheet", "mindmap", "attachment", "shortcut":
 		return t
 	default:
 		return "doc"
@@ -124,6 +130,8 @@ func defaultNodeIcon(nodeType string) string {
 		return "🧠"
 	case "attachment":
 		return "📎"
+	case "shortcut":
+		return "🔗"
 	default:
 		return "📄"
 	}
@@ -367,23 +375,36 @@ func (s *KnowledgeService) Create(ownerID, projectID uuid.UUID, in KnowledgeNode
 	} else if _, err := s.loadSpace(ownerID, projectID, *spaceID); err != nil {
 		return nil, err
 	}
+	if nodeType == "doc" {
+		if err := s.assertSpaceQuotaForNewDoc(spaceID); err != nil {
+			return nil, err
+		}
+	}
 	node := &model.KnowledgeNode{
-		ID:         uuid.New(),
-		ProjectID:  projectID,
-		SpaceID:    spaceID,
-		CreatedBy:  &ownerID,
-		ParentID:   in.ParentID,
-		NodeType:   nodeType,
-		DocumentID: in.DocumentID,
-		Title:      title,
-		Pinyin:     strings.TrimSpace(in.Pinyin),
-		SortOrder:  maxOrder + 1,
-		Icon:       icon,
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		ID:           uuid.New(),
+		ProjectID:    projectID,
+		SpaceID:      spaceID,
+		CreatedBy:    &ownerID,
+		ParentID:     in.ParentID,
+		NodeType:     nodeType,
+		DocumentID:   in.DocumentID,
+		TargetNodeID: in.TargetNodeID,
+		Title:        title,
+		Pinyin:       func() string { p := strings.TrimSpace(in.Pinyin); if p == "" { return NormalizeTitlePinyin(in.Title) }; return p }(),
+		SortOrder:    maxOrder + 1,
+		Icon:         icon,
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
 	if err := s.db.Create(node).Error; err != nil {
 		return nil, err
+	}
+	if node.SpaceID != nil {
+		s.FireSpaceWebhook(*node.SpaceID, "node.created", map[string]any{
+			"nodeId": node.ID.String(),
+			"title":  node.Title,
+			"type":   node.NodeType,
+		})
 	}
 	return node, nil
 }
@@ -400,7 +421,13 @@ func (s *KnowledgeService) Update(ownerID, projectID, nodeID uuid.UUID, title *s
 		if err != nil {
 			return nil, err
 		}
+		if err := s.assertSiblingTitleFree(projectID, node, clean); err != nil {
+			return nil, err
+		}
 		fields["title"] = clean
+		if pinyin == nil && strings.TrimSpace(node.Pinyin) == "" {
+			fields["pinyin"] = NormalizeTitlePinyin(clean)
+		}
 	}
 	if icon != nil {
 		clean, err := cleanNodeIcon(*icon, node.NodeType)
@@ -443,6 +470,34 @@ func (s *KnowledgeService) Update(ownerID, projectID, nodeID uuid.UUID, title *s
 		_, _ = s.RememberTitle(ownerID, projectID, *node.DocumentID, node.Title)
 	}
 	return s.getWritableNode(ownerID, projectID, nodeID)
+}
+
+
+// assertSiblingTitleFree 同级（同父、同空间）不允许重名，避免树冲突。
+func (s *KnowledgeService) assertSiblingTitleFree(projectID uuid.UUID, node *model.KnowledgeNode, title string) error {
+	if node == nil {
+		return nil
+	}
+	q := s.db.Model(&model.KnowledgeNode{}).
+		Where("project_id = ? AND trashed_at IS NULL AND title = ? AND id <> ?", projectID, title, node.ID)
+	if node.ParentID != nil {
+		q = q.Where("parent_id = ?", *node.ParentID)
+	} else {
+		q = q.Where("parent_id IS NULL")
+	}
+	if node.SpaceID != nil {
+		q = q.Where("space_id = ?", *node.SpaceID)
+	} else {
+		q = q.Where("space_id IS NULL")
+	}
+	var n int64
+	if err := q.Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrNodeTitleConflict
+	}
+	return nil
 }
 
 // Move 移动节点 / 调整排序。parentId=nil 表示移到根级。

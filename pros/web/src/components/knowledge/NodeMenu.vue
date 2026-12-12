@@ -15,6 +15,7 @@ import {
   View,
 } from '@element-plus/icons-vue'
 import type { KnowledgeNode } from '../../api/knowledge'
+import { ARCHIVE_MENU_LABEL } from '../../utils/kbArchiveVsPublish'
 
 defineProps<{
   node: KnowledgeNode
@@ -43,6 +44,15 @@ const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
     </button>
     <button type="button" @click="emit('command', 'copy', node)">
       <el-icon><CopyDocument /></el-icon>复制节点
+    </button>
+    <button type="button" @click="emit('command', 'clone', node)">
+      <el-icon><CopyDocument /></el-icon>克隆引用
+    </button>
+    <button type="button" @click="emit('command', 'hoist', node)">
+      <el-icon><FolderChecked /></el-icon>聚焦此节点
+    </button>
+    <button v-if="node.documentId" type="button" @click="emit('command', 'split', node)">
+      <el-icon><Share /></el-icon>分屏打开
     </button>
     <button type="button" @click="emit('command', 'path', node)">
       <el-icon><CopyDocument /></el-icon>复制路径
@@ -73,7 +83,7 @@ const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
       <el-icon><View /></el-icon>可见范围
     </button>
     <button type="button" @click="emit('command', 'archive', node)">
-      <el-icon><FolderChecked /></el-icon>归档
+      <el-icon><FolderChecked /></el-icon>{{ ARCHIVE_MENU_LABEL }}
     </button>
     <button type="button" class="is-danger" @click="emit('command', 'trash', node)">
       <el-icon><Delete /></el-icon>移入回收站

@@ -2,12 +2,14 @@ package handler
 
 import (
 	"context"
+	"time"
 	"errors"
 	"log"
 	"net/http"
 	"strings"
 
 	"metamatrix/api/internal/middleware"
+	"metamatrix/api/internal/model"
 	"metamatrix/api/internal/service"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -66,12 +68,20 @@ func handleKnowledgeErr(c *app.RequestContext, err error) bool {
 		NotFound(c, "document not found")
 	case errors.Is(err, service.ErrDocFrozen):
 		Fail(c, http.StatusForbidden, "document is frozen", "doc_frozen")
+	case errors.Is(err, service.ErrDocLegalHold):
+		Fail(c, http.StatusForbidden, "document under legal hold", "doc_legal_hold")
+	case errors.Is(err, service.ErrNodeTitleConflict):
+		Fail(c, http.StatusConflict, "sibling title conflict", "node_title_conflict")
+	case errors.Is(err, service.ErrNodeVersionConflict):
+		Fail(c, http.StatusConflict, "node version conflict", "node_version_conflict")
 	case errors.Is(err, service.ErrShareClassified):
 		Fail(c, http.StatusForbidden, "classified document cannot be shared", "share_classified")
 	case errors.Is(err, service.ErrReviewBlocked):
 		Fail(c, http.StatusConflict, "review stage incomplete", "review_blocked")
 	case errors.Is(err, service.ErrNodeCycle):
 		Conflict(c, err.Error(), nil)
+	case errors.Is(err, service.ErrExportTooLarge):
+		Fail(c, http.StatusBadRequest, err.Error(), "export_too_large")
 	case errors.Is(err, service.ErrValidation):
 		Fail(c, http.StatusBadRequest, "validation failed", "validation_error")
 	case errors.Is(err, service.ErrFeishuNotConfigured):
@@ -85,8 +95,18 @@ func handleKnowledgeErr(c *app.RequestContext, err error) bool {
 		Fail(c, http.StatusGone, "share has expired", "share_expired")
 	case errors.Is(err, service.ErrShareConsumed):
 		Fail(c, http.StatusGone, "share has already been opened", "share_consumed")
+	case errors.Is(err, service.ErrSharePasswordLocked):
+		Fail(c, http.StatusTooManyRequests, "share password locked by too many failures", "share_password_locked")
+	case errors.Is(err, service.ErrShareMaxViews):
+		Fail(c, http.StatusGone, "share max views reached", "share_max_views")
+	case errors.Is(err, service.ErrSpaceQuota):
+		Fail(c, http.StatusConflict, "space quota exceeded", "space_quota")
 	case errors.Is(err, service.ErrSpaceForbidden):
-		Forbidden(c, "space access denied")
+		msg := "当前为只读权限，不能创建、拖拽或修改目录"
+		if strings.Contains(err.Error(), "浏览者评论") {
+			msg = "浏览者评论未开启，只读成员不能发表评论"
+		}
+		Forbidden(c, msg)
 	case errors.Is(err, service.ErrCRDTReadOnly):
 		Fail(c, http.StatusForbidden, "html crdt bypass is read-only", "crdt_read_only")
 	default:
@@ -231,6 +251,8 @@ type updateNodeBody struct {
 	DocumentID *string `json:"documentId"`
 	// Pinyin 是标题的拼音与首字母（前端 pinyin-pro 生成）。
 	Pinyin *string `json:"pinyin"`
+	// ExpectedUpdatedAt 非空时做目录重命名乐观锁（多人同时改树）。
+	ExpectedUpdatedAt *string `json:"expectedUpdatedAt"`
 }
 
 func (h *KnowledgeHandler) Update(ctx context.Context, c *app.RequestContext) {
@@ -260,7 +282,24 @@ func (h *KnowledgeHandler) Update(ctx context.Context, c *app.RequestContext) {
 		}
 		docID = &id
 	}
-	node, err := h.svc.Update(uid, projectID, nodeID, body.Title, body.Icon, docID, body.Pinyin)
+	var node *model.KnowledgeNode
+	var err error
+	if body.Title != nil && body.ExpectedUpdatedAt != nil && strings.TrimSpace(*body.ExpectedUpdatedAt) != "" {
+		ts, perr := time.Parse(time.RFC3339Nano, strings.TrimSpace(*body.ExpectedUpdatedAt))
+		if perr != nil {
+			ts, perr = time.Parse(time.RFC3339, strings.TrimSpace(*body.ExpectedUpdatedAt))
+		}
+		if perr != nil {
+			BadRequest(c, "invalid expectedUpdatedAt")
+			return
+		}
+		node, err = h.svc.UpdateNodeTitleIfMatch(uid, projectID, nodeID, *body.Title, &ts)
+		if err == nil && (body.Icon != nil || body.Pinyin != nil || docID != nil) {
+			node, err = h.svc.Update(uid, projectID, nodeID, nil, body.Icon, docID, body.Pinyin)
+		}
+	} else {
+		node, err = h.svc.Update(uid, projectID, nodeID, body.Title, body.Icon, docID, body.Pinyin)
+	}
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -431,7 +470,20 @@ type spaceBody struct {
 	Icon    string `json:"icon"`
 	Summary string `json:"summary"`
 	// Pinned 是固定到项目页顶部；不传表示不改。
-	Pinned *bool `json:"pinned"`
+	Pinned            *bool   `json:"pinned"`
+	DefaultTemplateID *string `json:"defaultTemplateId"`
+	IsPublic          *bool   `json:"isPublic"`
+	TrashRetainDays   *int    `json:"trashRetainDays"`
+	CoverURL          *string `json:"coverUrl"`
+	ThemeColor        *string `json:"themeColor"`
+	ViewerCanComment  *bool   `json:"viewerCanComment"`
+	VersionRetainCount *int  `json:"versionRetainCount"`
+	MaxDocs            *int   `json:"maxDocs"`
+	MaxAttachmentBytes *int64 `json:"maxAttachmentBytes"`
+	WebhookURL         *string `json:"webhookUrl"`
+	HomeLayout         *string `json:"homeLayout"`
+	PublicSiteSlug     *string `json:"publicSiteSlug"`
+	PublicDomain       *string `json:"publicDomain"`
 }
 
 // reorderSpacesBody 是知识库拖拽排序的入参：拖拽后的完整顺序。
@@ -554,10 +606,23 @@ func (h *KnowledgeHandler) UpdateSpace(ctx context.Context, c *app.RequestContex
 		return
 	}
 	space, err := h.svc.UpdateSpace(uid, projectID, spaceID, service.KnowledgeSpaceInput{
-		Name:    body.Name,
-		Icon:    body.Icon,
-		Summary: body.Summary,
-		Pinned:  body.Pinned,
+		Name:               body.Name,
+		Icon:               body.Icon,
+		Summary:            body.Summary,
+		Pinned:             body.Pinned,
+		DefaultTemplateID:  body.DefaultTemplateID,
+		IsPublic:           body.IsPublic,
+		TrashRetainDays:    body.TrashRetainDays,
+		CoverURL:           body.CoverURL,
+		ThemeColor:         body.ThemeColor,
+		ViewerCanComment:   body.ViewerCanComment,
+		VersionRetainCount: body.VersionRetainCount,
+		MaxDocs:            body.MaxDocs,
+		MaxAttachmentBytes: body.MaxAttachmentBytes,
+		WebhookURL:         body.WebhookURL,
+		HomeLayout:         body.HomeLayout,
+		PublicSiteSlug:     body.PublicSiteSlug,
+		PublicDomain:       body.PublicDomain,
 	})
 	if handleKnowledgeErr(c, err) {
 		return

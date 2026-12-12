@@ -31,6 +31,7 @@ type chunkSession struct {
 	MediaType    string    `json:"mediaType"`
 	MimeType     string    `json:"mimeType"`
 	CategoryID   string    `json:"categoryId"`
+	ProjectID    string    `json:"projectId,omitempty"`
 	SizeBytes    int64     `json:"sizeBytes"`
 	PartSize     int64     `json:"partSize"`
 	CreatedAt    time.Time `json:"createdAt"`
@@ -41,6 +42,7 @@ type PrepareInput struct {
 	MediaType    string
 	MimeType     string
 	CategoryID   string
+	ProjectID    string
 	SizeBytes    int64
 	PartSize     int64
 }
@@ -66,6 +68,9 @@ func (s *Service) PrepareChunk(ctx context.Context, userID uuid.UUID, in Prepare
 	if err != nil {
 		return ChunkStatus{}, err
 	}
+	if err := CheckExtensionAllowedForProject(in.ProjectID, SanitizeExt(in.OriginalName)); err != nil {
+		return ChunkStatus{}, err
+	}
 	part := in.PartSize
 	if part == 0 {
 		part = DefaultPartSize
@@ -80,6 +85,7 @@ func (s *Service) PrepareChunk(ctx context.Context, userID uuid.UUID, in Prepare
 		MediaType:    mediaType,
 		MimeType:     in.MimeType,
 		CategoryID:   strings.TrimSpace(in.CategoryID),
+		ProjectID:    strings.TrimSpace(in.ProjectID),
 		SizeBytes:    in.SizeBytes,
 		PartSize:     part,
 		CreatedAt:    s.now(),
@@ -170,6 +176,7 @@ func (s *Service) FinishChunk(ctx context.Context, userID uuid.UUID, uploadID st
 		MediaType:    session.MediaType,
 		MimeType:     session.MimeType,
 		CategoryID:   session.CategoryID,
+		ProjectID:    session.ProjectID,
 		Body:         body,
 	})
 	if err != nil {

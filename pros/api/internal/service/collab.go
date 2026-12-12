@@ -112,6 +112,10 @@ func (s *CollabService) Authorize(userID, docID uuid.UUID) (*CollabAccess, error
 	if role == "" {
 		return nil, ErrDocumentNotFound
 	}
+	// 密级：协作者必须满足项目密级门槛（所有者已在上面放行）。
+	if err := AssertClassificationForDoc(s.db, userID, docID, false); err != nil {
+		return nil, err
+	}
 	if spaceRoleRank(role) >= spaceRoleRank(SpaceRoleEditor) {
 		return &CollabAccess{Doc: &doc, CanWrite: true, Role: role, OwnerEpoch: doc.OwnerEpoch}, nil
 	}
@@ -155,6 +159,12 @@ func (s *CollabService) Append(actorID, docID, authorID uuid.UUID, in CollabOper
 			data, err := currentDataWithHTML(doc.CurrentData, in.HTML)
 			if err != nil {
 				return err
+			}
+			// 条 50：协同双写若带回 hidden 占位，先合并库内原文，再交给 Guard。
+			if hiddenIDs, herr := loadHiddenBlockIDs(tx, docID); herr != nil {
+				return herr
+			} else if len(hiddenIDs) > 0 {
+				data = RestoreRedactedHiddenBlocksInPayload([]byte(doc.CurrentData), data, hiddenIDs)
 			}
 			if err := GuardLockedBlockMutations(tx, docID, data, access.Role, access.CanWrite); err != nil {
 				return err
@@ -240,6 +250,12 @@ func (s *CollabService) compactAfterSnapshot(docID uuid.UUID) {
 }
 
 // List 读取 after 之后的协同操作，按 Seq 升序。只读进房的成员也可以拉增量。
+// List 返回协同操作日志（含 Yjs 二进制增量 / snapshot）。
+//
+// 条 50 说明：这里故意不按 hidden 块剥离 Payload。
+// Go 侧没有 Yjs 运行时，无法在不破坏 CRDT 合并语义的前提下改写增量；
+// 硬改会导致后续同步分叉。初始打开正文走 OpenDocumentForMember 脱敏；
+// 能进房的 viewer 若拉取历史 operations，仍可能见到曾含 hidden 正文的增量——已知缺口。
 func (s *CollabService) List(actorID, docID uuid.UUID, after int64, limit int) ([]CollabOperation, error) {
 	if _, err := s.Authorize(actorID, docID); err != nil {
 		return nil, err

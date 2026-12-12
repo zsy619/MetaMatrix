@@ -166,12 +166,15 @@ async function copySpace(space: KnowledgeSpace) {
 
 async function deleteSpace(space: KnowledgeSpace) {
   try {
-    await ElMessageBox.confirm(
-      '删除知识库「' + space.name + '」会把里面的 ' + space.nodeCount +
-        ' 个节点移入回收站（可恢复），知识库本身无法恢复。',
-      '确认删除知识库？',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
-    )
+    let detail = '删除知识库「' + space.name + '」会把里面的 ' + space.nodeCount +
+      ' 个节点移入回收站（可恢复），知识库本身无法恢复。分享链接与嵌入引用会随之失效。'
+    try {
+      const prev = await knowledgeApi.previewDeleteKnowledgeSpace(projectId.value, space.id)
+      if (prev?.message) detail = prev.message
+    } catch { /* 预览失败仍允许用本地文案确认 */ }
+    await ElMessageBox.confirm(detail, '确认删除知识库？', {
+      confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning',
+    })
     await knowledgeApi.deleteKnowledgeSpace(projectId.value, space.id)
     ElMessage.success('知识库已删除')
     await load()
@@ -494,7 +497,7 @@ onMounted(load)
               >
                 <div class="pg-canvas__main">
                   <IconPickerPopover
-                    :model-value="canvas.icon || '🎨'"
+                    :model-value="canvas.icon || '🖼️'"
                     placement="right-start"
                     title="更换图标"
                     @update:model-value="(icon: string) => pickCanvasIcon(canvas, icon)"
@@ -507,7 +510,7 @@ onMounted(load)
                         aria-label="更换图标"
                         @click.stop
                       >
-                        <IconGlyph :char="canvas.icon || '🎨'" :size="18" />
+                        <IconGlyph :char="canvas.icon || '🖼️'" :size="18" />
                       </button>
                     </template>
                   </IconPickerPopover>
@@ -588,6 +591,12 @@ onMounted(load)
                   'is-drop-before': spaceDropTarget?.id === space.id && spaceDropTarget.before,
                   'is-drop-after': spaceDropTarget?.id === space.id && !spaceDropTarget.before,
                 }"
+                :style="{
+                  borderColor: space.themeColor || undefined,
+                  backgroundImage: space.coverUrl ? `linear-gradient(180deg, rgba(255,255,255,.92), rgba(255,255,255,.96)), url(${space.coverUrl})` : undefined,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                }"
                 tabindex="0"
                 role="button"
                 @click="openSpace(space)"
@@ -623,6 +632,8 @@ onMounted(load)
                     </h2>
                     <p class="pg-canvas__meta">
                       {{ space.nodeCount }} 个节点 · 更新于 {{ shortTime(space.updatedAt) }}
+                      <span v-if="space.themeColor" class="pg-canvas__theme" :style="{ background: space.themeColor }" :title="space.themeColor"></span>
+                      <span v-if="space.coverUrl" class="pg-canvas__cover-tag">有封面</span>
                     </p>
                   </div>
                 </div>

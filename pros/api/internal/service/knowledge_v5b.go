@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,8 +34,21 @@ func firstYRel(values []string) string {
 }
 
 func (s *KnowledgeService) AddCommentDetailed(ownerID, docID uuid.UUID, parentID *uuid.UUID, quote, content string, anchorFrom, anchorTo int, mentions []string, blockID *uuid.UUID, blockOffset int, yRel ...string) (*model.DocComment, error) {
-	if _, err := s.accessDocument(ownerID, docID, SpaceRoleViewer); err != nil {
+	doc, err := s.accessDocument(ownerID, docID, SpaceRoleViewer)
+	if err != nil {
 		return nil, err
+	}
+	// 与 AddComment 一致：默认需编辑者；空间开启 ViewerCanComment 时浏览者可评。
+	need := SpaceRoleEditor
+	if doc.ProjectID != nil {
+		if sp := s.spaceForDocumentComment(*doc.ProjectID, docID); sp != nil && sp.ViewerCanComment {
+			need = SpaceRoleViewer
+		}
+	}
+	if need == SpaceRoleEditor {
+		if _, err := s.accessDocument(ownerID, docID, SpaceRoleEditor); err != nil {
+			return nil, fmt.Errorf("%w: 浏览者评论未开启，只读成员不能发表评论", ErrSpaceForbidden)
+		}
 	}
 	content = strings.TrimSpace(content)
 	if content == "" || utf8.RuneCountInString(content) > maxCommentRunes {
@@ -472,6 +486,8 @@ func (s *KnowledgeService) SetNodeAccess(ownerID, projectID, nodeID uuid.UUID, i
 		}).Error; err != nil {
 		return nil, err
 	}
+	_ = s.AppendEvent(s.db, projectID, "permission.change", &node.ID, node.DocumentID, ownerID,
+		fmt.Sprintf(`{"visibility":%q,"allowedUsers":%q}`, visibility, users))
 	return node, nil
 }
 
@@ -527,15 +543,43 @@ func (s *KnowledgeService) SetShareAllowList(ownerID, shareID uuid.UUID, allowUs
 	return &share, nil
 }
 
-// shareAllowed 判断访问者是否在分享白名单内：空名单表示公开。
-func shareAllowed(share *model.KnowledgeShare, userID *uuid.UUID) bool {
-	if strings.TrimSpace(share.AllowUsers) == "" {
+// shareAllowed 判断访问者是否在分享白名单内：空=互联网公开；__org__=项目成员；其余=指定人。
+// UpdateShareEmbedOrigins 设置分享嵌入域名白名单（条 67）；空串禁止 iframe 嵌入。
+func (s *KnowledgeService) UpdateShareEmbedOrigins(ownerID, shareID uuid.UUID, origins string) (*model.KnowledgeShare, error) {
+	var share model.KnowledgeShare
+	if err := s.db.Where("id = ? AND created_by = ?", shareID, ownerID).First(&share).Error; err != nil {
+		return nil, ErrNodeNotFound
+	}
+	normalized := NormalizeEmbedOrigins(origins)
+	if err := s.db.Model(&model.KnowledgeShare{}).Where("id = ?", share.ID).
+		Update("embed_origins", normalized).Error; err != nil {
+		return nil, err
+	}
+	share.EmbedOrigins = normalized
+	if normalized != "" {
+		share.Embed = EmbedCodeIfAllowed("/s/"+share.Token, normalized)
+	} else {
+		share.Embed = ""
+	}
+	return &share, nil
+}
+
+
+func (s *KnowledgeService) shareAllowed(share *model.KnowledgeShare, userID *uuid.UUID) bool {
+	allow := strings.TrimSpace(share.AllowUsers)
+	if allow == "" {
 		return true
 	}
 	if userID == nil {
 		return false
 	}
-	for _, id := range strings.Split(share.AllowUsers, ",") {
+	if allow == ShareScopeOrg {
+		if share.ProjectID == uuid.Nil {
+			return false
+		}
+		return s.SpaceRole(*userID, share.ProjectID) != ""
+	}
+	for _, id := range strings.Split(allow, ",") {
 		if strings.TrimSpace(id) == userID.String() {
 			return true
 		}
@@ -634,7 +678,7 @@ func (s *KnowledgeService) saveDocHTML(actorID, docID uuid.UUID, payload []byte)
 	if _, err := s.accessDocument(actorID, docID, SpaceRoleEditor); err != nil {
 		return err
 	}
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var doc model.CanvasDocument
 		if err := tx.Where("id = ?", docID).First(&doc).Error; err != nil {
 			return ErrDocumentNotFound
@@ -656,4 +700,8 @@ func (s *KnowledgeService) saveDocHTML(actorID, docID uuid.UUID, payload []byte)
 		}
 		return SnapshotDocVersion(tx, &doc)
 	})
+	if err == nil {
+		NotifyDocWatchers(s.db, actorID, docID)
+	}
+	return err
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, ArrowLeft, Collection, Document, FolderOpened, Odometer, Plus, Search, Share } from '@element-plus/icons-vue'
 import * as projectsApi from '../api/projects'
@@ -19,13 +19,20 @@ import AttachmentPanel from '../components/knowledge/AttachmentPanel.vue'
 import type { KnowledgeNode, KnowledgeSpace } from '../api/knowledge'
 import { friendlyApiMessage } from '../utils/apiMessage'
 import { readKbPanelWidth, writeKbPanelWidth } from '../utils/kbPanelWidth'
-import { keepKnowledgeSpace } from '../utils/knowledgeRoute'
+import {
+  buildCanvasOpenLocation,
+  buildKnowledgeNodeOpenQuery,
+  clearKnowledgeNodeOpenQuery,
+  keepKnowledgeSpace,
+  parseKnowledgeNodeOpenQuery,
+} from '../utils/knowledgeRoute'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 const route = useRoute()
 const router = useRouter()
 
 const projectId = computed(() => String(route.params.projectId ?? ''))
+const splitDocumentId = ref('')
 const project = ref<Project | null>(null)
 // 知识库（知识空间）：一个项目可以有多个，目录树按它分组。
 const spaces = ref<KnowledgeSpace[]>([])
@@ -55,7 +62,30 @@ function onLayoutResizeEnd(_index: number, sizes: number[]) {
   writeKbPanelWidth(width)
 }
 
+const graphRef = ref<InstanceType<typeof KnowledgeGraph> | null>(null)
 const treeRef = ref<InstanceType<typeof KnowledgeTree>>()
+const myKnowledgeRole = ref('')
+const viewerCanComment = ref(false)
+const trashRetainDays = ref(0)
+const canEditTree = computed(() => {
+  const r = (myKnowledgeRole.value || '').toLowerCase()
+  return r !== 'viewer' && r !== 'view'
+})
+async function loadMyRole() {
+  try {
+    const row = await knowledgeApi.getMyKnowledgeRole(projectId.value || String(route.params.projectId || ''))
+    myKnowledgeRole.value = row.role || ''
+  } catch {
+    myKnowledgeRole.value = ''
+  }
+}
+
+watch(projectId, () => { void loadMyRole() }, { immediate: true })
+watch(currentSpace, (sp) => {
+  trashRetainDays.value = sp?.trashRetainDays && sp.trashRetainDays > 0 ? sp.trashRetainDays : 0
+  viewerCanComment.value = !!sp?.viewerCanComment
+}, { immediate: true })
+
 const docViewRef = ref<InstanceType<typeof DocView>>()
 const canvasPanelRef = ref<InstanceType<typeof CanvasPanel>>()
 // 空间概览是知识库的首页：没有打开文档时显示看板。
@@ -157,7 +187,7 @@ function openDoc(node: KnowledgeNode, editorTemplateId?: string) {
   void router.replace({
     name: 'knowledge-doc',
     params: { projectId: projectId.value, documentId: node.documentId ?? '' },
-    query: spaceQuery(),
+    query: clearKnowledgeNodeOpenQuery(route.query, currentSpaceId.value),
   })
 }
 
@@ -168,7 +198,11 @@ function openHome() {
   canvasNode.value = null
   folderView.value = null
   attachmentNode.value = null
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
+  void router.replace({
+    name: 'knowledge',
+    params: { projectId: projectId.value },
+    query: clearKnowledgeNodeOpenQuery(route.query, currentSpaceId.value),
+  })
 }
 
 // 高级检索结果 → 打开对应文档（命中的是节点就走节点，落到文档就走文档）。
@@ -176,6 +210,8 @@ function onAdvancedSearchSelect(hit: knowledgeApi.KnowledgeSearchHit) {
   if (!hit?.documentId) return
   advancedSearchOpen.value = false
   openDocById(hit.documentId)
+  // 检索 → 图谱：若用户在图谱页，同步聚焦
+  focusGraphDoc(hit.documentId)
 }
 
 function openDocById(documentId: string) {
@@ -188,9 +224,25 @@ function openDocById(documentId: string) {
   void router.replace({
     name: 'knowledge-doc',
     params: { projectId: projectId.value, documentId },
-    query: spaceQuery(),
+    query: clearKnowledgeNodeOpenQuery(route.query, currentSpaceId.value),
   })
+  // 图谱/检索 → 目录定位（条 75 闭环）
+  const node = treeRef.value?.nodeOf(documentId)
+  if (node?.id) treeRef.value?.revealInTree(node.id)
 }
+
+/** 图谱选中节点 → 写入树内检索并打开高级检索（搜索跳转闭环）。 */
+function onGraphSearchTitle(title: string) {
+  treeRef.value?.setSearchQuery?.(title, true)
+  advancedSearchOpen.value = true
+}
+
+/** 高级检索打开文档后，若图谱已挂载则尝试聚焦。 */
+function focusGraphDoc(documentId: string) {
+  if (mainTab.value !== 'graph') return
+  void nextTick(() => graphRef.value?.focusByDocumentId?.(documentId))
+}
+
 
 /** 多维表格里的「关联文档」字段：按节点 ID 在目录树里找，再走既有打开逻辑。 */
 function openKnowledgeNodeById(nodeId: string) {
@@ -231,9 +283,15 @@ function openStructuredNode(node: KnowledgeNode) {
   structuredNode.value = node
   canvasNode.value = null
   folderView.value = null
+  attachmentNode.value = null
   mainTab.value = 'doc'
   showHome.value = false
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
+  // 条 98：sheet/mindmap 写入 node+nt，刷新后可还原右侧面板。
+  void router.replace({
+    name: 'knowledge',
+    params: { projectId: projectId.value },
+    query: buildKnowledgeNodeOpenQuery(route.query, currentSpaceId.value, node),
+  })
 }
 
 /** 附件 / 图片节点：右侧用附件面板预览原始文件。 */
@@ -244,7 +302,11 @@ function openAttachmentNode(node: KnowledgeNode) {
   folderView.value = null
   mainTab.value = 'doc'
   showHome.value = false
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
+  void router.replace({
+    name: 'knowledge',
+    params: { projectId: projectId.value },
+    query: buildKnowledgeNodeOpenQuery(route.query, currentSpaceId.value, node),
+  })
 }
 
 /** 正文内嵌数据库块：打开知识库树上既有的独立表格，不另建一份。 */
@@ -270,7 +332,11 @@ function openCanvasNode(node: KnowledgeNode, templateId?: string) {
   attachmentNode.value = null
   showHome.value = false
   mainTab.value = 'doc'
-  void router.replace({ name: 'knowledge', params: { projectId: projectId.value }, query: spaceQuery() })
+  void router.replace({
+    name: 'knowledge',
+    params: { projectId: projectId.value },
+    query: buildKnowledgeNodeOpenQuery(route.query, currentSpaceId.value, { id: node.id, nodeType: 'canvas' }),
+  })
 }
 
 /** 点击文件夹：右侧展示该文件夹的子节点列表。 */
@@ -315,22 +381,40 @@ function onTreeUpdated() {
     attachmentNode.value = treeRef.value?.nodeById(attachmentNode.value.id) ?? attachmentNode.value
   }
   const view = folderView.value
-  if (!view) return
-  folderView.value = {
-    folder: view.folder,
-    children: treeRef.value?.childrenOf(view.folder.id) ?? view.children,
+  if (view) {
+    folderView.value = {
+      folder: view.folder,
+      children: treeRef.value?.childrenOf(view.folder.id) ?? view.children,
+    }
   }
+  // 条 98：URL ?node=&nt= 在树就绪后还原 sheet/mindmap/attachment/canvas 面板。
+  void restoreStructuredFromQuery()
+}
+
+function restoreStructuredFromQuery() {
+  if (route.name === 'knowledge-doc' || activeDocumentId.value) return
+  const parsed = parseKnowledgeNodeOpenQuery(route.query)
+  if (!parsed) return
+  // 已打开同一节点则不重复 replace，避免树刷新时抖路由。
+  if (
+    structuredNode.value?.id === parsed.nodeId ||
+    canvasNode.value?.id === parsed.nodeId ||
+    attachmentNode.value?.id === parsed.nodeId
+  ) {
+    return
+  }
+  const node = treeRef.value?.nodeById(parsed.nodeId)
+  if (!node) return
+  if (node.nodeType === 'canvas') openCanvasNode(node)
+  else if (node.nodeType === 'attachment') openAttachmentNode(node)
+  else if (node.nodeType === 'sheet' || node.nodeType === 'mindmap') openStructuredNode(node)
 }
 
 /** 独立窗口打开：在画布编辑器里打开这一份，带完整工具栏。 */
 function openCanvasFull(node: KnowledgeNode) {
-  const id = (node.documentTemplateId || node.documentCanvasType || '').replace(/_/g, '-')
-  if (!id || !node.documentId) return
-  void router.push({
-    name: 'canvas',
-    params: { templateId: id },
-    query: { documentId: node.documentId },
-  })
+  const loc = buildCanvasOpenLocation(node)
+  if (!loc) return
+  void router.push(loc)
 }
 
 /** 画布标题保存：回写目录树（树里防抖落库，刷新后标题不回退）。 */
@@ -468,6 +552,9 @@ loadSpaces()
           :project-id="projectId"
           :space-id="currentSpaceId"
           :active-document-id="activeDocumentId"
+          :can-edit="canEditTree"
+          :trash-retain-days="trashRetainDays"
+          :viewer-can-comment="viewerCanComment"
           @open-doc="openDoc"
           @open-node="openStructuredNode"
           @open-canvas="openCanvasNode"
@@ -477,6 +564,7 @@ loadSpaces()
           @node-meta="onTreeNodeMeta"
           @home="openHome"
           @graph="openGraph"
+          @split-doc="(id: string) => { splitDocumentId = id; showHome = false; mainTab = 'doc' }"
         />
       </el-splitter-panel>
       <el-splitter-panel :min="360">
@@ -496,9 +584,11 @@ loadSpaces()
           </div>
           <KnowledgeGraph
             v-if="mainTab === 'graph'"
+            ref="graphRef"
             :project-id="projectId"
             :space-id="currentSpaceId"
             @open-node="openDocById"
+            @search-title="onGraphSearchTitle"
           />
           <BaseEngineView
             v-else-if="structuredNode && structuredNode.nodeType === 'sheet'"
@@ -544,6 +634,8 @@ loadSpaces()
           <DocView
             v-else-if="activeDocumentId && !showHome"
             ref="docViewRef"
+            :viewer-can-comment="viewerCanComment"
+            :can-edit="canEditTree"
             :key="activeDocumentId"
             :document-id="activeDocumentId"
             :project-id="projectId"
@@ -560,6 +652,16 @@ loadSpaces()
             @locate="(nodeId) => treeRef?.revealInTree(nodeId)"
             @icon-change="(icon) => treeRef?.setDocIcon(activeDocumentId, icon)"
             @editor-template-applied="pendingEditorTemplate = ''"
+          />
+          <DocView
+            v-if="splitDocumentId && splitDocumentId !== activeDocumentId"
+            :key="`split-${splitDocumentId}`"
+            :document-id="splitDocumentId"
+            :project-id="projectId"
+            :can-edit="canEditTree"
+            :viewer-can-comment="viewerCanComment"
+            @back="splitDocumentId = ''"
+            @open-related="openDocById"
           />
           <SpaceHome
             v-else

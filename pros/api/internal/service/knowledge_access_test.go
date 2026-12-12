@@ -37,6 +37,13 @@ func TestOutlineFromHTMLKeepsBlockID(t *testing.T) {
 
 func TestDocumentAccessForVersionsCommentsAndProps(t *testing.T) {
 	db, owner, project, svc := openKnowledgeAccessSQLite(t)
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}); err != nil {
+		t.Fatal(err)
+	}
+	space, err := svc.CreateSpace(owner, project.ID, KnowledgeSpaceInput{Name: "评论空间"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	node, err := svc.CreateDocWithNode(owner, project.ID, nil, "空间文档", "📄")
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +70,14 @@ func TestDocumentAccessForVersionsCommentsAndProps(t *testing.T) {
 		t.Fatalf("viewer UpsertDocProps = %v, want ErrSpaceForbidden", err)
 	}
 
+	// 条 52：浏览者评论默认收紧，与 AddComment 一致按空间 ViewerCanComment。
+	if _, err := svc.AddCommentDetailed(viewer, docID, nil, "原文", "默认不能评论", 0, 2, nil, nil, -1, `{"from":1}`); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("viewer AddCommentDetailed with ViewerCanComment off = %v, want ErrSpaceForbidden", err)
+	}
+	yes := true
+	if _, err := svc.UpdateSpace(owner, project.ID, space.ID, KnowledgeSpaceInput{ViewerCanComment: &yes}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.AddCommentDetailed(viewer, docID, nil, "原文", "浏览者也可以评论", 0, 2, nil, nil, -1, `{"from":1}`); err != nil {
 		t.Fatal(err)
 	}

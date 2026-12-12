@@ -28,6 +28,7 @@ import {
 const RichTextEditor = defineAsyncComponent(() => import('../RichTextEditor.vue'))
 import DocOutline from './DocOutline.vue'
 import DocBackrefs from './DocBackrefs.vue'
+import KnowledgeNetworkPanel from './KnowledgeNetworkPanel.vue'
 import DocHistory from './DocHistory.vue'
 import DocProperties from './DocProperties.vue'
 import DocComments from './DocComments.vue'
@@ -35,6 +36,7 @@ import DocVersions from './DocVersions.vue'
 import AiPanel from './AiPanel.vue'
 import WriteAssist from './WriteAssist.vue'
 import MeetingMinutesDialog from './MeetingMinutesDialog.vue'
+import { watchDocument, unwatchDocument, listDocWatches, requestDocumentAccess } from '../../api/knowledge'
 import ShareDialog from './ShareDialog.vue'
 import DocPolicyPanel from './DocPolicyPanel.vue'
 import DocPerfPanel from './DocPerfPanel.vue'
@@ -68,6 +70,7 @@ import { attachRestoredYjsState, planVersionRestore, type RestoredVersion } from
 import { isCollabWritable } from './collab/collabOfflineQueue'
 import { collabCaretColor } from './collab/collabAwareness'
 import CollabDegradeNotice from './collab/CollabDegradeNotice.vue'
+import { getCollabDefaultOn, setCollabDefaultOn } from '../../utils/kbCollabPref'
 import type { CollabBackpressureMetrics } from './collab/collabBackpressure'
 import { useAuthStore } from '../../stores/auth'
 import DocAudit from './DocAudit.vue'
@@ -100,7 +103,7 @@ import SaveConflictPanel from './SaveConflictPanel.vue'
 import BlockPermissionPanel from './BlockPermissionPanel.vue'
 import { readBlockId } from '../../extensions/blockIdentity'
 import { setBlockPermissionGuardState } from '../../extensions/blockPermissionGuard'
-import { canEditBlockContent } from './blockPermission'
+import { canEditBlockContent, describeBlockPermission, normalizeBlockPermission } from './blockPermission'
 import { DATABASE_BLOCK_SYNC_EVENT, type DatabaseBlockSyncDetail } from '../../extensions/databaseBlockEvents'
 import { syncLinkedDatabaseBlock, type DatabaseBlockSafeSyncSummary } from '../../extensions/databaseBlockSync'
 import { createLiveLinkedDatabaseSync, transactionTouchesLinkedSheet, type LiveLinkedDatabaseSync } from '../../extensions/databaseBlockLiveSync'
@@ -127,6 +130,8 @@ const props = defineProps<{
   breadcrumb?: { id: string; title: string }[]
   /** 目录节点 id：关联推荐按节点查。 */
   nodeId?: string
+  viewerCanComment?: boolean
+  canEdit?: boolean
 }>()
 const emit = defineEmits<{
   back: []
@@ -160,6 +165,9 @@ const selectedBlockPermission = ref('')
 const selectedBlockPermHint = ref('')
 /** 块尚未落库（文档未保存 / 该块是新插入的）：仍允许选择权限，选后先保存文档再落权限。 */
 const selectedBlockPermNeedsSave = ref(false)
+/** 条 50：文档内非「跟随文档」的块清单，方便从壳入口跳转。 */
+const specialPermissionBlocks = ref<{ id: string; label: string; permission: string }[]>([])
+
 const permSaving = ref(false)
 /** 已自动切到「权限」页的块 id，避免同一块反复切页。 */
 const lastPermissionTabBlockId = ref('')
@@ -167,11 +175,11 @@ const exporting = ref(false)
 /** 导入原件（docx / xlsx / pptx / pdf）：文档正文是解析后的可编辑版本，原样预览看原件。 */
 const sourceFile = ref<{ path: string; name: string; mime: string; size: number } | null>(null)
 const sourcePreviewOpen = ref(false)
-const sidebarTab = ref<'outline' | 'permission' | 'tasks' | 'properties' | 'comments' | 'backrefs' | 'history' | 'versions' | 'audit' | 'ai'>('outline')
+const sidebarTab = ref<'outline' | 'permission' | 'tasks' | 'properties' | 'comments' | 'backrefs' | 'network' | 'history' | 'versions' | 'audit' | 'ai'>('outline')
 const shareVisible = ref(false)
 const minutesVisible = ref(false)
 /** 协同编辑：开启后走正文 Yjs（A2a WebSocket），关掉后回到单人 HTTP 保存。 */
-const collabOn = ref(false)
+const collabOn = ref(getCollabDefaultOn())
 /** 正文 Yjs 协同会话。旧 HTML 级 crdtDoc 旁路已只读，本按钮不再调用它。 */
 const liveSession = ref<LiveCollabSession | null>(null)
 const liveYDoc = shallowRef<YDoc | null>(null)
@@ -211,7 +219,10 @@ const policyFrozen = ref(false)
 const policyVisible = ref(false)
 const readingNote = ref('')
 const neighborPrev = ref('')
+const commentComposerDisabled = computed(() => props.canEdit === false && props.viewerCanComment !== true)
+const watchingDoc = ref(false)
 const neighborNext = ref('')
+const siblingList = ref<{ id: string; title: string; nodeType: string }[]>([])
 const otherTabOpen = ref(false)
 const tabSession = typeof sessionStorage === 'undefined' ? '' : sessionStorage.getItem('mm.tab') || `${Date.now()}`
 if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('mm.tab')) sessionStorage.setItem('mm.tab', tabSession)
@@ -372,6 +383,42 @@ const scrollMemoryKey = computed(() => `doc:${props.documentId}`)
 const route = useRoute()
 const router = useRouter()
 const commentFocus = computed(() => String(router.currentRoute.value.query.comment || ''))
+const focusBlockId = computed(() => String(router.currentRoute.value.query.block || '').trim())
+const focusQuote = computed(() => String(router.currentRoute.value.query.quote || '').trim())
+
+function focusQueryBlock() {
+  const id = focusBlockId.value
+  const quote = focusQuote.value
+  if (!id && !quote) return
+  const tryFocus = (attempt = 0) => {
+    let el: HTMLElement | null = null
+    if (id) el = document.querySelector(`[data-block-id="${CSS.escape(id)}"]`) as HTMLElement | null
+    if (!el && quote) {
+      const nodes = Array.from(document.querySelectorAll('.ProseMirror [data-block-id], .doc-body [data-block-id], .editor-content [data-block-id]')) as HTMLElement[]
+      el = nodes.find((n) => (n.textContent || '').includes(quote)) || null
+      if (!el) {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+        let node: Node | null = walker.nextNode()
+        while (node) {
+          if ((node.textContent || '').includes(quote)) {
+            el = (node.parentElement as HTMLElement | null)
+            break
+          }
+          node = walker.nextNode()
+        }
+      }
+    }
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      el.classList.add('is-ask-focus')
+      window.setTimeout(() => el.classList.remove('is-ask-focus'), 2400)
+      return
+    }
+    if (attempt < 12) window.setTimeout(() => tryFocus(attempt + 1), 200)
+  }
+  tryFocus()
+}
+
 watch(commentFocus, (id) => {
   if (id) sidebarTab.value = 'comments'
 }, { immediate: true })
@@ -405,17 +452,57 @@ function discardLocalDraft() {
   void draftKeeper.clear(draftKey())
 }
 
+async function requestAccess() {
+  if (!props.projectId || !props.documentId) {
+    ElMessage.warning('缺少项目或文档，无法申请权限')
+    return
+  }
+  try {
+    await requestDocumentAccess(props.projectId, props.documentId)
+    ElMessage.success('已提交访问申请，等待管理员处理')
+  } catch (err) {
+    ElMessage.error(`申请失败：${(err as Error)?.message ?? '未知错误'}`)
+  }
+}
+
+async function toggleDocWatch() {
+  if (!props.projectId || !props.documentId) return
+  try {
+    if (watchingDoc.value) {
+      await unwatchDocument(props.projectId, props.documentId)
+      watchingDoc.value = false
+      ElMessage.success('已取消订阅')
+    } else {
+      await watchDocument(props.projectId, props.documentId)
+      watchingDoc.value = true
+      ElMessage.success('已订阅文档变更')
+    }
+  } catch (err) {
+    ElMessage.error(`订阅失败：${(err as Error)?.message ?? '未知错误'}`)
+  }
+}
+
 async function loadNeighbors() {
   neighborPrev.value = ''
   neighborNext.value = ''
+  siblingList.value = []
+  watchingDoc.value = false
   if (!props.projectId || !props.nodeId) return
+  if (props.documentId) {
+    try {
+      const rows = await listDocWatches(props.projectId)
+      watchingDoc.value = rows.some((r) => r.docId === props.documentId)
+    } catch { /* ignore */ }
+  }
   try {
     const row = await getNeighbors(props.projectId, props.nodeId)
     const nav = neighborsForSurface('doc', row.prevId || '', row.nextId || '')
     neighborPrev.value = nav.prevId
     neighborNext.value = nav.nextId
+    siblingList.value = Array.isArray(row.siblings) ? row.siblings : []
   } catch {
     neighborPrev.value = ''
+    siblingList.value = []
   }
 }
 
@@ -567,6 +654,7 @@ function stopLiveCollab() {
 async function toggleCollab() {
   if (collabOn.value) {
     stopLiveCollab()
+    setCollabDefaultOn(false)
     ElMessage.info('已退出协同模式')
     return
   }
@@ -577,6 +665,7 @@ async function toggleCollab() {
   }
   const started = await startLiveCollab(token, createCollabYDoc())
   if (started) {
+    setCollabDefaultOn(true)
     ElMessage.success(collabWritable.value ? '已进入协同模式' : '已进入只读协同模式')
   } else {
     ElMessage.error('协同模式开启失败')
@@ -822,12 +911,31 @@ async function refreshBlockPermissionGuard(attempt = 0) {
       canWrite: actor.canWrite,
       permissions,
     })
+    specialPermissionBlocks.value = rows
+      .filter((row) => normalizeBlockPermission(row.permission || '') !== '')
+      .map((row) => ({
+        id: row.id,
+        label: (row.contentText || '').trim().slice(0, 40) || row.blockType || row.id.slice(0, 8),
+        permission: normalizeBlockPermission(row.permission || ''),
+      }))
   } catch {
     setBlockPermissionGuardState(editor, {
       role: actor.role,
       canWrite: actor.canWrite,
     })
   }
+}
+
+
+
+function focusSpecialPermissionBlock(blockId: string) {
+  selectedBlockId.value = blockId
+  selectedBlockPermission.value = ''
+  selectedBlockPermHint.value = ''
+  selectedBlockPermNeedsSave.value = false
+  lastPermissionTabBlockId.value = blockId
+  sidebarTab.value = 'permission'
+  void loadBlockPermission(blockId)
 }
 
 async function onBlockPermissionChange(permission: string) {
@@ -1501,6 +1609,11 @@ function onOpenBaseNode(e: Event) {
   if (nodeId) emit('open-node', nodeId)
 }
 
+
+watch([() => props.documentId, focusBlockId, focusQuote], () => {
+  if (focusBlockId.value || focusQuote.value) nextTick(() => focusQueryBlock())
+})
+
 onMounted(() => {
   if (typeof localStorage !== 'undefined' && tabSession) {
     let open: Record<string, string> = {}
@@ -1579,10 +1692,10 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
       />
       <!-- 路径只显示到父级：最后一级就是右侧的大标题，重复展示会显得冗余 -->
       <div
-        v-if="neighborPrev || neighborNext"
+        v-if="neighborPrev || neighborNext || siblingList.length > 1"
         class="doc-nav"
         role="group"
-        aria-label="相邻文档"
+        aria-label="同级文档切换（上一篇/下一篇）"
       >
         <button
           type="button"
@@ -1604,7 +1717,24 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
           <span>下一篇</span>
           <el-icon aria-hidden="true"><ArrowRight /></el-icon>
         </button>
+        <el-dropdown v-if="siblingList.length > 1" trigger="click" @command="(id: string) => emit('open-node', id)">
+          <button type="button" class="doc-nav__btn" aria-label="同级文档列表">
+            <span>同级</span>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="s in siblingList"
+                :key="s.id"
+                :command="s.id"
+                :disabled="s.id === nodeId"
+              >{{ s.title }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
+      <button type="button" class="doc-view__crumb-item" @click="toggleDocWatch">{{ watchingDoc ? '取消订阅' : '订阅变更' }}</button>
+      <button type="button" class="doc-view__crumb-item" @click="requestAccess">请求权限</button>
       <button v-if="quote" type="button" class="doc-view__crumb-item" @click="saveHighlight">保存划线</button>
       <nav v-if="crumbTrail.length" class="doc-view__crumb">
         <template v-for="(item, index) in crumbTrail" :key="item.id">
@@ -1870,11 +2000,28 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
                 :saving="permSaving"
                 :unavailable="selectedBlockPermHint"
                 :needs-save="selectedBlockPermNeedsSave"
+                :doc-role-label="permissionActor.role"
                 @change="onBlockPermissionChange"
               />
-              <p v-else class="doc-view__permission-empty">
-                在正文中选中一个块，这里会显示该块的权限设置。
-              </p>
+              <div v-else class="doc-view__permission-empty">
+                <p>在正文中选中一个块，这里会显示该块的权限设置。</p>
+                <p class="doc-view__permission-inherit">
+                  当前文档角色：{{ permissionActor.role || '未知' }}（{{ permissionActor.canWrite ? '可编辑' : '只读' }}）。块级权限叠在此之上。
+                </p>
+                <div v-if="specialPermissionBlocks.length" class="doc-view__permission-special">
+                  <p>本页已单独设权的块（{{ specialPermissionBlocks.length }}）</p>
+                  <button
+                    v-for="row in specialPermissionBlocks"
+                    :key="row.id"
+                    type="button"
+                    class="doc-view__permission-special-item"
+                    @click="focusSpecialPermissionBlock(row.id)"
+                  >
+                    <span>{{ row.label }}</span>
+                    <small>{{ describeBlockPermission(row.permission) }}</small>
+                  </button>
+                </div>
+              </div>
             </div>
           </el-tab-pane>
           <el-tab-pane name="tasks">
@@ -1912,7 +2059,19 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
               :quote="quote"
               :anchor-from="anchorFrom"
               :anchor-to="anchorTo"
+              :readonly="commentComposerDisabled"
               @quoted="quote = ''; anchorFrom = -1; anchorTo = -1"
+            />
+          </el-tab-pane>
+          <el-tab-pane name="network">
+            <template #label>
+              <el-icon class="doc-view__tab-icon"><Connection /></el-icon>网络
+            </template>
+            <KnowledgeNetworkPanel
+              :project-id="projectId"
+              :document-id="documentId"
+              :node-id="nodeId"
+              @open-doc="(id) => emit('open-related', id)"
             />
           </el-tab-pane>
           <el-tab-pane name="backrefs">

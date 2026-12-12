@@ -1,4 +1,6 @@
-import { apiRequest, formRequest } from './http'
+import { apiRequest, formRequest, getToken } from './http'
+import { hashMediaFile } from '../utils/hashMediaFile'
+import { attachmentUploadTooLarge } from '../utils/uploadLimits'
 import type { DocProperties, DocComment, KnowledgeNode, KnowledgeShare } from './knowledge'
 
 // 知识库 5.0 的接口封装：模板属性、属性看板、评论增强、任务块、
@@ -217,6 +219,34 @@ export function previewImport(projectId: string, filename: string, content: stri
     method: 'POST',
     body: { filename, content },
   })
+}
+
+
+/**
+ * 转在线文档前的统一预检：与附件上传同一套体积上限，并对每个文件走 /media/check。
+ * 不上传正文；只为对齐「仅存附件」路径的闸门。
+ */
+export async function preflightKnowledgeImportFiles(files: File[]): Promise<void> {
+  const token = getToken()
+  if (!token) throw new Error('未登录，不能导入')
+  for (const file of files) {
+    const tooLarge = attachmentUploadTooLarge(file.size)
+    if (tooLarge) throw new Error(`${file.name}：${tooLarge}`)
+    const sha256 = await hashMediaFile(file)
+    const res = await fetch('/api/media/check', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ sha256, mediaType: 'import' }),
+    })
+    if (!res.ok) {
+      // 预检接口失败不静默放行：与附件上传一致，必须先过闸门。
+      const text = await res.text().catch(() => '')
+      throw new Error(`${file.name}：预检失败（${res.status}${text ? ' ' + text.slice(0, 80) : ''}）`)
+    }
+  }
 }
 
 /** 批量导入：一次上传多个文件，逐个返回结果。 */

@@ -384,6 +384,32 @@ func (h *KnowledgeHandler) SetShareAllowList(ctx context.Context, c *app.Request
 // ---------------------------------------------------------------- 标签词库
 
 // ListTagDict 列出业务词库。
+
+// UpdateShareEmbedOrigins 设置分享嵌入域名白名单（条 67）。
+func (h *KnowledgeHandler) UpdateShareEmbedOrigins(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	shareID, ok := parseID(c, "shareId")
+	if !ok {
+		return
+	}
+	var body struct {
+		EmbedOrigins string `json:"embedOrigins"`
+	}
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	share, err := h.svc.UpdateShareEmbedOrigins(uid, shareID, body.EmbedOrigins)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, share)
+}
+
+
 func (h *KnowledgeHandler) ListTagDict(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)
 	if !ok {

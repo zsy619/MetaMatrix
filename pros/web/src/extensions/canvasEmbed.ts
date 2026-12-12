@@ -48,7 +48,7 @@ export const CanvasEmbed = Node.create({
   },
 
   renderHTML({ node, HTMLAttributes }) {
-    const icon = node.attrs.canvasType === 'doc' ? '📄' : '🎨'
+    const icon = node.attrs.canvasType === 'doc' ? '📄' : '🖼️'
     return [
       'div',
       mergeAttributes(HTMLAttributes, {

@@ -94,3 +94,24 @@ func TestUpdatePermissionPreservesStoredValue(t *testing.T) {
 		t.Fatalf("stored = %q", row.Permission)
 	}
 }
+
+func TestBlockPermissionHidden(t *testing.T) {
+	if perm, err := NormalizeBlockPermission("confidential"); err != nil || perm != BlockPermHidden {
+		t.Fatalf("Normalize hidden = %q %v", perm, err)
+	}
+	if CanEditBlockContent(BlockPermHidden, "editor", true) {
+		t.Fatal("editor should not edit hidden")
+	}
+	if !CanEditBlockContent(BlockPermHidden, "owner", true) {
+		t.Fatal("owner should edit hidden")
+	}
+	if CanViewBlockContent(BlockPermHidden, "viewer") || CanViewBlockContent(BlockPermHidden, "editor") {
+		t.Fatal("viewer/editor should not view hidden")
+	}
+	if !CanViewBlockContent(BlockPermHidden, "admin") {
+		t.Fatal("admin should view hidden")
+	}
+	if !CanViewBlockContent(BlockPermReadonly, "viewer") {
+		t.Fatal("readonly still visible")
+	}
+}

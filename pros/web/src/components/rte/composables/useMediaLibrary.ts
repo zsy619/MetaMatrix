@@ -1,4 +1,4 @@
-import { computed, ref, type ShallowRef } from 'vue'
+import { computed, ref, watch, type ShallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { Editor } from '@tiptap/core'
 import {
@@ -14,6 +14,7 @@ import { imageReplaceSide } from '../../../utils/rteRound5'
 import { NodeSelection } from '@tiptap/pm/state'
 import { getToken } from '../../../api/http'
 import { uploadMediaFile } from '../../../api/mediaUpload'
+import { listMediaReferenceView } from '../../../api/knowledge'
 import {
   ensureMediaThumb,
   markMediaThumbError,
@@ -41,7 +42,16 @@ export function useMediaLibrary(deps: {
   imageCompressOnInsert: { value: boolean }
   onOpened?: () => void
   onClosed?: () => void
+  /** 知识库项目：上传走项目白名单。 */
+  projectId?: { value: string | null | undefined } | (() => string | null | undefined)
 }) {
+  function mediaProjectId(): string | undefined {
+    const raw = deps.projectId
+    if (!raw) return undefined
+    const v = typeof raw === 'function' ? raw() : raw.value
+    return v || undefined
+  }
+
 type ImageDialogTab = 'personal' | 'external'
 type ImageCategory = { id: string; name: string }
 type StoredImage = {
@@ -61,6 +71,8 @@ const imageSidebarKey = ref<'all' | 'uncategorized' | string>('all')
 const imageCategories = ref<ImageCategory[]>([])
 const imageAssets = ref<StoredImage[]>([])
 const imageSelectedIds = ref<Set<string>>(new Set())
+const imageRefDocs = ref<{ title: string; nodeId?: string; docId?: string }[]>([])
+const imageRefsLoading = ref(false)
 const imageSelectAll = ref(false)
 const imageExternalUrls = ref('')
 const imageFileInputRef = ref<HTMLInputElement | null>(null)
@@ -326,7 +338,7 @@ async function imageSrcWithinPolicy(file: File): Promise<string | null> {
   }
   if (getToken()) {
     try {
-      const stored = await uploadMediaFile(file, { mediaType: 'image' })
+      const stored = await uploadMediaFile(file, { mediaType: 'image', projectId: mediaProjectId() })
       return stored.insertedPath
     } catch (error) {
       rteToast('error', `${error instanceof Error ? error.message : '图片上传失败'}，已保留本地预览`)
@@ -580,7 +592,7 @@ async function persistAvFile(file: File, kind: 'video' | 'audio') {
     return src
   }
   try {
-    const stored = await uploadMediaFile(file, { mediaType: kind })
+    const stored = await uploadMediaFile(file, { mediaType: kind, projectId: mediaProjectId() })
     return stored.insertedPath
   } catch (error) {
     rteToast('error', error instanceof Error ? error.message : '上传失败')
@@ -659,8 +671,39 @@ const audioPicker = createAvPicker({
 const videoDialogOpen = computed(() => videoPicker.open)
 const audioDialogOpen = computed(() => audioPicker.open)
 
-  return {
+  
+function assetIdFromSrc(src: string | undefined): string {
+  if (!src) return ''
+  const m = String(src).match(/\/media\/([0-9a-fA-F-]{36})/)
+  return m?.[1] || ''
+}
+
+watch([imageSelectedIds, () => mediaProjectId()], () => { void refreshImageRefDocs() })
+
+async function refreshImageRefDocs() {
+  imageRefDocs.value = []
+  const pid = mediaProjectId()
+  if (!pid) return
+  const selected = imageAssets.value.filter((a) => imageSelectedIds.value.has(a.id))
+  const assetId = assetIdFromSrc(selected[0]?.src)
+  if (!assetId) return
+  imageRefsLoading.value = true
+  try {
+    const rows = await listMediaReferenceView(pid)
+    const hit = rows.find((r) => r.assetId === assetId)
+    imageRefDocs.value = hit?.docs || []
+  } catch {
+    imageRefDocs.value = []
+  } finally {
+    imageRefsLoading.value = false
+  }
+}
+
+return {
     imageDialogOpen,
+    imageRefDocs,
+    imageRefsLoading,
+
     imageDialogTab,
     imageSidebarKey,
     imageCategories,

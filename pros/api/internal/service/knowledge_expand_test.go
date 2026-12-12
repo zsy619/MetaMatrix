@@ -44,6 +44,7 @@ type docPolicySQLite struct {
 	DocID          uuid.UUID  `gorm:"type:uuid;not null;uniqueIndex:uniq_kb_doc_policies_doc"`
 	Classification string     `gorm:"type:varchar(16);not null;default:'public'"`
 	Frozen         bool       `gorm:"not null;default:false"`
+	LegalHold      bool       `gorm:"not null;default:false"`
 	RetentionDays  int        `gorm:"not null;default:0"`
 	ReviewStage    string     `gorm:"type:varchar(16);not null;default:'draft'"`
 	PublishAt      *time.Time `gorm:""`
@@ -110,6 +111,8 @@ type catalogViewSQLite struct {
 	Query     string    `gorm:"type:varchar(255);not null;default:''"`
 	FolderID  string    `gorm:"type:varchar(64);not null;default:''"`
 	Layout    string    `gorm:"type:varchar(16);not null;default:'list'"`
+	Shared     bool     `gorm:"not null;default:false"`
+	Subscribed bool     `gorm:"not null;default:false"`
 	CreatedAt time.Time `gorm:"not null"`
 	UpdatedAt time.Time `gorm:"not null"`
 }
@@ -304,7 +307,7 @@ func TestExpandStateRoundTrip(t *testing.T) {
 	if err != nil || !pref.Digest {
 		t.Fatalf("pref = %+v err=%v", pref, err)
 	}
-	view, err := svc.SaveCatalogView(owner, project.ID, "本周", "tag:重点", "f1", "board")
+	view, err := svc.SaveCatalogView(owner, project.ID, "本周", "tag:重点", "f1", "board", false, false)
 	if err != nil || view.Layout != "board" {
 		t.Fatalf("view = %+v err=%v", view, err)
 	}

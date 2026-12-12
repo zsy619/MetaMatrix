@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { shareRoleLabel } from '../../utils/kbRoleLabels'
 import { Clock, CopyDocument, Delete, Link, QuestionFilled } from '@element-plus/icons-vue'
 import {
   createNodeShare,
@@ -8,13 +9,15 @@ import {
   listShares,
   revokeNodeShare,
   revokeShare,
+  updateNodeShareEmbedOrigins,
   updateNodeSharePassword,
+  updateShareEmbedOrigins,
   updateSharePassword,
+  setNodeShareAllowList,
+  type KnowledgeShare,
 } from '../../api/knowledge'
 import { setShareAllowList } from '../../api/knowledge_v5'
-import { setNodeShareAllowList } from '../../api/knowledge'
 import { listSpaceMembers, type SpaceMember } from '../../api/knowledge_v6'
-import type { KnowledgeShare } from '../../api/knowledge'
 import {
   SHARE_EXPORT_FORMATS,
   createShareWithExportPolicy,
@@ -56,6 +59,11 @@ const passwordStrength = computed(() => scoreSharePassword(password.value))
 const passwordHint = computed(() => sharePasswordHint(password.value))
 /** 是否允许复制正文（分享页禁用复制与导出）。 */
 const allowCopy = ref(true)
+const maxViews = ref(0)
+const passwordFailLimit = ref(5)
+/** 可见性三档：互联网 / 组织内 / 指定人。 */
+const shareScope = ref<'internet' | 'org' | 'users'>('internet')
+const scopeAllowUsers = ref('')
 /**
  * 访客可用的导出格式白名单。
  *
@@ -147,9 +155,10 @@ const busy = ref(false)
 /** 二维码（076）：扫码在手机上打开分享页。 */
 const qrOf = ref<Record<string, string>>({})
 /** 白名单输入（071）。 */
+const embedInput = ref<Record<string, string>>({})
 const allowInput = ref<Record<string, string>>({})
 
-const roleLabel: Record<string, string> = { view: '只读', comment: '可评论', edit: '可编辑' }
+const roleLabel: Record<string, string> = { view: shareRoleLabel('view'), comment: shareRoleLabel('comment'), edit: shareRoleLabel('edit') }
 
 /** 分享目标：节点分享走节点接口，文档分享走文档接口。 */
 const isNodeShare = computed(() => Boolean(props.nodeId && props.projectId))
@@ -198,6 +207,7 @@ async function load() {
       : await listShares(props.documentId!)
     for (const share of shares.value) {
       allowInput.value[share.id] = share.allowUsers ?? ''
+      fillEmbedInput(share)
       void loadQr(share.token)
     }
   } catch {
@@ -230,6 +240,42 @@ async function loadQr(token: string) {
   }
 }
 
+
+function fillEmbedInput(share: KnowledgeShare) {
+  embedInput.value[share.id] = embedInput.value[share.id] ?? share.embedOrigins ?? ''
+}
+
+async function copyEmbedCode(share: KnowledgeShare) {
+  const code = share.embed || ''
+  if (!code) return
+  try {
+    await navigator.clipboard.writeText(code)
+    ElMessage.success('已复制 iframe')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+async function saveEmbedOrigins(share: KnowledgeShare) {
+  const raw = (embedInput.value[share.id] ?? share.embedOrigins ?? '').trim()
+  try {
+    let updated: KnowledgeShare
+    if (props.nodeId && props.projectId) {
+      updated = await updateNodeShareEmbedOrigins(props.projectId, props.nodeId, share.id, raw)
+    } else if (props.documentId) {
+      updated = await updateShareEmbedOrigins(props.documentId, share.id, raw)
+    } else {
+      return
+    }
+    const idx = shares.value.findIndex((s) => s.id === share.id)
+    if (idx >= 0) shares.value[idx] = { ...shares.value[idx], ...updated }
+    embedInput.value[share.id] = updated.embedOrigins || ''
+    ElMessage.success(updated.embedOrigins ? '嵌入白名单已保存' : '已禁止嵌入')
+  } catch {
+    ElMessage.error('嵌入白名单保存失败')
+  }
+}
+
 async function saveAllowList(share: KnowledgeShare) {
   const users = allowInput.value[share.id] ?? share.allowUsers ?? ''
   try {
@@ -256,12 +302,20 @@ async function create() {
       ElMessage.warning(pwdError)
       return
     }
+    if (shareScope.value === 'users' && !scopeAllowUsers.value.trim()) {
+      ElMessage.warning('指定人分享请填写用户 ID（逗号分隔）')
+      return
+    }
     const input = {
       role: effectiveRole.value,
       // 有效期按本地时间选择，这里换算成 UTC 交给服务端，避免时区偏移。
       expiresAt: expiresAt.value ? new Date(expiresAt.value).toISOString() : null,
       password: pwd,
       allowCopy: allowCopy.value,
+      scope: shareScope.value,
+      allowUsers: shareScope.value === 'users' ? scopeAllowUsers.value.trim() : undefined,
+      maxViews: Number(maxViews.value) || 0,
+      passwordFailLimit: Number(passwordFailLimit.value) || 0,
     }
     if (isNodeShare.value) {
       await createNodeShare(props.projectId!, props.nodeId!, input)
@@ -515,6 +569,12 @@ onMounted(load)
                   placeholder="用户 ID，逗号分隔（留空表示公开）"
                 />
                 <el-button size="small" text type="primary" @click="saveAllowList(share)">保存</el-button>
+              </div>
+              <div class="share__allow">
+                <span class="share__allow-label">嵌入域名</span>
+                <el-input v-model="embedInput[share.id]" />
+                <el-button size="small" text type="primary" @click="saveEmbedOrigins(share)">保存</el-button>
+                <el-button v-if="share.embed" size="small" text @click="copyEmbedCode(share)">复制 iframe</el-button>
               </div>
               <div class="share__ops">
                 <el-popover placement="bottom" :width="220" trigger="click">

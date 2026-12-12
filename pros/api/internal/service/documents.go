@@ -1187,6 +1187,12 @@ func (s *DocumentsService) Update(ownerID, docID uuid.UUID, in UpdateDocumentInp
 			if err != nil {
 				return err
 			}
+			// 条 50：若客户端把 hidden 占位又存回来，先合并库内原文，避免覆盖机密。
+			if hiddenIDs, herr := loadHiddenBlockIDs(tx, docID); herr != nil {
+				return herr
+			} else if len(hiddenIDs) > 0 {
+				in.CurrentData = RestoreRedactedHiddenBlocksInPayload([]byte(doc.CurrentData), in.CurrentData, hiddenIDs)
+			}
 			if err := GuardLockedBlockMutations(tx, docID, in.CurrentData, role, canWrite); err != nil {
 				return err
 			}
@@ -1257,6 +1263,28 @@ func (s *DocumentsService) Update(ownerID, docID uuid.UUID, in UpdateDocumentInp
 	if errors.Is(err, ErrSaveConflict) {
 		if fresh := s.reloadDoc(ownerID, docID); fresh != nil {
 			doc = fresh
+		}
+	}
+	if err == nil {
+		// 知识库订阅：文档保存成功后通知订阅者（站内通知）。
+		NotifyDocWatchers(s.db, ownerID, docID)
+		title := ""
+		if doc != nil {
+			title = doc.Title
+		}
+		var node model.KnowledgeNode
+		if s.db.Where("document_id = ?", docID).Select("project_id", "space_id", "title").First(&node).Error == nil {
+			if title == "" {
+				title = node.Title
+			}
+			NotifySavedSearchSubscribers(s.db, ownerID, node.ProjectID, docID, title)
+			if node.SpaceID != nil {
+				// DocumentService 不直接持有 KnowledgeService；用轻量 HTTP 触发不可行，这里写库侧旁路。
+				FireSpaceWebhookDB(s.db, *node.SpaceID, "doc.saved", map[string]any{
+					"docId": docID.String(),
+					"title": title,
+				})
+			}
 		}
 	}
 	return doc, err

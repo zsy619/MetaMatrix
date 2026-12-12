@@ -9,6 +9,7 @@ import (
 	"mime"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -74,6 +75,8 @@ type SaveInput struct {
 	MediaType    string
 	MimeType     string
 	CategoryID   string
+	// ProjectID 非空时按该项目白名单校验扩展名。
+	ProjectID    string
 	Body         io.Reader
 }
 
@@ -139,7 +142,7 @@ func (s *Service) Save(ctx context.Context, userID uuid.UUID, in SaveInput) (Ass
 	ext := SanitizeExt(in.OriginalName)
 	// 危险扩展名拦截（共享方案 §15.4 安全验收：上传文件必须进行类型限制）。
 	// 媒体分类只区分 image/audio/video/file，这里再补一层「可执行脚本」黑名单。
-	if err := checkExtensionAllowed(ext); err != nil {
+	if err := CheckExtensionAllowedForProject(in.ProjectID, ext); err != nil {
 		return AssetView{}, err
 	}
 	// 扩展名黑名单挡不住「改名的可执行文件」和「声明成 text/html 的假图片」：
@@ -151,6 +154,11 @@ func (s *Service) Save(ctx context.Context, userID uuid.UUID, in SaveInput) (Ass
 	}
 	if err := VerifyContent(head, ext, mediaType, in.MimeType); err != nil {
 		return AssetView{}, err
+	}
+	if ProjectVirusScanEnabled(in.ProjectID) {
+		if err := ScanUploadBytes(in.OriginalName, head, nil); err != nil {
+			return AssetView{}, err
+		}
 	}
 	rel, sha, size, err := s.writeHashed(userID.String(), mediaType, ext, body)
 	if err != nil {
@@ -291,6 +299,19 @@ type ReadResult struct {
 	Range   ByteRange
 	Partial bool
 	Body    io.ReadCloser
+}
+
+// OpenOwned 供知识库等可信内部调用：已鉴权到具体用户后直接打开对象，不验下载签名。
+func (s *Service) OpenOwned(ctx context.Context, userID, id uuid.UUID) (ReadResult, error) {
+	row, err := s.Store.Get(ctx, userID, id)
+	if err != nil {
+		return ReadResult{}, err
+	}
+	f, size, err := s.openBlob(ctx, row.StorageDisk, row.StoragePath)
+	if err != nil {
+		return ReadResult{}, err
+	}
+	return ReadResult{Mime: row.MimeType, Name: row.OriginalName, Size: size, Body: f}, nil
 }
 
 func (s *Service) Open(ctx context.Context, userID, id uuid.UUID, expRaw, sig, rangeHeader string) (ReadResult, error) {
@@ -513,6 +534,124 @@ func cleanName(name string) string {
 	return base
 }
 
+
+var (
+	mediaAllowMu       sync.RWMutex
+	mediaAllowlist     map[string]bool            // 全局兜底（兼容旧调用）
+	projectAllowlists  map[string]map[string]bool // projectID -> ext set；优先于全局
+	projectVirusScanOff map[string]bool            // projectID -> 跳过病毒扫描
+)
+
+func normalizeExtList(exts []string) map[string]bool {
+	if len(exts) == 0 {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, e := range exts {
+		e = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(e), "."))
+		if e != "" {
+			out[e] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// SetAllowlist 设置全局扩展名白名单；空=仅黑名单模式。
+func SetAllowlist(exts []string) {
+	mediaAllowMu.Lock()
+	defer mediaAllowMu.Unlock()
+	mediaAllowlist = normalizeExtList(exts)
+}
+
+// SetProjectAllowlist 设置某项目的白名单；空切片=该项目关闭白名单。
+func SetProjectAllowlist(projectID string, exts []string) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return
+	}
+	mediaAllowMu.Lock()
+	defer mediaAllowMu.Unlock()
+	if projectAllowlists == nil {
+		projectAllowlists = map[string]map[string]bool{}
+	}
+	list := normalizeExtList(exts)
+	if list == nil {
+		delete(projectAllowlists, projectID)
+		return
+	}
+	projectAllowlists[projectID] = list
+}
+
+// SetProjectVirusScan 控制项目是否在上传时跑 ScanUploadBytes；enabled=false 时跳过。
+func SetProjectVirusScan(projectID string, enabled bool) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return
+	}
+	mediaAllowMu.Lock()
+	defer mediaAllowMu.Unlock()
+	if projectVirusScanOff == nil {
+		projectVirusScanOff = map[string]bool{}
+	}
+	if enabled {
+		delete(projectVirusScanOff, projectID)
+		return
+	}
+	projectVirusScanOff[projectID] = true
+}
+
+// ProjectVirusScanEnabled 默认 true；显式关闭的项目返回 false。
+func ProjectVirusScanEnabled(projectID string) bool {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return true
+	}
+	mediaAllowMu.RLock()
+	defer mediaAllowMu.RUnlock()
+	if projectVirusScanOff == nil {
+		return true
+	}
+	return !projectVirusScanOff[projectID]
+}
+
+// GetAllowlist 返回全局白名单副本；nil 表示未启用。
+func GetAllowlist() []string {
+	mediaAllowMu.RLock()
+	defer mediaAllowMu.RUnlock()
+	if mediaAllowlist == nil {
+		return nil
+	}
+	out := make([]string, 0, len(mediaAllowlist))
+	for e := range mediaAllowlist {
+		out = append(out, e)
+	}
+	return out
+}
+
+// GetProjectAllowlist 返回项目白名单；无项目策略时回落全局。
+func GetProjectAllowlist(projectID string) []string {
+	mediaAllowMu.RLock()
+	defer mediaAllowMu.RUnlock()
+	var src map[string]bool
+	if projectID != "" && projectAllowlists != nil {
+		src = projectAllowlists[projectID]
+	}
+	if src == nil {
+		src = mediaAllowlist
+	}
+	if src == nil {
+		return nil
+	}
+	out := make([]string, 0, len(src))
+	for e := range src {
+		out = append(out, e)
+	}
+	return out
+}
+
 // blockedExtensions 是禁止上传的可执行 / 脚本类扩展名。
 //
 // 依据共享技术方案 §15.4「上传文件必须进行权限验证和文件类型限制」。
@@ -529,8 +668,13 @@ var blockedExtensions = map[string]bool{
 // ErrExtensionBlocked 表示上传文件的扩展名在黑名单里。
 var ErrExtensionBlocked = errors.New("file extension is not allowed")
 
-// checkExtensionAllowed 检查扩展名是否被允许。
-func checkExtensionAllowed(ext string) error {
+// CheckExtensionAllowed 检查扩展名（全局白名单）。
+func CheckExtensionAllowed(ext string) error {
+	return CheckExtensionAllowedForProject("", ext)
+}
+
+// CheckExtensionAllowedForProject 按项目白名单检查；无项目策略时用全局。
+func CheckExtensionAllowedForProject(projectID, ext string) error {
 	ext = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
 	if ext == "" || ext == "bin" {
 		return nil
@@ -538,5 +682,20 @@ func checkExtensionAllowed(ext string) error {
 	if blockedExtensions[ext] {
 		return fmt.Errorf("%w: .%s", ErrExtensionBlocked, ext)
 	}
+	mediaAllowMu.RLock()
+	defer mediaAllowMu.RUnlock()
+	var list map[string]bool
+	if projectID != "" && projectAllowlists != nil {
+		list = projectAllowlists[projectID]
+	}
+	if list == nil {
+		list = mediaAllowlist
+	}
+	if list != nil && !list[ext] {
+		return fmt.Errorf("%w: .%s not in allowlist", ErrExtensionBlocked, ext)
+	}
 	return nil
 }
+
+func checkExtensionAllowed(ext string) error { return CheckExtensionAllowed(ext) }
+

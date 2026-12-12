@@ -163,7 +163,9 @@ export function reconcileSheetCells(sheet: SheetData): SheetCellReconcileResult 
       if (!sameValue(next, value)) coercedCells += 1
       cells[key] = next
     }
-    return { id: row.id, cells }
+    const next = { id: row.id, cells } as typeof row
+    if (row.visibility === 'restricted') next.visibility = 'restricted'
+    return next
   })
   return {
     sheet: { ...sheet, fields, rows },

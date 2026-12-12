@@ -1,3 +1,4 @@
+<!-- 版本列表：服务端按 VersionKeep / 空间 versionRetainCount 裁剪旧快照；附件节点另见「替换附件文件」。 -->
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'

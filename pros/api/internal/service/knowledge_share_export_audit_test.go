@@ -34,7 +34,7 @@ func TestShareExportAttemptRecordsEventWithoutProjectOnShare(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	share, err := svc.CreateShareWith(owner, docID, CreateShareInput{Role: "view"})
+	share, err := svc.CreateShareWith(owner, docID, CreateShareInput{Role: "view", AllowCopy: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestShareExportAttemptRecordsProjectEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	share, err := svc.CreateShareWith(owner, *node.DocumentID, CreateShareInput{Role: "view"})
+	share, err := svc.CreateShareWith(owner, *node.DocumentID, CreateShareInput{Role: "view", AllowCopy: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestShareExportAttemptRecordsBlockedEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	share, err := svc.CreateShareWith(owner, *node.DocumentID, CreateShareInput{Role: "view"})
+	share, err := svc.CreateShareWith(owner, *node.DocumentID, CreateShareInput{Role: "view", AllowCopy: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestShareExportAttemptRejectsVisitorOutsideAllowList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	share, err := svc.CreateShareWith(owner, *node.DocumentID, CreateShareInput{Role: "view"})
+	share, err := svc.CreateShareWith(owner, *node.DocumentID, CreateShareInput{Role: "view", AllowCopy: true})
 	if err != nil {
 		t.Fatal(err)
 	}

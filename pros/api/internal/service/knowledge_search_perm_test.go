@@ -144,3 +144,100 @@ func TestSearchPermissionKeepsNodeOnlyHits(t *testing.T) {
 		t.Fatalf("node-only hit dropped: kept=%d dropped=%d", len(kept), dropped)
 	}
 }
+
+
+// 问答语料须与检索一致：私有节点与 secret 密级对普通成员不可见（条 77）。
+func TestAskSpaceHidesPrivateAndSecret(t *testing.T) {
+	db, owner, project, svc := openSearchPermSQLite(t)
+	privateDoc := seedSearchPermDoc(t, db, owner, project.ID, "私有预算关键词")
+	secretDoc := seedSearchPermDoc(t, db, owner, project.ID, "密级预算关键词")
+	openDoc := seedSearchPermDoc(t, db, owner, project.ID, "公开预算关键词")
+
+	// 把私有文档节点标为 private
+	if err := db.Model(&knowledgeNodeSQLite{}).
+		Where("document_id = ?", privateDoc).
+		Updates(map[string]any{"visibility": "private", "allowed_users": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&docPolicySQLite{
+		ID: uuid.New(), ProjectID: project.ID, DocID: secretDoc,
+		Classification: "secret", ReviewStage: "draft", UpdatedAt: time.Now(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	member := uuid.New()
+	if err := db.Create(&knowledgeMemberSQLite{
+		ID: uuid.New(), ProjectID: project.ID, UserID: member, Role: SpaceRoleViewer,
+		CreatedBy: owner, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := uuid.New()
+	if err := db.Create(&knowledgeMemberSQLite{
+		ID: uuid.New(), ProjectID: project.ID, UserID: admin, Role: SpaceRoleAdmin,
+		CreatedBy: owner, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 直接测文档级过滤
+	var docs []model.CanvasDocument
+	if err := db.Where("id IN ?", []uuid.UUID{privateDoc, secretDoc, openDoc}).Find(&docs).Error; err != nil {
+		t.Fatal(err)
+	}
+	kept := svc.filterAskDocsByPermission(member, docs)
+	ids := map[string]bool{}
+	for _, d := range kept {
+		ids[d.ID.String()] = true
+	}
+	if ids[privateDoc.String()] || ids[secretDoc.String()] {
+		t.Fatalf("viewer kept private/secret: %v", ids)
+	}
+	if !ids[openDoc.String()] {
+		t.Fatalf("viewer lost open doc: %v", ids)
+	}
+	adminKept := svc.filterAskDocsByPermission(admin, docs)
+	adminIDs := map[string]bool{}
+	for _, d := range adminKept {
+		adminIDs[d.ID.String()] = true
+	}
+	if !adminIDs[secretDoc.String()] {
+		t.Fatalf("admin should see secret: %v", adminIDs)
+	}
+	if adminIDs[privateDoc.String()] {
+		t.Fatalf("admin must not see private node without allow list: %v", adminIDs)
+	}
+
+	// askSpace 端到端：成员只能答到公开文档
+	pid := project.ID
+	answers, err := svc.askSpace(member, &pid, "预算关键词", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range answers {
+		if a.DocumentID == privateDoc.String() || a.DocumentID == secretDoc.String() {
+			t.Fatalf("askSpace leaked %s title=%s", a.DocumentID, a.Title)
+		}
+	}
+	foundOpen := false
+	for _, a := range answers {
+		if a.DocumentID == openDoc.String() {
+			foundOpen = true
+		}
+	}
+	if !foundOpen {
+		t.Fatalf("askSpace missed open doc, answers=%d", len(answers))
+	}
+
+	// 跨项目：member 只能看到自己有权项目；secret/private 仍拦
+	answersGlobal, err := svc.askSpace(member, nil, "预算关键词", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range answersGlobal {
+		if a.DocumentID == privateDoc.String() || a.DocumentID == secretDoc.String() {
+			t.Fatalf("AskGlobal leaked %s", a.DocumentID)
+		}
+	}
+}

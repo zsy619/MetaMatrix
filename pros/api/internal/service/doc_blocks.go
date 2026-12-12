@@ -32,6 +32,10 @@ func (s *DocBlockService) ListBlocks(actorID, docID uuid.UUID) ([]model.DocBlock
 		Order("ordinal ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	_, decision, _ := NewKnowledgeService(s.db).ResolveDocAccess(actorID, docID, AccessRead)
+	for i := range rows {
+		redactDocBlockRowForRole(&rows[i], decision.Role)
+	}
 	return rows, nil
 }
 
@@ -48,6 +52,8 @@ func (s *DocBlockService) GetBlock(actorID, docID, blockID uuid.UUID) (*model.Do
 		}
 		return nil, err
 	}
+	_, decision, _ := NewKnowledgeService(s.db).ResolveDocAccess(actorID, docID, AccessRead)
+	redactDocBlockRowForRole(&row, decision.Role)
 	return &row, nil
 }
 

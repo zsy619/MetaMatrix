@@ -54,6 +54,11 @@ export function createShareWithExportPolicy(
     password?: string
     allowCopy?: boolean
     allowedExports?: ShareExportFormat[]
+    scope?: 'internet' | 'org' | 'users'
+    allowUsers?: string
+    maxViews?: number
+    passwordFailLimit?: number
+    oneTime?: boolean
   },
 ) {
   return apiRequest<{ id: string; token: string; allowedExports?: string }>(

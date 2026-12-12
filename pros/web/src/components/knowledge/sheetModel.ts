@@ -25,9 +25,13 @@ export type SheetField = {
   width?: number
 }
 
+export type SheetRowVisibility = 'space' | 'restricted'
+
 export type SheetRow = {
   id: string
   cells: Record<string, SheetCellValue>
+  /** 条 56：纯知识表行级可见范围；缺省或 space 表示空间内可见。 */
+  visibility?: SheetRowVisibility
 }
 
 export type SheetFilterOp = 'contains' | 'notContains' | 'is' | 'isNot' | 'empty' | 'notEmpty' | 'gt' | 'gte' | 'lt' | 'lte'
@@ -62,6 +66,8 @@ export type SheetData = {
   fields: SheetField[]
   rows: SheetRow[]
   views: SheetView[]
+  /** 条 56：行可见范围镜像，防止 migrate/重建行对象时丢掉 visibility。 */
+  rowVisibility?: Record<string, string>
 }
 
 export type FieldTypeMeta = {
@@ -175,6 +181,67 @@ export function emptySheet(): SheetData {
   }
 }
 
+/** 行 key：优先 id，否则 #序号（与后端 sheetRowKey 对齐）。 */
+export function sheetRowKey(row: { id?: string }, index: number): string {
+  const id = String(row.id || '').trim()
+  return id || `#${index}`
+}
+
+/** 旧版 {columns, rows: string[][]} 数组行无法稳定标识，不支持行级可见范围设置。 */
+export function sheetSupportsRowVisibilityKeys(raw: unknown): boolean {
+  const rows = (raw as { rows?: unknown } | null)?.rows
+  if (!Array.isArray(rows) || !rows.length) return false
+  return rows.some(
+    (row) =>
+      !!row &&
+      typeof row === 'object' &&
+      !Array.isArray(row) &&
+      typeof (row as { id?: unknown }).id === 'string' &&
+      String((row as { id: string }).id).trim() !== '',
+  )
+}
+
+export function normalizeSheetRowVisibility(value: unknown): SheetRowVisibility | undefined {
+  return value === 'restricted' ? 'restricted' : undefined
+}
+
+function resolveRowVisibility(
+  row: { id?: string; visibility?: unknown },
+  index: number,
+  mirror: Record<string, string>,
+): SheetRowVisibility | undefined {
+  const explicit = normalizeSheetRowVisibility(row.visibility)
+  if (explicit) return explicit
+  const key = sheetRowKey(row, index)
+  if (mirror[key] === 'restricted') return 'restricted'
+  if (mirror[`#${index}`] === 'restricted') return 'restricted'
+  return undefined
+}
+
+export function buildSheetRowVisibilityMirror(rows: SheetRow[]): Record<string, string> | undefined {
+  const out: Record<string, string> = {}
+  rows.forEach((row, index) => {
+    if (row.visibility === 'restricted') out[sheetRowKey(row, index)] = 'restricted'
+  })
+  return Object.keys(out).length ? out : undefined
+}
+
+/** 保存前序列化：行上带 visibility，并重建 rowVisibility 镜像。 */
+export function toSheetSavePayload(data: SheetData): SheetData {
+  const rows: SheetRow[] = data.rows.map((row) => {
+    const next: SheetRow = { id: row.id, cells: { ...row.cells } }
+    if (row.visibility === 'restricted') next.visibility = 'restricted'
+    return next
+  })
+  const mirror = buildSheetRowVisibilityMirror(rows)
+  return {
+    fields: data.fields.map((field) => ({ ...field, options: field.options ? [...field.options] : undefined })),
+    rows,
+    views: data.views,
+    ...(mirror ? { rowVisibility: mirror } : {}),
+  }
+}
+
 /** 兼容旧版 { columns: string[], rows: string[][] } 结构。 */
 export function migrateSheet(raw: unknown): SheetData {
   const data = raw as Partial<SheetData> & { columns?: string[]; legacyRows?: string[][] }
@@ -198,13 +265,28 @@ export function migrateSheet(raw: unknown): SheetData {
     return { fields, rows, views: [view] }
   }
   const fields = data.fields
-  const rows = (Array.isArray(data.rows) ? data.rows : []).map((row) => ({
-    id: row.id || uid('r'),
-    cells: row.cells || {},
-  }))
+  const mirror: Record<string, string> = {}
+  if (data.rowVisibility && typeof data.rowVisibility === 'object') {
+    for (const [key, value] of Object.entries(data.rowVisibility)) {
+      if (typeof value === 'string') mirror[key] = value
+    }
+  }
+  const rows = (Array.isArray(data.rows) ? data.rows : []).map((row, index) => {
+    const id = row.id || uid('r')
+    const visibility = resolveRowVisibility({ id, visibility: row.visibility }, index, mirror)
+    const next: SheetRow = { id, cells: row.cells || {} }
+    if (visibility) next.visibility = visibility
+    return next
+  })
   const views = Array.isArray(data.views) && data.views.length ? data.views : [createView('grid', '表格视图')]
   if (!rows.length) rows.push(createRow(fields))
-  return { fields, rows, views }
+  const nextMirror = buildSheetRowVisibilityMirror(rows)
+  return {
+    fields,
+    rows,
+    views,
+    ...(nextMirror ? { rowVisibility: nextMirror } : {}),
+  }
 }
 
 /** 单元格转成可读文本（筛选、搜索、看板卡片用）。 */

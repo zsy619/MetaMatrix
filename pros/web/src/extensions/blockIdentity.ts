@@ -47,6 +47,8 @@ export const IDENTITY_ATTR_TYPES = [
   'audio',
   'linkCard',
   'mermaidBlock',
+  'diagramBlock',
+  'queryBlock',
   'echartsBlock',
   'canvasEmbed',
   'tianziGrid',

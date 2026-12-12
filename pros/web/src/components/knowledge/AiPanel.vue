@@ -73,9 +73,18 @@ async function ask() {
   }
 }
 
-/** 跳到出处文档（062）。 */
-function openSource(documentId: string) {
-  window.location.href = `/projects/${props.projectId}/knowledge/docs/${documentId}`
+/** 跳到出处文档；有块级引用时带上 block / from / to 定位参数。 */
+function openSource(item: KnowledgeAnswer) {
+  const citation = item.citations?.find((c) => c.blockId || c.quote) || item.citations?.[0]
+  const q = new URLSearchParams()
+  if (citation?.blockId) q.set('block', citation.blockId)
+  if (citation && citation.start >= 0 && citation.end > citation.start) {
+    q.set('from', String(citation.start))
+    q.set('to', String(citation.end))
+  }
+  if (citation?.quote) q.set('quote', citation.quote.slice(0, 120))
+  const suffix = q.toString() ? `?${q.toString()}` : ''
+  window.location.href = `/projects/${props.projectId}/knowledge/docs/${item.documentId}${suffix}`
 }
 
 watch(() => props.documentId, load)
@@ -106,6 +115,9 @@ onMounted(load)
         <el-radio-button value="space">本空间</el-radio-button>
         <el-radio-button value="global">全部项目</el-radio-button>
       </el-radio-group>
+      <p v-if="scope === 'global'" class="ai__scope-hint">
+        跨项目问答：结果只来自当前用户有权访问的项目/文档，不能看到无权内容。
+      </p>
       <el-input
         v-model="question"
         size="small"
@@ -115,10 +127,13 @@ onMounted(load)
       <el-button size="small" type="primary" :loading="asking" @click="ask">检索</el-button>
       <ul v-if="answers.length" class="ai__answers">
         <li v-for="item in answers" :key="item.documentId">
-          <div class="ai__answer-title" @click="openSource(item.documentId)">
+          <div class="ai__answer-title" @click="openSource(item)">
             {{ item.title }}
           </div>
           <div class="ai__answer-snippet">{{ item.snippet }}</div>
+          <div v-if="item.citations?.length" class="ai__answer-cite">
+            引用：{{ item.citations[0]?.quote || '已定位' }}{{ item.citations[0]?.blockId ? ' · 块 ' + item.citations[0].blockId.slice(0, 8) : '' }}
+          </div>
           <div class="ai__answer-meta">
             <span v-if="item.source">出处：{{ item.source }}</span>
             <span v-if="item.confidence">
@@ -174,6 +189,13 @@ onMounted(load)
   color: var(--mm-muted, #86909c);
   line-height: 1.5;
 }
+.ai__answer-cite {
+  font-size: 11px;
+  color: var(--mm-blue, #1677ff);
+  margin-top: 2px;
+  cursor: pointer;
+}
+.ai__answer-title { cursor: pointer; }
 .ai__answer-meta {
   display: flex; gap: 8px;
   font-size: 11px; color: var(--mm-muted, #86909c); margin-top: 2px;
@@ -184,5 +206,12 @@ onMounted(load)
   font-size: 12px;
   color: var(--mm-muted, #86909c);
   margin: 0;
+}
+
+.ai__scope-hint {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+  line-height: 1.4;
 }
 </style>

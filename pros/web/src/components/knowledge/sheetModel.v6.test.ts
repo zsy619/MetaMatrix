@@ -6,9 +6,12 @@ import {
   defaultFilterOp,
   evaluateFormula,
   matchesFilter,
+  migrateSheet,
   parseCSV,
+  sheetSupportsRowVisibilityKeys,
   summaryValues,
   toCSV,
+  toSheetSavePayload,
   type SheetRow,
 } from './sheetModel'
 
@@ -83,5 +86,48 @@ describe('defaultFilterOp 与 notContains', () => {
     const row: SheetRow = { id: 'r1', cells: { n: '示例任务' } }
     expect(matchesFilter(row, { fieldId: 'n', op: 'notContains', value: '示例' })).toBe(false)
     expect(matchesFilter(row, { fieldId: 'n', op: 'notContains', value: '其他' })).toBe(true)
+  })
+})
+
+
+describe('条 56 sheet row visibility', () => {
+  it('migrateSheet 保留行 visibility 与 rowVisibility 镜像', () => {
+    const sheet = migrateSheet({
+      fields: [{ id: 'f1', name: '名称', type: 'text' }],
+      rows: [
+        { id: 'r1', cells: { f1: '公开' } },
+        { id: 'r2', cells: { f1: '秘密' } },
+      ],
+      views: [],
+      rowVisibility: { r2: 'restricted' },
+    })
+    expect(sheet.rows.find((r) => r.id === 'r2')?.visibility).toBe('restricted')
+    expect(sheet.rows.find((r) => r.id === 'r1')?.visibility).toBeUndefined()
+    expect(sheet.rowVisibility?.r2).toBe('restricted')
+  })
+
+  it('toSheetSavePayload 不丢掉 restricted，并重建镜像', () => {
+    const sheet = migrateSheet({
+      fields: [{ id: 'f1', name: '名称', type: 'text' }],
+      rows: [
+        { id: 'r1', cells: { f1: 'a' }, visibility: 'restricted' },
+        { id: 'r2', cells: { f1: 'b' } },
+      ],
+      views: [],
+    })
+    const payload = toSheetSavePayload(sheet)
+    expect(payload.rows[0]?.visibility).toBe('restricted')
+    expect(payload.rows[1]?.visibility).toBeUndefined()
+    expect(payload.rowVisibility).toEqual({ r1: 'restricted' })
+  })
+
+  it('旧版数组行判定为不支持行可见范围', () => {
+    expect(sheetSupportsRowVisibilityKeys({ columns: ['a'], rows: [['x']] })).toBe(false)
+    expect(
+      sheetSupportsRowVisibilityKeys({
+        fields: [{ id: 'f1', name: 'a', type: 'text' }],
+        rows: [{ id: 'r1', cells: { f1: 'x' } }],
+      }),
+    ).toBe(true)
   })
 })

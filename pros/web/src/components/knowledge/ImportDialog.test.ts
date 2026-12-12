@@ -3,13 +3,14 @@
  * 文件导入面板：在线文档 / 文件附件 双模式。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import ImportDialog from './ImportDialog.vue'
 
 vi.mock('../../api/knowledge_v5', () => ({
   importKnowledgeFiles: vi.fn(),
   importKnowledgeMediaNode: vi.fn(),
   previewImport: vi.fn(),
+  preflightKnowledgeImportFiles: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('../../api/mediaUpload', () => ({
   uploadMediaFile: vi.fn(),
@@ -17,6 +18,14 @@ vi.mock('../../api/mediaUpload', () => ({
 vi.mock('../../api/knowledge', () => ({
   importFeishuDocs: vi.fn(),
   importFeishuSpace: vi.fn(),
+  importNotionZip: vi.fn(),
+  createKbImportJob: vi.fn().mockResolvedValue({ id: 'job-1', status: 'running' }),
+  updateKbImportJob: vi.fn().mockResolvedValue({ id: 'job-1', status: 'succeeded' }),
+  listKbImportJobs: vi.fn().mockResolvedValue([]),
+  resumeKbImportJob: vi.fn(),
+  cancelKbImportJob: vi.fn(),
+  createKnowledgeNode: vi.fn(),
+  saveNodeData: vi.fn(),
 }))
 
 const stubs = {
@@ -60,6 +69,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    await flushPromises()
     expect(importKnowledgeFiles).toHaveBeenCalled()
   })
 
@@ -79,6 +89,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    await flushPromises()
     expect(uploadMediaFile).toHaveBeenCalled()
     expect(importKnowledgeMediaNode).toHaveBeenCalledWith(
       'p1',
@@ -104,6 +115,7 @@ describe('文件导入面板', () => {
     // 图片默认就是「图片」模式，界面提示不插入文档
     expect(wrapper.text()).toContain('图片会作为图片文件上传，直接预览，不插入任何文档')
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    await flushPromises()
     expect(importKnowledgeMediaNode).toHaveBeenCalledWith(
       'p1',
       expect.objectContaining({ title: 'shot.png', path: '/media/m2', mimeType: 'image/png', spaceId: null }),
@@ -122,6 +134,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    await flushPromises()
     expect(importKnowledgeFiles).toHaveBeenCalledWith('p1', expect.any(Array), null, 'space-9')
   })
 
@@ -140,6 +153,7 @@ describe('文件导入面板', () => {
     })
     const button = wrapper.findAll('button').filter((b) => b.text() === '导入飞书文档')[0]
     await button.trigger('click')
+    await flushPromises()
     expect(importFeishuDocs).toHaveBeenCalledWith(
       'p1',
       ['https://a.feishu.cn/docx/aaa', 'https://a.feishu.cn/docx/bbb'],
@@ -161,6 +175,7 @@ describe('文件导入面板', () => {
     })
     const button = wrapper.findAll('button').filter((b) => b.text() === '导入知识空间')[0]
     await button.trigger('click')
+    await flushPromises()
     expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', null, null)
   })
 
@@ -174,6 +189,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '开始导入')[0].trigger('click')
+    await flushPromises()
     expect(importKnowledgeFiles).toHaveBeenCalledWith('p1', expect.any(Array), 'folder-1', null)
     expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
       expect.objectContaining({ id: 'n1', nodeType: 'doc' }),
@@ -196,6 +212,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '导入飞书文档')[0].trigger('click')
+    await flushPromises()
     expect(importFeishuDocs).toHaveBeenCalledWith(
       'p1',
       ['https://a.feishu.cn/docx/aaa'],
@@ -226,6 +243,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '导入飞书文档')[0].trigger('click')
+    await flushPromises()
     expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
       expect.objectContaining({ id: 'n1', title: '成功篇' }),
     ])
@@ -250,6 +268,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '导入知识空间')[0].trigger('click')
+    await flushPromises()
     expect(importFeishuSpace).toHaveBeenCalledWith('p1', 'https://a.feishu.cn/wiki/spc123', 'folder-1', null)
     expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
       expect.objectContaining({ id: 'att-1', title: '合同.pdf', nodeType: 'attachment' }),
@@ -276,6 +295,7 @@ describe('文件导入面板', () => {
       global: { stubs },
     })
     await wrapper.findAll('button').filter((b) => b.text() === '导入知识空间')[0].trigger('click')
+    await flushPromises()
     expect(wrapper.emitted('imported')?.[0]?.[0]).toEqual([
       expect.objectContaining({ id: 'att-1', nodeType: 'attachment', title: '合同.pdf' }),
     ])

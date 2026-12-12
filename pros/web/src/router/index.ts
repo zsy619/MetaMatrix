@@ -70,6 +70,12 @@ const routes = [
     meta: { scrollable: true },
   },
   {
+    path: '/site/:slug?',
+    name: 'knowledge-public-site',
+    component: () => import('../views/PublicSiteView.vue'),
+    meta: { public: true },
+  },
+  {
     path: '/share/:token',
     name: 'share',
     component: () => import('../views/ShareView.vue'),
@@ -94,6 +100,12 @@ const routes = [
     path: '/projects/:projectId/knowledge/templates',
     name: 'knowledge-templates',
     component: () => import('../views/TemplateCenterView.vue'),
+    meta: { scrollable: true, requiresAuth: true },
+  },
+  {
+    path: '/projects/:projectId/knowledge/reading-report',
+    name: 'knowledge-reading-report',
+    component: () => import('../views/ReadingReportView.vue'),
     meta: { scrollable: true, requiresAuth: true },
   },
   {

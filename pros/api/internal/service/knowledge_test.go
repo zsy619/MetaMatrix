@@ -19,6 +19,7 @@ type knowledgeNodeSQLite struct {
 	ParentID     *uuid.UUID `gorm:"type:uuid"`
 	NodeType     string     `gorm:"type:varchar(16);not null"`
 	DocumentID   *uuid.UUID `gorm:"type:uuid"`
+	TargetNodeID *uuid.UUID `gorm:"type:uuid;index"`
 	Title        string     `gorm:"type:varchar(255);not null"`
 	CreatedBy    uuid.UUID  `gorm:"type:uuid;index"`
 	SortOrder    int        `gorm:"not null;default:0"`

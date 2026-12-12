@@ -38,7 +38,7 @@ export function useKnowledgeDocs(projectId: () => string) {
           byId.set(d.id, {
             documentId: d.id,
             title: d.title,
-            icon: d.canvasType === 'doc' ? '📄' : '🎨',
+            icon: d.canvasType === 'doc' ? '📄' : '🖼️',
             canvasType: d.canvasType,
           })
         }

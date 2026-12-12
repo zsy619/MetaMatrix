@@ -339,12 +339,17 @@ export function cellPreview(value: unknown): string {
 export function cloneSheet(sheet: SheetData): SheetData {
   return {
     fields: sheet.fields.map((field) => ({ ...field, options: field.options ? [...field.options] : undefined })),
-    rows: sheet.rows.map((row) => ({ id: row.id, cells: { ...row.cells } })),
+    rows: sheet.rows.map((row) => {
+      const next = { id: row.id, cells: { ...row.cells } } as typeof row
+      if (row.visibility === 'restricted') next.visibility = 'restricted'
+      return next
+    }),
     views: sheet.views.map((view) => ({
       ...view,
       filters: [...(view.filters || [])],
       filterJoin: view.filterJoin,
     })),
+    ...(sheet.rowVisibility ? { rowVisibility: { ...sheet.rowVisibility } } : {}),
   }
 }
 
@@ -830,10 +835,16 @@ export function pushSheetFromPayload(payload: DatabaseBlockPayload, tree: SheetD
     groupBy: view.groupBy && ids.has(view.groupBy) ? view.groupBy : view.groupBy,
     filterJoin: view.filterJoin,
   }))
+  const rows = payload.sheet.rows.map((row) => {
+    const next = { id: row.id, cells: { ...row.cells } } as (typeof payload.sheet.rows)[number]
+    if (row.visibility === 'restricted') next.visibility = 'restricted'
+    return next
+  })
   return {
     fields: payload.sheet.fields.map((field) => ({ ...field, options: field.options ? [...field.options] : undefined })),
-    rows: payload.sheet.rows.map((row) => ({ id: row.id, cells: { ...row.cells } })),
+    rows,
     views,
+    ...(payload.sheet.rowVisibility ? { rowVisibility: { ...payload.sheet.rowVisibility } } : {}),
   }
 }
 

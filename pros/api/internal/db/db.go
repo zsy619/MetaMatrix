@@ -107,6 +107,8 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&model.KnowledgeNode{},
 		// 知识库（项目下的知识空间）：一个项目可以有多个，目录树按它分组。
 		&model.KnowledgeSpace{},
+		&model.KnowledgeSpaceGroup{},
+		&model.KnowledgeSpaceGroupMember{},
 		// 知识库反向引用：@ 文档 mention / 画布嵌入块的出向索引。
 		&model.PageReference{},
 		// 知识库 2.0：模板、页面属性、评论、变更事件、最近浏览。
@@ -141,6 +143,10 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&model.DocBlock{},
 		&model.DocBlockRevision{},
 		&model.DocBlockRef{},
+		&model.KnowledgeDocSurface{},
+		&model.KnowledgeFlashcard{},
+		&model.KnowledgeFlashcardReview{},
+		&model.KnowledgePDFAnnotation{},
 		&model.KnowledgeChunk{},
 		// 知识库 5.0：评论已读位与业务标签词库。
 		&model.DocCommentRead{},
@@ -157,6 +163,10 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&model.BaseRecord{},
 		&model.BaseRecordGrant{},
 		&model.BaseRecordComment{},
+		&model.BaseRecordShare{},
+		&model.BaseStatusSpan{},
+		&model.BaseExternalSource{},
+		&model.BaseCellPresence{},
 		&model.BaseRecordValue{},
 		&model.BaseView{},
 		&model.BaseViewPref{},
@@ -348,6 +358,13 @@ func ensureKnowledgeSpaceSchema(gdb *gorm.DB) error {
 	stmts := []string{
 		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS archived_at timestamptz`,
 		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS default_template_id varchar(64) NOT NULL DEFAULT ''`,
+		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false`,
+		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS trash_retain_days integer NOT NULL DEFAULT 0`,
+		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS cover_url varchar(512) NOT NULL DEFAULT ''`,
+		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS theme_color varchar(32) NOT NULL DEFAULT ''`,
+		`ALTER TABLE kb_spaces ADD COLUMN IF NOT EXISTS viewer_can_comment boolean NOT NULL DEFAULT false`,
+		`ALTER TABLE kb_nodes ADD COLUMN IF NOT EXISTS target_node_id uuid`,
+		`CREATE INDEX IF NOT EXISTS idx_kb_nodes_target ON kb_nodes (target_node_id)`,
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS one_time boolean NOT NULL DEFAULT false`,
 		`ALTER TABLE kb_shares ADD COLUMN IF NOT EXISTS consumed boolean NOT NULL DEFAULT false`,
 		`ALTER TABLE kb_nodes ADD COLUMN IF NOT EXISTS space_id uuid`,

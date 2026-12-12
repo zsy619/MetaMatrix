@@ -145,6 +145,12 @@
       "model": "DocProperty"
     },
     {
+      "name": "kb_doc_surfaces",
+      "domain": "kb",
+      "purpose": "文档的页面/白板模式与演示帧",
+      "model": "KnowledgeDocSurface"
+    },
+    {
       "name": "kb_doc_versions",
       "domain": "kb",
       "purpose": "文档历史版本快照（可读可对比）",
@@ -161,6 +167,18 @@
       "domain": "kb",
       "purpose": "知识库变更事件流",
       "model": "KnowledgeEvent"
+    },
+    {
+      "name": "kb_flashcard_reviews",
+      "domain": "kb",
+      "purpose": "闪卡复习事件",
+      "model": "KnowledgeFlashcardReview"
+    },
+    {
+      "name": "kb_flashcards",
+      "domain": "kb",
+      "purpose": "间隔重复闪卡",
+      "model": "KnowledgeFlashcard"
     },
     {
       "name": "kb_members",
@@ -186,6 +204,12 @@
       "domain": "kb",
       "purpose": "个人在空间内的通知偏好（只收提及、免打扰、摘要）",
       "model": "KnowledgeNotifyPref"
+    },
+    {
+      "name": "kb_pdf_annotations",
+      "domain": "kb",
+      "purpose": "PDF 批注及回链到文档块",
+      "model": "KnowledgePDFAnnotation"
     },
     {
       "name": "kb_personal_highlights",
@@ -229,6 +253,18 @@
       "domain": "kb",
       "purpose": "文档与节点分享链接",
       "model": "KnowledgeShare"
+    },
+    {
+      "name": "kb_space_group_members",
+      "domain": "kb",
+      "purpose": "知识空间用户组成员",
+      "model": "KnowledgeSpaceGroupMember"
+    },
+    {
+      "name": "kb_space_groups",
+      "domain": "kb",
+      "purpose": "知识空间内的用户组",
+      "model": "KnowledgeSpaceGroup"
     },
     {
       "name": "kb_spaces",
@@ -279,10 +315,22 @@
       "model": "BaseApp"
     },
     {
+      "name": "base_cell_presences",
+      "domain": "base",
+      "purpose": "表格单元格在场光标",
+      "model": "BaseCellPresence"
+    },
+    {
       "name": "base_event_outboxes",
       "domain": "base",
       "purpose": "多维表格事件发件箱",
       "model": "BaseEventOutbox"
+    },
+    {
+      "name": "base_external_sources",
+      "domain": "base",
+      "purpose": "外部 JSON 数据源",
+      "model": "BaseExternalSource"
     },
     {
       "name": "base_field_formulas",
@@ -345,6 +393,12 @@
       "model": "BaseRecordReverseLink"
     },
     {
+      "name": "base_record_shares",
+      "domain": "base",
+      "purpose": "单条记录的只读分享",
+      "model": "BaseRecordShare"
+    },
+    {
       "name": "base_record_values",
       "domain": "base",
       "purpose": "记录的类型化投影值",
@@ -355,6 +409,12 @@
       "domain": "base",
       "purpose": "多维表格记录",
       "model": "BaseRecord"
+    },
+    {
+      "name": "base_status_spans",
+      "domain": "base",
+      "purpose": "单选字段的状态停留区间",
+      "model": "BaseStatusSpan"
     },
     {
       "name": "base_tables",

@@ -127,7 +127,14 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 	if projectID != nil {
 		q = q.Where("project_id = ?", *projectID)
 	} else {
-		q = q.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
+		ids, err := s.accessibleProjectIDs(ownerID)
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) == 0 {
+			return []KnowledgeSearchHit{}, nil
+		}
+		q = q.Where("project_id IN ?", ids)
 	}
 	if f.SpaceID != nil {
 		// 知识库内检索：只在该知识库的节点里找，
@@ -232,7 +239,8 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 
 	// 未挂进目录的文档也要能被搜到（跨类型检索）。
 	if query != "" || hasSyntax || dsl != nil {
-		docQ := db.Where("owner_user_id = ?", ownerID)
+		// 散落文档：按项目 ACL 收口（有权项目内可见），不再仅限本人 owner_user_id。
+		docQ := db
 		if dsl != nil {
 			// 散落文档没有节点行，按 kb_documents 的列重新编译一份条件。
 			clause, args := newSearchCompiler(s, fullText, true).compile(dsl)
@@ -260,7 +268,14 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 		if projectID != nil {
 			docQ = docQ.Where("project_id = ?", *projectID)
 		} else {
-			docQ = docQ.Where("project_id IN (SELECT id FROM core_projects WHERE owner_user_id = ?)", ownerID)
+			ids, err := s.accessibleProjectIDs(ownerID)
+			if err != nil {
+				return nil, err
+			}
+			if len(ids) == 0 {
+				return hits, nil
+			}
+			docQ = docQ.Where("project_id IN ?", ids)
 		}
 		docQ = s.excludeArchivedSpaces(docQ, true)
 		// 归档节点的文档不能从「未挂目录」这条路漏回来。
@@ -321,6 +336,7 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 	}
 
 	s.fillSpaceNames(hits)
+	s.fillFolderPaths(hits)
 	s.attachCommentAnchors(hits, matchTerm)
 
 	// 权限二次过滤：SQL 跑完到结果返回之间，成员资格 / 密级可能刚变。
@@ -329,6 +345,10 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 	if droppedByPermission > 0 {
 		log.Printf("knowledge search dropped %d hit(s) by permission for user %s", droppedByPermission, ownerID)
 	}
+
+	// 条 50：非所有者/管理员看不到 hidden 块——摘要剔除隐藏正文；
+	// 若关键词只命中隐藏段则丢掉该命中（标题/摘要/标签/评论命中仍保留）。
+	hits = s.redactSearchHitsForHiddenBlocks(ownerID, hits, matchTerms)
 
 	switch f.Sort {
 	case "word":

@@ -38,6 +38,10 @@ type KnowledgeCatalogView struct {
 	Query     string    `gorm:"type:varchar(255);not null;default:''" json:"query"`
 	FolderID  string    `gorm:"type:varchar(64);not null;default:''" json:"folderId"`
 	Layout    string    `gorm:"type:varchar(16);not null;default:'list'" json:"layout"`
+	// Shared 为 true 时，同项目其他成员只读可见该视图。
+	Shared    bool      `gorm:"not null;default:false" json:"shared"`
+	// Subscribed 为 true 时，匹配检索式的文档变更会通知视图所有者。
+	Subscribed bool     `gorm:"not null;default:false" json:"subscribed"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`
 	UpdatedAt time.Time `gorm:"type:timestamptz;not null" json:"updatedAt"`
 }
@@ -63,6 +67,7 @@ type KnowledgeDocPolicy struct {
 	DocID          uuid.UUID  `gorm:"type:uuid;not null;uniqueIndex:uniq_kb_doc_policies_doc" json:"docId"`
 	Classification string     `gorm:"type:varchar(16);not null;default:'public'" json:"classification"`
 	Frozen         bool       `gorm:"not null;default:false" json:"frozen"`
+	LegalHold      bool       `gorm:"not null;default:false" json:"legalHold"`
 	RetentionDays  int        `gorm:"not null;default:0" json:"retentionDays"`
 	ReviewStage    string     `gorm:"type:varchar(16);not null;default:'draft'" json:"reviewStage"`
 	PublishAt      *time.Time `gorm:"type:timestamptz" json:"publishAt,omitempty"`

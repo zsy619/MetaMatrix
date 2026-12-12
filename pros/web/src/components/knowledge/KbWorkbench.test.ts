@@ -7,14 +7,17 @@ const push = vi.fn(() => Promise.resolve())
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 
 const searchKnowledgeSpace = vi.fn()
+const searchAttachments = vi.fn()
 const createKnowledgeNode = vi.fn()
 vi.mock('../../api/knowledge', () => ({
   searchKnowledgeSpace: (...a: unknown[]) => searchKnowledgeSpace(...a),
+  searchAttachments: (...a: unknown[]) => searchAttachments(...a),
   createKnowledgeNode: (...a: unknown[]) => createKnowledgeNode(...a),
 }))
 const importKnowledgeFiles = vi.fn()
 vi.mock('../../api/knowledge_v5', () => ({
   importKnowledgeFiles: (...a: unknown[]) => importKnowledgeFiles(...a),
+  preflightKnowledgeImportFiles: vi.fn().mockResolvedValue(undefined),
 }))
 const listOpenComments = vi.fn()
 vi.mock('../../api/knowledgeWorkspace', () => ({
@@ -47,6 +50,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   listOpenComments.mockResolvedValue([])
   searchKnowledgeSpace.mockResolvedValue([])
+  searchAttachments.mockResolvedValue([])
   createKnowledgeNode.mockImplementation(async (_p: string, input: { title: string }) => ({ id: `n-${input.title}` }))
   importKnowledgeFiles.mockResolvedValue([{ filename: 'x', nodeId: 'x', title: 'x', error: '' }])
 })
@@ -88,7 +92,12 @@ describe('KbWorkbench', () => {
     await w.find('input[type="search"]').setValue('title:周报 计划')
     await w.find('form').trigger('submit')
     await flushPromises()
-    expect(searchKnowledgeSpace).toHaveBeenCalledWith('p1', { q: 'title:周报 计划', limit: 30 })
+    expect(searchKnowledgeSpace).toHaveBeenCalledWith('p1', {
+      q: 'title:周报 计划',
+      limit: 30,
+      includeArchived: false,
+    })
+    expect(searchAttachments).toHaveBeenCalledWith('p1', 'title:周报 计划', 30)
     const marks = w.findAll('mark').map((m) => m.text())
     expect(marks).toEqual(['周报', '计划'])
     expect(JSON.parse(localStorage.getItem('mm.kb.search-history.v1')!)).toEqual(['title:周报 计划'])

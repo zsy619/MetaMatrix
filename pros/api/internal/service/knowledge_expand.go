@@ -1,14 +1,23 @@
 package service
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"metamatrix/api/internal/middleware"
 	"metamatrix/api/internal/model"
 
 	"github.com/google/uuid"
@@ -18,6 +27,7 @@ import (
 
 var (
 	ErrDocFrozen       = errors.New("document frozen")
+	ErrDocLegalHold    = errors.New("document under legal hold")
 	ErrShareClassified = errors.New("classified document cannot be shared")
 	ErrReviewBlocked   = errors.New("review stage incomplete")
 )
@@ -206,7 +216,7 @@ func AdvanceReview(stage, action, owner, tags string) (string, error) {
 			return "review", nil
 		}
 	case "approve":
-		if stage == "review" {
+		if stage == "review" || stage == "pending" {
 			return "approve", nil
 		}
 	case "publish":
@@ -427,10 +437,186 @@ func ShareLockout(failures, max int) bool {
 	return max > 0 && failures >= max
 }
 
-// EmbedCode 生成分享页的 iframe 片段。
+// NormalizeEmbedOrigins 规范化嵌入域名白名单（条 67）：只保留 http(s) origin，去重，最多 12 个。
+func NormalizeEmbedOrigins(raw string) string {
+	parts := strings.Split(raw, ",")
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if !strings.HasPrefix(p, "http://") && !strings.HasPrefix(p, "https://") {
+			continue
+		}
+		// 去掉 path/query，只留 scheme://host[:port]
+		rest := p
+		if i := strings.Index(rest, "://"); i >= 0 {
+			hostPart := rest[i+3:]
+			if j := strings.IndexAny(hostPart, "/?#"); j >= 0 {
+				hostPart = hostPart[:j]
+			}
+			rest = rest[:i+3] + hostPart
+		}
+		if _, ok := seen[rest]; ok {
+			continue
+		}
+		seen[rest] = struct{}{}
+		out = append(out, rest)
+		if len(out) >= 12 {
+			break
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// EmbedFrameAncestors 生成 CSP frame-ancestors 值；空白名单表示禁止嵌入。
+func EmbedFrameAncestors(origins string) string {
+	origins = NormalizeEmbedOrigins(origins)
+	if origins == "" {
+		return "'none'"
+	}
+	return strings.ReplaceAll(origins, ",", " ")
+}
+
+// EmbedCode 生成分享页的 iframe 片段（条 67：带 sandbox，收紧嵌入能力）。
 func EmbedCode(url string) string {
 	url = strings.ReplaceAll(url, `"`, "%22")
-	return `<iframe src="` + url + `" title="分享" width="800" height="600" loading="lazy"></iframe>`
+	return `<iframe src="` + url + `" title="分享" width="800" height="600" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe>`
+}
+
+// PublicWebOrigin 解析 SPA 前端源（用于嵌入壳内层绝对地址）。
+// 优先 WEB_ORIGIN / PUBLIC_WEB_ORIGIN；否则取 CORS_ORIGINS 里非 API 主机的第一项。
+func PublicWebOrigin() string {
+	for _, key := range []string{"WEB_ORIGIN", "PUBLIC_WEB_ORIGIN"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return strings.TrimRight(v, "/")
+		}
+	}
+	origins := middleware.ParseCORSOrigins(os.Getenv("CORS_ORIGINS"))
+	pick := ""
+	for _, o := range origins {
+		lo := strings.ToLower(o)
+		if strings.Contains(lo, ".api.") || strings.Contains(lo, "://api.") {
+			continue
+		}
+		pick = o
+		break
+	}
+	if pick == "" && len(origins) > 0 {
+		pick = origins[0]
+	}
+	return strings.TrimRight(pick, "/")
+}
+
+const shareEmbedProofTTL = 15 * time.Minute
+const shareEmbedProofSkew = 60 * time.Second
+
+// 公开默认 JWT 密钥：可被推算，不能用来对外签发可复用的 embed proof。
+const shareEmbedDevJWTSecret = "metamatrix-dev-jwt-secret"
+
+const ShareEmbedProofMessageType = "mm-share-embed-proof"
+const ShareEmbedProofReadyType = "mm-share-embed-proof-ready"
+
+var (
+	shareEmbedEphemeral     []byte
+	shareEmbedEphemeralOnce sync.Once
+)
+
+func shareEmbedSigningSecret() []byte {
+	s := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+	if s != "" && s != shareEmbedDevJWTSecret {
+		return []byte("mm-share-embed|" + s)
+	}
+	// 空或开发默认值：改用进程内随机密钥，外部无法推算；重启后旧 proof 失效。
+	shareEmbedEphemeralOnce.Do(func() {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			b = []byte(fmt.Sprintf("fallback-%d", time.Now().UnixNano()))
+		}
+		shareEmbedEphemeral = b
+		log.Printf("knowledge embed: JWT_SECRET empty or default; using process-ephemeral HMAC key (proofs invalid after restart)")
+	})
+	out := make([]byte, 0, len("mm-share-embed|ephemeral|")+len(shareEmbedEphemeral))
+	out = append(out, []byte("mm-share-embed|ephemeral|")...)
+	out = append(out, shareEmbedEphemeral...)
+	return out
+}
+
+// ShareEmbedUsesEphemeralSecret 表示当前未配置生产 JWT_SECRET（空或开发默认值）。
+func ShareEmbedUsesEphemeralSecret() bool {
+	s := strings.TrimSpace(os.Getenv("JWT_SECRET"))
+	return s == "" || s == shareEmbedDevJWTSecret
+}
+
+// MakeShareEmbedProof 由嵌入壳签发短时 HMAC；内层经 postMessage 收取后再调 embed-check。
+func MakeShareEmbedProof(token string, now time.Time) (proof string, exp int64) {
+	token = strings.TrimSpace(token)
+	exp = now.Add(shareEmbedProofTTL).Unix()
+	mac := hmac.New(sha256.New, shareEmbedSigningSecret())
+	_, _ = mac.Write([]byte(token + "\n" + strconv.FormatInt(exp, 10)))
+	return hex.EncodeToString(mac.Sum(nil)), exp
+}
+
+// VerifyShareEmbedProof 校验壳签发的 ef/eexp；过期或篡改返回 false。
+func VerifyShareEmbedProof(token, proof, expRaw string, now time.Time) bool {
+	token = strings.TrimSpace(token)
+	proof = strings.ToLower(strings.TrimSpace(proof))
+	expRaw = strings.TrimSpace(expRaw)
+	if token == "" || proof == "" || expRaw == "" {
+		return false
+	}
+	exp, err := strconv.ParseInt(expRaw, 10, 64)
+	if err != nil {
+		return false
+	}
+	if now.After(time.Unix(exp, 0).Add(shareEmbedProofSkew)) {
+		return false
+	}
+	mac := hmac.New(sha256.New, shareEmbedSigningSecret())
+	_, _ = mac.Write([]byte(token + "\n" + expRaw))
+	want := hex.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(proof), []byte(want))
+}
+
+// ShareEmbedInnerURL 嵌入壳内层分享页地址；只带 embedded=1，proof 不进 URL（防从壳 HTML 的 iframe src 抄走复用）。
+func ShareEmbedInnerURL(token string) string {
+	token = strings.TrimSpace(token)
+	path := "/share/" + token + "?embedded=1"
+	if base := PublicWebOrigin(); base != "" {
+		return base + path
+	}
+	return path
+}
+
+// ShareEmbedPostMessageTarget 壳向内层 postMessage 的 targetOrigin；有前端源时锁定。
+// 推不出前端源时返回空串：壳脚本改用壳自身 location.origin（内层此时为同源相对地址），不再回落 "*"，
+// 避免内层被导航到其他源后壳仍把 proof 发给该窗口。
+func ShareEmbedPostMessageTarget() string {
+	if base := PublicWebOrigin(); base != "" {
+		return base
+	}
+	return ""
+}
+
+// EmbedCodeIfAllowed 仅当配置了嵌入白名单时返回 iframe 片段。
+// 嵌入地址走 API HTML 壳（带 CSP frame-ancestors），而不是 SPA 路由。
+func EmbedCodeIfAllowed(tokenOrPath, origins string) string {
+	if NormalizeEmbedOrigins(origins) == "" {
+		return ""
+	}
+	token := strings.TrimSpace(tokenOrPath)
+	token = strings.TrimPrefix(token, "/s/")
+	token = strings.TrimPrefix(token, "/share/")
+	if i := strings.IndexAny(token, "?#"); i >= 0 {
+		token = token[:i]
+	}
+	if token == "" {
+		return ""
+	}
+	// 经 nginx /api 反代到后端；HTML 响应带头 CSP，管得住父页面能否嵌入。
+	return EmbedCode("/api/knowledge/shares/" + token + "/frame")
 }
 
 // OneTimeOpen 一次性链接用过之后不能再打开。
@@ -611,6 +797,7 @@ func (s *KnowledgeService) PutDocPolicy(userID, projectID, docID uuid.UUID, in m
 	}
 	row.Classification = class
 	row.Frozen = in.Frozen
+	row.LegalHold = in.LegalHold
 	row.RetentionDays = in.RetentionDays
 	row.ReviewStage = stage
 	row.PublishAt = in.PublishAt
@@ -632,6 +819,9 @@ func (s *KnowledgeService) PutDocPolicy(userID, projectID, docID uuid.UUID, in m
 // GetDocPolicy 没有策略时返回公开、未冻结的默认值。
 func (s *KnowledgeService) GetDocPolicy(userID, projectID, docID uuid.UUID) (*model.KnowledgeDocPolicy, error) {
 	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	if err := s.AssertDocClassificationAccess(userID, docID); err != nil {
 		return nil, err
 	}
 	var row model.KnowledgeDocPolicy
@@ -992,7 +1182,7 @@ func (s *KnowledgeService) GetNotifyPref(userID, projectID uuid.UUID) (*model.Kn
 }
 
 // SaveCatalogView 保存一个会按检索式自动更新的视图。
-func (s *KnowledgeService) SaveCatalogView(userID, projectID uuid.UUID, name, query, folder, layout string) (*model.KnowledgeCatalogView, error) {
+func (s *KnowledgeService) SaveCatalogView(userID, projectID uuid.UUID, name, query, folder, layout string, shared bool, subscribed bool) (*model.KnowledgeCatalogView, error) {
 	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
@@ -1010,7 +1200,7 @@ func (s *KnowledgeService) SaveCatalogView(userID, projectID uuid.UUID, name, qu
 	} else if err != nil {
 		return nil, err
 	}
-	row.Query, row.FolderID, row.Layout, row.UpdatedAt = query, folder, CatalogLayout(layout), now
+	row.Query, row.FolderID, row.Layout, row.Shared, row.Subscribed, row.UpdatedAt = query, folder, CatalogLayout(layout), shared, subscribed, now
 	if fresh {
 		err = s.db.Create(&row).Error
 	} else {
@@ -1028,7 +1218,9 @@ func (s *KnowledgeService) ListCatalogViews(userID, projectID uuid.UUID) ([]mode
 		return nil, err
 	}
 	var rows []model.KnowledgeCatalogView
-	err := s.db.Where("user_id = ? AND project_id = ?", userID, projectID).Order("name ASC").Find(&rows).Error
+	// 自己的视图 + 同项目他人共享的视图，其他人可直接打开使用。
+	err := s.db.Where("project_id = ? AND (user_id = ? OR shared = ?)", projectID, userID, true).
+		Order("shared DESC").Order("name ASC").Find(&rows).Error
 	return rows, err
 }
 
@@ -1689,10 +1881,18 @@ func (s *KnowledgeService) ListDueRetention(userID, projectID uuid.UUID, now tim
 	return out, nil
 }
 
-// NeighborDocs 是同一父级里按排序相邻的两篇。
+// NeighborDocs 是同一父级里按排序相邻的两篇，并附带同级列表供下拉切换。
 type NeighborDocs struct {
-	PrevID string `json:"prevId"`
-	NextID string `json:"nextId"`
+	PrevID   string         `json:"prevId"`
+	NextID   string         `json:"nextId"`
+	Siblings []SiblingItem  `json:"siblings,omitempty"`
+}
+
+// SiblingItem 是同级节点条目。
+type SiblingItem struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	NodeType string `json:"nodeType"`
 }
 
 // Neighbors 返回同一父级、同一知识库里的上一篇和下一篇。
@@ -1726,7 +1926,18 @@ func (s *KnowledgeService) Neighbors(userID, projectID, nodeID uuid.UUID) (*Neig
 		ids = append(ids, row.ID.String())
 	}
 	prev, next := SiblingNav(ids, nodeID.String())
-	return &NeighborDocs{PrevID: prev, NextID: next}, nil
+	siblings := make([]SiblingItem, 0, len(rows))
+	for _, row := range rows {
+		title := strings.TrimSpace(row.Title)
+		if title == "" {
+			title = "未命名"
+		}
+		siblings = append(siblings, SiblingItem{ID: row.ID.String(), Title: title, NodeType: row.NodeType})
+		if len(siblings) >= 80 {
+			break
+		}
+	}
+	return &NeighborDocs{PrevID: prev, NextID: next, Siblings: siblings}, nil
 }
 
 func (s *KnowledgeService) forgetDocSideData(docID uuid.UUID) error {

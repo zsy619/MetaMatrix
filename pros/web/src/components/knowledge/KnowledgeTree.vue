@@ -1,12 +1,26 @@
 <script setup lang="ts">
+import {
+  ARCHIVE_SUCCESS,
+  ARCHIVE_VIEW_BANNER,
+  UNARCHIVE_MENU_LABEL,
+  UNARCHIVE_SUCCESS,
+} from '../../utils/kbArchiveVsPublish'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Odometer, Share } from '@element-plus/icons-vue'
 import * as knowledgeApi from '../../api/knowledge'
+import {
+  DEFAULT_KNOWLEDGE_SPACE_SEARCH_LIMIT,
+  buildKnowledgeSpaceSearchParams,
+  mergeAttachmentSearchHits,
+} from '../../utils/knowledgeSpaceSearch'
+import { defaultNodeIcon, iconForNode } from '../../utils/kbNodeIcon'
 import * as knowledgeApiV6 from '../../api/knowledge_v6'
 import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import { loadPinyin, pinyinImpl } from '../../utils/pinyinRuntime'
+import { KB_TREE_VIRTUAL_THRESHOLD, KB_SEARCH_HIT_ROW_HEIGHT, computeVirtualWindow, sliceVirtualWindow, pageWindow } from '../../utils/kbTreeVirtual'
+import { subscribeKbImportBackground } from '../../utils/kbImportBackground'
 import type { KnowledgeNode, KnowledgeTemplate } from '../../api/knowledge'
 import { createDocument, getDocument, updateDocument } from '../../api/documents'
 import { useAuthStore } from '../../stores/auth'
@@ -18,6 +32,7 @@ import {
   type TemplateId,
 } from '../../stores/document'
 import ImportDialog from './ImportDialog.vue'
+import KnowledgeCanvasPicker from './KnowledgeCanvasPicker.vue'
 import { resolveCreateParent } from './treePlacement'
 import { SEARCH_SYNTAX_HINTS, searchHintsVisible } from '../../utils/kbSearchHints'
 import {
@@ -51,6 +66,7 @@ import type { MenuAnchor, MenuNode } from './MenuCascade.vue'
 import NodeMenu from './NodeMenu.vue'
 import { RTE_DOC_TEMPLATES, RTE_DOC_TEMPLATE_GROUPS } from '../rteDocTemplates'
 import { SHEET_PRESETS, type SheetPreset } from './sheetModel'
+import { kbTreeRenameConflictMessage } from '../../utils/kbTreeRenameConflict'
 import { mindmapFromHeadings } from './mindmapModel'
 import IconGlyph from '../common/IconGlyph.vue'
 import { fillTemplatePlaceholders } from '../../utils/templateFill'
@@ -88,9 +104,20 @@ const props = defineProps<{
    * 为空表示全量视图：目录树显示项目下所有节点。
    */
   spaceId?: string
+  /** false 时禁用创建/拖拽（只读成员）。 */
+  canEdit?: boolean
+  /** 空间回收站保留天数；清理时若不传覆盖天数则走服务端按空间设置。 */
+  trashRetainDays?: number
+  viewerCanComment?: boolean
 }>()
 const router = useRouter()
 const auth = useAuthStore()
+const treeEditable = computed(() => props.canEdit !== false)
+function assertTreeEditable() {
+  if (treeEditable.value) return true
+  ElMessage.warning('当前为只读权限，不能创建、拖拽或修改目录')
+  return false
+}
 const emit = defineEmits<{
   /** 打开文档；第二个参数是需要在文档里插入的编辑器模板 id。 */
   'open-doc': [node: KnowledgeNode, editorTemplateId?: string]
@@ -105,11 +132,81 @@ const emit = defineEmits<{
   renamed: [documentId: string, title: string]
   /** 树里改了节点的标题 / 图标：右侧打开着的面板要同步。 */
   'node-meta': [nodeId: string, meta: { title?: string; icon?: string }]
+  'split-doc': [documentId: string]
   home: []
   graph: []
 }>()
 
 const nodes = ref<KnowledgeNode[]>([])
+
+const flatNodeCount = computed(() => nodes.value.length)
+/** 大库时可改走 children API 懒加载；当前默认仍全量，避免打断多选/搜索。 */
+const lazyTreeMode = ref(false)
+function lazyTreeStorageKey() {
+  return `mm-kb-lazy-tree-${props.projectId}-${props.spaceId || 'default'}`
+}
+function loadLazyTreePref() {
+  try {
+    lazyTreeMode.value = localStorage.getItem(lazyTreeStorageKey()) === '1'
+  } catch {
+    lazyTreeMode.value = false
+  }
+}
+function persistLazyTreePref() {
+  try {
+    localStorage.setItem(lazyTreeStorageKey(), lazyTreeMode.value ? '1' : '0')
+  } catch { /* ignore */ }
+}
+const lazyTreeData = ref<TreeNode[]>([])
+
+async function enableLazyTreeIfNeeded() {
+  // 节点过多时自动切懒加载：根级走 children API，展开再拉子级。
+  if (nodes.value.length >= KB_TREE_VIRTUAL_THRESHOLD) {
+    lazyTreeMode.value = true
+    persistLazyTreePref()
+  }
+  if (!lazyTreeMode.value) return
+  try {
+    const roots = await knowledgeApi.getKnowledgeTreeChildren(props.projectId, {
+      spaceId: props.spaceId,
+      parentId: null,
+    })
+    lazyTreeData.value = roots.map((n) => ({
+      id: n.id,
+      label: n.title,
+      node: n,
+      children: n.nodeType === 'folder' ? [] : undefined,
+      isLeaf: n.nodeType !== 'folder',
+    })) as TreeNode[]
+  } catch {
+    lazyTreeMode.value = false
+  }
+}
+
+async function lazyLoadTreeNode(node: any, resolve: (data: TreeNode[]) => void) {
+  const parentId = node?.data?.id || node?.key || null
+  if (!parentId || parentId === 'root') {
+    resolve(lazyTreeData.value)
+    return
+  }
+  try {
+    const kids = await knowledgeApi.getKnowledgeTreeChildren(props.projectId, {
+      spaceId: props.spaceId,
+      parentId,
+    })
+    resolve(
+      kids.map((n) => ({
+        id: n.id,
+        label: n.title,
+        node: n,
+        children: n.nodeType === 'folder' ? [] : undefined,
+        isLeaf: n.nodeType !== 'folder',
+      })) as TreeNode[],
+    )
+  } catch {
+    resolve([])
+  }
+}
 const trashNodes = ref<KnowledgeNode[]>([])
 const templates = ref<KnowledgeTemplate[]>([])
 const loading = ref(false)
@@ -234,19 +331,63 @@ const treeRef = ref<{
 } | null>(null)
 /** 被折叠的节点 id：只存折叠项，展开项是它的补集（新增节点默认展开）。 */
 const collapsedIds = ref<string[]>([])
+/** 最近一次服务端 tree-prefs 的 updatedAt，用于多标签/跨设备冲突比较。 */
+const treePrefsUpdatedAt = ref('')
+let applyingCollapsedFromPeer = false
+
+function collapsedMetaKey(projectId: string, spaceId: string | null | undefined) {
+  return `${collapsedStorageKey(projectId, spaceId)}::updatedAt`
+}
+
+function broadcastCollapsed(ids: string[], updatedAt: string) {
+  try {
+    const ch = new BroadcastChannel('mm-kb-tree-prefs')
+    ch.postMessage({
+      projectId: props.projectId,
+      spaceId: props.spaceId,
+      collapsed: ids,
+      updatedAt,
+    })
+    ch.close()
+  } catch { /* 不支持 BroadcastChannel 时靠 storage 事件 */ }
+}
+
 /** 回放折叠状态时为 true：屏蔽 el-tree 程序化展开/收起触发的事件回写。 */
 let applyingExpandedState = false
 
-function loadCollapsedState() {
+async function loadCollapsedState() {
   try {
+    // 跨设备：只要服务端已有记录（exists），即使是 []（全展开）也采用远端，避免本机旧折叠盖住。
+    if (props.spaceId) {
+      try {
+        const remote = await knowledgeApi.getTreePrefs(props.projectId, props.spaceId)
+        if (remote.exists) {
+          const remoteIds = parseCollapsed(remote.collapsedJson)
+          collapsedIds.value = remoteIds
+          treePrefsUpdatedAt.value = remote.updatedAt || ''
+          try {
+            localStorage.setItem(
+              collapsedStorageKey(props.projectId, props.spaceId),
+              serializeCollapsed(remoteIds),
+            )
+            if (remote.updatedAt) {
+              localStorage.setItem(
+                collapsedMetaKey(props.projectId, props.spaceId),
+                remote.updatedAt,
+              )
+            }
+          } catch { /* ignore */ }
+          return
+        }
+      } catch { /* 离线或旧后端时忽略 */ }
+    }
     const raw = localStorage.getItem(collapsedStorageKey(props.projectId, props.spaceId))
     const ids = parseCollapsed(raw)
-    if (ids.length) {
+    if (ids.length || raw === '[]') {
+      // 本机显式存过 [] 也算有效（全展开），避免再吃 legacy。
       collapsedIds.value = ids
       return
     }
-    // 没有本知识库的记录时，尝试继承旧的项目级记录（升级兼容）：
-    // 只留下当前知识库确实存在的节点，避免把别的知识库的折叠状态带进来。
     const legacy = parseCollapsed(
       localStorage.getItem(legacyCollapsedStorageKey(props.projectId)),
     )
@@ -255,8 +396,6 @@ function loadCollapsedState() {
     collapsedIds.value = []
   }
 }
-
-/** 节点被删 / 拖走以后，对应的折叠记录要清掉，否则存储里会一直堆垃圾。 */
 function pruneCollapsedState() {
   const next = pruneCollapsed(collapsedIds.value, nodes.value.map((n) => n.id))
   if (next.length === collapsedIds.value.length) return
@@ -343,14 +482,60 @@ function openNodeInNewTab(node: KnowledgeNode) {
 }
 
 function persistCollapsedState() {
+  if (applyingCollapsedFromPeer) return
+  const payload = serializeCollapsed(collapsedIds.value)
   try {
-    localStorage.setItem(
-      collapsedStorageKey(props.projectId, props.spaceId),
-      serializeCollapsed(collapsedIds.value),
-    )
+    localStorage.setItem(collapsedStorageKey(props.projectId, props.spaceId), payload)
   } catch {
     /* 隐私模式下忽略 */
   }
+  if (props.spaceId) {
+    void knowledgeApi
+      .putTreePrefs(props.projectId, props.spaceId, payload)
+      .then((row) => {
+        treePrefsUpdatedAt.value = row.updatedAt || ''
+        try {
+          if (row.updatedAt) {
+            localStorage.setItem(collapsedMetaKey(props.projectId, props.spaceId), row.updatedAt)
+          }
+        } catch { /* ignore */ }
+        broadcastCollapsed(collapsedIds.value, row.updatedAt || '')
+      })
+      .catch(() => undefined)
+  } else {
+    broadcastCollapsed(collapsedIds.value, treePrefsUpdatedAt.value)
+  }
+}
+
+function applyPeerCollapsed(ids: string[], updatedAt: string) {
+  if (updatedAt && treePrefsUpdatedAt.value && updatedAt < treePrefsUpdatedAt.value) {
+    // 更旧的对端变更丢弃（多标签 last-write-wins）。
+    return
+  }
+  applyingCollapsedFromPeer = true
+  collapsedIds.value = ids
+  if (updatedAt) treePrefsUpdatedAt.value = updatedAt
+  try {
+    localStorage.setItem(collapsedStorageKey(props.projectId, props.spaceId), serializeCollapsed(ids))
+    if (updatedAt) localStorage.setItem(collapsedMetaKey(props.projectId, props.spaceId), updatedAt)
+  } catch { /* ignore */ }
+  void applyExpandedState().finally(() => {
+    applyingCollapsedFromPeer = false
+  })
+}
+
+function onCollapsedStorage(ev: StorageEvent) {
+  if (!ev.key || ev.key !== collapsedStorageKey(props.projectId, props.spaceId)) return
+  if (ev.newValue == null) return
+  const ids = parseCollapsed(ev.newValue)
+  const meta = localStorage.getItem(collapsedMetaKey(props.projectId, props.spaceId)) || ''
+  applyPeerCollapsed(ids, meta)
+}
+
+function onCollapsedBroadcast(ev: MessageEvent) {
+  const data = ev.data as { projectId?: string; spaceId?: string; collapsed?: string[]; updatedAt?: string }
+  if (!data || data.projectId !== props.projectId || data.spaceId !== props.spaceId) return
+  applyPeerCollapsed(Array.isArray(data.collapsed) ? data.collapsed : [], data.updatedAt || '')
 }
 
 /**
@@ -418,6 +603,9 @@ interface TreeNode {
   id: string
   node: KnowledgeNode
   children?: TreeNode[]
+  /** 懒加载叶子标记（el-tree props.isLeaf） */
+  isLeaf?: boolean
+  label?: string
 }
 
 /** el-tree 拖拽回调里的节点：只声明落点计算用到的字段。 */
@@ -425,6 +613,38 @@ interface DropTarget {
   data: TreeNode
   parent: DropTarget | null
   childNodes: DropTarget[]
+}
+
+const hoistRootId = ref<string | null>(null)
+
+function isUnderHoist(node: KnowledgeNode, rootId: string, byId: Map<string, KnowledgeNode>) {
+  let current: KnowledgeNode | undefined = node
+  const seen = new Set<string>()
+  while (current && !seen.has(current.id)) {
+    if (current.id === rootId) return true
+    seen.add(current.id)
+    current = current.parentId ? byId.get(current.parentId) : undefined
+  }
+  return false
+}
+
+async function cloneKnowledgeNode(node: KnowledgeNode) {
+  try {
+    await knowledgeApi.cloneNode(props.projectId, node.id)
+    ElMessage.success('已克隆为引用')
+    await load()
+  } catch (err) {
+    ElMessage.error((err as Error).message || '克隆失败')
+  }
+}
+
+async function hoistNode(node: KnowledgeNode) {
+  hoistRootId.value = hoistRootId.value === node.id ? null : node.id
+  try {
+    await knowledgeApi.setHoistRoot(props.projectId, hoistRootId.value ?? '')
+  } catch {
+    /* 本地聚焦仍然生效 */
+  }
 }
 
 const visibleNodes = computed(() => {
@@ -449,6 +669,13 @@ const visibleNodes = computed(() => {
     list = list.filter((node) => wanted.has(node.id))
   }
   if (onlyMissingSummary.value) list = keepMissingSummary(list)
+  if (hoistRootId.value) {
+    const byId = new Map(nodes.value.map((node) => [node.id, node]))
+    const rootId = hoistRootId.value
+    list = list
+      .filter((node) => isUnderHoist(node, rootId, byId))
+      .map((node) => (node.id === rootId ? { ...node, parentId: null } : node))
+  }
   return list
 })
 const onlyPinned = ref(false)
@@ -574,6 +801,11 @@ const canvasGroups = computed(() => {
 /** 空间检索：支持关键词、节点类型与作者筛选。 */
 const searchQuery = ref('')
 const searchHits = ref<knowledgeApi.KnowledgeSearchHit[]>([])
+/** 检索结果窗口化：先渲染前 N 条，避免大结果列表撑爆 DOM（条 2 局部）。 */
+const searchHitsWindow = ref(40)
+const searchHitsScrollTop = ref(0)
+const searchHitsViewportH = ref(280)
+const searchHitsPages = ref(1)
 /** 检索超时降级（069）：服务端只按标题命中时提示用户。 */
 const searchDegraded = ref(false)
 const searching = ref(false)
@@ -685,22 +917,33 @@ async function runSearch() {
             q: searchQuery.value.trim(),
             nodeType: searchType.value === 'all' ? '' : searchType.value,
             sort: searchSort.value === 'updated' ? '' : searchSort.value,
-            limit: 30,
+            limit: DEFAULT_KNOWLEDGE_SPACE_SEARCH_LIMIT,
             includeArchived: searchIncludeArchived.value,
           })
-        : await knowledgeApi.searchKnowledgeSpace(props.projectId, {
-            q: searchQuery.value.trim(),
-            nodeType: searchType.value === 'all' ? '' : searchType.value,
-            authorId: searchAuthor.value || '',
-            sort: searchSort.value === 'updated' ? '' : searchSort.value,
-            limit: 30,
-            includeArchived: searchIncludeArchived.value,
-            // 「空间检索」= 当前知识库内检索：目录树已经按知识库过滤，
-            // 搜出来的结果也必须来自同一个库，否则会让人以为串库了。
-            spaceId: props.spaceId || undefined,
-          })
+        : await knowledgeApi.searchKnowledgeSpace(
+            props.projectId,
+            buildKnowledgeSpaceSearchParams({
+              q: searchQuery.value.trim(),
+              nodeType: searchType.value,
+              authorId: searchAuthor.value || '',
+              sort: searchSort.value,
+              limit: DEFAULT_KNOWLEDGE_SPACE_SEARCH_LIMIT,
+              includeArchived: searchIncludeArchived.value,
+              // 「空间检索」= 当前知识库内检索
+              spaceId: props.spaceId || undefined,
+            }),
+          )
     if (seq !== searchSeq) return
     let merged = hits
+    // 附件正文检索（条 39/71）：与 KbSearchPanel 共用 mergeAttachmentSearchHits。
+    if (searchScope.value === 'space' && searchQuery.value.trim()) {
+      try {
+        const attHits = await knowledgeApi.searchAttachments(props.projectId, searchQuery.value.trim(), DEFAULT_KNOWLEDGE_SPACE_SEARCH_LIMIT)
+        merged = mergeAttachmentSearchHits(merged, attHits, props.spaceId)
+      } catch {
+        /* 附件检索失败不阻断主检索 */
+      }
+    }
     // 语义召回：同空间下把向量结果并进关键词结果（按文档去重）。
     if (semanticSearchOn.value && searchScope.value === 'space' && searchQuery.value.trim()) {
       try {
@@ -740,6 +983,9 @@ async function runSearch() {
     }
     if (seq !== searchSeq) return
     searchHits.value = merged
+    searchHitsWindow.value = 40
+    searchHitsPages.value = 1
+    searchHitsScrollTop.value = 0
     searchDegraded.value = hits.some((hit) => hit.degraded === true)
   } catch {
     if (seq === searchSeq) {
@@ -840,11 +1086,12 @@ async function load() {
       selectedTreeId.value = null
     }
     // 折叠状态：先读回本地记录，再按当前节点集合裁剪，最后回放到树上。
-    loadCollapsedState()
+    void loadCollapsedState()
     pruneCollapsedState()
     void applyExpandedState()
     emit('tree-updated')
     void nextTick(() => restoreTreeScroll())
+    void enableLazyTreeIfNeeded()
   } catch {
     error.value = '加载目录失败'
   } finally {
@@ -888,7 +1135,8 @@ watch(
   () => [props.projectId, props.spaceId],
   () => {
     // 先读回折叠记录，再拉数据：首屏展开集合就能算对。
-    loadCollapsedState()
+    void loadCollapsedState()
+    loadLazyTreePref()
     loadFilterState()
     void load()
     void loadTemplates()
@@ -917,8 +1165,22 @@ function setDocTitle(documentId: string, title: string) {
   if (titleSyncTimer) clearTimeout(titleSyncTimer)
   titleSyncTimer = setTimeout(() => {
     void knowledgeApi
-      .updateKnowledgeNode(props.projectId, node.id, { title: clean, pinyin: pinyinOf(clean) })
-      .catch(() => ElMessage.error('标题同步失败'))
+      .updateKnowledgeNode(props.projectId, node.id, {
+        title: clean,
+        pinyin: pinyinOf(clean),
+        expectedUpdatedAt: node.updatedAt,
+      })
+      .then((row) => {
+        if (row?.updatedAt) node.updatedAt = row.updatedAt
+      })
+      .catch((err) => {
+        const msg = (err as Error)?.message || ''
+        if (/conflict|冲突|title/i.test(msg)) {
+          ElMessage.error('标题冲突：其他人刚改过这个节点，请刷新后重试')
+        } else {
+          ElMessage.error('标题同步失败')
+        }
+      })
   }, 600)
 }
 
@@ -991,29 +1253,62 @@ async function confirmDelete() {
 // ---------------------------------------------------------------- 批量操作
 
 /** 批量移动：选一个父节点（根目录或某个文件夹）。 */
+const batchBusy = ref(false)
+const batchProgress = ref({ done: 0, total: 0, failed: 0 })
+
 async function applyBatchMove() {
   if (!selectedIds.value.length) return
   batchMoveOpen.value = false
-  await knowledgeApi.batchKnowledgeNodes(props.projectId, {
-    ids: selectedIds.value,
-    op: 'move',
-    parentId: batchMoveParent.value,
-  })
-  ElMessage.success(`已移动 ${selectedIds.value.length} 个节点`)
-  selectedIds.value = []
+  const ids = [...selectedIds.value]
+  batchBusy.value = true
+  batchProgress.value = { done: 0, total: ids.length, failed: 0 }
+  const failed: string[] = []
+  for (const id of ids) {
+    try {
+      await knowledgeApi.batchKnowledgeNodes(props.projectId, {
+        ids: [id],
+        op: 'move',
+        parentId: batchMoveParent.value,
+      })
+    } catch {
+      failed.push(id)
+      batchProgress.value.failed += 1
+    } finally {
+      batchProgress.value.done += 1
+    }
+  }
+  batchBusy.value = false
+  selectedIds.value = failed
+  if (failed.length) ElMessage.warning(`移动完成：成功 ${ids.length - failed.length}，失败 ${failed.length}（已留在多选）`)
+  else ElMessage.success(`已移动 ${ids.length} 个节点`)
   await load()
 }
 
 /** 批量改节点类型。 */
 async function applyBatchType() {
   if (!selectedIds.value.length) return
-  await knowledgeApi.batchKnowledgeNodes(props.projectId, {
-    ids: selectedIds.value,
-    op: 'type',
-    value: batchTypeValue.value,
-  })
-  ElMessage.success(`已修改 ${selectedIds.value.length} 个节点类型`)
-  selectedIds.value = []
+  const ids = [...selectedIds.value]
+  batchBusy.value = true
+  batchProgress.value = { done: 0, total: ids.length, failed: 0 }
+  const failed: string[] = []
+  for (const id of ids) {
+    try {
+      await knowledgeApi.batchKnowledgeNodes(props.projectId, {
+        ids: [id],
+        op: 'type',
+        value: batchTypeValue.value,
+      })
+    } catch {
+      failed.push(id)
+      batchProgress.value.failed += 1
+    } finally {
+      batchProgress.value.done += 1
+    }
+  }
+  batchBusy.value = false
+  selectedIds.value = failed
+  if (failed.length) ElMessage.warning(`改类型完成：成功 ${ids.length - failed.length}，失败 ${failed.length}`)
+  else ElMessage.success(`已修改 ${ids.length} 个节点类型`)
   await load()
 }
 
@@ -1053,6 +1348,20 @@ function onTreeKeydown(event: KeyboardEvent) {
   } else if (event.key === 'ArrowUp') {
     event.preventDefault()
     focusNode(focusedIndex.value - 1)
+  } else if (event.key === 'ArrowRight') {
+    const node = flatVisible.value[focusedIndex.value]
+    if (node) {
+      event.preventDefault()
+      onNodeExpand({ id: node.id } as TreeNode)
+      treeRef.value?.store?.getNode?.(node.id)?.expand?.(undefined, false)
+    }
+  } else if (event.key === 'ArrowLeft') {
+    const node = flatVisible.value[focusedIndex.value]
+    if (node) {
+      event.preventDefault()
+      onNodeCollapse({ id: node.id } as TreeNode)
+      treeRef.value?.store?.getNode?.(node.id)?.collapse?.()
+    }
   } else if (event.key === 'Delete') {
     const node = flatVisible.value[focusedIndex.value]
     if (node) {
@@ -1065,12 +1374,82 @@ function onTreeKeydown(event: KeyboardEvent) {
 // ---------------------------------------------------------------- 模板占位符
 
 function fillNodeTemplate(html: string, title: string) {
-  return fillTemplatePlaceholders(html, { title, author: auth.user?.displayName ?? '' })
+  return fillTemplatePlaceholders(html, {
+    title,
+    author: auth.user?.displayName ?? '',
+    projectName: (props as any).projectName || (props as any).projectTitle || '',
+  })
 }
 
 // ---------------------------------------------------------------- 空间级操作
 
 /** 一键回填缺失摘要。 */
+async function packAttachmentsZip() {
+  try {
+    const tag = window.prompt('按标签/关键词筛选附件（可留空=当前空间全部附件）', '') ?? ''
+    await knowledgeApi.packKnowledgeAttachments(props.projectId, {
+      spaceId: props.spaceId,
+      tag: tag.trim() || undefined,
+    })
+    ElMessage.success('已开始下载附件打包')
+  } catch (err) {
+    ElMessage.error(`打包失败：${(err as Error)?.message ?? '未知错误'}`)
+  }
+}
+
+async function showAttachmentHistory() {
+  const id = selectedTreeId.value
+  const node = nodes.value.find((n) => n.id === id)
+  if (!node || node.nodeType !== 'attachment') {
+    ElMessage.warning('请先选中附件节点')
+    return
+  }
+  try {
+    const row = await knowledgeApi.getAttachmentNodeData(props.projectId, node.id)
+    const data = (row as any)?.data || row
+    const history = Array.isArray(data?.history) ? data.history : []
+    if (!history.length) {
+      ElMessage.info('还没有替换历史；替换附件后会保留上一版路径')
+      return
+    }
+    // history 按时间从早到晚；展示时倒序，回滚 index 仍按原始下标。
+    const choices = history
+      .map((h: any, index: number) => ({
+        index,
+        label: `${h.filename || h.name || h.path || '文件'} ${h.replacedAt || ''}`.trim(),
+      }))
+      .reverse()
+    const listed = choices.map((c: any, i: number) => `${i + 1}. ${c.label}`).join('\n')
+    const { value } = await ElMessageBox.prompt(
+      listed + '\n\n输入要恢复的序号（1=最近一次被替换的版本），节点 ID 不变',
+      '附件版本历史 / 回滚',
+      { confirmButtonText: '恢复该版本', cancelButtonText: '关闭', inputPattern: /^[1-9]\d*$/, inputErrorMessage: '请输入有效序号' },
+    )
+    const pick = Number(value)
+    if (!pick || pick > choices.length) {
+      ElMessage.warning('序号超出范围')
+      return
+    }
+    const target = choices[pick - 1]
+    await knowledgeApi.restoreAttachmentVersion(props.projectId, node.id, target.index)
+    ElMessage.success('已恢复历史附件版本')
+    await load()
+  } catch (err) {
+    if (err === 'cancel' || err === 'close') return
+    ElMessage.error(`操作失败：${(err as Error)?.message ?? '未知错误'}`)
+  }
+}
+
+async function backfillPinyin() {
+  try {
+    const res = await knowledgeApi.backfillKnowledgePinyin(props.projectId)
+    ElMessage.success(res.updated ? `已回填 ${res.updated} 条拼音` : '没有空拼音需要回填')
+    await load()
+  } catch {
+    ElMessage.error('拼音回填失败')
+  }
+}
+
 async function fillSummaries() {
   try {
     const res = await knowledgeApi.fillKnowledgeSummaries(props.projectId)
@@ -1091,10 +1470,80 @@ async function exportSpace() {
   }
 }
 
+/** 仅导出目录 Markdown（不含正文）。 */
+async function exportSelectedSubtree() {
+  const id = selectedTreeId.value
+  if (!id) {
+    ElMessage.warning('先选中一个文件夹或节点')
+    return
+  }
+  try {
+    const res = await knowledgeApi.exportKnowledgeSubtree(props.projectId, id)
+    const blob = new Blob([res.content || ''], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = res.filename || '子树目录.md'
+    a.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success('已导出选中分支目录')
+  } catch {
+    ElMessage.error('导出子树失败')
+  }
+}
+
+async function exportTreeToc() {
+  try {
+    const res = await knowledgeApi.exportKnowledgeTree(props.projectId, props.spaceId)
+    const blob = new Blob([res.content || ''], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = res.filename || '知识库目录.md'
+    a.click()
+    URL.revokeObjectURL(url)
+    ElMessage.success('已导出目录 Markdown')
+  } catch {
+    ElMessage.error('导出目录失败')
+  }
+}
+
+/** 为当前选中节点创建快捷方式。 */
+async function replaceAttachmentForSelected() {
+  const id = selectedTreeId.value
+  const node = nodes.value.find((n) => n.id === id)
+  if (!node) {
+    ElMessage.warning('先选中一个附件节点')
+    return
+  }
+  await replaceAttachmentKeepId(node)
+}
+
+async function createShortcutForSelected() {
+  const id = selectedTreeId.value
+  if (!id) {
+    ElMessage.warning('先选中一个节点')
+    return
+  }
+  try {
+    const parentId = resolveCreateParent(undefined, id, nodes.value.map((n) => n.id))
+    await knowledgeApi.createKnowledgeShortcut(props.projectId, {
+      targetNodeId: id,
+      parentId,
+      spaceId: props.spaceId,
+    })
+    ElMessage.success('已创建快捷方式')
+    await load()
+  } catch (err) {
+    ElMessage.error(`创建快捷方式失败：${(err as Error)?.message ?? '未知错误'}`)
+  }
+}
+
 /** 清理超过保留期的回收站节点（073）。 */
 async function purgeTrash() {
   try {
-    const res = await knowledgeApi.purgeExpiredTrash(props.projectId, 30)
+    // 不传 keepDays：服务端按各空间 trashRetainDays 清理；立即清空仍传 0。
+    const res = await knowledgeApi.purgeExpiredTrash(props.projectId)
     ElMessage.success(res.purged ? `已清理 ${res.purged} 个超期节点` : '没有超期节点')
     await load()
   } catch {
@@ -1156,7 +1605,13 @@ function nodeById(id: string): KnowledgeNode | null {
   return nodes.value.find((n) => n.id === id) ?? null
 }
 
-defineExpose({ setDocTitle, docIcon, setDocIcon, pathOf, nodeOf, nodeById, childrenOf, openQuickCreate, openImport, revealInTree })
+
+
+function setSearchQuery(q: string, run = true) {
+  searchQuery.value = q
+  if (run) void runSearch()
+}
+defineExpose({ setDocTitle, docIcon, setDocIcon, pathOf, nodeOf, nodeById, childrenOf, openQuickCreate, openImport, revealInTree, setSearchQuery })
 
 function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, event?: MouseEvent) {
   // 点「⋯」这类操作按钮时不打开文档，只让菜单自己处理。
@@ -1319,13 +1774,20 @@ async function commitInlineRename() {
     await knowledgeApi.updateKnowledgeNode(props.projectId, id, {
       title,
       pinyin: pinyinOf(title),
+      expectedUpdatedAt: node.updatedAt,
     })
     if (node.documentId) emit('renamed', node.documentId, title)
     emit('node-meta', id, { title })
     await load()
     ElMessage.success('已重命名')
-  } catch {
-    ElMessage.error('重命名失败')
+    try {
+      const bc = new BroadcastChannel('kb-tree-rename')
+      bc.postMessage({ projectId: props.projectId, nodeId: id, title, at: Date.now() })
+      bc.close()
+    } catch { /* 无 BroadcastChannel */ }
+  } catch (err) {
+    const msg = (err as Error)?.message || ''
+    ElMessage.error(kbTreeRenameConflictMessage(msg))
   }
 }
 
@@ -1333,15 +1795,40 @@ async function commitInlineRename() {
  * 拖拽落点校验（清单 #46）：不能把节点拖进自己的子孙里，
  * 否则目录树会形成环，后端 parent_id 也无法还原出层级。
  */
+const dropDenyReason = ref('')
+
 function allowDrop(
   draggingNode: { data: TreeNode; parent: unknown },
   dropNode: { data: TreeNode; parent: unknown },
   type: 'before' | 'after' | 'inner',
 ): boolean {
+  dropDenyReason.value = ''
+  const target = dropNode?.data?.node
+  if (target?.trashedAt) {
+    dropDenyReason.value = '不能拖进回收站里的节点'
+    return false
+  }
+  if (target?.archivedAt) {
+    dropDenyReason.value = '不能拖进已归档节点'
+    return false
+  }
+  if (target?.locked) {
+    dropDenyReason.value = '目标节点已锁定'
+    return false
+  }
+  if (type === 'inner' && target && target.nodeType !== 'folder' && target.nodeType !== 'shortcut') {
+    // 允许落到文件夹；其它类型仅 before/after
+    dropDenyReason.value = '只能放进文件夹内'
+    // still allow before/after only — for inner reject
+    return false
+  }
   if (type !== 'inner') return true
   let cursor: { data: TreeNode; parent: unknown } | null = dropNode
   while (cursor) {
-    if (cursor.data.id === draggingNode.data.id) return false
+    if (cursor.data.id === draggingNode.data.id) {
+      dropDenyReason.value = '不能拖进自己的下级'
+      return false
+    }
     cursor = cursor.parent as { data: TreeNode; parent: unknown } | null
   }
   return true
@@ -1366,7 +1853,7 @@ async function addCanvasFromTemplate(templateId: string, parentId?: string | nul
       parentId: parentId !== undefined ? parentId : createParentId(),
       nodeType: 'canvas',
       title: meta.name,
-      icon: '🎨',
+      icon: defaultNodeIcon('canvas'),
       documentId: doc.id,
     })
     ElMessage.success(`已加入「${meta.name}」`)
@@ -1450,11 +1937,17 @@ async function addStructuredNode(parentId: string | null, nodeType: 'sheet' | 'm
       inputValue: `未命名${labels[nodeType]}`,
       inputValidator: (i) => (i && i.trim() ? true : '请输入名称'),
     })
+    const icons: Record<string, string> = {
+      sheet: defaultNodeIcon('sheet'),
+      mindmap: defaultNodeIcon('mindmap'),
+      folder: defaultNodeIcon('folder'),
+    }
     const node = await knowledgeApi.createKnowledgeNode(props.projectId, {
       spaceId: props.spaceId,
       parentId,
       nodeType,
       title: value.trim(),
+      icon: icons[nodeType] || '📄',
     })
     ElMessage.success('已创建')
     await load()
@@ -1513,13 +2006,15 @@ async function renameNode(node: KnowledgeNode) {
     await knowledgeApi.updateKnowledgeNode(props.projectId, node.id, {
       title,
       pinyin: pinyinOf(title),
+      expectedUpdatedAt: node.updatedAt,
     })
     if (node.documentId) emit('renamed', node.documentId, title)
     emit('node-meta', node.id, { title })
     await load()
   } catch (err) {
     if (err === 'cancel' || err === 'close') return
-    ElMessage.error('重命名失败')
+    const msg = (err as Error)?.message || ''
+    ElMessage.error(kbTreeRenameConflictMessage(msg))
   }
 }
 
@@ -1562,7 +2057,7 @@ async function copyNode(node: KnowledgeNode) {
 
 async function archiveNode(node: KnowledgeNode) {
   await knowledgeApi.updateNodeMeta(props.projectId, node.id, { archived: true })
-  ElMessage.success('已归档')
+  ElMessage.success(ARCHIVE_SUCCESS)
   await load()
 }
 
@@ -1575,20 +2070,65 @@ function parentStillThere(node: KnowledgeNode) {
   return nodes.value.some((item) => item.id === node.parentId)
 }
 
+/** 恢复落点说明：父节点失效时会要求重选父级。 */
 async function finishRestore(node: KnowledgeNode, parentId: string | null) {
+  const parentOk = parentStillThere(node) && (!node.spaceId || !props.spaceId || node.spaceId === props.spaceId)
   await knowledgeApi.updateNodeMeta(props.projectId, node.id, { trashed: false })
-  if (!parentStillThere(node)) {
+  if (!parentOk) {
     await knowledgeApi.moveKnowledgeNode(props.projectId, node.id, { parentId })
+    ElMessage.success(parentId ? '原父节点不可用，已恢复到所选位置' : '原父节点不可用，已恢复到知识库根目录')
+  } else {
+    ElMessage.success('已恢复到原位置')
   }
-  ElMessage.success(parentStillThere(node) ? '已恢复' : '原文件夹已不在，已恢复到新位置')
   await load()
 }
 
+
+async function replaceAttachmentKeepId(node: KnowledgeNode) {
+  if (node.nodeType !== 'attachment') {
+    ElMessage.warning('请选择附件节点')
+    return
+  }
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.onchange = async () => {
+    const file = input.files?.[0]
+    if (!file) return
+    try {
+      const { uploadMediaFile } = await import('../../api/mediaUpload')
+      const stored = await uploadMediaFile(file, { projectId: props.projectId })
+      await knowledgeApi.replaceKnowledgeAttachment(props.projectId, node.id, {
+        path: stored.insertedPath,
+        filename: file.name,
+        size: file.size,
+        mimeType: file.type || '',
+      })
+      ElMessage.success('已替换附件文件（节点 ID 不变）')
+      await load()
+    } catch (err) {
+      ElMessage.error(`替换失败：${(err as Error)?.message ?? '未知错误'}`)
+    }
+  }
+  input.click()
+}
+
+async function previewTrashNode(node: KnowledgeNode) {
+  if (node.documentId) {
+    emit('open-doc', node)
+    ElMessage.info('回收站预览：未恢复，只读打开')
+    return
+  }
+  ElMessage.info('该节点没有可预览的正文')
+}
+
 async function restoreNode(node: KnowledgeNode) {
-  if (!parentStillThere(node)) {
+  const parentAlive = parentStillThere(node)
+  const parentTrashed = !!(node.parentId && trashNodes.value.some((t) => t.id === node.parentId))
+  if (!parentAlive || parentTrashed) {
     restoreNodeTarget.value = node
     restoreParentId.value = null
     restoreParentOpen.value = true
+    ElMessage.info(parentTrashed ? '原父节点也在回收站，请选择新的恢复位置' : '原父节点已不存在，请选择恢复位置')
     return
   }
   await finishRestore(node, node.parentId)
@@ -1608,7 +2148,7 @@ async function applyRestoreParent() {
 /** 取消归档：节点回到默认目录。 */
 async function restoreArchived(node: KnowledgeNode) {
   await knowledgeApi.updateNodeMeta(props.projectId, node.id, { archived: false })
-  ElMessage.success('已取消归档')
+  ElMessage.success(UNARCHIVE_SUCCESS)
   await load()
 }
 
@@ -1648,6 +2188,10 @@ async function batch(op: string, value = '') {
 }
 
 async function onDrop(dragging: DropTarget, drop: DropTarget, dropType: 'before' | 'after' | 'inner') {
+  if (dropDenyReason.value) {
+    ElMessage.warning(dropDenyReason.value)
+    return
+  }
   const fromSpace = dragging.data.node.spaceId || ''
   const toSpace = drop.data.node.spaceId || ''
   if (fromSpace && toSpace && fromSpace !== toSpace) {
@@ -1707,13 +2251,24 @@ const accessUsers = ref('')
 
 /** 文件导入：在线文档 / 文件附件双模式（090/091 增强）。 */
 const importOpen = ref(false)
+const offKbImportBg = subscribeKbImportBackground((ev) => {
+  if (ev.projectId !== props.projectId) return
+  if (ev.type === 'imported') {
+    void load()
+  }
+})
+onBeforeUnmount(() => {
+  offKbImportBg()
+})
+
 const importFiles = ref<File[]>([])
 /** 点导入时锁定的父节点。快速创建面板随后关掉，不能再靠 quickOpen 取父级。 */
 const importParentId = ref<string | null>(null)
 
 /** 保存的筛选视图（058）与结果内再筛（059）。 */
-type SavedView = { name: string; type: string; author: string; scope: string; sort: string }
+type SavedView = { name: string; type: string; author: string; scope: string; sort: string; shared?: boolean }
 const savedViews = ref<SavedView[]>([])
+const viewShared = ref(false)
 const viewName = ref('')
 const resultFilter = ref('')
 
@@ -1724,6 +2279,40 @@ const filteredHits = computed(() => {
     `${hit.title} ${hit.snippet ?? ''} ${hit.author ?? ''}`.toLowerCase().includes(q),
   )
 })
+
+const searchHitsVirtualWin = computed(() => {
+  const total = filteredHits.value.length
+  // 条 2：结果多时按滚动窗口化 DOM；少量结果仍整表渲染。
+  if (total <= 40) {
+    return pageWindow(total, 40, 1)
+  }
+  if (searchHitsViewportH.value > 0) {
+    return computeVirtualWindow(
+      total,
+      searchHitsScrollTop.value,
+      searchHitsViewportH.value,
+      KB_SEARCH_HIT_ROW_HEIGHT,
+    )
+  }
+  return pageWindow(total, 40, searchHitsPages.value)
+})
+const visibleSearchHits = computed(() => sliceVirtualWindow(filteredHits.value, searchHitsVirtualWin.value))
+function onSearchHitsScroll(ev: Event) {
+  const el = ev.target as HTMLElement | null
+  if (!el) return
+  searchHitsScrollTop.value = el.scrollTop
+  searchHitsViewportH.value = el.clientHeight || 280
+}
+const searchHitsBottomSpacer = computed(() => {
+  const win = searchHitsVirtualWin.value
+  const shown = visibleSearchHits.value.length
+  return Math.max(0, win.totalHeight - win.offsetY - shown * KB_SEARCH_HIT_ROW_HEIGHT)
+})
+
+function loadMoreSearchHits() {
+  searchHitsPages.value += 1
+  searchHitsWindow.value = 40 * searchHitsPages.value
+}
 
 /** 标题的拼音与首字母：中文按拼音检索（055）。拼音库按需加载，未就绪时留空。 */
 function pinyinOf(title: string) {
@@ -1817,6 +2406,8 @@ function runQuickAction(key: QuickCreateKey) {
 }
 
 function openQuickCreate(parentId?: string | null) {
+  if (!assertTreeEditable()) return
+
   quickParentId.value = resolveCreateParent(parentId, selectedTreeId.value, nodes.value.map((n) => n.id))
   quickTitle.value = ''
   loadLastQuick()
@@ -1998,19 +2589,12 @@ function pickFeishu(source: 'feishuDoc' | 'feishuSpace', preset = '', parentId?:
 // ------------------------------------------------- 快速创建：画布模板选择
 // 快速创建面板里的「画布」卡片：按分类挑一个画布模板直接建到目录树。
 const canvasPickerOpen = ref(false)
-const canvasPickerCategory = ref<'all' | TemplateCategory>('all')
+
 /** 画布模板落点：快速创建面板打开时已解析好的父节点。 */
 const canvasPickerParentId = ref<string | null>(null)
-const canvasPickerTemplates = computed(() => {
-  if (canvasPickerCategory.value === 'all') {
-    return canvasGroups.value.flatMap((g) => g.items)
-  }
-  return canvasGroups.value.find((g) => g.id === canvasPickerCategory.value)?.items ?? []
-})
 
 function openCanvasTemplatePicker() {
   canvasPickerParentId.value = quickParentId.value
-  canvasPickerCategory.value = 'all'
   canvasPickerOpen.value = true
 }
 
@@ -2041,20 +2625,32 @@ async function onImported(nodes: KnowledgeNode[]) {
 }
 
 /** 保存常用筛选视图（058）。 */
-function saveCurrentView() {
+async function saveCurrentView() {
   const name = viewName.value.trim()
   if (!name) {
     ElMessage.warning('请给筛选视图起个名字')
     return
   }
+  const shared = !!viewShared.value
   savedViews.value.push({
     name,
     type: searchType.value,
     author: searchAuthor.value,
     scope: searchScope.value,
     sort: searchSort.value,
+    shared,
   })
+  if (shared) {
+    try {
+      const { saveCatalogView } = await import('../../api/knowledgeExpand')
+      await saveCatalogView(props.projectId, name.slice(0, 32), name, true)
+      ElMessage.success('已保存并共享视图')
+    } catch {
+      ElMessage.warning('本机视图已保存；共享到服务器失败')
+    }
+  }
   viewName.value = ''
+  viewShared.value = false
   persistViews()
 }
 
@@ -2094,6 +2690,9 @@ async function onContext(cmd: string, node: KnowledgeNode) {
   if (cmd === 'sibling') return openQuickCreate(node.parentId)
   if (cmd === 'path') return copyNodePath(node)
   if (cmd === 'tab') return openNodeInNewTab(node)
+  if (cmd === 'split' && node.documentId) return emit('split-doc', node.documentId)
+  if (cmd === 'clone') return cloneKnowledgeNode(node)
+  if (cmd === 'hoist') return hoistNode(node)
   if (cmd === 'siblings') return collapseSiblings(node)
   if (cmd === 'pin') return togglePin(node)
   if (cmd === 'forget-recent') return forgetRecent(node)
@@ -2102,6 +2701,8 @@ async function onContext(cmd: string, node: KnowledgeNode) {
   if (cmd === 'copy') return copyNode(node)
   if (cmd === 'archive') return archiveNode(node)
   if (cmd === 'trash') return trashNode(node)
+  if (cmd === 'trash-preview') return previewTrashNode(node)
+  if (cmd === 'replace-attachment') return replaceAttachmentKeepId(node)
   if (cmd === 'delete') return askDelete(node)
   if (cmd === 'access') return openAccess(node)
   if (cmd === 'mindmap') return convertToMindmap(node)
@@ -2240,7 +2841,7 @@ const menuNodes = computed<MenuNode[]>(() => [
   {
     key: 'canvases',
     label: '画布',
-    icon: '🎨',
+    icon: defaultNodeIcon('canvas'),
     children: canvasGroups.value.map((group) => ({
       key: `canvas-group-${group.id}`,
       label: group.label,
@@ -2360,6 +2961,22 @@ async function copyNodePath(node: KnowledgeNode) {
   }
 }
 
+
+/** 固定到顶部 / 最近访问独立区（清单 #7）。 */
+const pinZoneNodes = computed(() => {
+  const byId = new Map(nodes.value.map((n) => [n.id, n]))
+  return pinnedIds.value.map((id) => byId.get(id)).filter((n): n is KnowledgeNode => !!n && !n.trashedAt)
+})
+const recentZoneNodes = computed(() => {
+  const byId = new Map(nodes.value.map((n) => [n.id, n]))
+  return Object.entries(recentOpened.value)
+    .sort((a, b) => (b[1] as number) - (a[1] as number))
+    .slice(0, 8)
+    .map(([id]) => byId.get(id))
+    .filter((n): n is KnowledgeNode => !!n && !n.trashedAt)
+})
+const favoriteZoneNodes = computed(() => nodes.value.filter((n) => n.favorite && !n.trashedAt).slice(0, 12))
+
 function searchAgainArchived() {
   searchIncludeArchived.value = true
   onIncludeArchivedChange()
@@ -2378,7 +2995,20 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+let treePrefsChannel: BroadcastChannel | null = null
+
 onMounted(() => {
+  // 多标签目录重命名通知（条 91）
+  let renameBc: BroadcastChannel | null = null
+  try {
+    renameBc = new BroadcastChannel('kb-tree-rename')
+    renameBc.onmessage = (ev) => {
+      const data = ev.data as { projectId?: string; nodeId?: string }
+      if (data?.projectId === props.projectId) void load()
+    }
+  } catch { /* ignore */ }
+  onBeforeUnmount(() => { try { renameBc?.close() } catch { /* */ } })
+
   // 后台预热拼音库（拼音检索要用），不阻塞首屏渲染。
   void loadPinyin()
   loadViews()
@@ -2391,6 +3021,14 @@ onMounted(() => {
   document.addEventListener('keydown', onDocKeydown)
   window.addEventListener('resize', updateAnchor)
   window.addEventListener('scroll', updateAnchor, true)
+  // 多标签：localStorage 与 BroadcastChannel 同步折叠（last-write-wins by updatedAt）。
+  window.addEventListener('storage', onCollapsedStorage)
+  try {
+    treePrefsChannel = new BroadcastChannel('mm-kb-tree-prefs')
+    treePrefsChannel.addEventListener('message', onCollapsedBroadcast)
+  } catch {
+    treePrefsChannel = null
+  }
 })
 onBeforeUnmount(() => {
   if (titleSyncTimer) clearTimeout(titleSyncTimer)
@@ -2399,6 +3037,12 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocKeydown)
   window.removeEventListener('resize', updateAnchor)
   window.removeEventListener('scroll', updateAnchor, true)
+  window.removeEventListener('storage', onCollapsedStorage)
+  if (treePrefsChannel) {
+    treePrefsChannel.removeEventListener('message', onCollapsedBroadcast)
+    treePrefsChannel.close()
+    treePrefsChannel = null
+  }
   rememberTreeScroll()
 })
 </script>
@@ -2420,6 +3064,14 @@ onBeforeUnmount(() => {
             <el-dropdown-menu>
               <el-dropdown-item @click="fillSummaries">一键补全摘要</el-dropdown-item>
               <el-dropdown-item @click="exportSpace">导出整个空间</el-dropdown-item>
+              <el-dropdown-item @click="exportTreeToc">仅导出目录</el-dropdown-item>
+              <el-dropdown-item @click="backfillPinyin">回填空拼音</el-dropdown-item>
+              <el-dropdown-item @click="packAttachmentsZip">打包下载附件</el-dropdown-item>
+              <el-dropdown-item @click="showAttachmentHistory">附件版本历史</el-dropdown-item>
+              <el-dropdown-item @click="createShortcutForSelected">创建快捷方式</el-dropdown-item>
+              <el-dropdown-item @click="replaceAttachmentForSelected">替换附件文件</el-dropdown-item>
+              <el-dropdown-item @click="exportSelectedSubtree">导出选中分支</el-dropdown-item>
+              <el-dropdown-item divided disabled>导出入口说明：目录 TOC / 子树走知识库 API；整库 ZIP 走空间导出；单篇格式在文档菜单</el-dropdown-item>
               <el-dropdown-item @click="openTemplateCenter">模板中心</el-dropdown-item>
               <el-dropdown-item divided @click="purgeTrash">清理超期回收站</el-dropdown-item>
             </el-dropdown-menu>
@@ -2437,6 +3089,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <div v-if="dropDenyReason" class="kn-tree__drop-deny">{{ dropDenyReason }}</div>
+    <div v-if="flatNodeCount >= 400" class="kn-tree__virt-hint">
+      当前 {{ flatNodeCount }} 个节点，已超过虚拟树阈值；请优先用搜索定位，可开启懒加载目录。
+      <el-button size="small" text @click="lazyTreeMode = !lazyTreeMode; persistLazyTreePref(); void enableLazyTreeIfNeeded()">{{ lazyTreeMode ? '关闭懒加载' : '启用懒加载' }}</el-button>
+    </div>
     <div class="kn-tree__views">
       <el-radio-group v-model="view" size="small">
         <el-radio-button value="all">目录</el-radio-button>
@@ -2444,7 +3101,7 @@ onBeforeUnmount(() => {
           收藏<span v-if="counts.favorite" class="kn-tree__count">{{ counts.favorite }}</span>
         </el-radio-button>
         <el-radio-button value="archived">
-          归档<span v-if="counts.archived" class="kn-tree__count">{{ counts.archived }}</span>
+          归档区<span v-if="counts.archived" class="kn-tree__count">{{ counts.archived }}</span>
         </el-radio-button>
         <el-radio-button value="trash">
           回收站<span v-if="counts.trash" class="kn-tree__count">{{ counts.trash }}</span>
@@ -2457,7 +3114,51 @@ onBeforeUnmount(() => {
         </el-radio-group>
         <el-tooltip content="语义检索：用向量召回补充关键词结果" placement="top">
           <el-checkbox v-model="semanticSearchOn" size="small" class="kn-tree__semantic">语义</el-checkbox>
+          <span v-if="semanticSearchOn" class="kn-tree__semantic-hint" title="未配置外部向量服务时会退回关键词检索">无向量服务时自动降级</span>
         </el-tooltip>
+      </div>
+    </div>
+
+
+    <div v-if="view === 'all' && (pinZoneNodes.length || recentZoneNodes.length || favoriteZoneNodes.length)" class="kn-tree__zones">
+      <div v-if="pinZoneNodes.length" class="kn-tree__zone">
+        <div class="kn-tree__zone-title">固定到顶部</div>
+        <button
+          v-for="n in pinZoneNodes"
+          :key="'pin-' + n.id"
+          type="button"
+          class="kn-tree__zone-item"
+          @click="onNodeClick({ id: n.id, node: n })"
+        >
+          <IconGlyph :char="n.icon" :size="15" />
+          <span>{{ n.title }}</span>
+        </button>
+      </div>
+      <div v-if="recentZoneNodes.length" class="kn-tree__zone">
+        <div class="kn-tree__zone-title">最近访问</div>
+        <button
+          v-for="n in recentZoneNodes"
+          :key="'recent-' + n.id"
+          type="button"
+          class="kn-tree__zone-item"
+          @click="onNodeClick({ id: n.id, node: n })"
+        >
+          <IconGlyph :char="n.icon" :size="15" />
+          <span>{{ n.title }}</span>
+        </button>
+      </div>
+      <div v-if="favoriteZoneNodes.length" class="kn-tree__zone">
+        <div class="kn-tree__zone-title">收藏</div>
+        <button
+          v-for="n in favoriteZoneNodes"
+          :key="'fav-' + n.id"
+          type="button"
+          class="kn-tree__zone-item"
+          @click="onNodeClick({ id: n.id, node: n })"
+        >
+          <IconGlyph :char="n.icon" :size="15" />
+          <span>{{ n.title }}</span>
+        </button>
       </div>
     </div>
 
@@ -2501,6 +3202,11 @@ onBeforeUnmount(() => {
           <el-option label="本空间" value="space" />
           <el-option label="全部项目" value="global" />
         </el-select>
+        <span
+          v-if="showSearchFilters && searchScope === 'global'"
+          class="kn-tree__scope-hint"
+          title="跨项目检索仅返回你有权访问的项目与文档，不会出现无权内容"
+        >仅限有权项目</span>
         <el-select v-if="showSearchFilters" v-model="searchSort" size="small">
           <el-option label="最近更新" value="updated" />
           <el-option label="字数最多" value="word" />
@@ -2521,6 +3227,7 @@ onBeforeUnmount(() => {
 
       <div v-if="showSearchFilters" class="kn-tree__views-saved">
         <el-input v-model="viewName" size="small" placeholder="保存当前筛选为视图" style="width: 150px" />
+        <label class="kn-tree__share-view"><input v-model="viewShared" type="checkbox" /> 共享</label>
         <el-button size="small" text @click="saveCurrentView">保存视图</el-button>
         <el-tag
           v-for="saved in savedViews"
@@ -2542,9 +3249,20 @@ onBeforeUnmount(() => {
         placeholder="在结果内再筛…"
         class="kn-tree__result-filter"
       />
-      <ul v-if="filteredHits.length" class="kn-tree__hits">
+      <ul
+        v-if="filteredHits.length"
+        class="kn-tree__hits"
+        :class="{ 'kn-tree__hits--virtual': filteredHits.length > 40 }"
+        @scroll.passive="onSearchHitsScroll"
+      >
         <li
-          v-for="hit in filteredHits"
+          v-if="filteredHits.length > 40"
+          class="kn-tree__hit-spacer"
+          :style="{ height: searchHitsVirtualWin.offsetY + 'px' }"
+          aria-hidden="true"
+        />
+        <li
+          v-for="hit in visibleSearchHits"
           :key="hit.nodeId"
           class="kn-tree__hit"
           @click="openSearchHit(hit)"
@@ -2557,16 +3275,30 @@ onBeforeUnmount(() => {
             v-html="highlight(hit.snippet, searchQuery)"
           />
         </li>
+        <li
+          v-if="filteredHits.length > 40"
+          class="kn-tree__hit-spacer"
+          :style="{ height: searchHitsBottomSpacer + 'px' }"
+          aria-hidden="true"
+        />
       </ul>
+      <button
+        v-if="filteredHits.length > 40 && searchHitsVirtualWin.end < filteredHits.length && searchHitsViewportH <= 0"
+        type="button"
+        class="kn-tree__hits-more"
+        @click="loadMoreSearchHits"
+      >显示更多结果（{{ visibleSearchHits.length }}/{{ filteredHits.length }}）</button>
       <div v-else-if="searchQuery.trim() && !searching" class="kn-tree__miss">
         <p>没有找到「{{ searchQuery.trim() }}」</p>
         <button v-if="!searchIncludeArchived" type="button" @click="searchAgainArchived">包含归档再搜</button>
-        <button v-if="searchScope === 'space'" type="button" @click="searchAgainGlobal">搜全部项目</button>
+        <button v-if="searchScope === 'space'" type="button" @click="searchAgainGlobal" title="结果只来自当前用户有权访问的项目/文档">搜全部项目</button>
+        <span v-if="searchScope === 'global'" class="kn-tree__scope-hint">结果只来自你有权访问的项目/文档，不能看到无权内容</span>
       </div>
     </div>
 
     <div v-if="selectedIds.length" class="kn-tree__batch">
       <span class="kn-tree__batch-count">{{ selectionCountLabel(selectedIds.length) }}</span>
+      <span v-if="batchBusy" class="kn-tree__batch-progress">进度 {{ batchProgress.done }}/{{ batchProgress.total }}，失败 {{ batchProgress.failed }}</span>
       <el-button size="small" text @click="clearSelection">取消选择</el-button>
       <el-button size="small" text @click="batch('favorite', 'on')">收藏</el-button>
       <IconPickerPopover title="批量改图标" @update:model-value="(icon: string) => batch('icon', icon)">
@@ -2593,13 +3325,14 @@ onBeforeUnmount(() => {
     <p v-if="error" class="kn-tree__error">{{ error }}</p>
     <p v-if="loading && !nodes.length" class="kn-tree__empty">加载中…</p>
 
-    <!-- 归档区 -->
+    <!-- 归档区：目录收起，≠ 撤回发布 -->
     <div v-else-if="view === 'archived'" class="kn-tree__trash">
+      <p class="kn-tree__archive-banner" role="note">{{ ARCHIVE_VIEW_BANNER }}</p>
       <p v-if="!archivedNodes.length" class="kn-tree__empty">还没有归档内容。</p>
       <div v-for="node in archivedNodes" :key="node.id" class="kn-tree__trash-row">
         <span class="kn-tree__node-icon"><IconGlyph :char="node.icon" :size="17" /></span>
         <span class="kn-tree__node-label">{{ node.title }}</span>
-        <el-button size="small" text @click="restoreArchived(node)">取消归档</el-button>
+        <el-button size="small" text @click="restoreArchived(node)">{{ UNARCHIVE_MENU_LABEL }}</el-button>
       </div>
     </div>
 
@@ -2616,6 +3349,7 @@ onBeforeUnmount(() => {
           {{ node.title }}
           <small v-if="node.trashParent">来自 {{ node.trashParent }}</small>
         </span>
+        <el-button size="small" text @click="previewTrashNode(node)">预览</el-button>
         <el-button size="small" text @click="restoreNode(node)">恢复</el-button>
         <el-button size="small" text type="danger" @click="purgeNode(node)">彻底删除</el-button>
       </div>
@@ -2646,12 +3380,15 @@ onBeforeUnmount(() => {
     </div>
     <el-tree
       ref="treeRef"
-      :data="treeData"
+      :data="lazyTreeMode ? lazyTreeData : treeData"
       node-key="id"
-      draggable
+      :draggable="treeEditable"
       highlight-current
       :current-node-key="currentKey"
       tabindex="0"
+      :lazy="lazyTreeMode"
+      :load="lazyTreeMode ? lazyLoadTreeNode : undefined"
+      :props="{ label: 'label', children: 'children', isLeaf: 'isLeaf' }"
       :allow-drop="allowDrop"
       @node-drop="onDrop"
       @node-click="onNodeClick"
@@ -2676,13 +3413,13 @@ onBeforeUnmount(() => {
           @contextmenu.prevent="openNodeMenu($event, data.node)"
         >
             <IconPickerPopover
-              :model-value="data.node.icon"
+              :model-value="iconForNode(data.node)"
               placement="right-start"
               title="更换图标"
               @update:model-value="(icon: string) => applyEmoji(data.node, icon)"
             >
               <template #default>
-                <span class="kn-tree__node-icon" title="更换图标"><IconGlyph :char="data.node.icon" :size="17" /></span>
+                <span class="kn-tree__node-icon" title="更换图标"><IconGlyph :char="iconForNode(data.node)" :size="17" /></span>
               </template>
             </IconPickerPopover>
             <!--
@@ -2792,7 +3529,7 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="restoreParentOpen" title="选择恢复位置" width="380px" append-to-body>
+    <el-dialog v-model="restoreParentOpen" title="选择恢复位置（原父节点已失效或不在当前空间）" width="380px" append-to-body>
       <p class="kn-move__hint">原来的文件夹已经不在，请给「{{ restoreNodeTarget?.title || '' }}」选一个新位置。不选则放到根目录。</p>
       <el-tree-select
         v-model="restoreParentId"
@@ -2906,7 +3643,7 @@ onBeforeUnmount(() => {
             <span class="kn-quick__icon">📁</span><span>文件夹</span>
           </button>
           <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'canvas' }" @click="runQuickAction('canvas')">
-            <span class="kn-quick__icon">🎨</span><span>画布</span>
+            <span class="kn-quick__icon">🖼️</span><span>画布</span>
           </button>
           <button type="button" class="kn-quick__card" :class="{ 'is-last': lastQuickKey === 'feishu' }" @click="runQuickAction('feishu')">
             <span class="kn-quick__icon">🛫</span><span>从飞书导入</span>
@@ -2961,51 +3698,11 @@ onBeforeUnmount(() => {
       </div>
     </el-dialog>
 
-    <!-- 画布模板选择：快速创建面板「画布」卡片进入 -->
-    <el-dialog
+    <KnowledgeCanvasPicker
       v-model="canvasPickerOpen"
-      title="选择画布模板"
-      width="640px"
-      append-to-body
-    >
-      <div class="kn-quick">
-        <div class="kn-quick__template-cats">
-          <button
-            type="button"
-            class="kn-quick__template-cat"
-            :class="{ 'is-active': canvasPickerCategory === 'all' }"
-            @click="canvasPickerCategory = 'all'"
-          >
-            全部<span class="kn-quick__template-cat-count">{{ canvasPickerTemplates.length }}</span>
-          </button>
-          <button
-            v-for="group in canvasGroups"
-            :key="group.id"
-            type="button"
-            class="kn-quick__template-cat"
-            :class="{ 'is-active': canvasPickerCategory === group.id }"
-            @click="canvasPickerCategory = group.id"
-          >
-            {{ group.label }}<span class="kn-quick__template-cat-count">{{ group.items.length }}</span>
-          </button>
-        </div>
-        <div class="kn-quick__template-list kn-quick__template-list--canvas">
-          <button
-            v-for="item in canvasPickerTemplates"
-            :key="item.id"
-            type="button"
-            class="kn-quick__template kn-quick__template--canvas"
-            @click="createCanvasFromTemplate(item.id)"
-          >
-            <span class="kn-quick__template-label">{{ item.name }}</span>
-            <span class="kn-quick__template-desc">{{ item.description }}</span>
-          </button>
-          <p v-if="!canvasPickerTemplates.length" class="kn-quick__template-empty">
-            该分类下还没有画布模板。
-          </p>
-        </div>
-      </div>
-    </el-dialog>
+      :groups="canvasGroups"
+      @pick="createCanvasFromTemplate"
+    />
 
     <!-- 模板预览（025） -->
     <el-dialog
@@ -3847,5 +4544,56 @@ onBeforeUnmount(() => {
   .kn-tree__type-filter :deep(.el-radio-button__inner) {
     transition: none;
   }
+}
+
+.kn-tree__zones {
+  padding: 6px 10px 2px;
+  border-bottom: 1px solid var(--el-border-color-lighter, #eee);
+  max-height: 220px;
+  overflow: auto;
+}
+.kn-tree__zone + .kn-tree__zone { margin-top: 6px; }
+.kn-tree__zone-title {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 4px;
+}
+.kn-tree__zone-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 3px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--el-text-color-primary);
+}
+.kn-tree__zone-item:hover { background: var(--el-fill-color-light, #f5f7fa); }
+.kn-tree__zone-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kn-tree__scope-hint {
+  font-size: 11px;
+  color: var(--el-text-color-secondary, #909399);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.kn-tree__hits--virtual {
+  max-height: 280px;
+  overflow: auto;
+}
+.kn-tree__hit-spacer {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  pointer-events: none;
 }
 </style>

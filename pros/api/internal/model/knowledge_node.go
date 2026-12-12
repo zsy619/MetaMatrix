@@ -19,9 +19,11 @@ type KnowledgeNode struct {
 	// 存量节点由 ensureKnowledgeSpaceSchema 回填到项目的默认知识库。
 	SpaceID    *uuid.UUID `gorm:"type:uuid;index:idx_kb_nodes_space" json:"spaceId"`
 	ParentID   *uuid.UUID `gorm:"type:uuid;index:idx_kn_project_parent,priority:2" json:"parentId"`
-	NodeType   string     `gorm:"type:varchar(16);not null" json:"nodeType"` // folder | doc | canvas | note | sheet
+	NodeType   string     `gorm:"type:varchar(16);not null" json:"nodeType"` // folder | doc | canvas | note | sheet | mindmap | attachment | shortcut
 	DocumentID *uuid.UUID `gorm:"type:uuid" json:"documentId"`
-	Title      string     `gorm:"type:varchar(255);not null" json:"title"`
+	// TargetNodeID 仅 shortcut：指向被引用的原节点，打开时跟随它的 document_id。
+	TargetNodeID *uuid.UUID `gorm:"type:uuid;index" json:"targetNodeId"`
+	Title        string     `gorm:"type:varchar(255);not null" json:"title"`
 	// CreatedBy 是节点创建者：作者维度检索与图谱归属用它。
 	// 可空是为了让存量行在加列时不必回填。
 	CreatedBy *uuid.UUID `gorm:"type:uuid;index" json:"createdBy"`

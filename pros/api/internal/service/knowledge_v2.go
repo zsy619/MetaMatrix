@@ -377,6 +377,9 @@ func (s *KnowledgeService) PurgeNode(ownerID, projectID, nodeID uuid.UUID) error
 			return err
 		}
 		ids := append(descendants, nodeID)
+		if err := s.assertNoLegalHold(tx, ids); err != nil {
+			return err
+		}
 		if err := s.detachMediaReferences(tx, ids); err != nil {
 			return err
 		}
@@ -750,9 +753,22 @@ func (s *KnowledgeService) ListComments(ownerID, docID uuid.UUID) ([]model.DocCo
 }
 
 // AddComment 加一条评论。
+// 默认需要编辑者；空间开启 ViewerCanComment 时浏览者也可评论。
 func (s *KnowledgeService) AddComment(ownerID, docID uuid.UUID, parentID *uuid.UUID, quote, content string) (*model.DocComment, error) {
-	if _, err := s.accessDocument(ownerID, docID, SpaceRoleViewer); err != nil {
+	doc, err := s.accessDocument(ownerID, docID, SpaceRoleViewer)
+	if err != nil {
 		return nil, err
+	}
+	need := SpaceRoleEditor
+	if doc.ProjectID != nil {
+		if sp := s.spaceForDocumentComment(*doc.ProjectID, docID); sp != nil && sp.ViewerCanComment {
+			need = SpaceRoleViewer
+		}
+	}
+	if need == SpaceRoleEditor {
+		if _, err := s.accessDocument(ownerID, docID, SpaceRoleEditor); err != nil {
+			return nil, err
+		}
 	}
 	content = strings.TrimSpace(content)
 	if content == "" || utf8.RuneCountInString(content) > maxCommentRunes {
@@ -1284,3 +1300,28 @@ func (s *KnowledgeService) ExportDocumentFormat(ownerID, docID uuid.UUID, format
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+
+// assertNoLegalHold 法律保留文档禁止彻底删除。
+func (s *KnowledgeService) assertNoLegalHold(tx *gorm.DB, nodeIDs []uuid.UUID) error {
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	var docIDs []uuid.UUID
+	if err := tx.Model(&model.KnowledgeNode{}).Where("id IN ? AND document_id IS NOT NULL", nodeIDs).
+		Pluck("document_id", &docIDs).Error; err != nil {
+		return err
+	}
+	if len(docIDs) == 0 {
+		return nil
+	}
+	var n int64
+	if err := tx.Model(&model.KnowledgeDocPolicy{}).
+		Where("doc_id IN ? AND legal_hold = ?", docIDs, true).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrDocLegalHold
+	}
+	return nil
+}

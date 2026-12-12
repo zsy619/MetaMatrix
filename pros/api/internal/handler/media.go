@@ -64,6 +64,7 @@ type prepareChunkBody struct {
 	MediaType    string `json:"mediaType"`
 	MimeType     string `json:"mimeType"`
 	CategoryID   string `json:"categoryId"`
+	ProjectID    string `json:"projectId"`
 	SizeBytes    int64  `json:"sizeBytes"`
 	PartSize     int64  `json:"partSize"`
 	UserID       string `json:"userId"`
@@ -84,6 +85,7 @@ func (h *MediaHandler) PrepareChunk(ctx context.Context, c *app.RequestContext) 
 		MediaType:    body.MediaType,
 		MimeType:     body.MimeType,
 		CategoryID:   body.CategoryID,
+		ProjectID:    firstNonEmpty(body.ProjectID, string(c.Query("projectId"))),
 		SizeBytes:    body.SizeBytes,
 		PartSize:     body.PartSize,
 	})
@@ -169,6 +171,7 @@ func (h *MediaHandler) Upload(ctx context.Context, c *app.RequestContext) {
 		MediaType:    string(c.PostForm("mediaType")),
 		MimeType:     fh.Header.Get("Content-Type"),
 		CategoryID:   string(c.PostForm("categoryId")),
+		ProjectID:    firstNonEmpty(string(c.PostForm("projectId")), string(c.Query("projectId"))),
 		Body:         f,
 	})
 	if err != nil {
@@ -594,4 +597,14 @@ func sanitizeFileName(name string) string {
 		return "preview.pdf"
 	}
 	return cleaned
+}
+
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

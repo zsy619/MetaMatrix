@@ -37,11 +37,15 @@ type knowledgeShareSQLite struct {
 	PasswordHash   string     `gorm:"type:varchar(64);not null;default:''"`
 	AllowCopy      bool       `gorm:"not null"`
 	AllowUsers     string     `gorm:"type:varchar(512);not null;default:''"`
-	OneTime        bool       `gorm:"not null;default:false"`
-	Consumed       bool       `gorm:"not null;default:false"`
-	RevokedAt      *time.Time `gorm:"index"`
-	AllowedExports string     `gorm:"type:varchar(64);not null;default:''"`
-	CreatedAt      time.Time  `gorm:"not null"`
+	OneTime           bool       `gorm:"not null;default:false"`
+	Consumed          bool       `gorm:"not null;default:false"`
+	MaxViews          int        `gorm:"not null;default:0"`
+	ViewCount         int        `gorm:"not null;default:0"`
+	PasswordFailLimit int        `gorm:"not null;default:0"`
+	RevokedAt         *time.Time `gorm:"index"`
+	AllowedExports    string     `gorm:"type:varchar(64);not null;default:''"`
+	EmbedOrigins      string     `gorm:"type:varchar(512);not null;default:''"`
+	CreatedAt         time.Time  `gorm:"not null"`
 }
 
 func (knowledgeShareSQLite) TableName() string { return "kb_shares" }
@@ -72,6 +76,7 @@ func openKnowledgeV3SQLite(t *testing.T) (*gorm.DB, uuid.UUID, *model.Project, *
 		&knowledgeShareSQLite{},
 		&knowledgeDocVersionSQLite{},
 		&docCommentSQLite{},
+		&docPolicySQLite{},
 	); err != nil {
 		t.Fatal(err)
 	}

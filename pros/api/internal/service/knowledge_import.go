@@ -53,14 +53,20 @@ func (s *KnowledgeService) ImportFile(ownerID, projectID uuid.UUID, parentID *uu
 	// 单张失败不影响导入，保留原外链。
 	imgCtx, cancelImgs := context.WithTimeout(context.Background(), importImageBudget)
 	defer cancelImgs()
-	if localized, res := s.localizeImportImages(imgCtx, ownerID, html); res.Localized > 0 {
-		html = localized
-	}
+	localized, imgRes := s.localizeImportImages(imgCtx, ownerID, html)
+	html = localized
 	// Office 原件（docx / xlsx / pptx / pdf）另存一份到素材库：
 	// 在线文档是「解析后的可编辑版本」，原样预览需要原件才能 1:1 还原版式。
 	var extra []map[string]any
 	if source, err := s.saveOfficeSource(ownerID, filename, data); err == nil && source != nil {
 		extra = append(extra, map[string]any{"sourceFile": source})
+	}
+	if imgRes.Localized > 0 || imgRes.Skipped > 0 {
+		extra = append(extra, map[string]any{"imageImportReport": map[string]any{
+			"localized": imgRes.Localized,
+			"skipped":   imgRes.Skipped,
+			"message":   fmt.Sprintf("外链图片：已落库 %d 张，跳过/失败 %d 张（失败的仍保留原外链）", imgRes.Localized, imgRes.Skipped),
+		}})
 	}
 	return s.createImportedDoc(ownerID, projectID, parentID, spaceID, title, html, extra...)
 }
@@ -616,8 +622,21 @@ func (s *KnowledgeService) ImportFeishuSpace(ctx context.Context, ownerID, proje
 				result.Note = feishuLibrarySavedNote
 				results = append(results, result)
 			default:
-				// 明确列入失败，不能只写 Note：否则前端 finishImport 会把无 error 的条目当成成功。
-				result.Error = "暂不支持的节点类型：" + node.ObjType + "，无法导入个人附件库"
+				// mindnote / slides 等：尽量降级下载到附件库；失败再记明确错误。
+				file, err := s.downloadFeishuLibraryFile(ctx, client, node)
+				if err == nil {
+					created, err2 := s.importFeishuLibraryFile(ctx, ownerID, projectID, parent, spaceID, title, file)
+					if err2 == nil {
+						result.NodeID = created.ID.String()
+						result.Note = "暂不支持转在线文档，已降级保存为附件（" + node.ObjType + "）"
+						results = append(results, result)
+						continue
+					}
+					result.Error = err2.Error()
+					results = append(results, result)
+					continue
+				}
+				result.Error = "暂不支持的节点类型：" + node.ObjType + "，无法导入个人附件库（" + err.Error() + "）"
 				results = append(results, result)
 			}
 		}
@@ -770,7 +789,16 @@ func (s *KnowledgeService) downloadFeishuLibraryFile(ctx context.Context, client
 		return client.DownloadDriveFile(ctx, node.ObjToken)
 	case "sheet", "bitable":
 		return client.ExportToFile(ctx, node.ObjToken, node.ObjType, "xlsx")
+	case "mindnote", "slides", "mindmap":
+		// 无法转在线文档时，尽量按云文档/云盘文件下载降级为附件。
+		if file, err := client.DownloadDriveFile(ctx, node.ObjToken); err == nil {
+			return file, nil
+		}
+		return nil, fmt.Errorf("节点类型 %s 无法下载为附件", node.ObjType)
 	default:
+		if file, err := client.DownloadDriveFile(ctx, node.ObjToken); err == nil {
+			return file, nil
+		}
 		return nil, fmt.Errorf("暂不支持的节点类型：%s，无法导入个人附件库", node.ObjType)
 	}
 }
@@ -791,6 +819,7 @@ func (s *KnowledgeService) importFeishuLibraryFile(ctx context.Context, ownerID,
 	saved, err := s.mediaLib.Save(ctx, ownerID, media.SaveInput{
 		OriginalName: name,
 		MimeType:     file.MimeType,
+		ProjectID:    projectID.String(),
 		Body:         bytes.NewReader(file.Data),
 	})
 	if err != nil {

@@ -87,6 +87,7 @@ func TestRecordShareExportAttempt(t *testing.T) {
 	}
 	share, err := svc.CreateShareWith(owner, *node.DocumentID, CreateShareInput{
 		Role:           "view",
+		AllowCopy:      true,
 		AllowedExports: []string{"pdf"},
 	})
 	if err != nil {

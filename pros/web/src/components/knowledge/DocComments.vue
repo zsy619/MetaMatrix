@@ -18,6 +18,7 @@ const props = defineProps<{
   anchorTo?: number
   /** 检索命中的评论，打开后滚到这一条。 */
   focusId?: string
+  readonly?: boolean
 }>()
 
 const comments = ref<DocComment[]>([])
@@ -90,6 +91,10 @@ function mentionLabel(userId: string) {
 }
 
 async function submit() {
+  if (props.readonly) {
+    ElMessage.warning('浏览者评论未开启，只读成员不能发表评论')
+    return
+  }
   const content = draft.value.trim()
   if (!content) return
   try {
@@ -216,10 +221,11 @@ onMounted(() => {
         placeholder="写一条评论…"
         maxlength="2000"
         show-word-limit
+        :disabled="readonly"
       />
       <div class="doc-comments__actions">
         <el-button size="small" text @click="markAllRead">全部标记已读</el-button>
-        <el-button size="small" type="primary" @click="submit">评论</el-button>
+        <el-button size="small" type="primary" :disabled="readonly" @click="submit">评论</el-button>
       </div>
     </div>
     <p v-if="loading" class="doc-comments__empty">加载中…</p>

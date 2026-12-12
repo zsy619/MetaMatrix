@@ -247,6 +247,29 @@ func (h *KnowledgeHandler) ExportZip(ctx context.Context, c *app.RequestContext)
 	c.Data(http.StatusOK, "application/zip", data)
 }
 
+
+func (h *KnowledgeHandler) ExportStaticSite(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	data, name, err := h.svc.ExportSpaceStaticSiteZip(uid, projectID, spaceID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.Response.Header.Set("Content-Disposition", "attachment; filename=\""+name+"\"")
+	c.Data(http.StatusOK, "application/zip", data)
+}
+
+
 func (h *KnowledgeHandler) SimilarDocs(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)
 	if !ok {
@@ -362,7 +385,7 @@ func (h *KnowledgeHandler) SharedDocWithPassword(ctx context.Context, c *app.Req
 	token := string(c.Param("token"))
 	password := string(c.Query("password"))
 	viewer, _ := h.optionalOwner(c)
-	doc, err := h.svc.ResolveShareWithPassword(token, password, viewer)
+	doc, err := h.svc.ResolveShareWithPasswordClient(token, password, viewer, string(c.ClientIP()))
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -401,7 +424,7 @@ func (h *KnowledgeHandler) ShareUnlock(ctx context.Context, c *app.RequestContex
 	}
 	_ = c.BindAndValidate(&body)
 	viewer, _ := h.optionalOwner(c)
-	doc, err := h.svc.ResolveShareWithPassword(token, body.Password, viewer)
+	doc, err := h.svc.ResolveShareWithPasswordClient(token, body.Password, viewer, string(c.ClientIP()))
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -467,20 +490,25 @@ func (h *KnowledgeHandler) PurgeTrash(ctx context.Context, c *app.RequestContext
 	if !ok {
 		return
 	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
 	var body purgeBody
 	_ = c.BindAndValidate(&body)
-	days := 30
-	if body.KeepDays != nil {
-		days = *body.KeepDays
-	}
-	if days < 0 {
+	if body.KeepDays != nil && *body.KeepDays < 0 {
 		BadRequest(c, "invalid keepDays")
 		return
 	}
-	purged, err := h.svc.PurgeExpiredTrash(uid, days)
+	// keepDays 显式传入时覆盖空间设置（例如「立即清空」传 0）；否则按各空间 trashRetainDays。
+	purged, err := h.svc.PurgeExpiredTrashInProject(uid, projectID, body.KeepDays)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
-	middleware.Audit(c, "purge-trash", uid.String(), "keepDays="+strconv.Itoa(days))
+	daysLabel := "space"
+	if body.KeepDays != nil {
+		daysLabel = strconv.Itoa(*body.KeepDays)
+	}
+	middleware.Audit(c, "purge-trash", uid.String(), "keepDays="+daysLabel)
 	c.JSON(http.StatusOK, map[string]int{"purged": purged})
 }

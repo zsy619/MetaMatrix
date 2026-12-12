@@ -9,6 +9,7 @@ export type KnowledgeNodeType =
   | 'sheet'
   | 'mindmap'
   | 'attachment'
+  | 'shortcut'
 
 export type KnowledgeNode = {
   id: string
@@ -18,6 +19,7 @@ export type KnowledgeNode = {
   parentId: string | null
   nodeType: KnowledgeNodeType
   documentId: string | null
+  targetNodeId?: string | null
   title: string
   sortOrder: number
   icon: string
@@ -65,6 +67,19 @@ export type KnowledgeSpace = {
   nodeCount: number
   /** 新建文档时优先使用的模板。 */
   defaultTemplateId?: string
+  /** 整空间只读公开。 */
+  isPublic?: boolean
+  publicSiteSlug?: string
+  publicDomain?: string
+  /** 回收站保留天数；0 表示系统默认 30。 */
+  trashRetainDays?: number
+  coverUrl?: string
+  themeColor?: string
+  webhookUrl?: string
+  homeLayout?: string
+  /** 浏览者是否可评论。 */
+  viewerCanComment?: boolean
+  versionRetainCount?: number
   createdAt: string
   updatedAt: string
 }
@@ -99,7 +114,23 @@ export function createKnowledgeSpace(
 export function updateKnowledgeSpace(
   projectId: string,
   spaceId: string,
-  input: { name?: string; icon?: string; summary?: string; pinned?: boolean },
+  input: {
+    name?: string
+    icon?: string
+    summary?: string
+    pinned?: boolean
+    defaultTemplateId?: string
+    isPublic?: boolean
+    publicSiteSlug?: string
+    publicDomain?: string
+    trashRetainDays?: number
+    coverUrl?: string
+    themeColor?: string
+    webhookUrl?: string
+    homeLayout?: string
+    viewerCanComment?: boolean
+  versionRetainCount?: number
+  },
 ) {
   return apiRequest<KnowledgeSpace>(`/projects/${projectId}/knowledge/spaces/${spaceId}`, {
     method: 'PATCH',
@@ -148,7 +179,7 @@ export function createKnowledgeNode(
 export function updateKnowledgeNode(
   projectId: string,
   nodeId: string,
-  input: { title?: string; icon?: string; documentId?: string; pinyin?: string },
+  input: { title?: string; icon?: string; documentId?: string; pinyin?: string; expectedUpdatedAt?: string },
 ) {
   return apiRequest<KnowledgeNode>(
     `/projects/${projectId}/knowledge/nodes/${nodeId}`,
@@ -572,10 +603,96 @@ export function getNodeData(projectId: string, nodeId: string) {
   )
 }
 
-export function saveNodeData(projectId: string, nodeId: string, kind: string, data: unknown) {
+/** 条 56：分享页实时取数（挂 Base 时按记录级可见过滤）。普通编辑器请用 getNodeData。 */
+export function getNodeDataScoped(projectId: string, nodeId: string) {
+  return apiRequest<KnowledgeNodeData>(
+    `/projects/${projectId}/knowledge/nodes/${nodeId}/data/scoped`,
+    { cache: 'no-store' },
+  )
+}
+
+export function saveNodeData(
+  projectId: string,
+  nodeId: string,
+  kind: string,
+  data: unknown,
+  expectedUpdatedAt?: string,
+) {
   return apiRequest<KnowledgeNodeData>(
     `/projects/${projectId}/knowledge/nodes/${nodeId}/data`,
-    { method: 'PUT', body: { kind, data } },
+    { method: 'PUT', body: { kind, data, expectedUpdatedAt } },
+  )
+}
+
+export function unlinkedMentions(projectId: string, docId: string) {
+  return apiRequest<KnowledgeNode[]>(`/projects/${projectId}/knowledge/docs/${docId}/unlinked`)
+}
+
+export function ensureDailyNote(projectId: string) {
+  return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/daily-note`, { method: 'POST', body: {} })
+}
+
+export function clipUrl(projectId: string, url: string) {
+  return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/clip`, { method: 'POST', body: { url } })
+}
+
+export function cloneNode(projectId: string, nodeId: string) {
+  return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/nodes/${nodeId}/clone`, { method: 'POST', body: {} })
+}
+
+export function setHoistRoot(projectId: string, rootId: string) {
+  return apiRequest(`/projects/${projectId}/knowledge/hoist`, { method: 'PUT', body: { rootId } })
+}
+
+export function dueFlashcards(projectId: string) {
+  return apiRequest<Array<{ id: string; front: string; back: string }>>(`/projects/${projectId}/knowledge/flashcards/due`)
+}
+
+export function createFlashcard(
+  projectId: string,
+  body: { documentId?: string; front: string; back: string },
+) {
+  return apiRequest(`/projects/${projectId}/knowledge/flashcards`, { method: 'POST', body })
+}
+
+export function reviewFlashcard(projectId: string, cardId: string, rating: number) {
+  return apiRequest(`/projects/${projectId}/knowledge/flashcards/${cardId}/review`, {
+    method: 'POST',
+    body: { rating },
+  })
+}
+
+export function getDocSurface(projectId: string, docId: string) {
+  return apiRequest<{ mode: string; frames: unknown; scene: unknown }>(
+    `/projects/${projectId}/knowledge/docs/${docId}/surface`,
+  )
+}
+
+export function saveDocSurface(
+  projectId: string,
+  docId: string,
+  body: { mode: string; frames: unknown; scene: unknown },
+) {
+  return apiRequest(`/projects/${projectId}/knowledge/docs/${docId}/surface`, { method: 'PUT', body })
+}
+
+export function touchNodePresence(projectId: string, nodeId: string, editing: boolean) {
+  return apiRequest(`/projects/${projectId}/knowledge/nodes/${nodeId}/presence`, {
+    method: 'POST',
+    body: { editing },
+  })
+}
+
+/** 条 56：编辑者设置纯知识表某一行的可见范围（space | restricted）。旧版数组行无稳定 id 时不要调用。 */
+export function setSheetRowVisibility(
+  projectId: string,
+  nodeId: string,
+  rowKey: string,
+  visibility: 'space' | 'restricted',
+) {
+  return apiRequest<KnowledgeNodeData>(
+    `/projects/${projectId}/knowledge/nodes/${nodeId}/data/row-visibility`,
+    { method: 'PUT', body: { rowKey, visibility } },
   )
 }
 
@@ -598,6 +715,9 @@ export type KnowledgeShare = {
   allowCopy: boolean
   /** 分享白名单（逗号分隔的用户 ID）：非空时仅名单内成员可访问。 */
   allowUsers: string
+  /** 允许嵌入的父页面 origin；空=禁止嵌入。 */
+  embedOrigins?: string
+  embed?: string
   createdAt: string
 }
 
@@ -614,6 +734,8 @@ export function createShare(
     password?: string
     /** false 时分享页禁止复制与导出。 */
     allowCopy?: boolean
+    scope?: 'internet' | 'org' | 'users'
+    allowUsers?: string
   },
 ) {
   return apiRequest<KnowledgeShare>(`/documents/${documentId}/shares`, {
@@ -640,6 +762,15 @@ export function updateSharePassword(documentId: string, shareId: string, passwor
   })
 }
 
+/** 条 67：文档分享嵌入域名白名单；空串禁止 iframe 嵌入。 */
+export function updateShareEmbedOrigins(documentId: string, shareId: string, embedOrigins: string) {
+  return apiRequest<KnowledgeShare>(`/documents/${documentId}/shares/${shareId}/embed-origins`, {
+    method: 'PATCH',
+    body: { embedOrigins },
+  })
+}
+
+
 /** 列出知识库节点的分享链接（思维导图 / 多维表格）。 */
 export function listNodeShares(projectId: string, nodeId: string) {
   return apiRequest<KnowledgeShare[]>(`/projects/${projectId}/knowledge/nodes/${nodeId}/shares`, {
@@ -658,6 +789,8 @@ export function createNodeShare(
     password?: string
     /** false 时分享页禁止复制与导出。 */
     allowCopy?: boolean
+    scope?: 'internet' | 'org' | 'users'
+    allowUsers?: string
   },
 ) {
   return apiRequest<KnowledgeShare>(`/projects/${projectId}/knowledge/nodes/${nodeId}/shares`, {
@@ -687,6 +820,19 @@ export function setNodeShareAllowList(
   )
 }
 
+export function updateNodeShareEmbedOrigins(
+  projectId: string,
+  nodeId: string,
+  shareId: string,
+  embedOrigins: string,
+) {
+  return apiRequest<KnowledgeShare>(
+    `/projects/${projectId}/knowledge/nodes/${nodeId}/shares/${shareId}/embed-origins`,
+    { method: 'PATCH', body: { embedOrigins } },
+  )
+}
+
+
 /** 原地修改节点分享（导图 / 表格）的访问口令；空串表示清除口令。 */
 export function updateNodeSharePassword(
   projectId: string,
@@ -702,6 +848,10 @@ export function updateNodeSharePassword(
 
 export type SharedDoc = {
   token: string
+  /** 允许嵌入的父页面 origin 白名单。 */
+  embedOrigins?: string
+  /** 关联项目：已登录成员可对剥行的关联表块实时取数。 */
+  projectId?: string
   role: 'view' | 'comment' | 'edit'
   /** 内容类型：doc | canvas | mindmap | sheet。 */
   kind: string
@@ -859,6 +1009,9 @@ export type KnowledgeSearchHit = {
   matchEnd?: number
   /** 本条结果命中的关键词，用于高亮。 */
   terms?: string[]
+  /** 目录面包屑 */
+  folderPath?: string
+  hiddenReason?: string
 }
 
 export function searchKnowledgeSpace(
@@ -1130,6 +1283,23 @@ export function askKnowledgeGlobal(question: string) {
   })
 }
 
+
+/** 整空间静态站 ZIP（条 32）：服务端拼装；超约 128MB 拒绝。 */
+export async function exportKnowledgeStaticSite(projectId: string, spaceId?: string | null) {
+  const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  const res = await apiRequest<Blob>(`/projects/${projectId}/knowledge/export/static-site${query}`, {
+    responseType: 'blob',
+  })
+  const url = URL.createObjectURL(res)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'knowledge-static-site.zip'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
 /** 整空间打包导出：目录树 + 每篇文档的 Markdown。spaceId 传了只打包该知识库。 */
 export async function exportKnowledgeSpaceZip(projectId: string, spaceId?: string | null) {
 	const query = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
@@ -1228,9 +1398,569 @@ export async function updateShareContent(token: string, password: string, html: 
 }
 
 /** 清理超期回收站节点。 */
-export function purgeExpiredTrash(projectId: string, keepDays = 30) {
+export function purgeExpiredTrash(projectId: string, keepDays?: number) {
+  const body = keepDays === undefined ? {} : { keepDays }
   return apiRequest<{ purged: number }>(`/projects/${projectId}/knowledge/trash/purge`, {
     method: 'POST',
-    body: { keepDays },
+    body,
+  })
+}
+
+export function createKnowledgeShortcut(
+  projectId: string,
+  input: { targetNodeId: string; parentId?: string | null; spaceId?: string | null; title?: string },
+) {
+  return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/shortcuts`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export type KnowledgeSpaceGroup = {
+  id: string
+  projectId: string
+  spaceId: string
+  name: string
+  role: string
+  createdAt: string
+  updatedAt: string
+}
+
+export function listKnowledgeSpaceGroups(projectId: string, spaceId: string) {
+  return apiRequest<KnowledgeSpaceGroup[]>(`/projects/${projectId}/knowledge/spaces/${spaceId}/groups`, {
+    cache: 'no-store',
+  })
+}
+
+export function createKnowledgeSpaceGroup(
+  projectId: string,
+  spaceId: string,
+  input: { name: string; role?: string },
+) {
+  return apiRequest<KnowledgeSpaceGroup>(`/projects/${projectId}/knowledge/spaces/${spaceId}/groups`, {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function deleteKnowledgeSpaceGroup(projectId: string, spaceId: string, groupId: string) {
+  return apiRequest<{ ok: boolean }>(
+    `/projects/${projectId}/knowledge/spaces/${spaceId}/groups/${groupId}`,
+    { method: 'DELETE' },
+  )
+}
+
+export function addKnowledgeSpaceGroupMember(
+  projectId: string,
+  spaceId: string,
+  groupId: string,
+  userId: string,
+) {
+  return apiRequest<{ ok: boolean }>(
+    `/projects/${projectId}/knowledge/spaces/${spaceId}/groups/${groupId}/members`,
+    { method: 'POST', body: { userId } },
+  )
+}
+
+export function removeKnowledgeSpaceGroupMember(
+  projectId: string,
+  spaceId: string,
+  groupId: string,
+  userId: string,
+) {
+  return apiRequest<{ ok: boolean }>(
+    `/projects/${projectId}/knowledge/spaces/${spaceId}/groups/${groupId}/members/${userId}`,
+    { method: 'DELETE' },
+  )
+}
+
+/** Notion / Markdown ZIP 整库导入。 */
+export async function importNotionZip(
+  projectId: string,
+  file: File,
+  parentId?: string | null,
+  spaceId?: string | null,
+) {
+  const qs = new URLSearchParams()
+  if (parentId) qs.set('parentId', parentId)
+  if (spaceId) qs.set('spaceId', spaceId)
+  const form = new FormData()
+  form.append('file', file)
+  const q = qs.toString() ? `?${qs.toString()}` : ''
+  return apiRequest<{ results: { title: string; nodeId: string; error: string; note: string }[] }>(
+    `/projects/${projectId}/knowledge/import/notion-zip${q}`,
+    { method: 'POST', body: form },
+  )
+}
+
+
+export async function exportKnowledgeSubtree(projectId: string, rootId: string) {
+  return apiRequest<{ content: string; filename: string }>(`/projects/${projectId}/knowledge/export/subtree`, {
+    method: 'POST',
+    body: JSON.stringify({ rootId }),
+  })
+}
+
+export async function replaceKnowledgeAttachment(
+  projectId: string,
+  nodeId: string,
+  body: { path: string; filename?: string; size?: number; mimeType?: string },
+) {
+  return apiRequest<KnowledgeNode>(`/projects/${projectId}/knowledge/nodes/${nodeId}/replace-attachment`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function fetchPublicKnowledgeSpace(spaceId: string) {
+  return apiRequest<{ space: KnowledgeSpace; nodes: KnowledgeNode[] }>(`/public/knowledge/spaces/${spaceId}`, {
+    cache: 'no-store',
+  })
+}
+
+export async function getPublicKnowledgeSite(slug: string) {
+  return apiRequest<{ space: KnowledgeSpace; nodes: KnowledgeNode[] }>(
+    `/public/knowledge/sites/${encodeURIComponent(slug)}`,
+    { cache: 'no-store' },
+  )
+}
+
+export async function getPublicKnowledgeByHost(host?: string) {
+  const q = host ? `?host=${encodeURIComponent(host)}` : ''
+  return apiRequest<{ space: KnowledgeSpace; nodes: KnowledgeNode[] }>(`/public/knowledge/by-host${q}`, {
+    cache: 'no-store',
+  })
+}
+
+export type PublicKnowledgeDoc = {
+  nodeId: string
+  title: string
+  nodeType: string
+  kind: string
+  html?: string
+  markdown?: string
+}
+
+export async function getPublicKnowledgeSiteNode(slug: string, nodeId: string) {
+  return apiRequest<PublicKnowledgeDoc>(
+    `/public/knowledge/sites/${encodeURIComponent(slug)}/nodes/${encodeURIComponent(nodeId)}`,
+    { cache: 'no-store' },
+  )
+}
+
+export async function getPublicKnowledgeByHostNode(nodeId: string, host?: string) {
+  const q = host ? `?host=${encodeURIComponent(host)}` : ''
+  return apiRequest<PublicKnowledgeDoc>(
+    `/public/knowledge/by-host/nodes/${encodeURIComponent(nodeId)}${q}`,
+    { cache: 'no-store' },
+  )
+}
+
+
+
+export function previewDeleteKnowledgeSpace(projectId: string, spaceId: string) {
+  return apiRequest<{
+    spaceId: string
+    spaceName: string
+    nodeCount: number
+    shareCount: number
+    privateCount: number
+    message: string
+  }>(`/projects/${projectId}/knowledge/spaces/${spaceId}/delete-preview`, { cache: 'no-store' })
+}
+
+export function getKnowledgeTreeChildren(
+  projectId: string,
+  params: { spaceId?: string | null; parentId?: string | null } = {},
+) {
+  const q = new URLSearchParams()
+  if (params.spaceId) q.set('spaceId', params.spaceId)
+  if (params.parentId) q.set('parentId', params.parentId)
+  const suffix = q.toString() ? `?${q}` : ''
+  return apiRequest<KnowledgeNode[]>(`/projects/${projectId}/knowledge/tree/children${suffix}`, { cache: 'no-store' })
+}
+
+export function backfillKnowledgePinyin(projectId: string) {
+  return apiRequest<{ updated: number }>(`/projects/${projectId}/knowledge/pinyin/backfill`, { method: 'POST' })
+}
+
+export function repairDanglingRefs(projectId: string, spaceId?: string | null) {
+  const q = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<{ repaired: number }>(`/projects/${projectId}/knowledge/dangling-refs/repair${q}`, { method: 'POST' })
+}
+
+
+export async function packKnowledgeAttachments(
+  projectId: string,
+  params: { spaceId?: string | null; tag?: string } = {},
+) {
+  const q = new URLSearchParams()
+  if (params.spaceId) q.set('spaceId', params.spaceId)
+  if (params.tag) q.set('tag', params.tag)
+  const suffix = q.toString() ? `?${q}` : ''
+  const res = await apiRequest<Blob>(`/projects/${projectId}/knowledge/attachments/pack${suffix}`, {
+    responseType: 'blob',
+  })
+  const url = URL.createObjectURL(res)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'attachments.zip'
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+export function previewKnowledgeOrphans(projectId: string) {
+  return apiRequest<{ found: number; deleted: number; message: string }>(
+    `/projects/${projectId}/knowledge/orphans/preview`,
+    { cache: 'no-store' },
+  )
+}
+
+export function purgeKnowledgeOrphans(projectId: string) {
+  return apiRequest<{ found: number; deleted: number; message: string }>(
+    `/projects/${projectId}/knowledge/orphans/purge`,
+    { method: 'POST' },
+  )
+}
+
+export function listExpiredKnowledgeShares(projectId: string) {
+  return apiRequest<{ id: string; documentId: string; role: string; expiresAt: string }[]>(
+    `/projects/${projectId}/knowledge/shares/expired`,
+    { cache: 'no-store' },
+  )
+}
+
+export function purgeExpiredKnowledgeShares(projectId: string) {
+  return apiRequest<{ revoked: number }>(`/projects/${projectId}/knowledge/shares/expired/purge`, {
+    method: 'POST',
+  })
+}
+
+export function getAttachmentNodeData(projectId: string, nodeId: string) {
+  return apiRequest<{ kind: string; data: unknown }>(
+    `/projects/${projectId}/knowledge/nodes/${nodeId}/attachment-data`,
+    { cache: 'no-store' },
+  )
+}
+
+
+export function restoreAttachmentVersion(projectId: string, nodeId: string, index: number) {
+  return apiRequest(`/projects/${projectId}/knowledge/nodes/${nodeId}/restore-attachment`, {
+    method: 'POST',
+    body: JSON.stringify({ index }),
+  })
+}
+
+export function previewMediaOrphans(projectId: string) {
+  return apiRequest<{ found: number; deleted: number; message: string; items?: { assetId: string; name: string; path: string; size: number }[] }>(
+    `/projects/${projectId}/knowledge/media-orphans/preview`,
+    { cache: 'no-store' },
+  )
+}
+
+export function purgeMediaOrphans(projectId: string) {
+  return apiRequest<{ found: number; deleted: number; message: string }>(
+    `/projects/${projectId}/knowledge/media-orphans/purge`,
+    { method: 'POST' },
+  )
+}
+
+export function listAttachmentDownloads(projectId: string) {
+  return apiRequest<{ id: string; nodeId: string; actorId: string; payload: string; createdAt: string }[]>(
+    `/projects/${projectId}/knowledge/attachment-downloads`,
+    { cache: 'no-store' },
+  )
+}
+
+export function recordAttachmentDownload(projectId: string, body: { nodeId?: string; detail?: string } = {}) {
+  return apiRequest<{ ok: boolean }>(`/projects/${projectId}/knowledge/attachment-downloads`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+
+export function listPermissionEvents(projectId: string) {
+  return apiRequest<{ id: string; nodeId: string; actorId: string; payload: string; createdAt: string }[]>(
+    `/projects/${projectId}/knowledge/permission-events`,
+    { cache: 'no-store' },
+  )
+}
+
+export function getMyKnowledgeRole(projectId: string) {
+  return apiRequest<{ role: string }>(`/projects/${projectId}/knowledge/my-role`, { cache: 'no-store' })
+}
+
+export function listDocWatches(projectId: string) {
+  return apiRequest<{ id: string; docId: string; projectId: string }[]>(
+    `/projects/${projectId}/knowledge/watches`,
+    { cache: 'no-store' },
+  )
+}
+
+export function watchDocument(projectId: string, docId: string) {
+  return apiRequest<{ watching: boolean }>(`/projects/${projectId}/knowledge/docs/${docId}/watch`, { method: 'POST' })
+}
+
+export function unwatchDocument(projectId: string, docId: string) {
+  return apiRequest<{ watching: boolean }>(`/projects/${projectId}/knowledge/docs/${docId}/watch`, { method: 'DELETE' })
+}
+
+
+export type KnowledgeAccessRequest = {
+  id: string
+  projectId: string
+  docId: string
+  requesterId: string
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export function listAccessRequests(projectId: string, status = 'pending') {
+  const q = status ? `?status=${encodeURIComponent(status)}` : ''
+  return apiRequest<KnowledgeAccessRequest[]>(`/projects/${projectId}/knowledge/access-requests${q}`)
+}
+
+export function requestDocumentAccess(projectId: string, docId: string) {
+  return apiRequest<KnowledgeAccessRequest>(`/projects/${projectId}/knowledge/access-requests`, {
+    method: 'POST',
+    body: { docId },
+  })
+}
+
+export function decideAccessRequest(projectId: string, requestId: string, approve: boolean) {
+  return apiRequest<KnowledgeAccessRequest>(
+    `/projects/${projectId}/knowledge/access-requests/${requestId}/decision`,
+    { method: 'POST', body: { approve } },
+  )
+}
+
+export type SpaceQuota = {
+  spaceId: string
+  maxDocs: number
+  docCount: number
+  maxAttachmentBytes: number
+  attachmentBytes: number
+  docsExceeded: boolean
+  bytesExceeded: boolean
+}
+
+export function getSpaceQuota(projectId: string, spaceId: string) {
+  return apiRequest<SpaceQuota>(`/projects/${projectId}/knowledge/spaces/${spaceId}/quota`)
+}
+
+
+export type ReadingReportRow = {
+  docId: string
+  title: string
+  readers: number
+  laterCount: number
+}
+
+export function getReadingReport(projectId: string, spaceId?: string | null) {
+  const q = spaceId ? `?spaceId=${encodeURIComponent(spaceId)}` : ''
+  return apiRequest<ReadingReportRow[]>(`/projects/${projectId}/knowledge/reading-report${q}`)
+}
+
+
+export type PermMatrixRow = { role: string; action: string; allowed: boolean; scope: string; note: string }
+export type PermSelfCheckRow = { action: string; expect: boolean; actual: boolean; ok: boolean; detail: string }
+
+export function getPermissionMatrix(projectId: string) {
+  return apiRequest<{ matrix: PermMatrixRow[] }>(`/projects/${projectId}/knowledge/permission-matrix`, { cache: 'no-store' })
+}
+
+export function selfCheckPermissionMatrix(projectId: string) {
+  return apiRequest<{ role: string; checks: PermSelfCheckRow[] }>(
+    `/projects/${projectId}/knowledge/permission-matrix/self-check`,
+    { cache: 'no-store' },
+  )
+}
+
+
+/** 把知识库整库迁移到另一个项目。 */
+export function moveKnowledgeSpaceProject(projectId: string, spaceId: string, toProjectId: string) {
+  return apiRequest(`/projects/${projectId}/knowledge/spaces/${spaceId}/transfer`, {
+    method: 'POST',
+    body: { toProjectId },
+  })
+}
+
+/** 把目录子树迁移到另一个项目（可换父级）。 */
+export function moveKnowledgeSubtree(
+  projectId: string,
+  nodeId: string,
+  toProjectId: string,
+  parentId?: string | null,
+) {
+  return apiRequest(`/projects/${projectId}/knowledge/nodes/${nodeId}/transfer`, {
+    method: 'POST',
+    body: { toProjectId, parentId: parentId || null },
+  })
+}
+
+
+export type MediaRefViewRow = {
+  assetId: string
+  originalName: string
+  mimeType: string
+  refCount: number
+  sampleRefId?: string
+  samplePath?: string
+  docs?: { nodeId: string; docId?: string; title: string }[]
+}
+
+export function getMediaPolicy(projectId: string) {
+  return apiRequest<{ projectId: string; allowedExts: string; virusScan?: boolean; clamAvailable?: boolean }>(`/projects/${projectId}/knowledge/media-policy`, { cache: 'no-store' })
+}
+
+export function putMediaPolicy(projectId: string, allowedExts: string, virusScan = true) {
+  return apiRequest(`/projects/${projectId}/knowledge/media-policy`, {
+    method: 'PUT',
+    body: { allowedExts, virusScan },
+  })
+}
+
+export function listMediaReferenceView(projectId: string) {
+  return apiRequest<MediaRefViewRow[]>(`/projects/${projectId}/knowledge/media-refs`, { cache: 'no-store' })
+}
+
+export function searchAttachments(projectId: string, q: string, limit?: number) {
+  const query = new URLSearchParams()
+  query.set('q', q)
+  if (limit && limit > 0) query.set('limit', String(limit))
+  return apiRequest<{ assetId: string; originalName: string; mimeType: string; nodeId?: string; score: number }[]>(
+    `/projects/${projectId}/knowledge/attachments/search?${query.toString()}`,
+    { cache: 'no-store' },
+  )
+}
+
+export type UnifiedApprovalItem = { kind: string; id: string; title: string; status: string; createdAt?: string; refId?: string }
+
+export function actDocReview(projectId: string, docId: string, action: string) {
+  return apiRequest(`/projects/${projectId}/knowledge/docs/${docId}/review`, {
+    method: 'POST',
+    body: { action },
+  })
+}
+
+export function decideDocSuggestions(
+  projectId: string,
+  docId: string,
+  mode: 'accept' | 'reject',
+  suggestionId?: string,
+) {
+  return apiRequest<{ html: string; decided: number; remaining: number; mode: string; suggestionId?: string }>(
+    `/projects/${projectId}/knowledge/docs/${docId}/suggestions/decide`,
+    { method: 'POST', body: { mode, ...(suggestionId ? { suggestionId } : {}) } },
+  )
+}
+
+export function listUnifiedApprovals(projectId: string) {
+  return apiRequest<UnifiedApprovalItem[]>(`/projects/${projectId}/knowledge/approvals`, { cache: 'no-store' })
+}
+
+export function listClassGrants(projectId: string) {
+  return apiRequest<{ classification: string; minRole: string }[]>(`/projects/${projectId}/knowledge/class-grants`, { cache: 'no-store' })
+}
+
+export function putClassGrant(projectId: string, classification: string, minRole: string) {
+  return apiRequest(`/projects/${projectId}/knowledge/class-grants`, {
+    method: 'PUT',
+    body: { classification, minRole },
+  })
+}
+
+export function backupSpaceNow(projectId: string, spaceId: string) {
+  return apiRequest<{ path: string; bytes: number; createdAt: string }>(
+    `/projects/${projectId}/knowledge/spaces/${spaceId}/backup`,
+    { method: 'POST', body: {} },
+  )
+}
+
+export function listSpaceBackups(projectId: string, spaceId: string) {
+  return apiRequest<{ path: string; bytes: number; createdAt: string }[]>(
+    `/projects/${projectId}/knowledge/spaces/${spaceId}/backups`,
+    { cache: 'no-store' },
+  )
+}
+
+
+export function getBackupSchedule(projectId: string, spaceId: string) {
+  return apiRequest<{ enabled: boolean; intervalHours: number; lastRunAt?: string }>(
+    `/projects/${projectId}/knowledge/spaces/${spaceId}/backup-schedule`,
+    { cache: 'no-store' },
+  )
+}
+
+export function putBackupSchedule(projectId: string, spaceId: string, enabled: boolean, intervalHours: number) {
+  return apiRequest(`/projects/${projectId}/knowledge/spaces/${spaceId}/backup-schedule`, {
+    method: 'PUT',
+    body: { enabled, intervalHours },
+  })
+}
+
+export type KnowledgeTreePrefs = {
+  id?: string
+  collapsedJson: string
+  updatedAt?: string
+  /** 库中已有记录；true 时即使 collapsedJson 为 [] 也表示远端全展开。 */
+  exists: boolean
+}
+
+export function getTreePrefs(projectId: string, spaceId: string) {
+  return apiRequest<KnowledgeTreePrefs>(
+    `/projects/${projectId}/knowledge/spaces/${spaceId}/tree-prefs`,
+    { cache: 'no-store' },
+  )
+}
+
+export function putTreePrefs(projectId: string, spaceId: string, collapsedJson: string) {
+  return apiRequest<KnowledgeTreePrefs>(`/projects/${projectId}/knowledge/spaces/${spaceId}/tree-prefs`, {
+    method: 'PUT',
+    body: { collapsedJson },
+  })
+}
+
+
+export type KbImportJob = {
+  id: string
+  kind: string
+  status: string
+  total: number
+  done: number
+  failed: number
+  reportJson?: string
+  createdAt: string
+}
+
+export function listKbImportJobs(projectId: string) {
+  return apiRequest<KbImportJob[]>(`/projects/${projectId}/knowledge/import-jobs`, { cache: 'no-store' })
+}
+
+export function createKbImportJob(projectId: string, kind: string, total: number, report: unknown) {
+  return apiRequest<KbImportJob>(`/projects/${projectId}/knowledge/import-jobs`, {
+    method: 'POST',
+    body: { kind, total, report },
+  })
+}
+
+export function resumeKbImportJob(projectId: string, jobId: string) {
+  return apiRequest<KbImportJob>(`/projects/${projectId}/knowledge/import-jobs/${jobId}/resume`, { method: 'POST', body: {} })
+}
+
+export function cancelKbImportJob(projectId: string, jobId: string) {
+  return apiRequest<KbImportJob>(`/projects/${projectId}/knowledge/import-jobs/${jobId}/cancel`, { method: 'POST', body: {} })
+}
+
+export function updateKbImportJob(
+  projectId: string,
+  jobId: string,
+  body: { status?: string; done?: number; failed?: number; report?: unknown },
+) {
+  return apiRequest<KbImportJob>(`/projects/${projectId}/knowledge/import-jobs/${jobId}`, {
+    method: 'PATCH',
+    body,
   })
 }

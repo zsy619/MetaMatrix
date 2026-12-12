@@ -436,10 +436,12 @@ func (h *KnowledgeHandler) GetNotifyPref(ctx context.Context, c *app.RequestCont
 }
 
 type catalogBody struct {
-	Name     string `json:"name"`
-	Query    string `json:"query"`
-	FolderID string `json:"folderId"`
-	Layout   string `json:"layout"`
+	Name       string `json:"name"`
+	Query      string `json:"query"`
+	FolderID   string `json:"folderId"`
+	Layout     string `json:"layout"`
+	Shared     bool   `json:"shared"`
+	Subscribed bool   `json:"subscribed"`
 }
 
 // SaveCatalogView 保存目录视图。
@@ -457,7 +459,7 @@ func (h *KnowledgeHandler) SaveCatalogView(ctx context.Context, c *app.RequestCo
 		BadRequest(c, "invalid body")
 		return
 	}
-	row, err := h.svc.SaveCatalogView(uid, projectID, body.Name, body.Query, body.FolderID, body.Layout)
+	row, err := h.svc.SaveCatalogView(uid, projectID, body.Name, body.Query, body.FolderID, body.Layout, body.Shared, body.Subscribed)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -632,7 +634,7 @@ func (h *KnowledgeHandler) MoveSpaceProject(ctx context.Context, c *app.RequestC
 	c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
 
-// PurgeOrphans 删掉项目已经不存在的目录节点。
+// PurgeOrphans 删掉项目已经不存在的目录节点，并返回可观测报告。
 func (h *KnowledgeHandler) PurgeOrphans(ctx context.Context, c *app.RequestContext) {
 	if _, ok := h.owner(c); !ok {
 		return
@@ -640,12 +642,12 @@ func (h *KnowledgeHandler) PurgeOrphans(ctx context.Context, c *app.RequestConte
 	if _, ok := parseID(c, "projectId"); !ok {
 		return
 	}
-	n, err := h.svc.PurgeOrphanNodes()
+	rep, err := h.svc.PurgeOrphanNodesReport()
 	if err != nil {
 		Internal(c, "purge orphans failed")
 		return
 	}
-	c.JSON(http.StatusOK, map[string]int64{"deleted": n})
+	c.JSON(http.StatusOK, rep)
 }
 
 type searchHistoryBody struct {
@@ -1024,4 +1026,64 @@ func (h *KnowledgeHandler) AuditSpace(ctx context.Context, c *app.RequestContext
 		return
 	}
 	c.JSON(http.StatusOK, row)
+}
+
+
+// ListAccessRequests 列出项目访问申请（管理员）。
+func (h *KnowledgeHandler) ListAccessRequests(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListAccessRequests(uid, projectID, string(c.Query("status")))
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// GetSpaceQuota 查看空间配额占用。
+func (h *KnowledgeHandler) GetSpaceQuota(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := parseID(c, "spaceId")
+	if !ok {
+		return
+	}
+	q, err := h.svc.GetSpaceQuota(uid, projectID, spaceID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, q)
+}
+
+
+func (h *KnowledgeHandler) ReadingReport(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	spaceID, ok := h.scopeSpace(c, uid, projectID)
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ReadingReport(uid, projectID, spaceID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, rows)
 }

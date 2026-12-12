@@ -66,7 +66,25 @@ function page(title: string, body: string, rootPrefix: string): string {
 }
 
 /** 静态站点：index.html 按文件夹分组列出，每篇一个页面，页面内容由调用方先行清洗过。 */
+/** 静态站导出体积粗估（条 32）：超阈值时调用方应提示或改分批。 */
+export const STATIC_SITE_WARN_BYTES = 32 * 1024 * 1024
+
+export function estimateStaticSiteBytes(docs: ExportDoc[]): number {
+  let n = 4096 // index + css 基线
+  for (const doc of docs) {
+    n += (doc.title?.length || 0) * 2 + (doc.html?.length || 0) * 2 + 256
+  }
+  return n
+}
+
 export function staticSiteFiles(docs: ExportDoc[], state: KbState, siteTitle = '知识库'): Record<string, string> {
+  const estimated = estimateStaticSiteBytes(docs)
+  // 条 32：浏览器拼装静态站有内存上限；约超 128MB 直接拒绝，避免整页卡死。
+  if (estimated > STATIC_SITE_WARN_BYTES * 4) {
+    throw new Error(
+      `静态站导出体积过大（约 ${Math.max(1, Math.round(estimated / (1024 * 1024)))}MB），请缩小文档范围后再试`,
+    )
+  }
   const used = new Set<string>()
   const files: Record<string, string> = { 'style.css': SITE_CSS }
   const groups = new Map<string, { title: string; href: string }[]>()

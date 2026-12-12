@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"html"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,9 +48,32 @@ func (h *KnowledgeHandler) GetNodeData(ctx context.Context, c *app.RequestContex
 }
 
 type nodeDataBody struct {
-	Kind string          `json:"kind"`
-	Data json.RawMessage `json:"data"`
+	Kind              string          `json:"kind"`
+	Data              json.RawMessage `json:"data"`
+	ExpectedUpdatedAt string          `json:"expectedUpdatedAt"`
 }
+
+
+func (h *KnowledgeHandler) GetNodeDataScoped(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	nodeID, ok := parseID(c, "nodeId")
+	if !ok {
+		return
+	}
+	row, err := h.svc.GetNodeDataScoped(uid, projectID, nodeID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, row)
+}
+
 
 func (h *KnowledgeHandler) SaveNodeData(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)
@@ -68,7 +93,7 @@ func (h *KnowledgeHandler) SaveNodeData(ctx context.Context, c *app.RequestConte
 		BadRequest(c, "invalid body")
 		return
 	}
-	row, err := h.svc.SaveNodeData(uid, projectID, nodeID, body.Kind, body.Data)
+	row, err := h.svc.SaveNodeDataChecked(uid, projectID, nodeID, body.Kind, body.Data, body.ExpectedUpdatedAt)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -85,9 +110,15 @@ type shareBody struct {
 	// AllowCopy=false 时分享页禁止复制与导出。
 	AllowCopy *bool `json:"allowCopy"`
 	OneTime   bool  `json:"oneTime"`
+	MaxViews  int   `json:"maxViews"`
+	PasswordFailLimit int `json:"passwordFailLimit"`
 	// AllowedExports 是访客可用的导出格式白名单（pdf/md/html/docx/epub）。
 	// 空数组表示不额外限制；["none"] 表示一个格式都不允许导出。
 	AllowedExports []string `json:"allowedExports"`
+	// Scope：internet / org / users。
+	Scope string `json:"scope"`
+	// AllowUsers：Scope=users 时的指定人 ID 列表。
+	AllowUsers string `json:"allowUsers"`
 }
 
 func (h *KnowledgeHandler) ListShares(ctx context.Context, c *app.RequestContext) {
@@ -131,17 +162,21 @@ func (h *KnowledgeHandler) CreateShare(ctx context.Context, c *app.RequestContex
 		allowCopy = *body.AllowCopy
 	}
 	share, err := h.svc.CreateShareWith(uid, docID, service.CreateShareInput{
-		Role:           body.Role,
-		ExpiresAt:      expiresAt,
-		Password:       body.Password,
-		AllowCopy:      allowCopy,
-		OneTime:        body.OneTime,
-		AllowedExports: body.AllowedExports,
+		Role:              body.Role,
+		ExpiresAt:         expiresAt,
+		Password:          body.Password,
+		AllowCopy:         allowCopy,
+		OneTime:           body.OneTime,
+		MaxViews:          body.MaxViews,
+		PasswordFailLimit: body.PasswordFailLimit,
+		AllowedExports:    body.AllowedExports,
+		Scope:             body.Scope,
+		AllowUsers:        body.AllowUsers,
 	})
 	if handleKnowledgeErr(c, err) {
 		return
 	}
-	share.Embed = service.EmbedCode("/s/" + share.Token)
+	share.Embed = service.EmbedCodeIfAllowed("/s/"+share.Token, share.EmbedOrigins)
 	c.JSON(http.StatusCreated, share)
 }
 
@@ -290,10 +325,12 @@ func (h *KnowledgeHandler) CreateNodeShare(ctx context.Context, c *app.RequestCo
 		allowCopy = *body.AllowCopy
 	}
 	share, err := h.svc.CreateShareForNode(uid, projectID, nodeID, service.CreateShareInput{
-		Role:      body.Role,
-		ExpiresAt: expiresAt,
-		Password:  body.Password,
-		AllowCopy: allowCopy,
+		Role:       body.Role,
+		ExpiresAt:  expiresAt,
+		Password:   body.Password,
+		AllowCopy:  allowCopy,
+		Scope:      body.Scope,
+		AllowUsers: body.AllowUsers,
 	})
 	if handleKnowledgeErr(c, err) {
 		return
@@ -319,14 +356,94 @@ func (h *KnowledgeHandler) RevokeNodeShare(ctx context.Context, c *app.RequestCo
 }
 
 // SharedDoc 是公开分享页的数据（无需登录态）。
+
+// ShareFrame 条 67：返回带 CSP frame-ancestors 的 HTML 壳，供第三方 iframe 嵌入。
+// 壳内再加载同域 SPA 分享页（?embedded=1）。JSON 接口上的 CSP 管不到页面文档。
+func (h *KnowledgeHandler) ShareFrame(ctx context.Context, c *app.RequestContext) {
+	token := strings.TrimSpace(string(c.Param("token")))
+	if token == "" {
+		BadRequest(c, "missing token")
+		return
+	}
+	share, err := h.svc.FindShareByTokenPublic(token)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	ancestors := service.EmbedFrameAncestors(share.EmbedOrigins)
+	c.Response.Header.Set("Content-Security-Policy", "frame-ancestors "+ancestors)
+	if ancestors == "'none'" {
+		c.Response.Header.Set("X-Frame-Options", "DENY")
+		c.Data(http.StatusForbidden, "text/html; charset=utf-8", []byte(
+			`<!doctype html><meta charset="utf-8"><title>禁止嵌入</title><p>此分享未允许嵌入第三方页面。</p>`))
+		return
+	}
+	// 允许嵌入：清掉全局 SecurityHeaders 的 X-Frame-Options: DENY，改由 CSP frame-ancestors 裁决。
+	c.Response.Header.Del("X-Frame-Options")
+	// 内层只用 ?embedded=1（proof 不进 URL / iframe src，避免 GET 壳 HTML 抄走后嵌到未授权站点）。
+	// 壳页用 postMessage 把短时 HMAC 交给内层；内层校验 event.origin 后再调 embed-check。
+	inner := service.ShareEmbedInnerURL(token)
+	proof, exp := service.MakeShareEmbedProof(token, time.Now())
+	target := service.ShareEmbedPostMessageTarget()
+	escSrc := html.EscapeString(inner)
+	// proof 为 hex、exp 为数字；%q 生成 JS 字符串字面量。壳与 SPA 可能不同源：target 为 WEB_ORIGIN。
+	body := `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">` +
+		`<meta name="viewport" content="width=device-width,initial-scale=1">` +
+		`<title>分享</title><style>html,body,iframe{margin:0;border:0;height:100%;width:100%}html,body{height:100%}</style>` +
+		`</head><body><iframe id="mm-share-frame" title="分享内容" src="` + escSrc + `" referrerpolicy="strict-origin-when-cross-origin" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"></iframe>` +
+		`<script>(function(){var ef=` + strconv.Quote(proof) + `,eexp=` + strconv.Quote(strconv.FormatInt(exp, 10)) +
+		`,token=` + strconv.Quote(token) + `,target=` + strconv.Quote(target) +
+		`;var f=document.getElementById("mm-share-frame");` +
+		`var want=target||location.origin;` +
+		`function send(){try{if(f&&f.contentWindow)f.contentWindow.postMessage({type:` +
+		strconv.Quote(service.ShareEmbedProofMessageType) + `,token:token,ef:ef,eexp:eexp},want);}catch(e){}}` +
+		`if(f)f.addEventListener("load",send);` +
+		`window.addEventListener("message",function(ev){` +
+		`if(ev.origin!==want)return;` +
+		`if(ev.data&&ev.data.type===` + strconv.Quote(service.ShareEmbedProofReadyType) + `)send();});` +
+		`setTimeout(send,0);setTimeout(send,400);})();</script></body></html>`
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(body))
+}
+
+// ShareEmbedCheck 条 67：校验嵌入壳签发的短时 HMAC；直接打开 /share?embedded=1 无有效 ef 则失败。
+func (h *KnowledgeHandler) ShareEmbedCheck(ctx context.Context, c *app.RequestContext) {
+	token := strings.TrimSpace(string(c.Param("token")))
+	if token == "" {
+		BadRequest(c, "missing token")
+		return
+	}
+	share, err := h.svc.FindShareByTokenPublic(token)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	if service.EmbedFrameAncestors(share.EmbedOrigins) == "'none'" {
+		c.Response.Header.Set("X-Frame-Options", "DENY")
+		Forbidden(c, "embed not allowed")
+		return
+	}
+	ef := string(c.Query("ef"))
+	eexp := string(c.Query("eexp"))
+	if !service.VerifyShareEmbedProof(token, ef, eexp, time.Now()) {
+		Forbidden(c, "invalid embed proof")
+		return
+	}
+	c.JSON(http.StatusOK, map[string]any{"ok": true})
+}
+
+
 func (h *KnowledgeHandler) SharedDoc(ctx context.Context, c *app.RequestContext) {
 	token := string(c.Param("token"))
 	// 带口令时直接校验口令；没带口令时只返回「需要口令」标记，不泄露正文。
 	password := string(c.Query("password"))
 	viewer, _ := h.optionalOwner(c)
-	doc, err := h.svc.ResolveShareWithPassword(token, password, viewer)
+	doc, err := h.svc.ResolveShareWithPasswordClient(token, password, viewer, string(c.ClientIP()))
 	if handleKnowledgeErr(c, err) {
 		return
+	}
+	// 条 67：按嵌入白名单下发 CSP frame-ancestors（空=禁止嵌入）。
+	ancestors := service.EmbedFrameAncestors(doc.EmbedOrigins)
+	c.Response.Header.Set("Content-Security-Policy", "frame-ancestors "+ancestors)
+	if ancestors == "'none'" {
+		c.Response.Header.Set("X-Frame-Options", "DENY")
 	}
 	c.JSON(http.StatusOK, doc)
 }

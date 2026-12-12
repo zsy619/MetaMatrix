@@ -95,14 +95,14 @@ defineExpose({ applyTitle, refreshSaveVersion })
     <header class="kn-canvas-panel__head">
       <div class="kn-canvas-panel__identity">
         <IconPickerPopover
-          :model-value="props.icon || '🎨'"
+          :model-value="props.icon || '🖼️'"
           placement="bottom-start"
           title="更换图标"
           @update:model-value="(icon: string) => emit('icon-change', icon)"
         >
           <template #default>
             <button type="button" class="kn-canvas-panel__icon" title="更换图标" aria-label="更换图标">
-              <IconGlyph :char="props.icon || '🎨'" :size="18" />
+              <IconGlyph :char="props.icon || '🖼️'" :size="18" />
             </button>
           </template>
         </IconPickerPopover>

@@ -423,3 +423,43 @@
     transform: none;
   }
 }
+
+
+/* ---- 条 50：hidden 块占位（勿写入 editor.global.css） ---- */
+.kn-page .is-block-hidden,
+.kn-page [data-block-hidden="true"],
+.kn-page [data-block-hidden="1"],
+.share-view [data-block-hidden="1"],
+.share-view [data-block-hidden="true"] {
+  position: relative;
+  min-height: 1.6em;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.14);
+  color: transparent !important;
+  user-select: none;
+  pointer-events: none;
+}
+.kn-page .is-block-hidden > *,
+.kn-page [data-block-hidden="true"] > *:not(.kb-block-hidden-placeholder),
+.kn-page [data-block-hidden="1"] > *:not(.kb-block-hidden-placeholder),
+.share-view [data-block-hidden="1"] > *:not(.kb-block-hidden-placeholder),
+.share-view [data-block-hidden="true"] > *:not(.kb-block-hidden-placeholder) {
+  visibility: hidden;
+}
+.kn-page .kb-block-hidden-placeholder,
+.share-view .kb-block-hidden-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  visibility: visible !important;
+  color: #64748b !important;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 2px 0;
+  user-select: none;
+}
+.kn-page .kb-block-hidden-placeholder::before,
+.share-view .kb-block-hidden-placeholder::before {
+  content: "🔒";
+  font-size: 12px;
+}

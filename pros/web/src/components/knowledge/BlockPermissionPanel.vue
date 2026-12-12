@@ -4,6 +4,7 @@ import {
   BLOCK_PERMISSION_OPTIONS,
   canEditBlockContent,
   canSetBlockPermission,
+  canViewBlockContent,
   normalizeBlockPermission,
   type BlockPermission,
 } from './blockPermission'
@@ -17,6 +18,8 @@ const props = defineProps<{
   unavailable?: string
   /** 块尚未落库（文档未保存）：仍可选择，选择后由上层先保存文档再落权限。 */
   needsSave?: boolean
+  /** 文档/空间角色说明，用于展示继承来源。 */
+  docRoleLabel?: string
 }>()
 
 const emit = defineEmits<{
@@ -26,8 +29,30 @@ const emit = defineEmits<{
 const current = computed(() => normalizeBlockPermission(props.permission))
 const canSet = computed(() => canSetBlockPermission(props.role, props.canWrite))
 const canEdit = computed(() => canEditBlockContent(props.permission, props.role, props.canWrite))
+const canView = computed(() => canViewBlockContent(props.permission, props.role))
 /** 只有「读不到权限且无法通过保存补救」时才彻底禁用。 */
 const locked = computed(() => Boolean(props.saving) || (Boolean(props.unavailable) && !props.needsSave))
+const inheritLine = computed(() => {
+  const role = props.docRoleLabel || props.role || '未知'
+  const write = props.canWrite ? '可编辑文档' : '文档只读'
+  return `继承来源：文档/空间角色「${role}」（${write}）。块级档位叠在此之上。`
+})
+const effectiveHint = computed(() => {
+  switch (current.value) {
+    case '':
+      return '生效：跟随文档编辑权（有文档编辑权的人可改这块）。'
+    case 'edit':
+      return '生效：空间/文档编辑者可改；浏览者只读。'
+    case 'owner':
+      return '生效：仅所有者与管理员可改；普通编辑者只读。'
+    case 'readonly':
+      return '生效：全员只读锁定，需先改权限才能编辑。'
+    case 'hidden':
+      return '生效：对浏览者与普通编辑者隐藏正文；仅所有者/管理员可见可改。'
+    default:
+      return ''
+  }
+})
 </script>
 
 <template>
@@ -40,7 +65,24 @@ const locked = computed(() => Boolean(props.saving) || (Boolean(props.unavailabl
       该块还没有保存，选择后会自动保存文档并立即生效。
     </p>
     <p v-else-if="unavailable" class="block-permission-panel__hint">{{ unavailable }}</p>
+    <p v-else-if="!canView" class="block-permission-panel__hint">这块对你隐藏，只有所有者或管理员可见。</p>
     <p v-else-if="!canEdit" class="block-permission-panel__hint">你没有权限修改这块的内容。</p>
+    <p class="block-permission-panel__hint">{{ inheritLine }}</p>
+    <p v-if="effectiveHint" class="block-permission-panel__hint">{{ effectiveHint }}</p>
+    <details class="block-permission-panel__matrix">
+      <summary>角色 × 档位：谁能看 / 改正文</summary>
+      <table>
+        <thead>
+          <tr><th>角色</th><th>跟随/可编辑</th><th>仅所有者</th><th>只读锁定</th><th>隐藏</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>所有者/管理员</td><td>可改</td><td>可改</td><td>不可（需先改权限）</td><td>可见可改</td></tr>
+          <tr><td>编辑者</td><td>可改</td><td>只读</td><td>不可</td><td>不可见</td></tr>
+          <tr><td>浏览者</td><td>只读</td><td>只读</td><td>不可</td><td>不可见</td></tr>
+        </tbody>
+      </table>
+      <p class="block-permission-panel__hint">块级档位叠在文档/空间角色之上；改档位仍仅所有者或管理员。仍无按人/部门 ACL。</p>
+    </details>
     <div class="block-permission-panel__options" role="radiogroup" aria-label="块级权限">
       <label
         v-for="opt in BLOCK_PERMISSION_OPTIONS"
@@ -143,5 +185,28 @@ const locked = computed(() => Boolean(props.saving) || (Boolean(props.unavailabl
   color: var(--tg-text-2, #707579);
   font-size: 12px;
   margin-top: 2px;
+}
+
+.block-permission-panel__matrix {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--tg-text-2, #707579);
+}
+.block-permission-panel__matrix summary {
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 6px;
+  color: var(--tg-text, #0f0f0f);
+}
+.block-permission-panel__matrix table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 6px;
+}
+.block-permission-panel__matrix th,
+.block-permission-panel__matrix td {
+  border: 1px solid var(--tg-border, #e4e4e7);
+  padding: 4px 6px;
+  text-align: left;
 }
 </style>

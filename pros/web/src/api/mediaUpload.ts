@@ -30,6 +30,8 @@ export type UploadDeps = {
   token?: string | null
   hash?: (file: Blob) => Promise<string>
   mediaType?: string
+  /** 知识库项目：上传时按项目白名单校验。 */
+  projectId?: string
 }
 
 export async function uploadMediaFile(file: File, deps: UploadDeps = {}): Promise<StoredMedia> {
@@ -53,15 +55,24 @@ export async function uploadMediaFile(file: File, deps: UploadDeps = {}): Promis
       created: false,
     }
   }
-  if (file.size > MEDIA_CHUNK_THRESHOLD) return uploadChunks(fetchImpl, token, file, deps.mediaType || '')
+  if (file.size > MEDIA_CHUNK_THRESHOLD) {
+    return uploadChunks(fetchImpl, token, file, deps.mediaType || '', deps.projectId)
+  }
   const body = new FormData()
   body.append('file', file)
   if (deps.mediaType) body.append('mediaType', deps.mediaType)
+  if (deps.projectId) body.append('projectId', deps.projectId)
   const saved = await requestJson(fetchImpl, token, '/media/upload', { method: 'POST', body })
   return toStored(saved, sha256)
 }
 
-async function uploadChunks(fetchImpl: FetchLike, token: string, file: File, mediaType: string): Promise<StoredMedia> {
+async function uploadChunks(
+  fetchImpl: FetchLike,
+  token: string,
+  file: File,
+  mediaType: string,
+  projectId?: string,
+): Promise<StoredMedia> {
   const prepared = await requestJson(fetchImpl, token, '/media/upload/chunk/prepare', {
     method: 'POST',
     body: JSON.stringify({
@@ -70,6 +81,7 @@ async function uploadChunks(fetchImpl: FetchLike, token: string, file: File, med
       mimeType: file.type || '',
       sizeBytes: file.size,
       partSize: PART_SIZE,
+      ...(projectId ? { projectId } : {}),
     }),
   })
   const uploadId = String(prepared.uploadId || '')

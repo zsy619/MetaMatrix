@@ -22,10 +22,15 @@ import (
 
 type DocumentsHandler struct {
 	svc *service.DocumentsService
+	kn  *service.KnowledgeService
 }
 
 func NewDocumentsHandler(svc *service.DocumentsService) *DocumentsHandler {
 	return &DocumentsHandler{svc: svc}
+}
+
+func (h *DocumentsHandler) SetKnowledge(kn *service.KnowledgeService) {
+	h.kn = kn
 }
 
 type createDocBody struct {
@@ -297,8 +302,23 @@ func (h *DocumentsHandler) Get(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	doc, err := h.svc.GetOwned(uid, id)
+	viaMember := false
+	if errors.Is(err, service.ErrDocumentNotFound) && h.kn != nil {
+		doc, err = h.kn.OpenDocumentForMember(uid, id)
+		viaMember = err == nil
+	}
 	if handleDocErr(c, err, nil) {
 		return
+	}
+	// 所有者路径仍做密级检查（所有者放行）；成员路径已在 OpenDocumentForMember 内按门槛拦截。
+	if h.kn != nil && !viaMember {
+		if err := h.kn.AssertDocClassificationAccess(uid, id); err != nil {
+			if handleKnowledgeErr(c, err) {
+				return
+			}
+			Forbidden(c, "classification denied")
+			return
+		}
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, doc)

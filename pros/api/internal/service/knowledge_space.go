@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -45,6 +46,18 @@ type KnowledgeSpaceSummary struct {
 	Pinned            bool      `json:"pinned"`
 	NodeCount         int64     `json:"nodeCount"`
 	DefaultTemplateID string    `json:"defaultTemplateId"`
+	IsPublic          bool      `json:"isPublic"`
+	PublicSiteSlug    string    `json:"publicSiteSlug"`
+	PublicDomain      string    `json:"publicDomain"`
+	TrashRetainDays   int       `json:"trashRetainDays"`
+	CoverURL          string    `json:"coverUrl"`
+	ThemeColor        string    `json:"themeColor"`
+	ViewerCanComment  bool      `json:"viewerCanComment"`
+	VersionRetainCount int     `json:"versionRetainCount"`
+	MaxDocs            int     `json:"maxDocs"`
+	MaxAttachmentBytes int64   `json:"maxAttachmentBytes"`
+	WebhookURL         string  `json:"webhookUrl"`
+	HomeLayout         string  `json:"homeLayout"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`
 }
@@ -58,6 +71,18 @@ type KnowledgeSpaceInput struct {
 	Pinned *bool
 	// DefaultTemplateID 非 nil 时更新新建文档用的模板。
 	DefaultTemplateID *string
+	IsPublic         *bool
+	TrashRetainDays  *int
+	CoverURL         *string
+	ThemeColor       *string
+	ViewerCanComment *bool
+	VersionRetainCount *int
+	MaxDocs            *int
+	MaxAttachmentBytes *int64
+	WebhookURL         *string
+	HomeLayout         *string
+	PublicSiteSlug     *string
+	PublicDomain       *string
 }
 
 // ListSpaces 列出项目的知识库：固定优先 → 手工顺序位 → 创建时间。
@@ -92,6 +117,18 @@ func (s *KnowledgeService) ListSpaces(ownerID, projectID uuid.UUID) ([]Knowledge
 			Pinned:            sp.Pinned,
 			NodeCount:         count,
 			DefaultTemplateID: sp.DefaultTemplateID,
+			IsPublic:          sp.IsPublic,
+			PublicSiteSlug:    sp.PublicSiteSlug,
+			PublicDomain:      sp.PublicDomain,
+			TrashRetainDays:   sp.TrashRetainDays,
+			CoverURL:          sp.CoverURL,
+			ThemeColor:        sp.ThemeColor,
+			ViewerCanComment:  sp.ViewerCanComment,
+			VersionRetainCount: sp.VersionRetainCount,
+			MaxDocs:            sp.MaxDocs,
+			MaxAttachmentBytes: sp.MaxAttachmentBytes,
+			WebhookURL:         sp.WebhookURL,
+			HomeLayout:         sp.HomeLayout,
 			CreatedAt:         sp.CreatedAt,
 			UpdatedAt:         sp.UpdatedAt,
 		})
@@ -176,6 +213,94 @@ func (s *KnowledgeService) UpdateSpace(ownerID, projectID, spaceID uuid.UUID, in
 			return nil, ErrValidation
 		}
 	}
+	if in.IsPublic != nil {
+		sp.IsPublic = *in.IsPublic
+	}
+	if in.TrashRetainDays != nil {
+		days := *in.TrashRetainDays
+		if days < 0 {
+			days = 0
+		}
+		if days > 3650 {
+			days = 3650
+		}
+		sp.TrashRetainDays = days
+	}
+	if in.CoverURL != nil {
+		cover := strings.TrimSpace(*in.CoverURL)
+		if utf8.RuneCountInString(cover) > 512 {
+			return nil, ErrValidation
+		}
+		sp.CoverURL = cover
+	}
+	if in.ThemeColor != nil {
+		color := strings.TrimSpace(*in.ThemeColor)
+		if utf8.RuneCountInString(color) > 32 {
+			return nil, ErrValidation
+		}
+		sp.ThemeColor = color
+	}
+	if in.ViewerCanComment != nil {
+		sp.ViewerCanComment = *in.ViewerCanComment
+	}
+	if in.VersionRetainCount != nil {
+		v := *in.VersionRetainCount
+		if v < 0 {
+			v = 0
+		}
+		if v > 500 {
+			v = 500
+		}
+		sp.VersionRetainCount = v
+	}
+	if in.MaxDocs != nil {
+		v := *in.MaxDocs
+		if v < 0 {
+			v = 0
+		}
+		sp.MaxDocs = v
+	}
+	if in.MaxAttachmentBytes != nil {
+		v := *in.MaxAttachmentBytes
+		if v < 0 {
+			v = 0
+		}
+		sp.MaxAttachmentBytes = v
+	}
+	if in.WebhookURL != nil {
+		url := strings.TrimSpace(*in.WebhookURL)
+		if utf8.RuneCountInString(url) > 512 {
+			return nil, ErrValidation
+		}
+		sp.WebhookURL = url
+	}
+	if in.HomeLayout != nil {
+		layout := strings.TrimSpace(*in.HomeLayout)
+		if len(layout) > 4000 {
+			return nil, ErrValidation
+		}
+		sp.HomeLayout = layout
+	}
+	if in.PublicSiteSlug != nil {
+		slug, err := NormalizePublicSiteSlug(*in.PublicSiteSlug)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.assertPublicSiteSlugFree(slug, sp.ID); err != nil {
+			return nil, err
+		}
+		sp.PublicSiteSlug = slug
+	}
+	if in.PublicDomain != nil {
+		domain, err := NormalizePublicDomain(*in.PublicDomain)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.assertPublicDomainFree(domain, sp.ID); err != nil {
+			return nil, err
+		}
+		sp.PublicDomain = domain
+	}
 	sp.UpdatedAt = time.Now()
 	if err := s.db.Model(&model.KnowledgeSpace{}).
 		Where("id = ? AND project_id = ?", sp.ID, projectID).
@@ -185,6 +310,18 @@ func (s *KnowledgeService) UpdateSpace(ownerID, projectID, spaceID uuid.UUID, in
 			"summary":             sp.Summary,
 			"pinned":              sp.Pinned,
 			"default_template_id": sp.DefaultTemplateID,
+			"is_public":           sp.IsPublic,
+			"trash_retain_days":   sp.TrashRetainDays,
+			"cover_url":           sp.CoverURL,
+			"theme_color":         sp.ThemeColor,
+			"viewer_can_comment":  sp.ViewerCanComment,
+			"version_retain_count": sp.VersionRetainCount,
+			"max_docs":             sp.MaxDocs,
+			"max_attachment_bytes": sp.MaxAttachmentBytes,
+			"webhook_url":          sp.WebhookURL,
+			"home_layout":          sp.HomeLayout,
+			"public_site_slug":     sp.PublicSiteSlug,
+			"public_domain":        sp.PublicDomain,
 			"updated_at":          sp.UpdatedAt,
 		}).Error; err != nil {
 		return nil, err
@@ -362,14 +499,62 @@ func (s *KnowledgeService) CopySpace(ownerID, projectID, spaceID uuid.UUID) (*mo
 			return nil, err
 		}
 		mapped[node.ID] = created.ID
+		// 深拷贝结构化节点数据（附件 meta / 导图 / 多维表），避免副本只剩空壳。
+		if err := s.copyNodeData(ownerID, projectID, node.ID, created.ID); err != nil {
+			return nil, err
+		}
+		// 复制素材引用关系：仍指向同一 content-addressed 资产，不另存物理文件。
+		if err := s.copyMediaRefsForNode(ownerID, node.ID, created.ID); err != nil {
+			return nil, err
+		}
 	}
 	return dst, nil
+}
+
+// copyNodeData 把源节点已落库的 kb_node_data 原样落到目标节点。
+// 没有真实记录时跳过（GetNodeData 会返回空骨架，不能当「有内容」复制）。
+func (s *KnowledgeService) copyNodeData(ownerID, projectID, srcID, dstID uuid.UUID) error {
+	var row model.KnowledgeNodeData
+	err := s.db.Where("node_id = ?", srcID).First(&row).Error
+	if err != nil {
+		return nil
+	}
+	if len(row.Data) == 0 || string(row.Data) == "null" {
+		return nil
+	}
+	_, err = s.SaveNodeData(ownerID, projectID, dstID, row.Kind, json.RawMessage(row.Data))
+	return err
+}
+
+
+// copyMediaRefsForNode 把源节点的 media_references 复制到目标节点（同一 asset，新 refId）。
+func (s *KnowledgeService) copyMediaRefsForNode(ownerID, srcNodeID, dstNodeID uuid.UUID) error {
+	if !s.db.Migrator().HasTable(&model.MediaReference{}) {
+		return nil
+	}
+	var refs []model.MediaReference
+	if err := s.db.Where("user_id = ? AND ref_id = ?", ownerID, srcNodeID.String()).Find(&refs).Error; err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, ref := range refs {
+		dup := model.MediaReference{
+			ID: uuid.New(), UserID: ownerID, AssetID: ref.AssetID,
+			RefType: ref.RefType, RefID: dstNodeID.String(),
+			InsertedPath: ref.InsertedPath, CreatedAt: now,
+		}
+		if err := s.db.Create(&dup).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SpaceCopyNotes 说明复制知识库时哪些东西会跟着走。
 func SpaceCopyNotes() []string {
 	return []string{
-		"会复制目录、图标和文档正文",
+		"会复制目录、图标、文档正文，以及附件/导图/多维表的节点数据",
+		"附件媒体按内容寻址（user+sha256）共享同一素材，并复制 media_references 指向新节点；不另存物理副本",
 		"不会复制评论、冻结策略、阅读进度和分享链接",
 	}
 }

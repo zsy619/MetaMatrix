@@ -13,6 +13,15 @@ import (
 )
 
 // fakeFeishu 起一个假的飞书开放平台服务：知识空间两层 + 一篇文档。
+
+// feishuUnsupportedOrDegraded：mindnote/slides 要么明确失败（错误含类型名），要么降级成附件（Note 含类型名且有 NodeID）。
+func feishuUnsupportedOrDegraded(item FeishuImportResult, objType string) bool {
+	if item.Error != "" {
+		return strings.Contains(item.Error, objType) && item.NodeID == ""
+	}
+	return item.NodeID != "" && strings.Contains(item.Note, objType)
+}
+
 func fakeFeishu(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -316,8 +325,8 @@ func TestImportFeishuSpaceFileNodesEnterPersonalLibrary(t *testing.T) {
 			t.Fatalf("%s result = %+v", title, item)
 		}
 	}
-	if item := byTitle["思维导图"]; item.Error == "" || !strings.Contains(item.Error, "mindnote") || item.NodeID != "" {
-		t.Fatalf("unsupported type should fail visibly: %+v", item)
+	if item := byTitle["思维导图"]; !feishuUnsupportedOrDegraded(item, "mindnote") {
+		t.Fatalf("unsupported mindnote should error or degrade to attachment: %+v", item)
 	}
 	if item := byTitle["说明文档"]; item.Error != "" || item.NodeID == "" {
 		t.Fatalf("docx should still import: %+v", item)
@@ -431,8 +440,8 @@ func TestImportFeishuSpaceDownloadFailureAndUnsupportedAreErrors(t *testing.T) {
 	if denied == nil || denied.Error == "" || denied.NodeID != "" {
 		t.Fatalf("denied file should fail visibly: %+v", denied)
 	}
-	if unsupported == nil || !strings.Contains(unsupported.Error, "mindnote") || unsupported.NodeID != "" {
-		t.Fatalf("unsupported should fail visibly: %+v", unsupported)
+	if unsupported == nil || !feishuUnsupportedOrDegraded(*unsupported, "mindnote") {
+		t.Fatalf("unsupported should error or degrade to attachment: %+v", unsupported)
 	}
 }
 

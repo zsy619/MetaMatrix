@@ -57,7 +57,26 @@ type SpaceMember struct {
 	IsOwner bool `json:"isOwner"`
 }
 
-// lookupSpaceRole 查询用户在空间中的角色。项目所有者视为 admin；无成员关系返回空串。
+// lookupGroupMaxRole 取用户在本项目任意知识空间用户组中的最高角色。
+func lookupGroupMaxRole(db *gorm.DB, userID, projectID uuid.UUID) string {
+	type row struct{ Role string }
+	var rows []row
+	_ = db.Table("kb_space_group_members AS m").
+		Select("g.role AS role").
+		Joins("JOIN kb_space_groups AS g ON g.id = m.group_id").
+		Where("m.user_id = ? AND g.project_id = ?", userID, projectID).
+		Scan(&rows).Error
+	best := ""
+	for _, r := range rows {
+		if spaceRoleRank(r.Role) > spaceRoleRank(best) {
+			best = r.Role
+		}
+	}
+	return best
+}
+
+// lookupSpaceRole 查询用户在空间中的角色。项目所有者视为 admin；
+// 个人成员角色与用户组角色取较高者；都没有则返回空串。
 func lookupSpaceRole(db *gorm.DB, userID, projectID uuid.UUID) string {
 	var count int64
 	if err := db.Model(&model.Project{}).
@@ -65,12 +84,16 @@ func lookupSpaceRole(db *gorm.DB, userID, projectID uuid.UUID) string {
 		Count(&count).Error; err == nil && count > 0 {
 		return SpaceRoleAdmin
 	}
+	role := ""
 	var member model.KnowledgeMember
 	if err := db.Where("project_id = ? AND user_id = ?", projectID, userID).
 		First(&member).Error; err == nil {
-		return member.Role
+		role = member.Role
 	}
-	return ""
+	if g := lookupGroupMaxRole(db, userID, projectID); spaceRoleRank(g) > spaceRoleRank(role) {
+		role = g
+	}
+	return role
 }
 
 // SpaceRole 返回该用户在空间里的角色；不在空间里返回空串。

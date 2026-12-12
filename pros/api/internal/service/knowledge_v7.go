@@ -56,17 +56,25 @@ func (s *KnowledgeService) CreateShareForNode(ownerID, projectID, nodeID uuid.UU
 	default:
 		return nil, ErrValidation
 	}
+	allow, aerr := resolveShareAllowUsers(in)
+	if aerr != nil {
+		return nil, aerr
+	}
 	share := &model.KnowledgeShare{
-		ID:        uuid.New(),
-		NodeID:    &nodeID,
-		ProjectID: projectID,
-		Token:     uuid.NewString() + uuid.NewString()[:8],
-		Role:      role,
-		Kind:      kind,
-		CreatedBy: ownerID,
-		ExpiresAt: in.ExpiresAt,
-		AllowCopy: in.AllowCopy,
-		CreatedAt: time.Now().UTC(),
+		ID:                uuid.New(),
+		NodeID:            &nodeID,
+		ProjectID:         projectID,
+		Token:             uuid.NewString() + uuid.NewString()[:8],
+		Role:              role,
+		Kind:              kind,
+		CreatedBy:         ownerID,
+		ExpiresAt:         in.ExpiresAt,
+		AllowCopy:         in.AllowCopy,
+		OneTime:           in.OneTime,
+		MaxViews:          in.MaxViews,
+		PasswordFailLimit: in.PasswordFailLimit,
+		AllowUsers:        allow,
+		CreatedAt:         time.Now().UTC(),
 	}
 	if in.Password != "" {
 		share.PasswordHash = SharePasswordDigest(in.Password)
@@ -95,6 +103,10 @@ func (s *KnowledgeService) ListNodeShares(ownerID, projectID, nodeID uuid.UUID) 
 	for i := range rows {
 		rows[i].HasPassword = rows[i].PasswordHash != ""
 	}
+	for i := range rows {
+		rows[i].HasPassword = rows[i].PasswordHash != ""
+		rows[i].Embed = EmbedCodeIfAllowed("/s/"+rows[i].Token, rows[i].EmbedOrigins)
+	}
 	return rows, err
 }
 
@@ -113,6 +125,8 @@ func (s *KnowledgeService) resolveNodeShare(share *model.KnowledgeShare, unlocke
 	if share.PasswordHash != "" && !unlocked {
 		return &SharedDoc{
 			Token:            share.Token,
+			ProjectID:        share.ProjectID.String(),
+			EmbedOrigins:     share.EmbedOrigins,
 			Role:             share.Role,
 			Kind:             shareKind(share),
 			Title:            node.Title,
@@ -135,12 +149,17 @@ func (s *KnowledgeService) resolveNodeShare(share *model.KnowledgeShare, unlocke
 	}
 	data := json.RawMessage(row.Data)
 	if shareKind(share) == "sheet" {
-		if live, ok := s.liveBaseSheet(*share.NodeID); ok {
+		if live, ok := s.liveBaseSheet(nil, share.ProjectID, *share.NodeID); ok {
 			data = live
+		} else {
+			// 条 56：纯知识表公开分享不返回 restricted 行。
+			data = s.scopePublicPureSheet(*share.NodeID, row.Data)
 		}
 	}
 	return &SharedDoc{
 		Token:     share.Token,
+		ProjectID: share.ProjectID.String(),
+			EmbedOrigins: share.EmbedOrigins,
 		Role:      share.Role,
 		Kind:      shareKind(share),
 		Title:     node.Title,
@@ -152,8 +171,11 @@ func (s *KnowledgeService) resolveNodeShare(share *model.KnowledgeShare, unlocke
 	}, nil
 }
 
-// liveBaseSheet 用节点上挂着的 Base 现查最多 200 行，分享页打开时看到的是当前数据。
-func (s *KnowledgeService) liveBaseSheet(nodeID uuid.UUID) ([]byte, bool) {
+// liveBaseSheet 用节点上挂着的 Base 现查最多 200 行（条 56）。
+// viewer 为空时只返回 visibility=space 的记录（公开分享/嵌入访客；对齐 SheetRowActorShareAnon，
+// 分享 edit 角色同样走此路径，不见 restricted）。
+// 有登录态时按记录级可见范围过滤（空间管理员看全部）。
+func (s *KnowledgeService) liveBaseSheet(viewer *uuid.UUID, projectID, nodeID uuid.UUID) ([]byte, bool) {
 	var app model.BaseApp
 	if err := s.db.Where("node_id = ? AND status = 1 AND deleted_at IS NULL", nodeID).First(&app).Error; err != nil {
 		return nil, false
@@ -166,8 +188,10 @@ func (s *KnowledgeService) liveBaseSheet(nodeID uuid.UUID) ([]byte, bool) {
 	if err := s.db.Where("table_id = ? AND status = 1", table.ID).Order("sort_order ASC").Find(&fields).Error; err != nil || len(fields) == 0 {
 		return nil, false
 	}
+	q := s.db.Where("table_id = ? AND deleted_at IS NULL", table.ID).Order("sort_order ASC").Limit(200)
+	q = s.scopeBaseRecordsQuery(q, viewer, projectID)
 	var records []model.BaseRecord
-	if err := s.db.Where("table_id = ? AND deleted_at IS NULL", table.ID).Order("sort_order ASC").Limit(200).Find(&records).Error; err != nil {
+	if err := q.Find(&records).Error; err != nil {
 		return nil, false
 	}
 	type sheetField struct {
@@ -220,3 +244,63 @@ func (s *KnowledgeService) liveBaseSheet(nodeID uuid.UUID) ([]byte, bool) {
 	}
 	return raw, true
 }
+
+// scopeBaseRecordsQuery 对齐 Base applyRecordScope（条 56）：space / 本人创建 / user·department·group grants。
+func (s *KnowledgeService) scopeBaseRecordsQuery(q *gorm.DB, viewer *uuid.UUID, projectID uuid.UUID) *gorm.DB {
+	if q == nil {
+		return q
+	}
+	if viewer != nil && s.assertSpaceAccess(*viewer, projectID, SpaceRoleAdmin) == nil {
+		return q
+	}
+	if viewer == nil {
+		return q.Where("visibility = ?", "space")
+	}
+	uid := *viewer
+	now := time.Now().UTC()
+	department := s.knowledgeUserDepartment(uid)
+	grantCond := "((g.subject_type = 'user' AND g.user_id = ?) OR (g.subject_type = 'department' AND g.subject_id = ?))"
+	args := []any{"space", uid, now, uid, department}
+	if groupIDs := s.knowledgeUserGroupIDs(uid, projectID); len(groupIDs) > 0 {
+		grantCond = "(" + grantCond + " OR (g.subject_type = 'group' AND g.subject_id IN ?))"
+		args = append(args, groupIDs)
+	}
+	return q.Where(
+		"(visibility = ? OR created_by = ? OR id IN (SELECT g.record_id FROM base_record_grants g WHERE (g.expires_at IS NULL OR g.expires_at > ?) AND "+grantCond+"))",
+		args...,
+	)
+}
+
+func (s *KnowledgeService) knowledgeUserDepartment(userID uuid.UUID) string {
+	if userID == uuid.Nil {
+		return ""
+	}
+	var u model.User
+	if err := s.db.Select("department").Where("id = ?", userID).First(&u).Error; err != nil {
+		return ""
+	}
+	return strings.TrimSpace(u.Department)
+}
+
+func (s *KnowledgeService) knowledgeUserGroupIDs(userID, projectID uuid.UUID) []string {
+	if userID == uuid.Nil {
+		return nil
+	}
+	if !s.db.Migrator().HasTable(&model.BaseUserGroup{}) {
+		return nil
+	}
+	var rows []model.BaseUserGroup
+	if err := s.db.
+		Where("project_id = ? AND status = 1", projectID).
+		Where("members @> ?::jsonb", `"`+userID.String()+`"`).
+		Find(&rows).Error; err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row.ID.String())
+	}
+	return out
+}
+
+
