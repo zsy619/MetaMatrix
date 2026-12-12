@@ -15,9 +15,11 @@ import {
   View,
 } from '@element-plus/icons-vue'
 import type { KnowledgeNode } from '../../api/knowledge'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { placeNodeMenu } from './nodeMenuPlacement'
 import { ARCHIVE_MENU_LABEL } from '../../utils/kbArchiveVsPublish'
 
-defineProps<{
+const props = defineProps<{
   node: KnowledgeNode
   x: number
   y: number
@@ -25,10 +27,44 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
+
+const menuEl = ref<HTMLElement | null>(null)
+const pos = ref<{ left: number; top: number }>({ left: props.x, top: props.y })
+
+function fitToViewport() {
+  const el = menuEl.value
+  if (!el || typeof window === 'undefined') return
+  // 先按视口上限量自然高度，再决定是否上移或内部滚动
+  const margin = 8
+  el.style.maxHeight = Math.max(0, window.innerHeight - margin * 2) + 'px'
+  const placed = placeNodeMenu({
+    x: props.x,
+    y: props.y,
+    menuWidth: el.offsetWidth,
+    menuHeight: el.scrollHeight + (el.offsetHeight - el.clientHeight),
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    margin,
+  })
+  pos.value = { left: placed.left, top: placed.top }
+  el.style.maxHeight = placed.maxHeight + 'px'
+}
+
+onMounted(() => {
+  void nextTick(fitToViewport)
+  window.addEventListener('resize', fitToViewport)
+})
+onBeforeUnmount(() => window.removeEventListener('resize', fitToViewport))
+watch(() => [props.x, props.y], () => void nextTick(fitToViewport))
+
+const menuStyle = computed(() => ({
+  left: pos.value.left + 'px',
+  top: pos.value.top + 'px',
+}))
 </script>
 
 <template>
-  <div class="node-menu" :style="{ left: `${x}px`, top: `${y}px` }" @click.stop>
+  <div ref="menuEl" class="node-menu" :style="menuStyle" @click.stop>
     <button type="button" @click="emit('command', 'child', node)">
       <el-icon><DocumentAdd /></el-icon>在此新建
     </button>
@@ -97,6 +133,8 @@ const emit = defineEmits<{ command: [cmd: string, node: KnowledgeNode] }>()
 <style scoped>
 .node-menu {
   position: fixed;
+  /* max-height 含内边距与边框，否则总高度会多出约 10px 伸出视口 */
+  box-sizing: border-box;
   z-index: 3000;
   min-width: 168px;
   /* body 锁了 overflow:hidden，菜单过长时只能自己滚动，否则底部会被视口裁掉 */
