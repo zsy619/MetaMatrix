@@ -449,6 +449,19 @@ export async function rasterizeSurfaceForExport(
       img.style.setProperty('height', `${live.height}px`, 'important')
       img.style.setProperty('max-width', 'none', 'important')
     })
+    // 只钉 CSS 仍可能被栅格化按固有像素画出来。把克隆图换成「已经按显示尺寸画好」的画布，
+    // 让固有像素等于编辑器里看到的尺寸。
+    const checks = replaceClonedImagesWithDisplayCanvases(liveImages, clonedImages, liveImageSizes)
+    // 烘焙失败时仍用克隆图做自检，避免「没有检查项」被当成通过。
+    if (!checks.length && liveImages.length) {
+      Array.from(surface.surface.querySelectorAll('img')).forEach((img, index) => {
+        const live = liveImages[index]
+        const size = liveImageSizes[index]
+        if (!live || !size || size.width < 1 || size.height < 1) return
+        checks.push({ node: img, source: live, width: size.width, height: size.height })
+      })
+    }
+    await waitForImagesReady(surface.surface)
     // 克隆后的排版可能仍比宿主宽（图片、不换行文字向右溢出）。
     // 再量一次克隆，把宿主和 html2canvas 的画布都扩到完整横向内容。
     const clonedWidth = Math.max(
@@ -460,7 +473,8 @@ export async function rasterizeSurfaceForExport(
       contentWidth = Math.ceil(clonedWidth)
       surface.host.style.width = `${contentWidth}px`
     }
-    return await rasterizeElementForExport(
+    const boxes = measureExportImageBoxes(surface.host, checks)
+    let canvas = await rasterizeElementForExport(
       surface.host,
       {
         ...options,
@@ -469,9 +483,264 @@ export async function rasterizeSurfaceForExport(
       },
       rasterizeImpl,
     )
+    let verdict = verifyExportedImages(canvas, surface.host, boxes)
+    if (!verdict.ok && checks.length) {
+      // 自检失败：再按显示尺寸钉一次替换后的画布，并按完整横向内容加宽后重栅格化。
+      for (const check of checks) {
+        pinDisplaySize(check.node, check.width, check.height)
+      }
+      const retryWidth = Math.max(
+        contentWidth,
+        Math.ceil(surface.host.scrollWidth || 0),
+        Math.ceil(measureHorizontalContentWidth(surface.host)),
+      )
+      if (retryWidth > contentWidth + 1) {
+        contentWidth = retryWidth
+        surface.host.style.width = `${contentWidth}px`
+      }
+      const retryBoxes = measureExportImageBoxes(surface.host, checks)
+      canvas = await rasterizeElementForExport(
+        surface.host,
+        {
+          ...options,
+          windowWidth: options.windowWidth ?? contentWidth,
+          captureWidth: contentWidth,
+        },
+        rasterizeImpl,
+      )
+      verdict = verifyExportedImages(canvas, surface.host, retryBoxes)
+    }
+    if (!verdict.ok && checks.length) {
+      // 重栅格化仍不一致时，把编辑器里的原图按显示框完整画回输出，再自检。
+      const repairBoxes = measureExportImageBoxes(surface.host, checks)
+      canvas = paintExpectedImagesOntoExport(canvas, surface.host, repairBoxes)
+      verdict = verifyExportedImages(canvas, surface.host, repairBoxes)
+    }
+    if (!verdict.ok) {
+      throw new Error(`导出图片自检未通过：${verdict.reason}`)
+    }
+    return canvas
   } finally {
     surface.dispose()
   }
+}
+
+interface ExportImageCheck {
+  node: HTMLElement
+  source: HTMLImageElement
+  width: number
+  height: number
+}
+
+interface ExportImageBox extends ExportImageCheck {
+  left: number
+  top: number
+}
+
+function pinDisplaySize(node: HTMLElement, width: number, height: number): void {
+  const w = Math.max(1, Math.round(width))
+  const h = Math.max(1, Math.round(height))
+  node.style.setProperty('width', `${w}px`, 'important')
+  node.style.setProperty('height', `${h}px`, 'important')
+  node.style.setProperty('max-width', 'none', 'important')
+  node.setAttribute('width', String(w))
+  node.setAttribute('height', String(h))
+}
+
+/** 把导出克隆里的图片换成按编辑器显示尺寸绘制的画布。画不出时保留原图。 */
+function replaceClonedImagesWithDisplayCanvases(
+  liveImages: HTMLImageElement[],
+  clonedImages: HTMLImageElement[],
+  liveImageSizes: Array<{ width: number; height: number }>,
+): ExportImageCheck[] {
+  const checks: ExportImageCheck[] = []
+  clonedImages.forEach((img, index) => {
+    const live = liveImages[index]
+    const size = liveImageSizes[index]
+    if (!live || !size || size.width < 1 || size.height < 1 || !live.naturalWidth || !live.naturalHeight) return
+    const canvas = document.createElement('canvas')
+    const pixelWidth = Math.max(1, Math.round(size.width))
+    const pixelHeight = Math.max(1, Math.round(size.height))
+    canvas.width = pixelWidth
+    canvas.height = pixelHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    try {
+      ctx.drawImage(live, 0, 0, pixelWidth, pixelHeight)
+    } catch {
+      return
+    }
+    // html2canvas 会再克隆一次节点。canvas 克隆不会复制位图，导出是白的。
+    // 换成已经按显示尺寸缩小的图片，克隆后固有像素仍是显示尺寸。
+    let dataUrl = ''
+    try {
+      dataUrl = canvas.toDataURL('image/png')
+    } catch {
+      return
+    }
+    if (!dataUrl.startsWith('data:image/png')) return
+    const baked = document.createElement('img')
+    baked.className = img.className
+    baked.alt = img.alt || ''
+    baked.src = dataUrl
+    pinDisplaySize(baked, size.width, size.height)
+    img.replaceWith(baked)
+    checks.push({ node: baked, source: live, width: size.width, height: size.height })
+  })
+  return checks
+}
+
+function measureExportImageBoxes(host: HTMLElement, checks: ExportImageCheck[]): ExportImageBox[] {
+  const hostRect = host.getBoundingClientRect()
+  return checks.map((check) => {
+    const rect = check.node.getBoundingClientRect()
+    return {
+      ...check,
+      left: rect.left - hostRect.left,
+      top: rect.top - hostRect.top,
+    }
+  })
+}
+
+function sampleCanvas(
+  source: CanvasImageSource,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dw: number,
+  dh: number,
+): Uint8ClampedArray | null {
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, dw)
+  canvas.height = Math.max(1, dh)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  try {
+    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
+    return ctx.getImageData(0, 0, canvas.width, canvas.height).data
+  } catch {
+    return null
+  }
+}
+
+function meanAbsDiff(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
+  const n = Math.min(a.length, b.length)
+  if (!n) return 255
+  let sum = 0
+  let count = 0
+  for (let i = 0; i < n; i += 4) {
+    sum += Math.abs(a[i]! - b[i]!) + Math.abs(a[i + 1]! - b[i + 1]!) + Math.abs(a[i + 2]! - b[i + 2]!)
+    count += 3
+  }
+  return count ? sum / count : 255
+}
+
+/**
+ * 导出后自检：把输出里每张图的区域，和「按编辑器显示尺寸缩小后的原图」比对。
+ * 若输出仍按原图像素绘制，右侧对不上，判定失败。
+ */
+function verifyExportedImages(
+  canvas: HTMLCanvasElement,
+  host: HTMLElement,
+  boxes: ExportImageBox[],
+): { ok: boolean; reason: string } {
+  if (!boxes.length) return { ok: true, reason: '' }
+  const hostWidth = Math.max(1, host.getBoundingClientRect().width || host.offsetWidth || 1)
+  const hostHeight = Math.max(1, host.getBoundingClientRect().height || host.scrollHeight || 1)
+  const scaleX = canvas.width / hostWidth
+  const scaleY = canvas.height / hostHeight
+  for (let index = 0; index < boxes.length; index += 1) {
+    const box = boxes[index]!
+    const x = Math.max(0, Math.round(box.left * scaleX))
+    const y = Math.max(0, Math.round(box.top * scaleY))
+    const w = Math.max(1, Math.round(box.width * scaleX))
+    const h = Math.max(1, Math.round(box.height * scaleY))
+    if (x >= canvas.width || y >= canvas.height) {
+      return { ok: false, reason: `第 ${index + 1} 张图不在导出画面内` }
+    }
+    const cw = Math.min(w, canvas.width - x)
+    const ch = Math.min(h, canvas.height - y)
+    const actual = sampleCanvas(canvas, x, y, cw, ch, 48, 32)
+    const expected = sampleCanvas(box.source, 0, 0, box.source.naturalWidth, box.source.naturalHeight, 48, 32)
+    if (!actual || !expected) continue
+    const diff = meanAbsDiff(actual, expected)
+    if (diff > 14) {
+      return { ok: false, reason: `第 ${index + 1} 张图与编辑器显示不一致（差异 ${diff.toFixed(1)}）` }
+    }
+    // 右侧单独比一次：整图被裁时，右侧会和原图右侧对不上，而左边仍可能相似。
+    const rightActual = sampleCanvas(canvas, x + Math.floor(cw * 0.72), y, Math.max(1, Math.floor(cw * 0.28)), ch, 24, 32)
+    const rightExpected = sampleCanvas(
+      box.source,
+      Math.floor(box.source.naturalWidth * 0.72),
+      0,
+      Math.max(1, Math.floor(box.source.naturalWidth * 0.28)),
+      box.source.naturalHeight,
+      24,
+      32,
+    )
+    if (rightActual && rightExpected) {
+      const rightDiff = meanAbsDiff(rightActual, rightExpected)
+      if (rightDiff > 16) {
+        return { ok: false, reason: `第 ${index + 1} 张图右侧与原图不一致（差异 ${rightDiff.toFixed(1)}）` }
+      }
+    }
+  }
+  return { ok: true, reason: '' }
+}
+
+
+/** 自检仍失败时，把原图完整画进导出图里对应的显示框，避免右侧被裁的结果被下载。 */
+function paintExpectedImagesOntoExport(
+  canvas: HTMLCanvasElement,
+  host: HTMLElement,
+  boxes: ExportImageBox[],
+): HTMLCanvasElement {
+  const hostWidth = Math.max(1, host.getBoundingClientRect().width || host.offsetWidth || 1)
+  const hostHeight = Math.max(1, host.getBoundingClientRect().height || host.scrollHeight || 1)
+  const scaleX = canvas.width / hostWidth
+  const scaleY = canvas.height / hostHeight
+  let needWidth = canvas.width
+  let needHeight = canvas.height
+  for (const box of boxes) {
+    needWidth = Math.max(needWidth, Math.ceil((box.left + box.width) * scaleX))
+    needHeight = Math.max(needHeight, Math.ceil((box.top + box.height) * scaleY))
+  }
+  let target = canvas
+  const sourceCtx = canvas.getContext('2d')
+  if (needWidth > canvas.width || needHeight > canvas.height) {
+    const expanded = document.createElement('canvas')
+    expanded.width = needWidth
+    expanded.height = needHeight
+    const expandedCtx = expanded.getContext('2d')
+    if (!expandedCtx) return canvas
+    let fill = '#ffffff'
+    try {
+      const pixel = sourceCtx?.getImageData(0, 0, 1, 1).data
+      if (pixel) fill = `rgb(${pixel[0]}, ${pixel[1]}, ${pixel[2]})`
+    } catch {
+      /* 读不到底色就用白底 */
+    }
+    expandedCtx.fillStyle = fill
+    expandedCtx.fillRect(0, 0, expanded.width, expanded.height)
+    expandedCtx.drawImage(canvas, 0, 0)
+    target = expanded
+  }
+  const ctx = target.getContext('2d')
+  if (!ctx) return target
+  for (const box of boxes) {
+    if (!box.source.naturalWidth || !box.source.naturalHeight) continue
+    const x = Math.round(box.left * scaleX)
+    const y = Math.round(box.top * scaleY)
+    const w = Math.max(1, Math.round(box.width * scaleX))
+    const h = Math.max(1, Math.round(box.height * scaleY))
+    try {
+      ctx.drawImage(box.source, 0, 0, box.source.naturalWidth, box.source.naturalHeight, x, y, w, h)
+    } catch {
+      /* 单张画不回去时留给后面的自检判定 */
+    }
+  }
+  return target
 }
 
 function skipBlankMedia(node: Element): boolean {
