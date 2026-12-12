@@ -312,7 +312,8 @@ func (h *CollabHandler) authenticateWS(c *app.RequestContext, docID uuid.UUID) (
 	return middleware.AuthenticateToken(h.secret, middleware.TokenFromRequest(c))
 }
 
-const maxCollabPayloadJSON = (4 << 20) + 4096
+// 协同消息会带上当前全文 HTML。不再用 4MB 上限把大文档的协同保存掐断。
+const maxCollabPayloadJSON = 512 << 20
 const maxAwarenessPayload = 64 << 10
 
 type wsIn struct {

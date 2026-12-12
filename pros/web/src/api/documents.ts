@@ -1,4 +1,4 @@
-import { apiRequest, apiRequestBlob, apiRequestResult } from './http'
+import { ApiError, apiRequest, apiRequestBlob, apiRequestResult, getToken } from './http'
 import type { CanvasDocumentJSON } from '../types/canvas'
 import type { NodeGraphDocumentJSON } from '../types/nodeGraph'
 
@@ -299,23 +299,74 @@ export function createDocument(input: {
   })
 }
 
-export function updateDocument(
-  id: string,
-  input: {
-    title?: string
-    notes?: string
-    currentData: AnyCanvasDocumentJSON
-    expectedHeadRevisionId?: string | null
-    /** 读到的 saveVersion；错过就返回 409，避免静默覆盖别人的保存。 */
-    expectedSaveVersion?: number
-    checkpoint?: boolean
-    /** 网络重试幂等键；同一文档内复用时载荷必须完全一致。 */
-    operationId?: string
-  },
-) {
+/** 单次保存请求超过这个大小就改走分片，避开网关 8MB 请求体上限。 */
+const DOC_SAVE_CHUNK_THRESHOLD = 4 * 1024 * 1024
+const DOC_SAVE_PART_SIZE = 4 * 1024 * 1024
+
+type UpdateDocumentInput = {
+  title?: string
+  notes?: string
+  currentData: AnyCanvasDocumentJSON
+  expectedHeadRevisionId?: string | null
+  /** 读到的 saveVersion；错过就返回 409，避免静默覆盖别人的保存。 */
+  expectedSaveVersion?: number
+  checkpoint?: boolean
+  /** 网络重试幂等键；同一文档内复用时载荷必须完全一致。 */
+  operationId?: string
+}
+
+export function updateDocument(id: string, input: UpdateDocumentInput) {
+  const bytes = new TextEncoder().encode(JSON.stringify(input))
+  if (bytes.length > DOC_SAVE_CHUNK_THRESHOLD) {
+    return updateDocumentByChunks(id, bytes)
+  }
   return apiRequest<DocumentFull>(`/documents/${id}`, {
     method: 'PUT',
     body: input,
+  })
+}
+
+async function chunkJson<T>(path: string, init: RequestInit): Promise<T> {
+  const headers = new Headers(init.headers)
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
+  const base = (import.meta.env.VITE_API_BASE as string | undefined) || '/api'
+  const res = await fetch(`${base}${path}`, { ...init, headers })
+  const text = await res.text()
+  let parsed: unknown = null
+  if (text) {
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = null
+    }
+  }
+  if (!res.ok) {
+    const obj = parsed && typeof parsed === 'object' ? (parsed as { message?: string; code?: string }) : {}
+    throw new ApiError(res.status, obj.message || '保存失败', obj.code, parsed)
+  }
+  return parsed as T
+}
+
+async function updateDocumentByChunks(id: string, bytes: Uint8Array): Promise<DocumentFull> {
+  const prepared = await chunkJson<{ id: string; partSize: number }>(`/documents/${id}/save-chunks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sizeBytes: bytes.length, partSize: DOC_SAVE_PART_SIZE }),
+  })
+  const partSize = prepared.partSize || DOC_SAVE_PART_SIZE
+  const count = Math.ceil(bytes.length / partSize)
+  for (let index = 0; index < count; index += 1) {
+    const start = index * partSize
+    const part = bytes.slice(start, Math.min(bytes.length, start + partSize))
+    await chunkJson(`/documents/${id}/save-chunks/${prepared.id}/part?index=${index}`, {
+      method: 'POST',
+      body: part,
+    })
+  }
+  return chunkJson<DocumentFull>(`/documents/${id}/save-chunks/${prepared.id}/finish`, {
+    method: 'POST',
   })
 }
 

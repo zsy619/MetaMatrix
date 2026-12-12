@@ -202,15 +202,19 @@ func TestClonePayloadRejectsInvalidJSON(t *testing.T) {
 	}
 }
 
-func TestClonePayloadRejectsOversizedPayload(t *testing.T) {
-	big := make([]byte, maxCanvasBytes+1)
+func TestClonePayloadKeepsPayloadOverTwoMegabytes(t *testing.T) {
+	big := make([]byte, (2<<20)+1)
 	for i := range big {
 		big[i] = 'a'
 	}
 	big[0] = '"'
 	big[len(big)-1] = '"'
-	if _, err := clonePayload(big); err != ErrPayloadTooLarge {
-		t.Fatalf("oversized = %v", err)
+	got, err := clonePayload(big)
+	if err != nil {
+		t.Fatalf("payload over 2MB should clone, got %v", err)
+	}
+	if len(got) != len(big) {
+		t.Fatalf("cloned len = %d, want %d", len(got), len(big))
 	}
 }
 

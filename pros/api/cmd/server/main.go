@@ -301,6 +301,10 @@ func main() {
 		docs.GET("/:id", docH.Get)
 		docs.GET("/:id/export", docH.Export)
 		docs.PUT("/:id", docH.Update)
+		// 超过网关请求体上限的整篇保存，拆成小于 8MB 的分片再组装。
+		docs.POST("/:id/save-chunks", docH.PrepareSaveChunk)
+		docs.POST("/:id/save-chunks/:uploadId/part", docH.PutSaveChunk)
+		docs.POST("/:id/save-chunks/:uploadId/finish", docH.FinishSaveChunk)
 		// 块级增量保存：只传变更块，服务端在已存原文上做区间替换。
 		docs.PATCH("/:id/blocks", docH.PatchBlocks)
 		docs.PATCH("/:id/title", docH.Rename)

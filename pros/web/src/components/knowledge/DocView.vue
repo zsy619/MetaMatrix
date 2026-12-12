@@ -113,10 +113,6 @@ import { collapseCrumbs, omitKnownDocs } from '../../utils/kbRound'
 import { fillTemplatePlaceholders, findTemplatePlaceholders } from '../../utils/templateFill'
 import { formatDateTime } from '../../utils/formatDate'
 import { announce } from '../../utils/a11yAnnounce'
-import {
-  DOC_PAYLOAD_TOO_LARGE_MESSAGE,
-  payloadTooLarge,
-} from '../../utils/docPayloadLimits'
 
 const props = defineProps<{
   documentId: string
@@ -1354,8 +1350,8 @@ async function saveWithBlockPatch(
 ): Promise<DocumentFull> {
   // 页面设置只在 current_data 里，块级补丁通道不携带它：这时必须整篇保存。
   const patches = forceWhole ? null : diffBlockPatches(savedHtml.value, fullPayload.html)
-  // 没有块级差异（正文没动）或无法安全差分 → 整篇保存。
-  if (!patches || !patches.length) {
+  // 没有块级差异（正文没动）、无法安全差分，或一次改动超过服务端 500 个补丁 → 整篇保存。
+  if (!patches || !patches.length || patches.length > 500) {
     const saved = await updateDocument(props.documentId, {
       title: title.value.trim() || '无标题',
       currentData: fullPayload as never,
@@ -1365,12 +1361,24 @@ async function saveWithBlockPatch(
     savedHtml.value = fullPayload.html
     return saved
   }
-  const saved = await patchDocumentBlocks(props.documentId, {
+  const patchBody = {
     patches,
     title: title.value.trim() || '无标题',
     expectedSaveVersion: doc.value?.saveVersion,
     operationId: `doc-patch-${Date.now()}`,
-  })
+  }
+  // 增量请求本身也可能超过网关上限。这时改走可分片的整篇保存。
+  if (new TextEncoder().encode(JSON.stringify(patchBody)).length > 4 * 1024 * 1024) {
+    const savedWhole = await updateDocument(props.documentId, {
+      title: title.value.trim() || '无标题',
+      currentData: fullPayload as never,
+      expectedSaveVersion: doc.value?.saveVersion,
+      operationId: `doc-save-${Date.now()}`,
+    })
+    savedHtml.value = fullPayload.html
+    return savedWhole
+  }
+  const saved = await patchDocumentBlocks(props.documentId, patchBody)
   savedHtml.value = fullPayload.html
   return saved
 }
@@ -1401,14 +1409,6 @@ async function save() {
       buildDocPayload(html.value, doc.value.currentData),
       restoredSnapshot.value,
     )
-    // 服务端对 current_data 有 2MB 上限：先在本地算一次字节数，
-    // 超限就直接拦下并说清楚，避免反复发一个必然 413 的请求。
-    if (payloadTooLarge(payload)) {
-      ElMessage.warning(DOC_PAYLOAD_TOO_LARGE_MESSAGE)
-      announce(DOC_PAYLOAD_TOO_LARGE_MESSAGE, { assertive: true })
-      recordSave('failure', performance.now() - startedAt)
-      return false
-    }
     const updated = await saveWithBlockPatch(payload, panelSettingsDirty.value)
     doc.value = updated
     dirty.value = false

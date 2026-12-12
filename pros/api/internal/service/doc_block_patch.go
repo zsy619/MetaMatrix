@@ -30,8 +30,6 @@ var ErrBlockPatchTargetNotFound = errors.New("block patch target not found")
 const (
 	// maxBlockPatches 单次增量请求允许的最大操作数。
 	maxBlockPatches = 500
-	// maxBlockPatchHTML 单个块允许的 HTML 长度（与单段落体量相当）。
-	maxBlockPatchHTML = 1 << 20
 )
 
 // BlockPatchOp 是一次块级修改。
@@ -217,15 +215,10 @@ func (s *DocumentsService) PatchBlocks(ownerID, docID uuid.UUID, in PatchDocumen
 				return nil, ErrValidation
 			}
 		case "insert":
-			if len(p.HTML) > maxBlockPatchHTML {
-				return nil, ErrPayloadTooLarge
-			}
 		default:
 			return nil, ErrValidation
 		}
-		if len(p.HTML) > maxBlockPatchHTML {
-			return nil, ErrPayloadTooLarge
-		}
+		// 单块 HTML 不再按 1MB 拒绝。大块仍走增量或整篇保存。
 	}
 
 	if documentSpaceMoving(s.db, docID) {

@@ -20,8 +20,6 @@ import (
 const (
 	collabOpUpdate   = "update"
 	collabOpSnapshot = "snapshot"
-	// 单条协同增量上限，与旧 CRDT 旁路一致。
-	maxCollabPayload = 4 << 20
 	// 双写 current_data 后，抽取与修订快照默认抖动 2s，避免每个按键全量重建块表。
 	defaultDerivedDelay = 2 * time.Second
 )
@@ -125,7 +123,7 @@ func (s *CollabService) Authorize(userID, docID uuid.UUID) (*CollabAccess, error
 // Append 把一条协同增量写入 doc_operation。
 // actor 必须对文档有写权限；双写 current_data 时仍按文档所有者更新行（不改 owner_user_id 条件）。
 func (s *CollabService) Append(actorID, docID, authorID uuid.UUID, in CollabOperationInput) (*CollabOperation, error) {
-	if len(in.Payload) == 0 || len(in.Payload) > maxCollabPayload {
+	if len(in.Payload) == 0 {
 		return nil, ErrValidation
 	}
 	kind := strings.TrimSpace(in.Kind)

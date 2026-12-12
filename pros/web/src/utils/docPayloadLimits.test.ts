@@ -18,9 +18,9 @@ describe('docPayloadLimits', () => {
     expect(payloadSizeBytes({ html: '中' })).toBe(new TextEncoder().encode(JSON.stringify({ html: '中' })).length)
   })
 
-  it('超过上限即判定超限', () => {
+  it('超过原来的 2MB 也不再判定为超限', () => {
     const big = 'x'.repeat(MAX_DOC_PAYLOAD_BYTES + 1)
-    expect(payloadTooLarge(big)).toBe(true)
+    expect(payloadTooLarge(big)).toBe(false)
     expect(payloadTooLarge('x'.repeat(1024))).toBe(false)
   })
 

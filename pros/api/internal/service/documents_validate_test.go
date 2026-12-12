@@ -42,9 +42,14 @@ func TestValidateMetaAndPayload(t *testing.T) {
 	if err := validateMeta(&ok, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	big := make([]byte, maxCanvasBytes+1)
-	if err := validatePayload(big); err != ErrPayloadTooLarge {
-		t.Fatalf("payload = %v", err)
+	big := make([]byte, (2<<20)+1)
+	for i := range big {
+		big[i] = 'a'
+	}
+	big[0] = '"'
+	big[len(big)-1] = '"'
+	if err := validatePayload(big); err != nil {
+		t.Fatalf("payload over 2MB should still save, got %v", err)
 	}
 	if err := validatePayload([]byte(`{"type":"time_matrix"}`)); err != nil {
 		t.Fatal(err)

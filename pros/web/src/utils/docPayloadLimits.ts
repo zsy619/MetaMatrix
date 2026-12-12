@@ -1,10 +1,7 @@
 /**
- * 文档载荷大小上限，与后端 `internal/service/documents.go` 的 `maxCanvasBytes` 对齐。
+ * 文档正文不再按 2MB 拦截自动保存。
  *
- * 之前只有服务端把关：内容超限时整篇保存被 413 拒掉，
- * 用户看到的是「保存失败」，但不知道是「文档太大」，
- * 也不清楚已经写进去的内容有没有丢。前端先算一次字节数，
- * 超限就本地拦下并说清楚，避免反复请求必然失败的保存。
+ * 超过网关 8MB 请求体上限时，保存改走分片，而不是停掉自动保存。
  */
 export const MAX_DOC_PAYLOAD_BYTES = 2 * 1024 * 1024
 
@@ -51,8 +48,9 @@ export function payloadSizeBytes(payload: unknown): number {
   return utf8Bytes(text)
 }
 
-export function payloadTooLarge(payload: unknown): boolean {
-  return payloadSizeBytes(payload) > MAX_DOC_PAYLOAD_BYTES
+export function payloadTooLarge(_payload: unknown): boolean {
+  // 体积不再作为停止自动保存的条件。
+  return false
 }
 
 /** 别名，便于在已有 `payloadTooLarge` 变量的地方直接引用。 */

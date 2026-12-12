@@ -49,7 +49,6 @@ const (
 	maxTitleRunes       = 255
 	maxNotesRunes       = 8000
 	maxTypeRunes        = 64
-	maxCanvasBytes      = 2 << 20
 	maxPayloadDepth     = 64
 	maxListLimit        = 100
 	maxOperationIDRunes = 128
@@ -317,9 +316,8 @@ func validateMeta(title, notes, canvasType, templateID *string) error {
 }
 
 func validatePayload(data []byte) error {
-	if len(data) > maxCanvasBytes {
-		return ErrPayloadTooLarge
-	}
+	// 不再按字节数拒绝正文。自动保存不能因为文档超过 2MB 就停掉。
+	// 嵌套深度仍然检查，避免深层 JSON 把后续递归撑爆。
 	if err := checkJSONDepth(data, maxPayloadDepth); err != nil {
 		return err
 	}
