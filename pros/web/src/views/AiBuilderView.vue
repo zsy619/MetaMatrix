@@ -303,6 +303,65 @@ const edges = reactive<FlowEdge[]>([
 const linking = reactive({ active: false, from: '', x: 0, y: 0, hoverId: '' })
 const laneRef = ref<HTMLElement | null>(null)
 
+/* 连线删除：点线选中后按 Delete，或点线上的「×」 */
+const selectedEdge = ref('')
+function edgeKey(e: FlowEdge) { return `${e.from}-${e.to}` }
+function removeEdge(key: string) {
+  const i = edges.findIndex((x) => edgeKey(x) === key)
+  if (i >= 0) edges.splice(i, 1)
+  if (selectedEdge.value === key) selectedEdge.value = ''
+}
+function onEdgeClick(e: FlowEdge, ev: MouseEvent) {
+  ev.stopPropagation()
+  const key = edgeKey(e)
+  selectedEdge.value = selectedEdge.value === key ? '' : key
+}
+function onEdgeKeydown(e: KeyboardEvent) {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdge.value) {
+    e.preventDefault()
+    removeEdge(selectedEdge.value)
+  }
+}
+onMounted(() => window.addEventListener('keydown', onEdgeKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onEdgeKeydown))
+
+/* 节点跨泳道拖动 */
+const dragging = reactive({ active: false, id: '', x: 0, y: 0, overLane: -1 })
+function startDragNode(nodeId: string, e: MouseEvent) {
+  // 只在按住节点主体时开始拖动，「+」手柄自己会阻止冒泡。
+  e.stopPropagation()
+  dragging.active = true
+  dragging.id = nodeId
+  dragging.x = e.clientX
+  dragging.y = e.clientY
+  window.addEventListener('mousemove', onDragNodeMove)
+  window.addEventListener('mouseup', onDragNodeEnd)
+}
+function laneIndexAt(clientX: number, clientY: number): number {
+  const host = laneRef.value
+  if (!host) return -1
+  const lanes = host.querySelectorAll<HTMLElement>('[data-lane-index]')
+  for (let i = 0; i < lanes.length; i++) {
+    const r = lanes[i].getBoundingClientRect()
+    if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return i
+  }
+  return -1
+}
+function onDragNodeMove(e: MouseEvent) {
+  dragging.x = e.clientX
+  dragging.y = e.clientY
+  dragging.overLane = laneIndexAt(e.clientX, e.clientY)
+}
+function onDragNodeEnd() {
+  window.removeEventListener('mousemove', onDragNodeMove)
+  window.removeEventListener('mouseup', onDragNodeEnd)
+  const node = nodes.find((n) => n.id === dragging.id)
+  if (node && dragging.overLane >= 0) node.lane = dragging.overLane
+  dragging.active = false
+  dragging.id = ''
+  dragging.overLane = -1
+}
+
 function nodeEl(id: string): HTMLElement | null {
   if (!laneRef.value) return null
   return laneRef.value.querySelector<HTMLElement>(`[data-node-id="${id}"]`)
@@ -362,9 +421,13 @@ const edgePaths = computed(() =>
     .map((e) => {
       const p1 = nodeCenter(e.from)
       const p2 = nodeCenter(e.to)
-      return p1 && p2 ? { key: `${e.from}-${e.to}`, d: curve(p1, p2) } : null
+      if (!p1 || !p2) return null
+      const key = edgeKey(e)
+      // 线中点：用于放删除按钮与命中区域。
+      const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }
+      return { key, from: e.from, to: e.to, d: curve(p1, p2), mid }
     })
-    .filter((e): e is { key: string; d: string } => !!e),
+    .filter((e): e is { key: string; from: string; to: string; d: string; mid: { x: number; y: number } } => !!e),
 )
 const linkPreview = computed(() => {
   if (!linking.active || !linking.from) return ''
@@ -605,16 +668,27 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         <!-- 09/11: 审批泳道 -->
         <div v-if="['approval','done'].includes(phase)" class="ab-swimlanes" @click.stop ref="laneRef">
           <svg class="flow-edges">
-            <path v-for="e in edgePaths" :key="e.key" :d="e.d" class="flow-edge" />
+            <g v-for="e in edgePaths" :key="e.key">
+              <path :d="e.d" class="flow-edge" :class="{ 'is-selected': selectedEdge === e.key }" @click="onEdgeClick(e, $event)" />
+              <g v-if="selectedEdge === e.key" class="flow-edge-del" @click.stop="removeEdge(e.key)">
+                <circle :cx="e.mid.x" :cy="e.mid.y" r="9" />
+                <text :x="e.mid.x" :y="e.mid.y" dx="-0.5" dy="0.35">×</text>
+              </g>
+            </g>
             <path v-if="linkPreview" :d="linkPreview" class="flow-edge flow-edge-preview" />
           </svg>
-          <div v-for="(lane, li) in lanes" :key="lane" class="lane">
+          <div
+            v-for="(lane, li) in lanes" :key="lane" class="lane"
+            :data-lane-index="li"
+            :class="{ 'is-drop-target': dragging.active && dragging.overLane === li }"
+          >
             <div class="lane-title">{{ lane }}</div>
             <button
               v-for="n in nodes.filter((x) => x.lane === li)" :key="n.id"
-              class="lane-node" :class="{ 'is-selected': selectedNode === n, 'is-link-target': linking.hoverId === n.id }"
+              class="lane-node" :class="{ 'is-selected': selectedNode === n, 'is-link-target': linking.hoverId === n.id, 'is-dragging': dragging.id === n.id }"
               :data-node-id="n.id"
               @click.stop="openNode(n)"
+              @mousedown="startDragNode(n.id, $event)"
             >{{ n.name }}<span class="node-plus" title="拖动到另一个节点以连线" @mousedown="startLink(n.id, $event)">+</span></button>
           </div>
         </div>
@@ -795,9 +869,16 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .node-plus { position: absolute; right: -9px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid var(--tg-blue); color: var(--tg-blue); font-size: 12px; line-height: 16px; text-align: center; cursor: crosshair; user-select: none; }
 .node-plus:hover { background: var(--tg-blue); color: #fff; }
 .lane-node.is-link-target { border-color: var(--tg-blue); box-shadow: 0 0 0 3px var(--tg-blue-soft); }
-.flow-edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 0; }
-.flow-edge { fill: none; stroke: var(--tg-blue); stroke-width: 2; stroke-dasharray: 6 4; opacity: .75; }
+.flow-edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 2; }
+.flow-edge { fill: none; stroke: var(--tg-blue); stroke-width: 2; stroke-dasharray: 6 4; opacity: .75; cursor: pointer; pointer-events: stroke; }
+.flow-edge:hover { stroke-width: 3; opacity: 1; }
+.flow-edge.is-selected { stroke: #dc2626; stroke-width: 3; opacity: 1; }
+.flow-edge-del { pointer-events: auto; cursor: pointer; }
+.flow-edge-del circle { fill: #dc2626; }
+.flow-edge-del text { fill: #fff; font-size: 12px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .flow-edge-preview { stroke-dasharray: 4 4; opacity: .9; }
+.lane.is-drop-target { border-color: var(--tg-blue); background: rgba(51,144,236,.08); }
+.lane-node.is-dragging { opacity: .5; }
 
 .ab-change-badge { position: absolute; top: 12px; right: 12px; z-index: 6; background: #fff; border: 1px solid rgba(34,165,94,.4); color: #16a34a; border-radius: var(--tg-radius-pill); padding: 5px 12px; font-size: 12.5px; box-shadow: 0 4px 16px rgba(15,23,42,.08); }
 
