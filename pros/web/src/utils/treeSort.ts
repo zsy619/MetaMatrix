@@ -68,3 +68,28 @@ export function sortSiblings(
   const rest = list.filter((n) => n.nodeType !== 'folder')
   return [...folders, ...rest]
 }
+
+/**
+ * 当前排序档位下，拖拽落点是否允许。
+ *
+ * 背景：非「树结构」档位（updated / title / created / words）下目录是**拉平的一列**，
+ * 不同父级的节点排在一起。此时 before / after 的语义是错的：
+ * 落点的「兄弟」在 DOM 上其实是它的**真·父级**下的兄弟（甚至没有父级），
+ * 落库会把两个不同父级的节点写进同一个 sort_order 序列，破坏树的顺序。
+ *
+ * 所以：只有「拖成子级」（inner）语义明确，允许；调整顺序一律禁止。
+ */
+export function allowDropInSortMode(
+  sortMode: TreeSortMode,
+  dropType: 'before' | 'after' | 'inner',
+): boolean {
+  if (sortMode === 'tree') return true
+  return dropType === 'inner'
+}
+
+/** 不允许时的提示文案（与 allowDropInSortMode 配套）。 */
+export function sortModeDropHint(sortMode: TreeSortMode): string {
+  return sortMode === 'tree'
+    ? ''
+    : '当前排序不是「树结构」，只能拖进文件夹内，不能调整顺序'
+}

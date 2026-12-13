@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   TREE_SORT_MODES,
   TREE_SORTERS,
+  allowDropInSortMode,
   isTreeSortMode,
+  sortModeDropHint,
   sortSiblings,
 } from './treeSort'
 import type { KnowledgeNode } from '../api/knowledge'
@@ -78,6 +80,27 @@ describe('TREE_SORTERS', () => {
     const a = node({ id: 'a', updatedAt: '2026-01-01T00:00:00Z', sortOrder: 2 })
     const b = node({ id: 'b', updatedAt: '2026-01-01T00:00:00Z', sortOrder: 1 })
     expect([a, b].sort(TREE_SORTERS.updated).map((n) => n.id)).toEqual(['b', 'a'])
+  })
+})
+
+describe('拖拽落点与排序档位（清单 007）', () => {
+  it('树结构档下三种落点都允许', () => {
+    expect(allowDropInSortMode('tree', 'before')).toBe(true)
+    expect(allowDropInSortMode('tree', 'after')).toBe(true)
+    expect(allowDropInSortMode('tree', 'inner')).toBe(true)
+  })
+
+  it('非树结构档下只允许拖成子级', () => {
+    for (const mode of ['updated', 'title', 'created', 'words'] as const) {
+      expect(allowDropInSortMode(mode, 'before')).toBe(false)
+      expect(allowDropInSortMode(mode, 'after')).toBe(false)
+      expect(allowDropInSortMode(mode, 'inner')).toBe(true)
+    }
+  })
+
+  it('提示文案只在非树结构档出现', () => {
+    expect(sortModeDropHint('tree')).toBe('')
+    expect(sortModeDropHint('words')).toContain('树结构')
   })
 })
 

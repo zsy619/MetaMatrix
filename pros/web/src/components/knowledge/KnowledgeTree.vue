@@ -84,7 +84,9 @@ import {
 import {
   TREE_SORT_MODES,
   TREE_SORTERS,
+  allowDropInSortMode,
   isTreeSortMode,
+  sortModeDropHint,
   sortSiblings,
   type TreeSortMode,
 } from '../../utils/treeSort'
@@ -1939,6 +1941,13 @@ function allowDropInner(
 ): boolean {
   dropDenyReason.value = ''
   const target = dropNode?.data?.node
+  // 清单 007：非「树结构」档位下目录是**拉平的一列**，不同父级的节点排在一起。
+  // 此时拖拽落点的语义是错的（before/after 会把节点排到另一个父级的兄弟里），
+  // 所以只允许「拖成子级」（inner 语义明确）。
+  if (!allowDropInSortMode(sortMode.value, type)) {
+    dropDenyReason.value = sortModeDropHint(sortMode.value)
+    return false
+  }
   if (target?.trashedAt) {
     dropDenyReason.value = '不能拖进回收站里的节点'
     return false
