@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowDown, ArrowLeft, Collection, Document, FolderOpened, Odometer, Plus, Search, Share } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, ArrowRight, Collection, Document, FolderOpened, Odometer, Plus, Search, Share } from '@element-plus/icons-vue'
 import * as projectsApi from '../api/projects'
 import * as knowledgeApi from '../api/knowledge'
 import * as documentsApi from '../api/documents'
@@ -27,12 +27,118 @@ import {
   parseKnowledgeNodeOpenQuery,
 } from '../utils/knowledgeRoute'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  canGoBack as canVisitGoBack,
+  canGoForward as canVisitGoForward,
+  createVisitStack,
+  goBack as visitStepBack,
+  goForward as visitStepForward,
+  parseVisitStack,
+  pushVisit,
+  serializeVisitStack,
+  visitStackKey,
+  type VisitStack,
+} from '../utils/kbVisitStack'
 
 const route = useRoute()
 const router = useRouter()
 
 const projectId = computed(() => String(route.params.projectId ?? ''))
 const splitDocumentId = ref('')
+
+// ────────────────────────────────────────────────────────────────
+// 条 003：知识库内的前进 / 后退导航栈。
+//
+// 切换文档用的是 router.replace（不新增浏览器历史），所以浏览器后退会直接
+// 离开知识库。这里维护一个独立访问栈，Alt+←/→ 在知识库内部穿梭。
+// ────────────────────────────────────────────────────────────────
+function readVisitStack(): VisitStack {
+  try {
+    return parseVisitStack(sessionStorage.getItem(visitStackKey(projectId.value)))
+  } catch {
+    // 隐私模式下 sessionStorage 读写会抛错，退化成内存栈。
+    return createVisitStack()
+  }
+}
+
+const visitStack = ref<VisitStack>(readVisitStack())
+/** 前进/后退跳转期间抑制压栈，否则会把「跳转本身」记成一次新访问。 */
+let suppressVisitPush = false
+
+function saveVisitStack() {
+  try {
+    sessionStorage.setItem(visitStackKey(projectId.value), serializeVisitStack(visitStack.value))
+  } catch {
+    /* 隐私模式忽略 */
+  }
+}
+
+const canVisitBack = computed(() => canVisitGoBack(visitStack.value))
+const canVisitForward = computed(() => canVisitGoForward(visitStack.value))
+
+function visitBack() {
+  applyVisitStep(visitStepBack(visitStack.value))
+}
+
+function visitForward() {
+  applyVisitStep(visitStepForward(visitStack.value))
+}
+
+function applyVisitStep(step: { stack: VisitStack; path: string } | null) {
+  if (!step) return
+  visitStack.value = step.stack
+  saveVisitStack()
+  suppressVisitPush = true
+  void router.replace(step.path).finally(() => {
+    // 等路由变更的 watch 跑完再恢复，避免把这次跳转记成新访问。
+    void nextTick(() => {
+      suppressVisitPush = false
+    })
+  })
+}
+
+// 路由每次变化都压栈（首次进入也记一笔，这样才有「从哪来」）。
+watch(
+  () => route.fullPath,
+  (path) => {
+    if (suppressVisitPush) return
+    const next = pushVisit(visitStack.value, path)
+    if (next === visitStack.value) return
+    visitStack.value = next
+    saveVisitStack()
+  },
+  { immediate: true },
+)
+
+// 切换项目时换一份栈（不同项目的访问历史不混在一起）。
+watch(projectId, () => {
+  visitStack.value = readVisitStack()
+}, { immediate: false })
+
+function onVisitKeydown(event: KeyboardEvent) {
+  if (!event.altKey || event.metaKey || event.ctrlKey) return
+  const target = event.target as HTMLElement | null
+  const tag = target?.tagName
+  // 在输入框 / 可编辑区里 Alt+←→ 是移动光标，不要抢。
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return
+  if (event.key === 'ArrowLeft') {
+    if (!canVisitBack.value) return
+    event.preventDefault()
+    visitBack()
+  } else if (event.key === 'ArrowRight') {
+    if (!canVisitForward.value) return
+    event.preventDefault()
+    visitForward()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onVisitKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onVisitKeydown)
+})
 const project = ref<Project | null>(null)
 // 知识库（知识空间）：一个项目可以有多个，目录树按它分组。
 const spaces = ref<KnowledgeSpace[]>([])
@@ -512,6 +618,27 @@ loadSpaces()
   <div class="kn-page">
     <nav class="kn-crumb">
       <el-button text :icon="ArrowLeft" @click="goBack">返回项目</el-button>
+      <!-- 条 003：知识库内的访问历史（与浏览器历史无关，切换文档不改变浏览器历史） -->
+      <span class="kn-visit-nav" role="group" aria-label="知识库访问历史">
+        <el-button
+          text
+          size="small"
+          :icon="ArrowLeft"
+          :disabled="!canVisitBack"
+          title="回到上一篇（Alt+←）"
+          aria-label="回到上一篇"
+          @click="visitBack"
+        />
+        <el-button
+          text
+          size="small"
+          :icon="ArrowRight"
+          :disabled="!canVisitForward"
+          title="回到下一篇（Alt+→）"
+          aria-label="回到下一篇"
+          @click="visitForward"
+        />
+      </span>
       <span class="kn-crumb__sep">/</span>
       <span>{{ project?.emoji }} {{ project?.name || '…' }} / 知识库</span>
       <!-- 知识库切换器：一个项目可以有多个知识库，目录树按它分组。 -->
@@ -714,6 +841,20 @@ loadSpaces()
 }
 .kn-crumb__sep {
   color: var(--ent-text-3, #8a94a3);
+}
+/* 条 003：访问历史的前进/后退按钮，紧凑成一组，不抢面包屑的视觉重量 */
+.kn-visit-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-left: -4px;
+}
+.kn-visit-nav :deep(.el-button) {
+  margin-left: 0;
+  padding: 0 4px;
+}
+.kn-visit-nav :deep(.el-button.is-disabled) {
+  opacity: 0.32;
 }
 /* 知识库切换器：药丸按钮 + 计数胶囊，与项目页的画布卡片同一套语言。 */
 .kn-space-pill {
