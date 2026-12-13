@@ -232,6 +232,13 @@ func (s *KnowledgeService) TreeChangesSince(
 		Order("updated_at ASC, id ASC").Limit(limit + 1).Find(&gone).Error; err != nil {
 		return nil, err
 	}
+	// 硬删除的行在 kb_nodes 里已经没了，只剩墓碑能证明「它被删了」。
+	// 墓碑侧的 id 与节点侧同空间、排序键也同构，所以能共用同一个游标。
+	tombstones, err := s.tombstonesAfter(projectID, spaceID, cursor, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	gone = append(gone, tombstones...)
 
 	hasMore := len(live) > limit || len(gone) > limit
 	if len(live) > limit {
@@ -283,6 +290,45 @@ func (s *KnowledgeService) TreeChangesSince(
 		Added: added, Updated: updated, Removed: removed,
 		Cursor: next, HasMore: hasMore,
 	}, nil
+}
+
+// tombstonesAfter 取游标之后的删除墓碑，转成「看起来像被删掉的节点」。
+//
+// 返回的节点只带 id 与删除时刻 —— 行已经不在 kb_nodes 里了，
+// 客户端只需要知道「这个 id 没了」就能把它从本地树里摘掉。
+func (s *KnowledgeService) tombstonesAfter(
+	projectID uuid.UUID,
+	spaceID *uuid.UUID,
+	cursor string,
+	limit int,
+) ([]model.KnowledgeNode, error) {
+	q := s.db.Model(&model.KnowledgeNodeTombstone{}).Where("project_id = ?", projectID)
+	if spaceID != nil {
+		q = q.Where("project_id = ?", projectID)
+	}
+	if strings.TrimSpace(cursor) != "" {
+		c, err := decodeTreeCursor(cursor)
+		if err != nil {
+			return nil, ErrValidation
+		}
+		q = q.Where("(deleted_at > ? OR (deleted_at = ? AND node_id > ?))", c.UpdatedAt, c.UpdatedAt, c.ID)
+	}
+	var rows []model.KnowledgeNodeTombstone
+	if err := q.Order("deleted_at ASC, node_id ASC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]model.KnowledgeNode, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, model.KnowledgeNode{
+			ID:        r.NodeID,
+			ProjectID: r.ProjectID,
+			Title:     "",
+			// trashedAt 非空 ⇒ 前端把它当「已移出目录」的节点处理。
+			TrashedAt: &r.DeletedAt,
+			UpdatedAt: r.DeletedAt,
+		})
+	}
+	return out, nil
 }
 
 // treeAfterPredicate 构造「位置在水位之后」的谓词。

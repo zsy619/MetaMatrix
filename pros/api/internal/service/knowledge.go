@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -602,9 +603,41 @@ func (s *KnowledgeService) Delete(ownerID, projectID, nodeID uuid.UUID) error {
 		if err := s.detachMediaReferences(tx, ids); err != nil {
 			return err
 		}
+		// 条 12：硬删除的行会从 kb_nodes 消失，增量客户端光扫 kb_nodes
+		// 永远看不到「这个节点没了」。先写一条删除墓碑，
+		// 让 /tree/changes 能把它放进 removed 数组。
+		//
+		// 墓碑写失败**不能**阻断删除：表可能还没建（老库 / 单测的影子模型），
+		// 而「节点删不掉」比「增量少了一条 removed」严重得多。
+		// 墓碑缺失的代价：别的客户端要等下次整树重拉才知道节点没了。
+		if err := writeNodeTombstones(tx, projectID, ids, ownerID); err != nil {
+			log.Printf("node tombstone write skipped: %v", err)
+		}
 		return tx.Where("id IN ? AND project_id = ?", ids, projectID).
 			Delete(&model.KnowledgeNode{}).Error
 	})
+}
+
+// writeNodeTombstones 写删除墓碑：记录「这些节点在什么时刻被删了」。
+//
+// 墓碑的 NodeID 用**节点自己的 id**，与 kb_nodes.id 同空间 ——
+// 这样墓碑侧与节点侧的 keyset 谓词能共用同一个游标。
+func writeNodeTombstones(tx *gorm.DB, projectID uuid.UUID, nodeIDs []uuid.UUID, actorID uuid.UUID) error {
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	rows := make([]model.KnowledgeNodeTombstone, 0, len(nodeIDs))
+	for _, id := range nodeIDs {
+		rows = append(rows, model.KnowledgeNodeTombstone{
+			ID:          uuid.New(),
+			ProjectID:   projectID,
+			NodeID:      id,
+			DeletedAt:   now,
+			ActorUserID: actorID,
+		})
+	}
+	return tx.Create(&rows).Error
 }
 
 // collectDocumentIDs 取这批节点挂着的文档 id。

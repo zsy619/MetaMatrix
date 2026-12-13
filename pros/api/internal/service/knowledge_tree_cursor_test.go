@@ -11,7 +11,7 @@ import (
 // 每一行恰好出现一次，且顺序与全量视图一致。
 func TestTreeCursorPageCoversAllRowsExactlyOnce(t *testing.T) {
 	db, owner, project, svc := openKnowledgeV3SQLite(t)
-	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}); err != nil {
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeTombstoneSQLite{}); err != nil {
 		t.Fatal(err)
 	}
 	// 造 7 个节点（含子节点）。
@@ -104,7 +104,7 @@ func TestTreeCursorPageRejectsInvalidCursor(t *testing.T) {
 // 条 12：增量变更集要能区分 added / updated / removed。
 func TestTreeChangesSinceClassifiesAddedUpdatedRemoved(t *testing.T) {
 	db, owner, project, svc := openKnowledgeV3SQLite(t)
-	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}); err != nil {
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeTombstoneSQLite{}); err != nil {
 		t.Fatal(err)
 	}
 	base := time.Now().UTC().Add(-time.Hour)
@@ -204,7 +204,7 @@ func TestTreeChangesSinceClassifiesAddedUpdatedRemoved(t *testing.T) {
 // 条 12：增量变更的水位要能续拉 —— 带上返回的 cursor 再拉，不该重复返回同一批。
 func TestTreeChangesCursorAdvancesWatermark(t *testing.T) {
 	db, owner, project, svc := openKnowledgeV3SQLite(t)
-	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}); err != nil {
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeTombstoneSQLite{}); err != nil {
 		t.Fatal(err)
 	}
 	base := time.Now().UTC().Add(-time.Hour)
@@ -240,10 +240,81 @@ func TestTreeChangesCursorAdvancesWatermark(t *testing.T) {
 	}
 }
 
+// 条 12：**硬删除**的节点要出现在 removed 里。
+//
+// 目录树的「删除节点」走的是硬删除（行从 kb_nodes 消失），
+// 所以增量接口必须靠删除墓碑才能知道它没了。
+// 这个用例是浏览器实测发现「删了之后跨标签页不消失」的回归测试。
+func TestTreeChangesReportsHardDeletedNodes(t *testing.T) {
+	db, owner, project, svc := openKnowledgeV3SQLite(t)
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeTombstoneSQLite{}); err != nil {
+		t.Fatal(err)
+	}
+	// 造一个节点并删掉它（走真正的 Delete 服务，墓碑才会被写）。
+	node, err := svc.CreateDocWithNode(owner, project.ID, nil, "待删节点", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 先取一个基线游标（删之前的目录状态）。
+	basePage, err := svc.TreeCursorPage(owner, project.ID, nil, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(owner, project.ID, node.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	// 删除后从增量接口拉，应该在 removed 里看到它。
+	changes, err := svc.TreeChangesSince(owner, project.ID, nil, basePage.Cursor, 100)
+	if err != nil {
+		t.Fatalf("changes: %v", err)
+	}
+	removedIDs := map[uuid.UUID]bool{}
+	for _, n := range changes.Removed {
+		removedIDs[n.ID] = true
+	}
+	if !removedIDs[node.ID] {
+		t.Fatalf("hard-deleted node should be in removed, got %+v", changes.Removed)
+	}
+}
+
+// 条 12：墓碑的游标与节点侧的游标同空间 —— 删除后增量能从同一个基线续拉。
+func TestTreeChangesCursorWorksAcrossTombstones(t *testing.T) {
+	db, owner, project, svc := openKnowledgeV3SQLite(t)
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeTombstoneSQLite{}); err != nil {
+		t.Fatal(err)
+	}
+	node, err := svc.CreateDocWithNode(owner, project.ID, nil, "节点", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	basePage, err := svc.TreeCursorPage(owner, project.ID, nil, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(owner, project.ID, node.ID); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := svc.TreeChangesSince(owner, project.ID, nil, basePage.Cursor, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes.Removed) != 1 {
+		t.Fatalf("removed = %d, want 1", len(changes.Removed))
+	}
+	// 用返回的游标再拉一次：不该重复返回同一条墓碑。
+	second, err := svc.TreeChangesSince(owner, project.ID, nil, changes.Cursor, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Removed) != 0 {
+		t.Fatalf("second removed = %d, want 0", len(second.Removed))
+	}
+}
+
 // 条 12：私有节点不能通过游标分页泄露。
 func TestTreeCursorPageHidesPrivateNodes(t *testing.T) {
 	db, owner, project, svc := openKnowledgeV3SQLite(t)
-	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}); err != nil {
+	if err := db.AutoMigrate(&knowledgeSpaceSQLite{}, &knowledgeNodeTombstoneSQLite{}); err != nil {
 		t.Fatal(err)
 	}
 	other := uuid.New()

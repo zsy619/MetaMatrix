@@ -39,6 +39,18 @@ type knowledgeNodeSQLite struct {
 
 func (knowledgeNodeSQLite) TableName() string { return "kb_nodes" }
 
+// knowledgeNodeTombstoneSQLite 是删除墓碑的 SQLite 影子模型。
+// 必须与 GORM 模型（model.KnowledgeNodeTombstone）同步，否则报「no such table」。
+type knowledgeNodeTombstoneSQLite struct {
+	ID          uuid.UUID `gorm:"type:uuid;primaryKey"`
+	ProjectID   uuid.UUID `gorm:"type:uuid;not null"`
+	NodeID      uuid.UUID `gorm:"type:uuid;not null"`
+	DeletedAt   time.Time `gorm:"not null"`
+	ActorUserID uuid.UUID `gorm:"type:uuid;not null"`
+}
+
+func (knowledgeNodeTombstoneSQLite) TableName() string { return "kb_node_tombstones" }
+
 func TestKnowledgeDocsNestAndShareTitleWithDocument(t *testing.T) {
 	db := openProjectsSQLite(t)
 	if err := db.AutoMigrate(&knowledgeNodeSQLite{}); err != nil {

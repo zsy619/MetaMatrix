@@ -73,6 +73,7 @@ var TableRegistry = []TableEntry{
 	{Name: "kb_flashcards", Domain: "kb", Purpose: "间隔重复闪卡", Model: "KnowledgeFlashcard"},
 	{Name: "kb_members", Domain: "kb", Purpose: "空间成员与角色", Model: "KnowledgeMember"},
 	{Name: "kb_node_data", Domain: "kb", Purpose: "节点结构化数据（思维导图、表格等）", Model: "KnowledgeNodeData", MassNoun: true},
+	{Name: "kb_node_tombstones", Domain: "kb", Purpose: "目录节点删除墓碑（硬删除后告诉增量客户端哪个节点没了）", Model: "KnowledgeNodeTombstone"},
 	{Name: "kb_nodes", Domain: "kb", Purpose: "知识库目录树节点（folder / doc）", Model: "KnowledgeNode"},
 	{Name: "kb_notify_prefs", Domain: "kb", Purpose: "个人在空间内的通知偏好（只收提及、免打扰、摘要）", Model: "KnowledgeNotifyPref"},
 	{Name: "kb_pdf_annotations", Domain: "kb", Purpose: "PDF 批注及回链到文档块", Model: "KnowledgePDFAnnotation"},

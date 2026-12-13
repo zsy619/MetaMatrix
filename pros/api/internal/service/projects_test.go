@@ -197,6 +197,8 @@ func openProjectsSQLite(t *testing.T) *gorm.DB {
 		&documentSaveOperationSQLite{},
 		&pageReferencesSQLite{},
 		&docAuditEventSQLite{},
+		// 目录节点的删除墓碑（条 12）：删除节点时会写墓碑，表必须存在。
+		&knowledgeNodeTombstoneSQLite{},
 		&docBlockSQLite{},
 		&docBlockRevisionSQLite{},
 		&docBlockRefSQLite{},

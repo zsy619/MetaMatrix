@@ -105,6 +105,8 @@ func AutoMigrate(gdb *gorm.DB) error {
 		&model.ActivityLog{},
 		// 知识库目录树节点。
 		&model.KnowledgeNode{},
+		// 目录节点的删除墓碑：硬删除后增量客户端才知道哪个节点没了（条 12）。
+		&model.KnowledgeNodeTombstone{},
 		// 知识库（项目下的知识空间）：一个项目可以有多个，目录树按它分组。
 		&model.KnowledgeSpace{},
 		&model.KnowledgeSpaceGroup{},
@@ -292,6 +294,9 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureProjectItemsOrderingSchema(gdb); err != nil {
 		log.Printf("ensureProjectItemsOrderingSchema warning: %v", err)
 	}
+	if err := ensureNodeTombstoneSchema(gdb); err != nil {
+		log.Printf("node tombstone schema skip/warn: %v", err)
+	}
 	if err := ensureTreeSortPrefsSchema(gdb); err != nil {
 		log.Printf("ensureTreeSortPrefsSchema warning: %v", err)
 	}
@@ -305,6 +310,29 @@ func AutoMigrate(gdb *gorm.DB) error {
 // 现在落到 kb_tree_prefs，跟着「用户 + 项目 + 知识库」走。
 //
 // 幂等：重复执行不会重复加列。
+// ensureNodeTombstoneSchema 补齐删除墓碑表的索引。
+//
+// 为什么显式迁移而不只靠 AutoMigrate：
+//   - AutoMigrate 会按 model tag 建索引，但存量库里这张表是新建的，
+//     索引名可能与既有约定冲突，显式 CREATE INDEX IF NOT EXISTS 更可控；
+//   - 墓碑表只服务增量同步，超过保留期的行可以安全清理（见 cleanupNodeTombstones）。
+func ensureNodeTombstoneSchema(gdb *gorm.DB) error {
+	stmts := []string{
+		`CREATE INDEX IF NOT EXISTS idx_kb_tombstone_project
+			ON kb_node_tombstones (project_id, deleted_at, node_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_kb_tombstone_node
+			ON kb_node_tombstones (node_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_kb_tombstone_deleted
+			ON kb_node_tombstones (deleted_at)`,
+	}
+	for _, stmt := range stmts {
+		if err := gdb.Exec(stmt).Error; err != nil {
+			log.Printf("node tombstone schema skip/warn: %v (%s)", err, stmt)
+		}
+	}
+	return nil
+}
+
 func ensureTreeSortPrefsSchema(gdb *gorm.DB) error {
 	stmts := []string{
 		`ALTER TABLE kb_tree_prefs ADD COLUMN IF NOT EXISTS sort_mode varchar(16) NOT NULL DEFAULT 'tree'`,

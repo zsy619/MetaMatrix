@@ -194,6 +194,12 @@
       "massNoun": true
     },
     {
+      "name": "kb_node_tombstones",
+      "domain": "kb",
+      "purpose": "目录节点删除墓碑（硬删除后告诉增量客户端哪个节点没了）",
+      "model": "KnowledgeNodeTombstone"
+    },
+    {
       "name": "kb_nodes",
       "domain": "kb",
       "purpose": "知识库目录树节点（folder / doc）",
