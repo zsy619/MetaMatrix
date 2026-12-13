@@ -95,25 +95,25 @@ func (s *KnowledgeService) AddCommentDetailed(ownerID, docID uuid.UUID, parentID
 	}
 	now := time.Now().UTC()
 	comment := &model.DocComment{
-		ID:           uuid.New(),
-		DocID:        docID,
-		AuthorUserID: ownerID,
-		ParentID:     parentID,
-		Quote:        quote,
-		Anchor:       anchorFrom,
-		AnchorFrom:   anchorFrom,
-		AnchorTo:     anchorTo,
-		BlockID:      blockID,
-		BlockOffset:  blockOffset,
-		YRel:         firstYRel(yRel),
+		ID:            uuid.New(),
+		DocID:         docID,
+		AuthorUserID:  ownerID,
+		ParentID:      parentID,
+		Quote:         quote,
+		Anchor:        anchorFrom,
+		AnchorFrom:    anchorFrom,
+		AnchorTo:      anchorTo,
+		BlockID:       blockID,
+		BlockOffset:   blockOffset,
+		YRel:          firstYRel(yRel),
 		ContextBefore: contextBefore,
 		ContextAfter:  contextAfter,
 		AnchorState:   "live",
-		Mentions:     strings.Join(ids, ","),
-		Reactions:    datatypes.JSON([]byte(`{}`)),
-		Content:      content,
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		Mentions:      strings.Join(ids, ","),
+		Reactions:     datatypes.JSON([]byte(`{}`)),
+		Content:       content,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 	if err := s.db.Create(comment).Error; err != nil {
 		return nil, err
@@ -266,12 +266,26 @@ func (s *KnowledgeService) ReanchorComment(ownerID, docID, commentID uuid.UUID) 
 		return nil, err
 	}
 	blocks := doccontent.ExtractDocBlocks([]byte(row.CurrentData))
+	if strings.TrimSpace(comment.Quote) != "" && !doccontent.QuotePresent(blocks, comment.Quote) {
+		// 引用文本必须先真实存在于正文里。ResolveCommentAnchor 的「文档偏移兜底」
+		// 在引文被删后仍能算出位置，直接用会把失效批注错挂回去（浏览器实测踩过）。
+		return nil, ErrCommentNotReanchorable
+	}
 	blockID, offset, ok := doccontent.ResolveCommentAnchor(blocks, comment.Quote, comment.AnchorFrom)
 	if !ok {
-		blockID, offset, ok = doccontent.ContextMatchBlock(blocks, comment.ContextBefore, comment.ContextAfter)
+		// 引用文本为空 / 无偏移的块级批注：只要那个块回来了就按原偏移恢复。
+		if strings.TrimSpace(comment.Quote) == "" && comment.BlockID != nil &&
+			doccontent.BlockExists(blocks, comment.BlockID.String()) {
+			blockID = comment.BlockID.String()
+			offset = comment.BlockOffset
+			if offset < 0 {
+				offset = 0
+			}
+			ok = true
+		}
 	}
 	if !ok {
-		return nil, fmt.Errorf("%w: 引用原文已不在正文中，无法重新钉住", ErrValidation)
+		return nil, ErrCommentNotReanchorable
 	}
 	id, err := uuid.Parse(blockID)
 	if err != nil {
@@ -642,7 +656,6 @@ func (s *KnowledgeService) UpdateShareEmbedOrigins(ownerID, shareID uuid.UUID, o
 	}
 	return &share, nil
 }
-
 
 func (s *KnowledgeService) shareAllowed(share *model.KnowledgeShare, userID *uuid.UUID) bool {
 	allow := strings.TrimSpace(share.AllowUsers)

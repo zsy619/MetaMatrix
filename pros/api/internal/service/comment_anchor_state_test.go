@@ -157,7 +157,47 @@ func TestAddCommentStoresContextAndReanchor(t *testing.T) {
 		Update("current_data", docHTMLPayload(`<p data-block-id="`+blockID+`">只剩下完全无关的文字</p>`)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ReanchorComment(owner, docID, comment.ID); !errors.Is(err, ErrValidation) {
+	if _, err := svc.ReanchorComment(owner, docID, comment.ID); !errors.Is(err, ErrCommentNotReanchorable) {
 		t.Fatalf("reanchor err = %v, want ErrValidation", err)
+	}
+}
+
+// 回归：只删掉引文后半段时，前文快照仍能在正文里命中。
+// 早先的实现会拿上下文「猜」位置并返回成功，把已失效的批注挂回原处、
+// 前端显示「已重新钉住」，但引文其实已经不在正文里（浏览器实测发现）。
+func TestReanchorRejectsContextOnlyMatch(t *testing.T) {
+	db, owner, project, svc := openKnowledgeV5SQLite(t)
+	node, err := svc.CreateDocWithNode(owner, project.ID, nil, "上下文误匹配", "📄")
+	if err != nil {
+		t.Fatal(err)
+	}
+	docID := *node.DocumentID
+	blockID := "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	if err := db.Model(&model.CanvasDocument{}).Where("id = ?", docID).
+		Update("current_data", docHTMLPayload(`<p data-block-id="`+blockID+`">前半段 待删引文 尾部</p>`)).Error; err != nil {
+		t.Fatal(err)
+	}
+	comment, err := svc.AddCommentDetailed(owner, docID, nil, "待删引文", "验证上下文误匹配", 5, 8, nil, nil, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 只改引文本体，保留前文「前半段」与后文「尾部」：上下文两侧都还能命中。
+	if err := db.Model(&model.CanvasDocument{}).Where("id = ?", docID).
+		Update("current_data", docHTMLPayload(`<p data-block-id="`+blockID+`">前半段 换掉了 尾部</p>`)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.DocComment{}).Where("id = ?", comment.ID).
+		Updates(map[string]interface{}{"anchor_state": "detached", "removed_by": "edit"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReanchorComment(owner, docID, comment.ID); !errors.Is(err, ErrCommentNotReanchorable) {
+		t.Fatalf("上下文只能猜位置时不应重新钉住，err = %v", err)
+	}
+	var got model.DocComment
+	if err := db.Where("id = ?", comment.ID).First(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.AnchorState != "detached" {
+		t.Fatalf("anchor state = %q, want detached", got.AnchorState)
 	}
 }

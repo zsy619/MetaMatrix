@@ -24,6 +24,7 @@ function session(over: Partial<AiBuildSession> = {}): AiBuildSession {
     thought: ['理解需求'],
     changes: [{ id: 1, target: 'contracts', field: '备注1', by: 'AI' }],
     nodes: [{ id: 'n1', lane: 0, name: '提交合同' }],
+    relations: [{ from: 'contracts 合同台账', to: 'approvals 审批记录' }],
     createdAt: 1000,
     updatedAt: 2000,
     ...over,
@@ -72,6 +73,16 @@ describe('parseAiBuildSessions', () => {
       session({ changes: [{ id: 1, target: 't', field: 'f', by: 'other' } as never] }),
     ])
     expect(parseAiBuildSessions(raw)[0].changes[0].by).toBe('me')
+  })
+
+  it('表关系连线脏数据被过滤，旧存档回落空数组', () => {
+    const raw = JSON.stringify([
+      session({ relations: [{ from: 'a', to: 'b' }, { from: '', to: 'b' }, { to: 'x' } as never] }),
+    ])
+    expect(parseAiBuildSessions(raw)[0].relations).toEqual([{ from: 'a', to: 'b' }])
+
+    const legacy = parseAiBuildSessions(JSON.stringify([session({ relations: undefined } as never)]))
+    expect(legacy[0].relations).toEqual([])
   })
 })
 

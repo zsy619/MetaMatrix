@@ -157,22 +157,21 @@ async function markAllRead() {
   await load()
 }
 
-/** 重新钉住一条失效批注：原文重新出现时才能成功。 */
+/** 重新钉住一条失效批注：引用原文重新出现时才能成功。 */
 async function reanchor(comment: DocComment) {
   try {
     await knowledgeApiV5.reanchorComment(props.documentId, comment.id)
     ElMessage.success('已重新钉住')
     await load()
   } catch (err) {
-    ElMessage.error(errorText(err) || '引用原文已不在正文中，无法重新钉住')
+    // 后端把「引用原文已不在正文中」单独成码，直接用它给出的中文说明。
+    const code = err && typeof err === 'object' && 'code' in err ? (err as { code?: string }).code : ''
+    if (code === 'comment_not_reanchorable') {
+      ElMessage.error('引用原文已不在正文中，无法重新钉住')
+      return
+    }
+    ElMessage.error('重新钉住失败，请稍后重试')
   }
-}
-
-function errorText(err: unknown): string {
-  if (err && typeof err === 'object' && 'message' in err) {
-    return String((err as { message?: unknown }).message || '')
-  }
-  return ''
 }
 
 watch(

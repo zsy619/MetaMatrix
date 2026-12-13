@@ -29,10 +29,13 @@ var (
 	// ErrSaveConflict 表示客户端持有的 save_version 已过期。
 	// 它和 ErrHeadConflict 都映射成 409，但原因不同：前者是内容版本的
 	// 乐观锁失败，后者是修订历史指针不一致。
-	ErrSaveConflict    = errors.New("save_version conflict")
-	ErrNotSnapshot     = errors.New("MVP only materializes snapshot revisions")
-	ErrValidation      = errors.New("validation")
-	ErrPayloadTooLarge = errors.New("payload too large")
+	ErrSaveConflict = errors.New("save_version conflict")
+	ErrNotSnapshot  = errors.New("MVP only materializes snapshot revisions")
+	ErrValidation   = errors.New("validation")
+	// ErrCommentNotReanchorable：批注的引用原文已不在正文里，无法重新钉住。
+	// 单独成码是为了让前端给出具体的中文说明，而不是笼统的 validation failed。
+	ErrCommentNotReanchorable = errors.New("comment not reanchorable")
+	ErrPayloadTooLarge        = errors.New("payload too large")
 	// ErrPayloadTooDeep 表示 JSON 嵌套层数超限。
 	//
 	// 载荷大小已经有 maxCanvasBytes 把关，但 2MB 足够塞下上万层 [[[[…]]]]：

@@ -32,6 +32,12 @@ export interface AiBuildSessionNode {
   name: string
 }
 
+/** 两张表之间的一条关系连线。 */
+export interface AiBuildSessionRelation {
+  from: string
+  to: string
+}
+
 export interface AiBuildSession {
   id: string
   /** 会话标题：取用户输入的前若干字。 */
@@ -44,6 +50,8 @@ export interface AiBuildSession {
   thought: string[]
   changes: AiBuildSessionChange[]
   nodes: AiBuildSessionNode[]
+  /** 表间关系连线（旧存档可能没有，解析时回落空数组）。 */
+  relations: AiBuildSessionRelation[]
   createdAt: number
   updatedAt: number
 }
@@ -121,6 +129,20 @@ function parseNodes(raw: unknown): AiBuildSessionNode[] {
   return out
 }
 
+/** 表关系连线：from/to 必须都在，指向不存在的表也保留（等表回来还能画上）。 */
+function parseRelations(raw: unknown): AiBuildSessionRelation[] {
+  if (!Array.isArray(raw)) return []
+  const out: AiBuildSessionRelation[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    const from = str(item.from).trim()
+    const to = str(item.to).trim()
+    if (!from || !to) continue
+    out.push({ from, to })
+  }
+  return out
+}
+
 /** 解析存档内容：非法 JSON 或结构不对一律回落到空列表，不让脏数据卡住页面。 */
 export function parseAiBuildSessions(raw: string | null): AiBuildSession[] {
   if (!raw) return []
@@ -142,6 +164,7 @@ export function parseAiBuildSessions(raw: string | null): AiBuildSession[] {
         thought: Array.isArray(item.thought) ? item.thought.map((t) => str(t)).filter((t) => t !== '') : [],
         changes: parseChanges(item.changes),
         nodes: parseNodes(item.nodes),
+        relations: parseRelations(item.relations),
         createdAt: num(item.createdAt),
         updatedAt: num(item.updatedAt),
       })

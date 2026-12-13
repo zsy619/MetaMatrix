@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import TgDialog from '../components/ui/TgDialog.vue'
 import { ElMessage } from 'element-plus'
 import { aiBuilderPlan, aiBuilderEdit, type AiBuildPlan } from '../api/aiBuilder'
@@ -36,6 +36,7 @@ function onDividerDown() {
   const move = (ev: MouseEvent) => {
     const pct = ((ev.clientX - rect.left) / rect.width) * 100
     splitRatio.value = Math.min(80, Math.max(0, pct))
+    bumpRelTick()
     if (pct < OVER_COLLAPSE - 2) shell.classList.add('over-left')
     else if (pct > 96) shell.classList.add('over-right')
     else shell.classList.remove('over-left', 'over-right')
@@ -93,6 +94,7 @@ function syncCurrentSession() {
     thought: [...thinkingLines.value],
     changes: changes.map((c) => ({ ...c })),
     nodes: nodes.map((n) => ({ ...n })),
+    relations: relations.map((r) => ({ ...r })),
     updatedAt: Date.now(),
   }
   sessions.value = upsertAiBuildSession(sessions.value, next)
@@ -107,6 +109,7 @@ function selectSession(session: AiBuildSession) {
   tables.splice(0, tables.length, ...session.tables.map((t) => ({ ...t })))
   changes.splice(0, changes.length, ...session.changes.map((c) => ({ ...c })))
   nodes.splice(0, nodes.length, ...session.nodes.map((n) => ({ ...n })))
+  relations.splice(0, relations.length, ...(session.relations ?? []).map((r) => ({ ...r })))
   streamingText.value = session.plan
   phase.value = session.tables.length ? 'done' : 'idle'
   layoutMode.value = 'split'
@@ -180,6 +183,7 @@ function startBuild(prompt: string) {
     thought: [],
     changes: [],
     nodes: [],
+    relations: [],
     createdAt: now,
     updatedAt: now,
   })
@@ -245,7 +249,7 @@ function drawSequentially() {
     }, 1400 * idx2)
     later(() => { const t = tables[idx2]; if (t) t.status = 'done' }, 1400 * (idx2 + 1) - 200)
   }
-  later(() => { phase.value = 'relating' }, 1400 * 3 + 300)
+  later(() => { phase.value = 'relating'; ensureDefaultRelations() }, 1400 * 3 + 300)
   later(() => { phase.value = 'pages' }, 1400 * 3 + 1600)
   later(() => { phase.value = 'approval' }, 1400 * 3 + 2600)
   later(() => { phase.value = 'done' }, 1400 * 3 + 3400)
@@ -259,6 +263,9 @@ function reset() {
   tables.splice(0, tables.length)
   cursors.splice(0, cursors.length)
   changes.splice(0, changes.length)
+  relations.splice(0, relations.length)
+  selectedRelation.value = ''
+  pagePreview.value = null
 }
 
 /* ---------------- 变更追踪（12~16） ---------------- */
@@ -415,6 +422,156 @@ function baseTypeToLabel(t: string): string {
   return map[t] || '文本'
 }
 
+/* ---------------- 07: 表关系连线（真实坐标、可增删） ---------------- */
+interface TableRelation { from: string; to: string }
+const relations = reactive<TableRelation[]>([])
+/** 关系线坐标靠 DOM 测量，位置变化后手动 bump 触发重算。 */
+const relTick = ref(0)
+function bumpRelTick() { relTick.value++ }
+const canvasBodyRef = ref<HTMLElement | null>(null)
+
+function tableEl(name: string): HTMLElement | null {
+  const host = canvasBodyRef.value
+  if (!host) return null
+  return host.querySelector<HTMLElement>(`[data-table-name="${CSS.escape(name)}"]`)
+}
+/** 表节点中心点（画布局部坐标，与 .ab-relations SVG 同一坐标系）。 */
+function tableCenter(name: string): { x: number; y: number } | null {
+  const el = tableEl(name)
+  const host = canvasBodyRef.value
+  if (!el || !host) return null
+  const r = el.getBoundingClientRect()
+  const h = host.getBoundingClientRect()
+  return { x: r.left + r.width / 2 - h.left, y: r.top + r.height / 2 - h.top }
+}
+
+function relationKey(r: TableRelation) { return `${r.from}→${r.to}` }
+const selectedRelation = ref('')
+function onRelationClick(key: string) {
+  selectedRelation.value = selectedRelation.value === key ? '' : key
+}
+function removeRelation(key: string) {
+  const i = relations.findIndex((r) => relationKey(r) === key)
+  if (i >= 0) relations.splice(i, 1)
+  if (selectedRelation.value === key) selectedRelation.value = ''
+}
+
+/** drawing 结束后按顺序补默认关系（0→1→2），已有不重复。 */
+function ensureDefaultRelations() {
+  for (let i = 0; i + 1 < Math.min(tables.length, 3); i++) {
+    const from = tables[i].name
+    const to = tables[i + 1].name
+    if (!relations.some((r) => r.from === from && r.to === to)) relations.push({ from, to })
+  }
+}
+
+const relationPaths = computed(() => {
+  void relTick.value
+  return relations
+    .map((r) => {
+      const p1 = tableCenter(r.from)
+      const p2 = tableCenter(r.to)
+      if (!p1 || !p2) return null
+      return { key: relationKey(r), d: curve(p1, p2), mid: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 } }
+    })
+    .filter((r): r is { key: string; d: string; mid: { x: number; y: number } } => !!r)
+})
+
+/* 表节点连线：从「+」拖到另一张表。 */
+const tableLinking = reactive({ active: false, from: '', x: 0, y: 0, hover: '' })
+function startTableLink(name: string, e: MouseEvent) {
+  e.stopPropagation()
+  e.preventDefault()
+  tableLinking.active = true
+  tableLinking.from = name
+  const host = canvasBodyRef.value
+  if (host) {
+    const h = host.getBoundingClientRect()
+    tableLinking.x = e.clientX - h.left
+    tableLinking.y = e.clientY - h.top
+  }
+  window.addEventListener('mousemove', onTableLinkMove)
+  window.addEventListener('mouseup', onTableLinkEnd)
+}
+function onTableLinkMove(e: MouseEvent) {
+  const host = canvasBodyRef.value
+  if (host) {
+    const h = host.getBoundingClientRect()
+    tableLinking.x = e.clientX - h.left
+    tableLinking.y = e.clientY - h.top
+  }
+  const el = document.elementFromPoint(e.clientX, e.clientY)
+  const hit = el?.closest?.('[data-table-name]') as HTMLElement | null
+  tableLinking.hover = hit?.dataset.tableName ?? ''
+}
+function onTableLinkEnd(e: MouseEvent) {
+  window.removeEventListener('mousemove', onTableLinkMove)
+  window.removeEventListener('mouseup', onTableLinkEnd)
+  const el = document.elementFromPoint(e.clientX, e.clientY)
+  const hit = el?.closest?.('[data-table-name]') as HTMLElement | null
+  const to = hit?.dataset.tableName ?? ''
+  if (tableLinking.from && to && to !== tableLinking.from &&
+      !relations.some((r) => r.from === tableLinking.from && r.to === to)) {
+    relations.push({ from: tableLinking.from, to })
+  }
+  tableLinking.active = false
+  tableLinking.from = ''
+  tableLinking.hover = ''
+}
+const tableLinkPreview = computed(() => {
+  void relTick.value
+  if (!tableLinking.active || !tableLinking.from) return ''
+  const p1 = tableCenter(tableLinking.from)
+  if (!p1) return ''
+  return curve(p1, { x: tableLinking.x, y: tableLinking.y })
+})
+
+/* 位置变化（阶段推进 / 布局切换）时重算关系线坐标。 */
+watch(phase, (p) => {
+  if (['relating', 'pages', 'approval', 'done'].includes(p)) void nextTick(() => bumpRelTick())
+})
+watch(layoutMode, () => void nextTick(() => bumpRelTick()))
+
+/* ---------------- 08: 页面预览（基于真实表结构） ---------------- */
+/** 表显示名：「contracts 合同台账」→「合同台账」。 */
+function tableLabel(name: string): string {
+  const m = name.match(/^\s*[A-Za-z_][A-Za-z0-9_]*\s+(.+)$/)
+  return m ? m[1] : name
+}
+const primaryTable = computed(() => tables.find((t) => t.status === 'done') ?? tables[0])
+/** 由主表推导两个页面：列表页 + 表单页。 */
+const pageCards = computed(() => {
+  const t = primaryTable.value
+  if (!t) return []
+  const label = tableLabel(t.name)
+  return [
+    { kind: 'list' as const, icon: '📄', title: `${label}列表页` },
+    { kind: 'form' as const, icon: '📝', title: `${label}表单页` },
+  ]
+})
+const pagePreview = ref<null | { kind: 'list' | 'form'; title: string }>(null)
+const pagePreviewOpen = computed({
+  get: () => pagePreview.value !== null,
+  set: (v: boolean) => { if (!v) pagePreview.value = null },
+})
+function openPagePreview(kind: 'list' | 'form') {
+  const card = pageCards.value.find((c) => c.kind === kind)
+  if (card) pagePreview.value = { kind, title: card.title }
+}
+/** 列表页假数据条宽度：按字段名长度给个稳定的随机感。 */
+function cellWidth(field: string): string {
+  return Math.min(90, Math.max(30, field.length * 7 + 24)) + 'px'
+}
+/** 表单页字段对应的控件示意文案。 */
+function controlHint(field: string): string {
+  const ty = primaryTable.value?.fieldTypes?.[field] || inferLabel(field)
+  if (ty === '日期') return 'yyyy/mm/dd'
+  if (ty === '数字') return '请输入数字'
+  if (ty === '选项') return '请选择 ▾'
+  if (ty === '人员') return '@ 搜索成员'
+  return '请输入'
+}
+
 /* 审批泳道 */
 const lanes = ['发起', '审批', '完成'] as const
 interface FlowNode { id: string; lane: number; name: string }
@@ -435,6 +592,18 @@ const laneRef = ref<HTMLElement | null>(null)
 
 /* 连线删除：点线选中后按 Delete，或点线上的「×」 */
 const selectedEdge = ref('')
+/** 选中关系线的中点（放删除按钮）。 */
+function relationMid(key: string): { x: number; y: number } | null {
+  return relationPaths.value.find((r) => r.key === key)?.mid ?? null
+}
+/** G: 审批流程明细弹窗。 */
+const flowOpen = ref(false)
+function edgeLabel(e: FlowEdge): string {
+  const from = nodes.find((n) => n.id === e.from)?.name ?? e.from
+  const to = nodes.find((n) => n.id === e.to)?.name ?? e.to
+  return `${from} → ${to}`
+}
+
 function edgeKey(e: FlowEdge) { return `${e.from}-${e.to}` }
 function removeEdge(key: string) {
   const i = edges.findIndex((x) => edgeKey(x) === key)
@@ -447,13 +616,23 @@ function onEdgeClick(e: FlowEdge, ev: MouseEvent) {
   selectedEdge.value = selectedEdge.value === key ? '' : key
 }
 function onEdgeKeydown(e: KeyboardEvent) {
-  if ((e.key === 'Delete' || e.key === 'Backspace') && selectedEdge.value) {
+  if (e.key !== 'Delete' && e.key !== 'Backspace') return
+  if (selectedEdge.value) {
     e.preventDefault()
     removeEdge(selectedEdge.value)
+  } else if (selectedRelation.value) {
+    e.preventDefault()
+    removeRelation(selectedRelation.value)
   }
 }
-onMounted(() => window.addEventListener('keydown', onEdgeKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onEdgeKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', onEdgeKeydown)
+  window.addEventListener('resize', bumpRelTick)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onEdgeKeydown)
+  window.removeEventListener('resize', bumpRelTick)
+})
 
 /* 节点跨泳道拖动 */
 const dragging = reactive({ active: false, id: '', x: 0, y: 0, overLane: -1 })
@@ -734,16 +913,19 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
           <!-- 10: 完成后收起过程成一行 -->
           <div v-if="phase === 'done'" class="ab-collapse">
             <details>
-              <summary>构建过程（思考 4 步 · 画 3 张表 · 连 2 组关系 · 搭 2 个页面 · 审批流 5 节点）</summary>
+              <summary>构建过程（思考 {{ thinkingLines.length }} 步 · 画 {{ tables.length }} 张表 · 连 {{ relations.length }} 组关系 · 搭 {{ pageCards.length }} 个页面 · 审批流 {{ nodes.length }} 节点）</summary>
               <div class="ab-collapse-body">
                 <div v-for="(l, i) in thinkingLines" :key="'c' + i" class="think-line">· {{ l }}</div>
               </div>
             </details>
             <div class="ab-result-cards">
-              <button v-for="t in tables" :key="'r' + t.name" class="ab-result-card" @click="openTable(t)">📋 {{ t.name }}</button>
-              <button class="ab-result-card" @click="openNode(nodes[2])">🧭 审批流程（5 节点）</button>
-              <button class="ab-result-card">📄 合同列表页</button>
-              <button class="ab-result-card">📝 合同表单页</button>
+              <button v-for="t in tables" :key="'r' + t.name" class="ab-result-card" @click="openTable(t)">
+                📋 {{ t.name }}<small>{{ t.fields.length }} 字段</small>
+              </button>
+              <button class="ab-result-card" @click="flowOpen = true">🧭 审批流程（{{ nodes.length }} 节点 · {{ edges.length }} 连线）</button>
+              <button v-for="p in pageCards" :key="'rp' + p.kind" class="ab-result-card" @click="openPagePreview(p.kind)">
+                {{ p.icon }} {{ p.title }}
+              </button>
             </div>
           </div>
         </template>
@@ -790,35 +972,57 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 
       <div v-if="phase === 'idle'" class="ab-canvas-empty">画布将在这里出现</div>
 
-      <div v-else class="ab-canvas-body" @click="selectedTable = null; selectedNode = null">
+      <div v-else class="ab-canvas-body" ref="canvasBodyRef" @click="selectedTable = null; selectedNode = null; selectedRelation = ''">
         <!-- 表节点 -->
         <div
           v-for="(t, idx) in tables" :key="'cv' + t.name"
           class="ab-table-node"
-          :class="{ 'is-drawing': t.status === 'drawing', 'is-selected': selectedTable === t }"
+          :class="{ 'is-drawing': t.status === 'drawing', 'is-selected': selectedTable === t, 'is-link-target': tableLinking.hover === t.name }"
           :style="{ left: 6 + idx * 24 + '%', top: 14 + (idx % 2) * 32 + '%' }"
+          :data-table-name="t.name"
           @click.stop="openTable(t)"
         >
-          <div class="tn-head">{{ t.name }}</div>
+          <div class="tn-head">
+            <span class="tn-title">{{ t.name }}</span>
+            <span class="tn-plus" title="拖到另一张表建立关系" @mousedown="startTableLink(t.name, $event)" @click.stop>+</span>
+          </div>
           <div v-for="f in t.fields" :key="f" class="tn-field" :class="{ 'is-new': !!changeOf(t.name, f) }">
             {{ f }}
             <em v-if="changeOf(t.name, f)" class="tg-badge">{{ changeOf(t.name, f)!.by === 'AI' ? 'AI' : '我' }}</em>
           </div>
         </div>
-        <!-- 07: 关系连线 -->
+        <!-- 07: 关系连线（真实节点坐标，可选中删除） -->
         <svg class="ab-relations" v-if="['relating','pages','approval','done'].includes(phase)">
-          <line class="rel" x1="26%" y1="26%" x2="52%" y2="44%" />
-          <line class="rel rel2" x1="52%" y1="44%" x2="78%" y2="26%" />
+          <path
+            v-for="r in relationPaths" :key="r.key" pathLength="100"
+            class="rel" :class="{ 'rel-selected': selectedRelation === r.key }"
+            :d="r.d" @click.stop="onRelationClick(r.key)"
+          />
+          <g
+            v-if="selectedRelation && relationMid(selectedRelation)" class="rel-del"
+            @click.stop="removeRelation(selectedRelation)"
+          >
+            <circle :cx="relationMid(selectedRelation)!.x" :cy="relationMid(selectedRelation)!.y" r="9" />
+            <text :x="relationMid(selectedRelation)!.x" :y="relationMid(selectedRelation)!.y" dx="-0.5" dy="0.35">×</text>
+          </g>
+          <path v-if="tableLinkPreview" class="rel rel-preview" :d="tableLinkPreview" pathLength="100" />
         </svg>
         <!-- 04/05: 光标 -->
         <span v-for="c in cursors" :key="c.id" class="ab-cursor" :class="'c-' + c.kind" :style="{ left: c.x + '%', top: c.y + '%' }">
           <span class="cur-dot" /><span class="cur-tag">{{ c.kind === 'main' ? 'AI 主光标' : 'AI' }}</span>
         </span>
 
-        <!-- 08: 页面搭建 -->
+        <!-- 08: 页面搭建（基于真实表结构，点开看预览） -->
         <div v-if="['pages','approval','done'].includes(phase)" class="ab-pages">
-          <div class="ab-page-card"><span class="pg-cursor" />📄 合同列表页 <small>搭建中…</small></div>
-          <div class="ab-page-card"><span class="pg-cursor pg-cursor2" />📝 合同表单页 <small>搭建中…</small></div>
+          <button
+            v-for="(p, i) in pageCards" :key="p.kind"
+            type="button" class="ab-page-card"
+            @click.stop="openPagePreview(p.kind)"
+          >
+            <span class="pg-cursor" :class="{ 'pg-cursor2': i === 1 }" />
+            {{ p.icon }} {{ p.title }}
+            <small>{{ phase === 'pages' ? '搭建中…' : '点击预览' }}</small>
+          </button>
         </div>
 
         <!-- 09/11: 审批泳道 -->
@@ -900,6 +1104,53 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         </div>
       </div>
       <p class="changes-note">构建应用时这些改动会一起生效。</p>
+    </TgDialog>
+
+    <!-- G: 审批流程明细 -->
+    <TgDialog v-model="flowOpen" title="审批流程" width="440px">
+      <div class="flow-detail">
+        <div class="fd-lanes">
+          <div v-for="(lane, li) in lanes" :key="lane" class="fd-lane">
+            <div class="fd-lane-title">{{ lane }}</div>
+            <div v-for="n in nodes.filter((x) => x.lane === li)" :key="n.id" class="fd-node">{{ n.name }}</div>
+            <div v-if="!nodes.some((x) => x.lane === li)" class="fd-node is-empty">—</div>
+          </div>
+        </div>
+        <div class="fd-edges-title">流转连线（{{ edges.length }}）</div>
+        <div class="fd-edges">
+          <div v-for="e in edges" :key="edgeKey(e)" class="fd-edge">· {{ edgeLabel(e) }}</div>
+        </div>
+      </div>
+    </TgDialog>
+
+    <!-- F: 页面预览（列表页 / 表单页，字段来自真实表结构） -->
+    <TgDialog v-model="pagePreviewOpen" :title="pagePreview?.title || '页面预览'" width="480px">
+      <div v-if="pagePreview && primaryTable" class="page-preview">
+        <template v-if="pagePreview.kind === 'list'">
+          <div class="pp-toolbar">
+            <span class="pp-title">{{ pagePreview.title }}</span>
+            <span class="pp-btn">＋ 新建</span>
+          </div>
+          <div class="pp-table">
+            <div class="pp-head">
+              <div v-for="f in primaryTable.fields" :key="'h' + f" class="pp-cell" :style="{ width: cellWidth(f) }">{{ f }}</div>
+            </div>
+            <div v-for="row in 3" :key="'row' + row" class="pp-row">
+              <div v-for="f in primaryTable.fields" :key="f" class="pp-cell" :style="{ width: cellWidth(f) }"><i /></div>
+            </div>
+          </div>
+          <p class="pp-note">按「{{ primaryTable.name }}」的字段生成，构建后可在多维表格中录入数据。</p>
+        </template>
+        <template v-else>
+          <div class="pp-form">
+            <label v-for="f in primaryTable.fields" :key="f" class="pp-field">
+              <span class="pp-label">{{ f }}</span>
+              <span class="pp-control">{{ controlHint(f) }}</span>
+            </label>
+          </div>
+          <p class="pp-note">按「{{ primaryTable.name }}」的字段生成，字段类型随构建一起生效。</p>
+        </template>
+      </div>
     </TgDialog>
 
     <!-- 23: 构建确认 -->
@@ -1023,8 +1274,9 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .ab-collapse summary { cursor: pointer; font-size: 12.5px; color: #64748b; }
 .ab-collapse-body { padding: 6px 0 0 12px; }
 .ab-result-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-.ab-result-card { padding: 12px; border-radius: var(--tg-radius-md); border: 1px solid rgba(15,23,42,.1); background: #fff; cursor: pointer; text-align: left; font-size: 13px; }
+.ab-result-card { padding: 12px; border-radius: var(--tg-radius-md); border: 1px solid rgba(15,23,42,.1); background: #fff; cursor: pointer; text-align: left; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .ab-result-card:hover { border-color: var(--tg-blue); }
+.ab-result-card small { color: #94a3b8; font-size: 11.5px; }
 
 .ab-input-area { display: flex; gap: 8px; align-items: center; padding: 12px 14px; border-top: 1px solid rgba(15,23,42,.08); }
 .ab-input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: var(--tg-radius-md); border: 1px solid rgba(15,23,42,.14); background: #fff; font-size: 13.5px; outline: none; }
@@ -1047,15 +1299,25 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .ab-table-node { position: absolute; min-width: 180px; background: #fff; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-md); box-shadow: 0 8px 24px rgba(15,23,42,.08); font-size: 12.5px; overflow: hidden; animation: nodein .3s cubic-bezier(.2,.8,.3,1); cursor: pointer; }
 @keyframes nodein { from { opacity: 0; transform: translateY(8px) scale(.97); } }
 .ab-table-node.is-selected { border-color: var(--tg-blue); box-shadow: 0 0 0 3px var(--tg-blue-soft); }
-.tn-head { padding: 8px 12px; background: rgba(51,144,236,.08); font-weight: 600; }
+.tn-head { padding: 8px 12px; background: rgba(51,144,236,.08); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.tn-title { flex: 1; min-width: 0; }
+.tn-plus { flex-shrink: 0; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid var(--tg-blue); color: var(--tg-blue); font-size: 12px; line-height: 16px; text-align: center; cursor: crosshair; user-select: none; }
+.tn-plus:hover { background: var(--tg-blue); color: #fff; }
+.ab-table-node.is-link-target { border-color: var(--tg-blue); box-shadow: 0 0 0 3px var(--tg-blue-soft); }
 .tn-field { padding: 6px 12px; border-top: 1px solid rgba(15,23,42,.05); position: relative; }
 .tn-field.is-new { background: rgba(34,165,94,.12); color: #15803d; }
 .tg-badge { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 10px; background: #16a34a; color: #fff; border-radius: 4px; padding: 1px 5px; }
 .ab-table-node.is-drawing { animation: pulse 1s ease infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px var(--tg-blue-soft); } }
 
-.ab-relations { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.rel { stroke: var(--tg-blue); stroke-width: 2; fill: none; stroke-dasharray: 400; stroke-dashoffset: 400; animation: drawline 1s cubic-bezier(.2,.8,.3,1) forwards; }
+.ab-relations { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.rel { stroke: var(--tg-blue); stroke-width: 2; fill: none; stroke-dasharray: 400; stroke-dashoffset: 400; animation: drawline 1s cubic-bezier(.2,.8,.3,1) forwards; pointer-events: stroke; cursor: pointer; }
+.rel:hover { stroke-width: 3; }
+.rel.rel-selected { stroke: #dc2626; stroke-width: 3; stroke-dasharray: none; animation: none; }
+.rel.rel-preview { stroke-dasharray: 6 4; animation: none; opacity: .85; }
+.rel-del { pointer-events: auto; cursor: pointer; }
+.rel-del circle { fill: #dc2626; }
+.rel-del text { fill: #fff; font-size: 12px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .rel2 { animation-delay: .5s; }
 @keyframes drawline { to { stroke-dashoffset: 0; } }
 
@@ -1067,7 +1329,8 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .ab-cursor.c-sub .cur-tag { background: #7c3aed; }
 
 .ab-pages { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 10px; }
-.ab-page-card { background: #fff; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-md); padding: 10px 14px; font-size: 12.5px; box-shadow: 0 8px 24px rgba(15,23,42,.08); animation: nodein .4s cubic-bezier(.2,.8,.3,1); display: flex; gap: 8px; align-items: center; }
+.ab-page-card { background: #fff; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-md); padding: 10px 14px; font-size: 12.5px; box-shadow: 0 8px 24px rgba(15,23,42,.08); animation: nodein .4s cubic-bezier(.2,.8,.3,1); display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.ab-page-card:hover { border-color: var(--tg-blue); }
 .ab-page-card small { color: #94a3b8; }
 .pg-cursor { width: 8px; height: 8px; border-radius: 50%; background: var(--tg-blue); animation: pulse 1.2s ease infinite; }
 .pg-cursor2 { background: #7c3aed; animation-delay: .4s; }
@@ -1132,6 +1395,35 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .bd-target span { width: 48px; flex-shrink: 0; }
 .bd-target .ab-select { flex: 1; min-width: 0; }
 .bd-errors { margin: 10px 0 0; font-size: 12.5px; color: #b45309; background: rgba(245,158,11,.1); border-radius: var(--tg-radius-sm); padding: 8px 10px; line-height: 1.6; }
+
+/* G: 审批流程明细 */
+.flow-detail { display: flex; flex-direction: column; gap: 12px; }
+.fd-lanes { display: flex; gap: 10px; }
+.fd-lane { flex: 1; display: flex; flex-direction: column; gap: 6px; background: rgba(15,23,42,.03); border-radius: var(--tg-radius-md); padding: 10px; }
+.fd-lane-title { font-size: 12px; font-weight: 600; color: #64748b; margin-bottom: 2px; }
+.fd-node { background: #fff; border: 1px solid rgba(15,23,42,.1); border-radius: var(--tg-radius-sm); padding: 7px 10px; font-size: 12.5px; }
+.fd-node.is-empty { border-style: dashed; color: #94a3b8; text-align: center; }
+.fd-edges-title { font-size: 12.5px; font-weight: 600; color: #475569; }
+.fd-edges { display: flex; flex-direction: column; gap: 4px; }
+.fd-edge { font-size: 12.5px; color: #475569; background: rgba(15,23,42,.03); border-radius: var(--tg-radius-sm); padding: 5px 10px; }
+
+/* F: 页面预览 */
+.page-preview { display: flex; flex-direction: column; gap: 12px; }
+.pp-toolbar { display: flex; align-items: center; justify-content: space-between; }
+.pp-title { font-size: 14px; font-weight: 600; }
+.pp-btn { font-size: 12.5px; color: #fff; background: var(--tg-blue); border-radius: var(--tg-radius-sm); padding: 4px 12px; }
+.pp-table { border: 1px solid rgba(15,23,42,.1); border-radius: var(--tg-radius-md); overflow: hidden; }
+.pp-head { display: flex; background: rgba(15,23,42,.04); border-bottom: 1px solid rgba(15,23,42,.08); }
+.pp-row { display: flex; border-bottom: 1px solid rgba(15,23,42,.05); }
+.pp-row:last-child { border-bottom: none; }
+.pp-cell { padding: 7px 10px; font-size: 12px; color: #475569; white-space: nowrap; flex-shrink: 0; }
+.pp-row .pp-cell { display: flex; align-items: center; }
+.pp-row .pp-cell i { display: inline-block; height: 8px; width: 70%; background: rgba(15,23,42,.12); border-radius: 4px; }
+.pp-note { margin: 0; font-size: 12px; color: #94a3b8; line-height: 1.6; }
+.pp-form { display: flex; flex-direction: column; gap: 10px; }
+.pp-field { display: flex; align-items: center; gap: 12px; }
+.pp-label { width: 88px; flex-shrink: 0; font-size: 12.5px; color: #475569; }
+.pp-control { flex: 1; font-size: 12.5px; color: #94a3b8; background: #fff; border: 1px solid rgba(15,23,42,.14); border-radius: var(--tg-radius-md); padding: 7px 12px; }
 
 @media (prefers-reduced-motion: reduce) {
   .ab-shell *, .ab-shell *::before, .ab-shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

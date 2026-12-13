@@ -2,12 +2,12 @@ package handler
 
 import (
 	"context"
-	"time"
 	"errors"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"metamatrix/api/internal/middleware"
 	"metamatrix/api/internal/model"
@@ -83,6 +83,8 @@ func handleKnowledgeErr(c *app.RequestContext, err error) bool {
 		Conflict(c, err.Error(), nil)
 	case errors.Is(err, service.ErrExportTooLarge):
 		Fail(c, http.StatusBadRequest, err.Error(), "export_too_large")
+	case errors.Is(err, service.ErrCommentNotReanchorable):
+		Fail(c, http.StatusBadRequest, "引用原文已不在正文中，无法重新钉住", "comment_not_reanchorable")
 	case errors.Is(err, service.ErrValidation):
 		Fail(c, http.StatusBadRequest, "validation failed", "validation_error")
 	case errors.Is(err, service.ErrFeishuNotConfigured):
@@ -507,16 +509,16 @@ type spaceBody struct {
 	Icon    string `json:"icon"`
 	Summary string `json:"summary"`
 	// Pinned 是固定到项目页顶部；不传表示不改。
-	Pinned            *bool   `json:"pinned"`
-	DefaultTemplateID *string `json:"defaultTemplateId"`
-	IsPublic          *bool   `json:"isPublic"`
-	TrashRetainDays   *int    `json:"trashRetainDays"`
-	CoverURL          *string `json:"coverUrl"`
-	ThemeColor        *string `json:"themeColor"`
-	ViewerCanComment  *bool   `json:"viewerCanComment"`
-	VersionRetainCount *int  `json:"versionRetainCount"`
-	MaxDocs            *int   `json:"maxDocs"`
-	MaxAttachmentBytes *int64 `json:"maxAttachmentBytes"`
+	Pinned             *bool   `json:"pinned"`
+	DefaultTemplateID  *string `json:"defaultTemplateId"`
+	IsPublic           *bool   `json:"isPublic"`
+	TrashRetainDays    *int    `json:"trashRetainDays"`
+	CoverURL           *string `json:"coverUrl"`
+	ThemeColor         *string `json:"themeColor"`
+	ViewerCanComment   *bool   `json:"viewerCanComment"`
+	VersionRetainCount *int    `json:"versionRetainCount"`
+	MaxDocs            *int    `json:"maxDocs"`
+	MaxAttachmentBytes *int64  `json:"maxAttachmentBytes"`
 	WebhookURL         *string `json:"webhookUrl"`
 	HomeLayout         *string `json:"homeLayout"`
 	PublicSiteSlug     *string `json:"publicSiteSlug"`

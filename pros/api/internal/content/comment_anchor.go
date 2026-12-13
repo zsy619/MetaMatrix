@@ -178,55 +178,34 @@ func CommentContext(blocks []Block, blockID string, offset, quoteLen int) (befor
 	return string(runes[start:offset]), string(runes[end:tail])
 }
 
-// ContextMatchBlock 在引用文本已消失时，用前后文快照找最可能的块与偏移。
-// 只有前文或后文命中才返回 ok=true；两者都命中但位置矛盾时默认不匹配。
-func ContextMatchBlock(blocks []Block, before, after string) (blockID string, offset int, ok bool) {
-	before = strings.TrimSpace(before)
-	after = strings.TrimSpace(after)
-	if before == "" && after == "" {
-		return "", -1, false
+// QuotePresent 判断引用文本当前是否还在正文任意块里。
+// 重新钉住必须先过这一关：ResolveCommentAnchor 的文档偏移兜底会在引用被删后
+// 仍返回一个位置，直接用它会把失效批注错挂回去。
+func QuotePresent(blocks []Block, quote string) bool {
+	q := strings.TrimSpace(quote)
+	if q == "" {
+		return false
 	}
-	bestID := ""
-	bestOff := -1
-	bestScore := 0
 	for _, b := range blocks {
-		text := b.Text
-		switch {
-		case before != "" && after != "":
-			bi := strings.LastIndex(text, before)
-			ai := strings.Index(text, after)
-			if bi >= 0 && ai >= 0 && bi+len(before) <= ai {
-				score := len(before) + len(after)
-				if score > bestScore {
-					bestScore = score
-					bestID = b.ID
-					bestOff = utf8.RuneCountInString(text[:bi+len(before)])
-				}
-			}
-		case before != "":
-			if bi := strings.LastIndex(text, before); bi >= 0 {
-				score := len(before)
-				if score > bestScore {
-					bestScore = score
-					bestID = b.ID
-					bestOff = utf8.RuneCountInString(text[:bi+len(before)])
-				}
-			}
-		default:
-			if ai := strings.Index(text, after); ai >= 0 {
-				score := len(after)
-				if score > bestScore {
-					bestScore = score
-					bestID = b.ID
-					bestOff = utf8.RuneCountInString(text[:ai])
-				}
-			}
+		if strings.Contains(b.Text, q) {
+			return true
 		}
 	}
-	if bestID == "" {
-		return "", -1, false
+	return false
+}
+
+// BlockExists 判断某个块当前是否仍在正文里（未删）。
+// 引用文本为空的块级批注重新钉住时用它判定块是否回来了。
+func BlockExists(blocks []Block, blockID string) bool {
+	if blockID == "" {
+		return false
 	}
-	return bestID, bestOff, true
+	for _, b := range blocks {
+		if b.ID == blockID {
+			return true
+		}
+	}
+	return false
 }
 
 func mapRuneOffset(oldText, newText string, off int) (int, bool) {
