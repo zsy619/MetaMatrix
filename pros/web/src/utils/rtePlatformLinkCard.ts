@@ -1,8 +1,12 @@
 /**
  * 大厂内容链接识别 → 链接卡片。
  *
- * 视频号 / 公众号文章 / 飞书文档 / 钉钉文档 / 语雀 / 腾讯文档 / 金山文档 这类站点
+ * 视频号 / 公众号文章 / 钉钉文档 / 语雀 / 腾讯文档 / 金山文档 这类站点
  * 普遍禁止第三方 iframe，做不到像哔哩哔哩那样嵌播放器。
+ *
+ * 飞书 / Lark 链接**刻意不在此列**：用户要求插入飞书链接时不做任何特殊处理，
+ * 直接显示原始链接地址。因此粘贴或手写飞书链接都按普通链接落库
+ * （显示 href 本身），不生成卡片、也不去服务端抓标题。
  * 这里只负责**识别**这些链接并给出卡片上的兜底标题（站点抓不到真实标题时用），
  * 不做 iframe 换算；标题与封面仍由服务端 /knowledge/link-preview 去抓。
  *
@@ -12,7 +16,6 @@
 export type PlatformLinkCardId =
   | 'wechat-channels'
   | 'wechat-article'
-  | 'feishu'
   | 'dingtalk'
   | 'yuque'
   | 'tencent-docs'
@@ -64,14 +67,6 @@ const RULES: Rule[] = [
     platform: 'wechat-article',
     label: '微信公众号文章',
     match: (url, host) => host === 'mp.weixin.qq.com' && /^\/s(\/|$)/.test(url.pathname),
-  },
-  {
-    // 飞书 / Lark 云文档：docx、wiki、docs、sheets、base、slides、mindnotes、file
-    platform: 'feishu',
-    label: '飞书文档',
-    match: (url, host) =>
-      /(^|\.)(feishu\.cn|larksuite\.com|larkoffice\.com)$/.test(host) &&
-      /^\/(docx|wiki|docs|doc|sheets|base|slides|mindnotes|file)\//.test(url.pathname),
   },
   {
     platform: 'dingtalk',

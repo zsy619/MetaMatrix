@@ -5718,8 +5718,11 @@ const linkVideoInfo = computed(() => detectVideoEmbed(normalizeLinkHref(linkHref
 
 /**
  * 链接弹窗里的「插入链接卡片」。
- * 视频号 / 公众号文章 / 飞书文档等大厂内容页禁止第三方 iframe，识别出来后默认插成链接卡片
- * （标题 + 能抓到的封面，点击打开原站）。视频播放页不走这里，仍是播放器。
+ * 视频号 / 公众号文章 / 钉钉文档 / 语雀 / 腾讯文档 / 金山文档等内容页禁止第三方 iframe，
+ * 识别出来后默认插成链接卡片（标题 + 能抓到的封面，点击打开原站）。
+ * 视频播放页不走这里，仍是播放器。
+ *
+ * 飞书 / Lark 链接**不在此列**：按用户要求不做任何特殊处理，直接插入原始链接地址。
  */
 const linkPlatformInfo = computed(() =>
   linkVideoInfo.value ? null : detectPlatformLinkCard(normalizeLinkHref(linkHref.value)),
@@ -5915,7 +5918,14 @@ function confirmInsertLink() {
       .insertContent(`<a href="${href.replace(/"/g, '&quot;')}" class="rte-link">${escapeHtml(text)}</a>`)
       .run()
   } else {
-    ed.chain().focus().setLink({ href }).run()
+    // 无选区、也没填显示文字：直接以原始链接地址作为可见文字插入。
+    // 之前只调 setLink，空选区上不产生任何可见内容 —— 用户粘贴一个网址
+    // 到链接框、不填文字，结果什么都没出现。飞书等链接不做卡片后也走这里，
+    // 正好满足「显示原始链接地址」。
+    ed.chain()
+      .focus()
+      .insertContent(`<a href="${href.replace(/"/g, '&quot;')}" class="rte-link">${escapeHtml(href)}</a>`)
+      .run()
   }
   noteExternalLink(href)
   closeLinkDialog()

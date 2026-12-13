@@ -2105,7 +2105,7 @@ const echartsDialogTemplates = computed(() => {
               {{ rte.linkEmbedMode === 'embed' ? '普通链接' : '嵌入播放器' }}
             </button>
           </div>
-          <!-- 大厂内容链接（视频号 / 公众号 / 飞书文档 …）：默认插成链接卡片，点卡片打开原站 -->
+          <!-- 大厂内容链接（视频号 / 公众号 / 钉钉 / 语雀 …）：默认插成链接卡片，点卡片打开原站。飞书链接不走卡片，直接插原始地址。 -->
           <div
             v-if="rte.linkPlatformInfo"
             data-rte-own

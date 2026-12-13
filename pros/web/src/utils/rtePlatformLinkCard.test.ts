@@ -24,16 +24,20 @@ const FEISHU =
 const BILI = 'https://www.bilibili.com/video/BV1xx411c7mD'
 
 describe('大厂内容链接 → 链接卡片识别', () => {
-  it('视频号 / 公众号文章 / 飞书文档都识别为链接卡片', () => {
+  it('视频号 / 公众号文章识别为链接卡片', () => {
     expect(detectPlatformLinkCard(SPH)?.platform).toBe('wechat-channels')
     expect(detectPlatformLinkCard(MP)?.platform).toBe('wechat-article')
     expect(detectPlatformLinkCard('https://mp.weixin.qq.com/s?__biz=MzkyMzg3NDc0MQ==&mid=1')?.platform).toBe(
       'wechat-article',
     )
-    const feishu = detectPlatformLinkCard(FEISHU)
-    expect(feishu?.platform).toBe('feishu')
-    expect(feishu?.pageUrl).toBe(FEISHU)
-    expect(feishu?.fallbackTitle).toBe('飞书文档')
+  })
+
+  // 用户要求：插入飞书链接不做任何特殊处理，直接显示原始链接地址。
+  it('飞书 / Lark 链接不识别为卡片（显示原始链接）', () => {
+    expect(detectPlatformLinkCard(FEISHU)).toBeNull()
+    expect(detectPlatformLinkCard('https://xxx.feishu.cn/wiki/Abc123')).toBeNull()
+    expect(detectPlatformLinkCard('https://sample.larksuite.com/docx/Abc123')).toBeNull()
+    expect(detectPlatformLinkCard('https://sample.larkoffice.com/sheets/Abc123')).toBeNull()
   })
 
   it('视频号跳转后的 channels.weixin.qq.com 预览页也认', () => {
@@ -43,8 +47,6 @@ describe('大厂内容链接 → 链接卡片识别', () => {
   })
 
   it('其它常见大厂文档链接', () => {
-    expect(detectPlatformLinkCard('https://xxx.feishu.cn/wiki/Abc123')?.platform).toBe('feishu')
-    expect(detectPlatformLinkCard('https://sample.larksuite.com/docx/Abc123')?.platform).toBe('feishu')
     expect(detectPlatformLinkCard('https://alidocs.dingtalk.com/i/nodes/abc')?.platform).toBe('dingtalk')
     expect(detectPlatformLinkCard('https://www.yuque.com/yuque/help/about')?.platform).toBe('yuque')
     expect(detectPlatformLinkCard('https://docs.qq.com/doc/DABCDEFG')?.platform).toBe('tencent-docs')
@@ -83,7 +85,8 @@ describe('粘贴单独一个网址', () => {
   it('浏览器复制链接：HTML 只是一个 <a>，可见文字就是网址', () => {
     const html = `<meta charset='utf-8'><a href="${FEISHU.replace(/&/g, '&amp;')}">${FEISHU.replace(/&/g, '&amp;')}</a>`
     expect(solePastedUrl(FEISHU, html)).toBe(FEISHU)
-    expect(pastedPlatformLinkCard(FEISHU, html)?.platform).toBe('feishu')
+    // 飞书刻意不做卡片：粘贴后按普通链接插入，显示原始地址。
+    expect(pastedPlatformLinkCard(FEISHU, html)).toBeNull()
   })
 
   it('带别的文字或图片的富文本不算裸网址', () => {
@@ -108,8 +111,8 @@ describe('链接卡片节点', () => {
     return attrs as Record<string, unknown> | null
   }
 
-  it('三类链接都能插成卡片，卡片链接指向原站', () => {
-    for (const url of [SPH, MP, FEISHU]) {
+  it('两类链接都能插成卡片，卡片链接指向原站', () => {
+    for (const url of [SPH, MP]) {
       const info = detectPlatformLinkCard(url)!
       const editor = new Editor({ extensions, content: '<p></p>' })
       const ok = editor.commands.insertLinkCard({ href: info.pageUrl, mode: 'card', title: info.fallbackTitle })
