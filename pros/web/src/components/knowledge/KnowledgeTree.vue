@@ -185,6 +185,20 @@ const treeHasMore = ref(false)
 const treeChangeCursor = ref('')
 
 /**
+ * 条 12：广播「目录变了」，让其它标签页增量同步。
+ *
+ * 以前只在改名时广播（kb-tree-rename），新建 / 删除 / 移动都不广播，
+ * 于是别的标签页的目录会停在旧状态。现在统一走这个通道。
+ */
+function broadcastTreeChanged(nodeId?: string) {
+  try {
+    const bc = new BroadcastChannel('kb-tree-rename')
+    bc.postMessage({ projectId: props.projectId, nodeId, at: Date.now() })
+    bc.close()
+  } catch { /* 无 BroadcastChannel */ }
+}
+
+/**
  * 条 12：增量刷新目录树。
  *
  * 用服务端返回的变更集（added / updated / removed）在本地合并，
@@ -1412,6 +1426,7 @@ async function confirmDelete() {
     await knowledgeApi.deleteKnowledgeNode(props.projectId, node.id, deletePromote.value)
     ElMessage.success(deletePromote.value ? '已删除，子节点已提升' : '已删除')
     await load()
+    broadcastTreeChanged(node.id)
   } catch {
     ElMessage.error('删除失败')
   }
@@ -1947,11 +1962,7 @@ async function commitInlineRename() {
     emit('node-meta', id, { title })
     await load()
     ElMessage.success('已重命名')
-    try {
-      const bc = new BroadcastChannel('kb-tree-rename')
-      bc.postMessage({ projectId: props.projectId, nodeId: id, title, at: Date.now() })
-      bc.close()
-    } catch { /* 无 BroadcastChannel */ }
+    broadcastTreeChanged(id)
   } catch (err) {
     const msg = (err as Error)?.message || ''
     ElMessage.error(kbTreeRenameConflictMessage(msg))
@@ -2094,6 +2105,7 @@ async function addCanvasFromTemplate(templateId: string, parentId?: string | nul
     })
     ElMessage.success(`已加入「${meta.name}」`)
     await load()
+    broadcastTreeChanged(node.id)
     emit('open-canvas', node, id)
   } catch {
     ElMessage.error('加入画布失败')
@@ -2119,6 +2131,7 @@ async function addDocWithTemplate(parentId: string | null, title: string, html: 
   }
   ElMessage.success('已创建')
   await load()
+  broadcastTreeChanged(node.id)
   emit('open-doc', node)
   return node
 }
@@ -2138,6 +2151,7 @@ async function addDocFromEditorTemplate(title: string, editorTemplateId: string)
     })
     ElMessage.success('已创建')
     await load()
+    broadcastTreeChanged(node.id)
     emit('open-doc', node, editorTemplateId)
   } catch {
     ElMessage.error('创建文档失败')
@@ -2157,6 +2171,7 @@ async function addSheetFromPreset(preset: SheetPreset) {
     await knowledgeApi.saveNodeData(props.projectId, node.id, 'sheet', preset.build())
     ElMessage.success(`已创建「${preset.name}」`)
     await load()
+    broadcastTreeChanged(node.id)
     emit('open-node', node)
   } catch {
     ElMessage.error('创建多维表格失败')
@@ -2187,6 +2202,7 @@ async function addStructuredNode(parentId: string | null, nodeType: 'sheet' | 'm
     })
     ElMessage.success('已创建')
     await load()
+    broadcastTreeChanged(node.id)
     emit('open-node', node)
   } catch (err) {
     if (err === 'cancel' || err === 'close') return
@@ -2214,6 +2230,7 @@ async function convertToMindmap(node: KnowledgeNode) {
     await knowledgeApi.saveNodeData(props.projectId, created.id, 'mindmap', map)
     ElMessage.success('已生成思维导图')
     await load()
+    broadcastTreeChanged(created.id)
     emit('open-node', created)
   } catch {
     ElMessage.error('生成思维导图失败')
@@ -2778,6 +2795,7 @@ async function quickBlankDoc() {
         quickOpen.value = false
         ElMessage.success('已按知识库默认模板创建')
         await load()
+        broadcastTreeChanged(node.id)
         emit('open-doc', node)
         return
       }
@@ -2795,6 +2813,7 @@ async function quickBlankDoc() {
     quickOpen.value = false
     ElMessage.success('已创建')
     await load()
+    broadcastTreeChanged(node.id)
     emit('open-doc', node)
   } catch {
     ElMessage.error('创建失败')
@@ -3389,14 +3408,17 @@ onMounted(() => {
   } catch { /* ignore */ }
   onBeforeUnmount(() => { try { renameBc?.close() } catch { /* */ } })
 
-  // 条 12：窗口重新获得焦点时增量同步一次。
-  // 场景：另一个客户端改了目录，切回本窗口时目录还是旧的。
-  const onWindowFocus = () => {
-    if (document.visibilityState === 'hidden') return
+  // 条 12：切回本标签页时增量同步一次。
+  //
+  // 用 visibilitychange 而不是 focus：**切换浏览器标签页不会触发 focus**，
+  // 只触发 visibilitychange（hidden → visible）。只监听 focus 的话，
+  // 跨标签页的场景根本不会同步。
+  const onVisibilityChange = () => {
+    if (document.visibilityState !== 'visible') return
     void refreshTreeIncremental()
   }
-  window.addEventListener('focus', onWindowFocus)
-  onBeforeUnmount(() => window.removeEventListener('focus', onWindowFocus))
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibilityChange))
 
   // 后台预热拼音库（拼音检索要用），不阻塞首屏渲染。
   void loadPinyin()
