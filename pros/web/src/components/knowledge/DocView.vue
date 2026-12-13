@@ -64,6 +64,12 @@ import {
 } from '../../utils/rtePanelSettings'
 import { markPerfStage, startPerfSession } from '../../utils/rtePerfSession'
 import { neighborsForSurface } from '../../utils/docNav'
+import {
+  clearCitationHighlight,
+  highlightCitationRange,
+  locateRangeByOffset,
+  parseCitationRange,
+} from '../../utils/kbCitationHighlight'
 import { apiRequestBlob, getToken } from '../../api/http'
 import { LiveCollabSession, collabLinkText, createCollabYDoc } from './collab/yDocCollab'
 import { attachRestoredYjsState, planVersionRestore, type RestoredVersion } from './collab/yDocVersion'
@@ -381,10 +387,17 @@ const router = useRouter()
 const commentFocus = computed(() => String(router.currentRoute.value.query.comment || ''))
 const focusBlockId = computed(() => String(router.currentRoute.value.query.block || '').trim())
 const focusQuote = computed(() => String(router.currentRoute.value.query.quote || '').trim())
+// 条 062：引用精确到字符区间（?from=&to=，来自 KnowledgeCitation.start/end）
+const focusRange = computed(() =>
+  parseCitationRange(router.currentRoute.value.query.from, router.currentRoute.value.query.to),
+)
 
 function focusQueryBlock() {
   const id = focusBlockId.value
   const quote = focusQuote.value
+  // 条 062：有字符区间时优先做「精确到句」的高亮。
+  // 块级高亮在长段落里等于没定位 —— 用户看不出到底引了哪一句。
+  if (focusRange.value && tryFocusCitationRange(focusRange.value, quote)) return
   if (!id && !quote) return
   const tryFocus = (attempt = 0) => {
     let el: HTMLElement | null = null
@@ -413,6 +426,38 @@ function focusQueryBlock() {
     if (attempt < 12) window.setTimeout(() => tryFocus(attempt + 1), 200)
   }
   tryFocus()
+}
+
+/**
+ * 条 062：按字符区间高亮引用。
+ *
+ * 偏移来自后端对「正文纯文本」的计算，而 DOM 里的文本节点串可能与它
+ * 不完全一致（列表 / 表格会多出空白）。所以：
+ *   - 有 quote 时校验定位结果是否真的包含它（防偏到别处）；
+ *   - 校验不过就放弃，让调用方退回块级定位 —— 绝不高亮错的地方。
+ *
+ * @returns 是否已成功高亮
+ */
+function tryFocusCitationRange(range: { start: number; end: number }, quote: string): boolean {
+  const root =
+    (document.querySelector('.doc-view__editor .ProseMirror') as HTMLElement | null) ??
+    (document.querySelector('.doc-view__readonly') as HTMLElement | null)
+  if (!root) return false
+  const domRange = locateRangeByOffset(root, range.start, range.end)
+  if (!domRange) return false
+  if (quote && quote.length >= 4) {
+    const located = domRange.toString()
+    const head = quote.slice(0, 12)
+    // 定位串应包含 quote 的开头（或 quote 包含定位串），否则视为偏了。
+    if (!located.includes(head) && !quote.includes(located.slice(0, 12))) return false
+  }
+  const precise = highlightCitationRange(domRange)
+  if (!precise) {
+    // 浏览器不支持 Highlight API：至少把视线带到正确位置，仍算成功定位。
+    return true
+  }
+  window.setTimeout(clearCitationHighlight, 4000)
+  return true
 }
 
 watch(commentFocus, (id) => {
@@ -1610,8 +1655,9 @@ function onOpenBaseNode(e: Event) {
 }
 
 
-watch([() => props.documentId, focusBlockId, focusQuote], () => {
-  if (focusBlockId.value || focusQuote.value) nextTick(() => focusQueryBlock())
+watch([() => props.documentId, focusBlockId, focusQuote, focusRange], () => {
+  clearCitationHighlight()
+  if (focusRange.value || focusBlockId.value || focusQuote.value) nextTick(() => focusQueryBlock())
 })
 
 onMounted(() => {
@@ -1638,6 +1684,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearCitationHighlight()
   if (typeof localStorage !== 'undefined' && tabSession) {
     try {
       const open = JSON.parse(localStorage.getItem('mm.doc.tabs') || '{}') as Record<string, string>
@@ -2168,6 +2215,14 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 </template>
 
 <style scoped>
+/* 条 062：引用的字符级高亮。
+   CSS Custom Highlight API 不修改 DOM，因此不会与 ProseMirror 的重绘冲突
+   （用 <mark> 包裹会被 PM 删掉）。这里的 :global 是必须的 ——
+   ::highlight() 是渲染层伪元素，不吃 scoped 的属性选择器。 */
+:global(::highlight(kb-citation)) {
+  background-color: #fff3bf;
+  color: inherit;
+}
 .doc-view {
   flex: 1;
   display: flex;
