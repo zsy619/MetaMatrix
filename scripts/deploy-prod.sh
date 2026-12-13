@@ -177,6 +177,24 @@ ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" "cd '${API_DIR}' && cp linux-amd64
   && chmod +x linux-amd64/metamatrix-api \
   && ./api.sh restart"
 
+# ---------- 3b) 可选：同步 AI 模型配置到生产环境 ----------
+# AI 能力（AI 构建模式规划等）在未配置 AI_* 时会退化为本地模板，功能可用但不是真模型。
+# 想让线上走真模型：在本机导出 AI_BASE_URL / AI_API_KEY / AI_MODEL 后再部署，
+# 脚本会把它们写进服务器 .env（只覆盖这三个键，不碰其它配置），并随重启生效。
+if [ -n "${DEPLOY_SYNC_AI:-}" ]; then
+  if [ -z "${AI_BASE_URL:-}" ] || [ -z "${AI_API_KEY:-}" ] || [ -z "${AI_MODEL:-}" ]; then
+    die "DEPLOY_SYNC_AI=1 需要同时提供 AI_BASE_URL / AI_API_KEY / AI_MODEL"
+  fi
+  log "同步 AI 模型配置到服务器 .env（AI_BASE_URL / AI_API_KEY / AI_MODEL）"
+  ssh ${SSH_OPTS[@]+"${SSH_OPTS[@]}"} "${HOST}" "cd '${API_DIR}' \
+    && cp .env '.env.bak.${STAMP}' \
+    && sed -i '/^AI_BASE_URL=/d;/^AI_API_KEY=/d;/^AI_MODEL=/d;/^AI_EMBEDDING_MODEL=/d' .env \
+    && printf 'AI_BASE_URL=%s\nAI_API_KEY=%s\nAI_MODEL=%s\n' '$AI_BASE_URL' '$AI_API_KEY' '$AI_MODEL' >> .env \
+    && ./api.sh restart"
+else
+  log "未设置 DEPLOY_SYNC_AI=1，跳过 AI 配置同步（线上将使用本地降级规划）"
+fi
+
 # ---------- 4) 验证 ----------
 sleep 3
 log "验证生产服务（在服务器内直连 Caddy）…"

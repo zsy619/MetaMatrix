@@ -185,6 +185,8 @@ function startBuild(prompt: string) {
 }
 
 const userPrompt = ref('')
+/** 当前规划来源：ai = 外部模型，local = 本地降级模板。 */
+const planMode = ref<'ai' | 'local'>('local')
 
 // 降级规划：后端不可用时用，保持演示流程完整。
 function fallbackPlan(prompt: string): AiBuildPlan {
@@ -201,6 +203,7 @@ function fallbackPlan(prompt: string): AiBuildPlan {
 }
 
 function applyPlan(plan: AiBuildPlan) {
+  planMode.value = plan.mode === 'ai' ? 'ai' : 'local'
   // 03: 思考过程逐行流出。
   const lines = plan.thought.length ? plan.thought : [...THINK_STEPS]
   lines.forEach((line, i) => later(() => thinkingLines.value.push(line), 350 * (i + 1)))
@@ -552,6 +555,9 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         <button class="ab-icon-btn" title="会话列表" @click="showSessions = !showSessions">☰</button>
         <strong>AI 构建模式</strong>
         <span class="ab-phase-chip">{{ phaseLabel }}</span>
+        <span class="ab-mode-chip" :class="'mode-' + planMode" :title="planMode === 'ai' ? '由外部大模型生成规划' : '未配置外部模型，使用本地模板规划'">
+          {{ planMode === 'ai' ? 'AI 模型' : '本地模板' }}
+        </span>
         <button v-if="phase === 'done'" class="ab-btn-primary" @click="buildDialog = true">构建应用</button>
         <button v-else-if="phase !== 'idle'" class="ab-btn-ghost" @click="reset">重新开始</button>
       </header>
@@ -783,6 +789,9 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .ab-chat-head strong { font-size: 14px; }
 .ab-icon-btn { width: 28px; height: 28px; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-sm); background: #fff; cursor: pointer; }
 .ab-phase-chip { font-size: 12px; color: var(--tg-blue); background: var(--tg-blue-soft); border-radius: var(--tg-radius-pill); padding: 2px 10px; }
+.ab-mode-chip { font-size: 11px; border-radius: var(--tg-radius-pill); padding: 2px 9px; border: 1px solid; }
+.ab-mode-chip.mode-ai { color: #7c3aed; border-color: rgba(124,58,237,.35); background: rgba(124,58,237,.08); }
+.ab-mode-chip.mode-local { color: #64748b; border-color: rgba(15,23,42,.15); background: rgba(15,23,42,.04); }
 .ab-chat-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .ab-hello-title { font-size: 20px; font-weight: 600; }
 .ab-hello-sub { color: #64748b; font-size: 13px; margin: 4px 0 16px; }
