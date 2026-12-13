@@ -385,7 +385,7 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
     <!-- 条 013：批处理分组。同一作者一段时间内的修订归一组，可整组接受/拒绝。 -->
     <div
       data-rte-own
-      v-if="rte.suggesting && rte.viewMode === 'edit' && rte.suggestionGroups.length > 1"
+      v-if="rte.suggesting && rte.viewMode === 'edit' && rte.suggestionGroups.length"
       class="rte-suggest-groups"
       role="group"
       aria-label="修订分组"
