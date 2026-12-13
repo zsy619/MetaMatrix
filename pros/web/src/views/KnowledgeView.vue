@@ -20,6 +20,7 @@ import type { KnowledgeNode, KnowledgeSpace } from '../api/knowledge'
 import { friendlyApiMessage } from '../utils/apiMessage'
 import { readKbPanelWidth, writeKbPanelWidth } from '../utils/kbPanelWidth'
 import { readKbSplitWidth, writeKbSplitWidth } from '../utils/kbSplitWidth'
+import { useNarrow } from '../utils/useNarrow'
 import {
   buildCanvasOpenLocation,
   buildKnowledgeNodeOpenQuery,
@@ -47,6 +48,16 @@ const route = useRoute()
 const router = useRouter()
 
 const projectId = computed(() => String(route.params.projectId ?? ''))
+/**
+ * 窄屏（清单 008）：手机上目录树改成抽屉，主区占满整屏。
+ *
+ * 窄屏时左侧 splitter 面板整体换成 <el-drawer>，主区独占宽度；
+ * 目录树组件是**同一个实例**在两种容器里切换（用 v-if 换容器，
+ * 不是渲染两份），否则展开/折叠状态、滚动位置会两份不一致。
+ */
+const narrow = useNarrow()
+/** 窄屏下抽屉的开关状态。 */
+const treeDrawerOpen = ref(false)
 /**
  * 分屏并排编辑两篇文档（清单 004）。
  *
@@ -664,6 +675,19 @@ function openGraph() {
   showHome.value = false
 }
 
+/**
+ * 窄屏下打开任何内容后自动收起抽屉（清单 008）。
+ *
+ * 不在每个 openXxx 里手写 close：那样漏一个就会「抽屉盖着正文」。
+ * 这里统一盯住「当前看的是哪个东西」，变了就收。
+ */
+watch(
+  [activeDocumentId, structuredNode, canvasNode, folderView, attachmentNode, showHome, mainTab],
+  () => {
+    if (narrow.value) treeDrawerOpen.value = false
+  },
+)
+
 function onTreeRenamed(documentId: string, title: string) {
   if (documentId === activeDocumentId.value) docViewRef.value?.setTitle(title)
 }
@@ -732,29 +756,28 @@ loadSpaces()
         <el-icon><Search /></el-icon>
         <span>高级检索</span>
       </button>
+
+      <!-- 窄屏：目录树收进抽屉，主区独占整屏（清单 008） -->
+      <button
+        v-if="narrow"
+        type="button"
+        class="kn-tree-toggle"
+        aria-label="打开目录"
+        title="打开目录"
+        @click="treeDrawerOpen = true"
+      >
+        <el-icon><Collection /></el-icon>
+        <span>目录</span>
+      </button>
     </nav>
 
     <el-splitter class="kn-layout" @resize-end="onLayoutResizeEnd">
-      <el-splitter-panel :size="leftPanelSize" :min="200" :max="520">
-        <KnowledgeTree
-          ref="treeRef"
-          :project-id="projectId"
-          :space-id="currentSpaceId"
-          :active-document-id="activeDocumentId"
-          :can-edit="canEditTree"
-          :trash-retain-days="trashRetainDays"
-          :viewer-can-comment="viewerCanComment"
-          @open-doc="openDoc"
-          @open-node="openStructuredNode"
-          @open-canvas="openCanvasNode"
-          @open-folder="openFolder"
-          @tree-updated="onTreeUpdated"
-          @renamed="onTreeRenamed"
-          @node-meta="onTreeNodeMeta"
-          @home="openHome"
-          @graph="openGraph"
-          @split-doc="(id: string) => openSplitDoc(id)"
-        />
+      <!-- 窄屏时整栏移出 splitter（用 v-if 而不是 v-show）：
+           v-show 只藏 display，panel 仍占 flex 空间，正文还是会被挤窄。 -->
+      <!-- 宽屏：左栏只留占位（分隔条 + 宽度），目录树本体在 .kn-tree-host 里
+           绝对定位覆盖上来，这样宽窄切换时树实例不重建。 -->
+      <el-splitter-panel v-if="!narrow" :size="leftPanelSize" :min="200" :max="520">
+        <div class="kn-tree-slot" />
       </el-splitter-panel>
       <el-splitter-panel :min="360">
         <!-- 分屏时主区拆成左右两栏（清单 004）：左栏当前文档，右栏对照文档。 -->
@@ -997,6 +1020,45 @@ loadSpaces()
         @select="onAdvancedSearchSelect"
       />
     </el-dialog>
+
+    <!-- 目录树本体：自绘抽屉（清单 008）。
+         不用 el-drawer + Teleport，有两个坑：
+           1. el-drawer 首次打开前不渲染 body（内部 rendered 初始 false），
+              抽屉槽位不存在，Teleport 找不到目标会报错；
+           2. 宽屏时 el-splitter 左栏被 v-if 移除，槽位连着一起没了，
+              Teleport 同样失去目标。
+         自绘方案让树**始终是同一个实例、只在一个容器里**，
+         用 CSS 在「左栏」与「抽屉」两个位置之间移动。
+         项目里 NodeGraphView.vue 也是自绘面板（el-drawer 的全屏层会吃掉画布点击）。
+
+         这个容器在 splitter 之外（页面级），宽屏时用 absolute 定位盖在左栏上，
+         窄屏时用 fixed 变成抽屉。 -->
+    <div
+      class="kn-tree-host"
+      :class="{ 'kn-tree-host--drawer': narrow, 'kn-tree-host--open': narrow && treeDrawerOpen }"
+      :style="narrow ? undefined : { width: `${leftPanelSize}px` }"
+    >
+      <div v-if="narrow && treeDrawerOpen" class="kn-tree-scrim" @click="treeDrawerOpen = false" />
+      <KnowledgeTree
+        ref="treeRef"
+        :project-id="projectId"
+        :space-id="currentSpaceId"
+        :active-document-id="activeDocumentId"
+        :can-edit="canEditTree"
+        :trash-retain-days="trashRetainDays"
+        :viewer-can-comment="viewerCanComment"
+        @open-doc="openDoc"
+        @open-node="openStructuredNode"
+        @open-canvas="openCanvasNode"
+        @open-folder="openFolder"
+        @tree-updated="onTreeUpdated"
+        @renamed="onTreeRenamed"
+        @node-meta="onTreeNodeMeta"
+        @home="openHome"
+        @graph="openGraph"
+        @split-doc="(id: string) => openSplitDoc(id)"
+      />
+    </div>
 </template>
 
 <style scoped>
@@ -1120,6 +1182,113 @@ loadSpaces()
 }
 .kn-advanced-search:active {
   background: rgba(51, 144, 236, 0.08);
+}
+
+/* ------------------------------------------------------------------
+ * 窄屏抽屉式目录树（清单 008）
+ * ------------------------------------------------------------------ */
+
+/* 目录树槽位：宽屏时在 splitter 左栏，窄屏时在抽屉里。
+   两个槽位都用 100% 高度，树组件自己撑满。 */
+.kn-tree-slot {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.kn-tree-slot--drawer {
+  height: 100%;
+  padding: 0;
+}
+
+/* 导航栏里的「目录」按钮：与高级检索同一套药丸语言。 */
+.kn-tree-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--tg-sep, var(--glass-ring, rgba(15, 23, 42, 0.09)));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ent-text-1, #1d2129);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.kn-tree-toggle .el-icon {
+  font-size: 14px;
+  color: var(--ent-text-3, #8a94a3);
+  transition: color 140ms ease;
+}
+.kn-tree-toggle:hover {
+  background: #fff;
+  border-color: rgba(51, 144, 236, 0.45);
+  color: var(--tg-blue, #3390ec);
+}
+.kn-tree-toggle:hover .el-icon {
+  color: var(--tg-blue, #3390ec);
+}
+.kn-tree-toggle:active {
+  background: rgba(51, 144, 236, 0.08);
+}
+
+/* 目录树的宿主容器。
+   宽屏：绝对定位盖在 splitter 左栏上（宽度由 leftPanelSize 给），
+         这样宽窄切换时目录树实例不重建（展开/折叠状态不丢）。
+   窄屏：fixed 定位变成从左侧滑入的抽屉。 */
+.kn-tree-host {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  height: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* 宽屏时贴在左栏上，需要自己的底色与分隔线 */
+  background: rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+  border-right: 1px solid var(--glass-ring, rgba(15, 23, 42, 0.09));
+}
+
+/* 窄屏抽屉：固定在左侧，默认移出视口，展开时滑入。 */
+.kn-tree-host--drawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2001;
+  width: min(82vw, 340px);
+  height: auto;
+  transform: translateX(-100%);
+  transition: transform 200ms cubic-bezier(.2, .8, .3, 1);
+  background: var(--tg-surface, #fff);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, .18);
+  border-right: 1px solid var(--tg-sep, var(--glass-ring, rgba(15, 23, 42, 0.09)));
+}
+.kn-tree-host--open {
+  transform: translateX(0);
+}
+
+/* 抽屉的遮罩：点击关闭。用遮罩而不是 el-drawer 自带层，
+   因为 el-drawer 的全屏层会吃掉页面点击（NodeGraphView 踩过这个坑）。 */
+.kn-tree-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(0, 0, 0, .45);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kn-tree-host--drawer { transition: none; }
 }
 
 /* 高级检索弹窗：内容可滚动，搜索面板不再自带外框。 */
