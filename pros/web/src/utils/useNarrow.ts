@@ -53,6 +53,11 @@ export function useNarrow(query: string = NARROW_MQ, fallback = false): Ref<bool
     matches.value = event.matches
   }
 
+  /** 重新读一次断点值（resize 兜底用）。 */
+  function recheck() {
+    matches.value = readMediaQuery(query, matches.value)
+  }
+
   onMounted(() => {
     if (!canMatchMedia()) return
     try {
@@ -69,9 +74,13 @@ export function useNarrow(query: string = NARROW_MQ, fallback = false): Ref<bool
         mql = null
       }
     }
+    // 兜底：某些内嵌 WebView / 浏览器自动化环境里 matchMedia 的 change 事件
+    // 会在导航后丢失，导致断点判定卡在旧值。resize 事件里重新读一次。
+    window.addEventListener('resize', recheck)
   })
 
   onBeforeUnmount(() => {
+    window.removeEventListener('resize', recheck)
     if (!mql) return
     try {
       mql.removeEventListener?.('change', onChange)

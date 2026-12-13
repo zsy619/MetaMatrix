@@ -143,4 +143,35 @@ describe('useNarrow', () => {
     expect(w.text()).toBe('false')
     window.matchMedia = original
   })
+
+  it('resize 时重新读断点（change 事件丢失时的兜底）', async () => {
+    const mm = installMatchMedia({ [NARROW_MQ]: false })
+    const Comp = defineComponent({
+      setup() {
+        const narrow = useNarrow()
+        return () => h('div', String(narrow.value))
+      },
+    })
+    const w = mount(Comp)
+    expect(w.text()).toBe('false')
+    // 只改 matchMedia 的返回值，不触发 change 事件（模拟事件丢失的环境）
+    mm.state[NARROW_MQ] = true
+    window.dispatchEvent(new Event('resize'))
+    await nextTick()
+    expect(w.text()).toBe('true')
+  })
+
+  it('卸载时移除 resize 监听', () => {
+    installMatchMedia({ [NARROW_MQ]: false })
+    const Comp = defineComponent({
+      setup() {
+        const narrow = useNarrow()
+        return () => h('div', String(narrow.value))
+      },
+    })
+    const w = mount(Comp)
+    w.unmount()
+    // 卸载后再触发 resize 不应抛错
+    expect(() => window.dispatchEvent(new Event('resize'))).not.toThrow()
+  })
 })

@@ -1033,12 +1033,14 @@ loadSpaces()
 
          这个容器在 splitter 之外（页面级），宽屏时用 absolute 定位盖在左栏上，
          窄屏时用 fixed 变成抽屉。 -->
+    <!-- 遮罩是页面级节点（不能在 .kn-tree-host 内部，见样式注释）。 -->
+    <div v-if="narrow && treeDrawerOpen" class="kn-tree-scrim" @click="treeDrawerOpen = false" />
+
     <div
       class="kn-tree-host"
       :class="{ 'kn-tree-host--drawer': narrow, 'kn-tree-host--open': narrow && treeDrawerOpen }"
       :style="narrow ? undefined : { width: `${leftPanelSize}px` }"
     >
-      <div v-if="narrow && treeDrawerOpen" class="kn-tree-scrim" @click="treeDrawerOpen = false" />
       <KnowledgeTree
         ref="treeRef"
         :project-id="projectId"
@@ -1081,6 +1083,21 @@ loadSpaces()
   background: rgba(255, 255, 255, 0.34);
   backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
   -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+  /* 窄屏：面包屑一行放不下，允许横向滚动，但「目录」按钮必须留在视口内
+     （浏览器实测：按钮落在 x=497，超出 375 视口，真实手机点不到）。 */
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.kn-crumb::-webkit-scrollbar { display: none; }
+/* 目录按钮钉在最左，不随面包屑内容滚走 */
+.kn-crumb .kn-tree-toggle {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.92);
 }
 .kn-crumb__sep {
   color: var(--ent-text-3, #8a94a3);
@@ -1277,10 +1294,17 @@ loadSpaces()
 }
 
 /* 抽屉的遮罩：点击关闭。用遮罩而不是 el-drawer 自带层，
-   因为 el-drawer 的全屏层会吃掉页面点击（NodeGraphView 踩过这个坑）。 */
+   因为 el-drawer 的全屏层会吃掉页面点击（NodeGraphView 踩过这个坑）。
+
+   注意：遮罩不能放在 .kn-tree-host 内部 —— 那个容器在窄屏时带 transform，
+   而 transform 会给后代创建新的包含块，导致 position:fixed 的后代
+   相对**容器**定位而不是视口（浏览器实测：遮罩只有 306px 宽，
+   右侧 68px 露出来了）。所以遮罩是页面级兄弟节点。 */
 .kn-tree-scrim {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100vh;
   z-index: 2000;
   background: rgba(0, 0, 0, .45);
   backdrop-filter: blur(3px);
