@@ -1314,7 +1314,7 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .rel { stroke: var(--tg-blue); stroke-width: 2; fill: none; stroke-dasharray: 400; stroke-dashoffset: 400; animation: drawline 1s cubic-bezier(.2,.8,.3,1) forwards; pointer-events: stroke; cursor: pointer; }
 .rel:hover { stroke-width: 3; }
 .rel.rel-selected { stroke: #dc2626; stroke-width: 3; stroke-dasharray: none; animation: none; }
-.rel.rel-preview { stroke-dasharray: 6 4; animation: none; opacity: .85; }
+.rel.rel-preview { stroke-dasharray: 6 4; animation: none; opacity: .85; pointer-events: none; }
 .rel-del { pointer-events: auto; cursor: pointer; }
 .rel-del circle { fill: #dc2626; }
 .rel-del text { fill: #fff; font-size: 12px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
@@ -1330,7 +1330,7 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 
 .ab-pages { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 10px; }
 .ab-page-card { background: #fff; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-md); padding: 10px 14px; font-size: 12.5px; box-shadow: 0 8px 24px rgba(15,23,42,.08); animation: nodein .4s cubic-bezier(.2,.8,.3,1); display: flex; gap: 8px; align-items: center; cursor: pointer; }
-.ab-page-card:hover { border-color: var(--tg-blue); }
+.ab-page-card:hover { border-color: var(--tg-blue); transform: translateY(-1px); box-shadow: 0 12px 32px rgba(15,23,42,.14); }
 .ab-page-card small { color: #94a3b8; }
 .pg-cursor { width: 8px; height: 8px; border-radius: 50%; background: var(--tg-blue); animation: pulse 1.2s ease infinite; }
 .pg-cursor2 { background: #7c3aed; animation-delay: .4s; }
