@@ -330,6 +330,20 @@ const panelTitle = computed(() => '最近文档')
         </svg>
         <span class="rail-label">项目</span>
       </router-link>
+      <router-link
+        class="rail-link"
+        :to="{ name: 'ai-builder' }"
+        title="AI 构建模式"
+        aria-label="打开 AI 构建模式"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path
+            d="M8 1.8l1.6 3.9 3.9 1.6-3.9 1.6L8 12.8 6.4 8.9 2.5 7.3l3.9-1.6z"
+            fill="currentColor"
+          />
+        </svg>
+        <span class="rail-label">AI 构建</span>
+      </router-link>
     </div>
 
     <div v-show="!collapsed" class="aside-inner">
@@ -378,6 +392,22 @@ const panelTitle = computed(() => '最近文档')
           <span class="ws-text">
             <span class="ws-title">工作面板</span>
             <span class="ws-sub">个人统计、趋势与最近画布</span>
+          </span>
+          <span class="ws-go" aria-hidden="true">→</span>
+        </router-link>
+
+        <router-link class="workspace-entry" :to="{ name: 'ai-builder' }">
+          <span class="ws-icon" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="15" height="15">
+              <path
+                d="M8 1.8l1.6 3.9 3.9 1.6-3.9 1.6L8 12.8 6.4 8.9 2.5 7.3l3.9-1.6z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+          <span class="ws-text">
+            <span class="ws-title">AI 构建模式</span>
+            <span class="ws-sub">描述需求，生成表结构与审批流</span>
           </span>
           <span class="ws-go" aria-hidden="true">→</span>
         </router-link>

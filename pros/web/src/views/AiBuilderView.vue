@@ -1,7 +1,22 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import TgDialog from '../components/ui/TgDialog.vue'
+import { ElMessage } from 'element-plus'
 import { aiBuilderPlan, type AiBuildPlan } from '../api/aiBuilder'
+import { applyAiBuildPlan, type AiBuildApplyResult } from '../api/aiBuilderApply'
+import { listProjects } from '../api/projects'
+import { listKnowledgeSpaces, type KnowledgeSpace } from '../api/knowledge'
+import { useAuthStore } from '../stores/auth'
+import {
+  deriveSessionTitle,
+  loadAiBuildSessions,
+  newAiBuildSessionId,
+  removeAiBuildSession,
+  saveAiBuildSessions,
+  upsertAiBuildSession,
+  type AiBuildSession,
+} from '../utils/aiBuilderSessions'
+import type { ProjectSummary } from '../types/project'
 
 /* ---------------- 布局三形态 ---------------- */
 type LayoutMode = 'chat' | 'split' | 'canvas-full'
@@ -42,8 +57,76 @@ function exitCanvasFull() { layoutMode.value = 'split' }
 function onEsc(e: KeyboardEvent) {
   if (e.key === 'Escape' && layoutMode.value === 'canvas-full') exitCanvasFull()
 }
-onMounted(() => window.addEventListener('keydown', onEsc))
-onBeforeUnmount(() => window.removeEventListener('keydown', onEsc))
+onMounted(() => {
+  window.addEventListener('keydown', onEsc)
+  sessions.value = loadAiBuildSessions(userKey.value)
+  void loadTargets()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onEsc)
+  syncCurrentSession()
+})
+
+const auth = useAuthStore()
+/** 会话按账号分桶：同一台机器上不同账号互不串数据。 */
+const userKey = computed(() => auth.currentUserId || 'anon')
+
+/* ---------------- 会话存档（真实数据，不是演示列表） ---------------- */
+const sessions = ref<AiBuildSession[]>([])
+const currentSessionId = ref('')
+
+function persistSessions() {
+  saveAiBuildSessions(userKey.value, sessions.value)
+}
+
+function currentSession(): AiBuildSession | null {
+  return sessions.value.find((s) => s.id === currentSessionId.value) ?? null
+}
+
+/** 把当前画布状态写回当前会话（自动存档）。 */
+function syncCurrentSession() {
+  const session = currentSession()
+  if (!session) return
+  const next: AiBuildSession = {
+    ...session,
+    tables: tables.map((t) => ({ ...t })),
+    thought: [...thinkingLines.value],
+    changes: changes.map((c) => ({ ...c })),
+    nodes: nodes.map((n) => ({ ...n })),
+    updatedAt: Date.now(),
+  }
+  sessions.value = upsertAiBuildSession(sessions.value, next)
+  persistSessions()
+}
+
+function selectSession(session: AiBuildSession) {
+  syncCurrentSession()
+  currentSessionId.value = session.id
+  userPrompt.value = session.prompt
+  thinkingLines.value = [...session.thought]
+  tables.splice(0, tables.length, ...session.tables.map((t) => ({ ...t })))
+  changes.splice(0, changes.length, ...session.changes.map((c) => ({ ...c })))
+  nodes.splice(0, nodes.length, ...session.nodes.map((n) => ({ ...n })))
+  streamingText.value = session.plan
+  phase.value = session.tables.length ? 'done' : 'idle'
+  layoutMode.value = 'split'
+}
+
+function deleteSession(session: AiBuildSession) {
+  sessions.value = removeAiBuildSession(sessions.value, session.id)
+  persistSessions()
+  if (currentSessionId.value === session.id) {
+    currentSessionId.value = ''
+    reset()
+  }
+}
+
+function newSession() {
+  syncCurrentSession()
+  currentSessionId.value = ''
+  reset()
+  layoutMode.value = 'split'
+}
 
 /* ---------------- 构建阶段状态机 ---------------- */
 type Phase = 'idle' | 'thinking' | 'drafting' | 'drawing' | 'relating' | 'pages' | 'approval' | 'done'
@@ -79,6 +162,22 @@ function startBuild(prompt: string) {
   userPrompt.value = prompt
   phase.value = 'thinking'
   thinkingLines.value = []
+  // 每次开建就是一个新会话：先落一条空会话，规划回来后再补内容。
+  currentSessionId.value = newAiBuildSessionId()
+  const now = Date.now()
+  sessions.value = upsertAiBuildSession(sessions.value, {
+    id: currentSessionId.value,
+    title: deriveSessionTitle(prompt),
+    prompt,
+    plan: '',
+    tables: [],
+    thought: [],
+    changes: [],
+    nodes: [],
+    createdAt: now,
+    updatedAt: now,
+  })
+  persistSessions()
   // 03: 调后端规划接口；失败时降级回内置演示脚本。
   aiBuilderPlan(prompt)
     .then((plan) => applyPlan(plan))
@@ -275,7 +374,76 @@ const linkPreview = computed(() => {
 })
 
 const buildDialog = ref(false)
-function confirmBuild() { buildDialog.value = false; reset() }
+/** 构建确认弹窗里的目标位置。 */
+const projects = ref<ProjectSummary[]>([])
+const spaces = ref<KnowledgeSpace[]>([])
+const targetProjectId = ref('')
+const targetSpaceId = ref('')
+const applying = ref(false)
+/** 构建产物：表名 → 目录树节点 id，供「打开」用。 */
+const appliedResult = ref<AiBuildApplyResult | null>(null)
+
+async function loadTargets() {
+  try {
+    const list = await listProjects()
+    projects.value = list
+    if (!targetProjectId.value && list.length) targetProjectId.value = list[0].id
+  } catch {
+    projects.value = []
+  }
+  await loadSpaces()
+}
+
+async function loadSpaces() {
+  if (!targetProjectId.value) {
+    spaces.value = []
+    return
+  }
+  try {
+    spaces.value = await listKnowledgeSpaces(targetProjectId.value)
+  } catch {
+    spaces.value = []
+  }
+}
+
+watch(targetProjectId, () => {
+  targetSpaceId.value = ''
+  void loadSpaces()
+})
+
+/** 真正把规划落进知识库：建 sheet 节点 → 建 Base 表 → 建字段。 */
+async function doBuild() {
+  const projectId = targetProjectId.value
+  if (!projectId) {
+    ElMessage.warning('先选一个项目')
+    return
+  }
+  applying.value = true
+  try {
+    const result = await applyAiBuildPlan(
+      tables.map((t) => ({ name: t.name, fields: [...t.fields] })),
+      { projectId, spaceId: targetSpaceId.value || null },
+    )
+    appliedResult.value = result
+    if (result.tables.length) {
+      ElMessage.success(`已建 ${result.tables.length} 张表`)
+    }
+    if (result.errors.length) {
+      ElMessage.warning(`${result.errors.length} 张表未建成：${result.errors[0]}`)
+    }
+    if (!result.tables.length) {
+      ElMessage.error('没有表建成')
+      return
+    }
+    buildDialog.value = false
+  } catch (err) {
+    ElMessage.error((err as Error)?.message || '构建失败')
+  } finally {
+    applying.value = false
+  }
+}
+
+function confirmBuild() { void doBuild() }
 
 const progressPct = computed(() => {
   const m: Record<Phase, number> = { idle: 0, thinking: 8, drafting: 20, drawing: 45, relating: 60, pages: 75, approval: 88, done: 100 }
@@ -293,9 +461,26 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
     <!-- 22: 会话列表 -->
     <aside v-show="showSessions" class="ab-sessions">
       <div class="ab-sessions-title">会话</div>
-      <button class="ab-session-item is-active"><span class="dot" />合同审计系统</button>
-      <button class="ab-session-item">报销管理</button>
-      <button class="ab-session-item">客户跟进</button>
+      <button type="button" class="ab-btn-ghost ab-sessions-new" @click="newSession">＋ 新会话</button>
+      <p v-if="!sessions.length" class="ab-sessions-empty">还没有会话，描述一个需求开始。</p>
+      <div
+        v-for="s in sessions"
+        :key="s.id"
+        class="ab-session-row"
+        :class="{ 'is-active': s.id === currentSessionId }"
+      >
+        <button type="button" class="ab-session-item" @click="selectSession(s)">
+          <span class="dot" />
+          <span class="ab-session-title">{{ s.title }}</span>
+        </button>
+        <button
+          type="button"
+          class="ab-session-del"
+          title="删除会话"
+          aria-label="删除会话"
+          @click.stop="deleteSession(s)"
+        >×</button>
+      </div>
     </aside>
 
     <!-- 对话栏 -->
@@ -468,13 +653,32 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
     <TgDialog v-model="buildDialog" title="构建应用" width="380px">
       <p class="bd-line">将把全部改动一次性生效：</p>
       <ul class="bd-list">
-        <li>3 张表（含 {{ changes.length }} 处改动）</li>
-        <li>2 个页面（列表页 + 表单页）</li>
-        <li>审批流程 5 节点</li>
+        <li>{{ tables.length }} 张表（含 {{ changes.length }} 处改动）</li>
+        <li>落到目标项目的知识库里，作为可编辑的多维表格</li>
       </ul>
+      <div class="bd-targets">
+        <label class="bd-target">
+          <span>项目</span>
+          <select v-model="targetProjectId" class="ab-select">
+            <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.emoji }} {{ p.name }}</option>
+          </select>
+        </label>
+        <label class="bd-target">
+          <span>知识库</span>
+          <select v-model="targetSpaceId" class="ab-select">
+            <option value="">默认知识库</option>
+            <option v-for="sp in spaces" :key="sp.id" :value="sp.id">{{ sp.name }}</option>
+          </select>
+        </label>
+      </div>
+      <p v-if="appliedResult?.errors.length" class="bd-errors">
+        上次未建成：{{ appliedResult.errors.join('；') }}
+      </p>
       <template #footer>
         <button class="ab-btn-ghost" @click="buildDialog = false">取消</button>
-        <button class="ab-btn-primary" @click="confirmBuild">开始构建</button>
+        <button class="ab-btn-primary" :disabled="applying || !targetProjectId" @click="confirmBuild">
+          {{ applying ? '构建中…' : '开始构建' }}
+        </button>
       </template>
     </TgDialog>
   </div>
@@ -486,10 +690,19 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .ab-sessions { width: 220px; flex-shrink: 0; border-right: 1px solid rgba(15,23,42,.08); padding: 12px; animation: slidein .16s cubic-bezier(.2,.8,.3,1); }
 @keyframes slidein { from { opacity: 0; margin-left: -220px; } }
 .ab-sessions-title { font-size: 12px; color: #64748b; margin-bottom: 8px; }
-.ab-session-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--tg-radius-sm); border: none; background: transparent; cursor: pointer; font-size: 13px; }
+.ab-sessions-new { width: 100%; height: 32px; margin-bottom: 10px; font-size: 12.5px; }
+.ab-sessions-empty { font-size: 12px; color: #94a3b8; margin: 6px 0; line-height: 1.6; }
+.ab-session-row { display: flex; align-items: center; gap: 4px; border-radius: var(--tg-radius-sm); }
+.ab-session-row:hover { background: rgba(15,23,42,.05); }
+.ab-session-row.is-active { background: var(--tg-blue-soft); color: var(--tg-blue); }
+.ab-session-item { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; text-align: left; padding: 8px 10px; border-radius: var(--tg-radius-sm); border: none; background: transparent; cursor: pointer; font-size: 13px; }
 .ab-session-item:hover { background: rgba(15,23,42,.05); }
+.ab-session-row.is-active .ab-session-item { background: transparent; }
 .ab-session-item.is-active { background: var(--tg-blue-soft); color: var(--tg-blue); }
-.ab-session-item .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ab-session-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ab-session-item .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+.ab-session-del { width: 22px; height: 22px; flex-shrink: 0; border: none; background: transparent; color: #94a3b8; cursor: pointer; border-radius: 6px; font-size: 14px; line-height: 1; }
+.ab-session-del:hover { background: rgba(15,23,42,.08); color: #ef4444; }
 
 .ab-chat { display: flex; flex-direction: column; min-width: 0; }
 .ab-chat-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid rgba(15,23,42,.08); }
@@ -606,6 +819,11 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 
 .bd-line { margin: 0 0 8px; font-size: 13.5px; }
 .bd-list { margin: 0 0 8px 18px; font-size: 13.5px; line-height: 1.8; }
+.bd-targets { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 0; }
+.bd-target { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #64748b; }
+.bd-target span { width: 48px; flex-shrink: 0; }
+.bd-target .ab-select { flex: 1; min-width: 0; }
+.bd-errors { margin: 10px 0 0; font-size: 12.5px; color: #b45309; background: rgba(245,158,11,.1); border-radius: var(--tg-radius-sm); padding: 8px 10px; line-height: 1.6; }
 
 @media (prefers-reduced-motion: reduce) {
   .ab-shell *, .ab-shell *::before, .ab-shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
