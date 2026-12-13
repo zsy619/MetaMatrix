@@ -19,6 +19,7 @@ import AttachmentPanel from '../components/knowledge/AttachmentPanel.vue'
 import type { KnowledgeNode, KnowledgeSpace } from '../api/knowledge'
 import { friendlyApiMessage } from '../utils/apiMessage'
 import { readKbPanelWidth, writeKbPanelWidth } from '../utils/kbPanelWidth'
+import { readKbSplitWidth, writeKbSplitWidth } from '../utils/kbSplitWidth'
 import {
   buildCanvasOpenLocation,
   buildKnowledgeNodeOpenQuery,
@@ -56,7 +57,14 @@ const projectId = computed(() => String(route.params.projectId ?? ''))
  * 这里把状态提到路由（?split=<documentId>）里，并改成左右并排。
  */
 const splitDocumentId = ref('')
-const splitRatio = ref(52)
+/**
+ * 分屏左栏宽度（像素）。
+ *
+ * el-splitter 的 `size` 传数字时是**像素**，不是百分比
+ * （见 element-plus 的 useSize：只有带 "%" 后缀才当百分比）。
+ * 之前传 52 会被当成 52px，左栏被压成一条，右栏吃掉全部宽度。
+ */
+const splitRatio = ref(readKbSplitWidth())
 
 /** 从路由同步分屏文档：刷新 / 分享链接都能还原。 */
 watch(
@@ -74,6 +82,7 @@ function onSplitResizeEnd(_index: number, sizes: number[]) {
   const width = sizes?.[0]
   if (typeof width !== 'number') return
   splitRatio.value = width
+  writeKbSplitWidth(width)
 }
 
 /** 打开分屏（右栏）：写路由，刷新不丢。 */
@@ -754,7 +763,7 @@ loadSpaces()
           class="kn-layout kn-layout--split"
           @resize-end="onSplitResizeEnd"
         >
-          <el-splitter-panel :size="splitRatio" :min="320">
+          <el-splitter-panel :size="splitRatio" :min="240">
             <main class="kn-main">
               <div class="kn-main__tabs">
                 <el-radio-group v-model="mainTab" size="small">
@@ -850,7 +859,7 @@ loadSpaces()
               />
             </main>
           </el-splitter-panel>
-          <el-splitter-panel :min="320">
+          <el-splitter-panel :min="240">
             <div class="kn-split">
               <div class="kn-split__head">
                 <span class="kn-split__label">对照文档</span>
