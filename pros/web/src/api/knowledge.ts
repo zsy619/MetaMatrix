@@ -579,6 +579,13 @@ export type DocComment = {
   yRel?: string
   blockId?: string | null
   blockOffset?: number
+  /** 引用原文前后各约 40 字的上下文快照。 */
+  contextBefore?: string
+  contextAfter?: string
+  /** 锚点状态：live（引用仍在正文）/ detached（引用已被删除，批注保留归档）。 */
+  anchorState?: 'live' | 'detached'
+  /** 失效原因：edit（正文编辑删除）/ command（删除块或段）。 */
+  removedBy?: string
 }
 
 export function listComments(documentId: string) {

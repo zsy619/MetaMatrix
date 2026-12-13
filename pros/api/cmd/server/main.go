@@ -728,6 +728,7 @@ func main() {
 		knowledgeDocs.POST("/:id/comments", knH.AddComment)
 		knowledgeDocs.PATCH("/:id/comments/:commentId", knH.UpdateComment)
 		knowledgeDocs.DELETE("/:id/comments/:commentId", knH.DeleteComment)
+		knowledgeDocs.POST("/:id/comments/:commentId/reanchor", knH.ReanchorComment)
 		knowledgeDocs.POST("/:id/view", knH.TouchView)
 		knowledgeDocs.GET("/:id/knowledge-export", knH.ExportDoc)
 		knowledgeDocs.GET("/knowledge/recent", knH.RecentViews)

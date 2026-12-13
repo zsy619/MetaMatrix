@@ -90,15 +90,24 @@ export function updateDocFields(
 /** 列表：带未读与解决状态筛选。 */
 export function listCommentsFiltered(
   documentId: string,
-  params: { resolved?: boolean; unread?: boolean } = {},
+  params: { resolved?: boolean; unread?: boolean; anchor?: 'live' | 'detached' } = {},
 ) {
   const query = new URLSearchParams()
   if (params.resolved !== undefined) query.set('resolved', String(params.resolved))
   if (params.unread) query.set('unread', '1')
+  if (params.anchor) query.set('anchor', params.anchor)
   const suffix = query.toString() ? `?${query.toString()}` : ''
   return apiRequest<DocComment[]>(`/documents/${documentId}/comments${suffix}`, {
     cache: 'no-store',
   })
+}
+
+/** 重新钉住一条失效批注（引用原文重新出现在正文时）。原文找不到会抛错。 */
+export function reanchorComment(documentId: string, commentId: string) {
+  return apiRequest<DocComment>(
+    `/documents/${documentId}/comments/${encodeURIComponent(commentId)}/reanchor`,
+    { method: 'POST' },
+  )
 }
 
 /** 给评论加/取消表情回应。 */

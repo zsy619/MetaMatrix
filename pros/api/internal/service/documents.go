@@ -1372,6 +1372,18 @@ func (s *DocumentsService) Delete(ownerID, docID uuid.UUID) error {
 	if res.RowsAffected == 0 {
 		return ErrDocumentNotFound
 	}
+	// 评论随文档一起清理：kb_comments / kb_comment_reads 没有外键，不主动删会留孤儿。
+	// 放在删除成功后执行，确保只清理确实归当前用户所有的文档。
+	if s.db.Migrator().HasTable(&model.DocComment{}) {
+		if err := s.db.Where("doc_id = ?", docID).Delete(&model.DocComment{}).Error; err != nil {
+			return err
+		}
+	}
+	if s.db.Migrator().HasTable(&model.DocCommentRead{}) {
+		if err := s.db.Where("doc_id = ?", docID).Delete(&model.DocCommentRead{}).Error; err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

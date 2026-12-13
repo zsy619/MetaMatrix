@@ -213,6 +213,9 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureShareSchema(gdb); err != nil {
 		log.Printf("ensureShareSchema warning: %v", err)
 	}
+	if err := ensureCommentAnchorState(gdb); err != nil {
+		log.Printf("ensureCommentAnchorState warning: %v", err)
+	}
 	if err := ensureCommentBlockAnchors(gdb); err != nil {
 		log.Printf("ensureCommentBlockAnchors warning: %v", err)
 	}

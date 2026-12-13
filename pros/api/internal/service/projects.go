@@ -304,6 +304,17 @@ func (s *ProjectsService) Delete(ownerID, id uuid.UUID) error {
 			if err := tx.Where("document_id IN ?", docIDs).Delete(&model.DocumentSaveOperation{}).Error; err != nil {
 				return err
 			}
+			// 评论没有外键，删项目时显式清理，避免 kb_comments / kb_comment_reads 留孤儿。
+			if tx.Migrator().HasTable(&model.DocComment{}) {
+				if err := tx.Where("doc_id IN ?", docIDs).Delete(&model.DocComment{}).Error; err != nil {
+					return err
+				}
+			}
+			if tx.Migrator().HasTable(&model.DocCommentRead{}) {
+				if err := tx.Where("doc_id IN ?", docIDs).Delete(&model.DocCommentRead{}).Error; err != nil {
+					return err
+				}
+			}
 			if err := tx.Unscoped().Where("id IN ?", docIDs).Delete(&model.CanvasDocument{}).Error; err != nil {
 				return err
 			}

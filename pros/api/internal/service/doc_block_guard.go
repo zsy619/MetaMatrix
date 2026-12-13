@@ -84,7 +84,7 @@ func guardReason(guard *model.BlockDeleteGuard) string {
 	case guard.InboundRefs > 0:
 		return fmt.Sprintf("该块被 %d 处引用；删除后引用会变成失效链接。", guard.InboundRefs)
 	default:
-		return fmt.Sprintf("该块还有 %d 条未解决评论；删除后讨论记录会一起消失。", guard.OpenComments)
+		return fmt.Sprintf("该块还有 %d 条未解决评论；删除后讨论会失锚，但批注会保留在失效归档里。", guard.OpenComments)
 	}
 }
 

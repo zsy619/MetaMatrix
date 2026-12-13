@@ -133,6 +133,102 @@ func MapCommentAnchor(oldText, newText, quote string, oldOffset int) (offset int
 	return mapped, mappedOK
 }
 
+// commentContextRadius 是批注上下文快照的半径（rune）。
+const commentContextRadius = 40
+
+// CommentContext 取引用文本在块内的前后上下文快照（各约 40 rune）。
+// 找不到块或块已消失时返回空串，调用方按无快照处理。
+func CommentContext(blocks []Block, blockID string, offset, quoteLen int) (before, after string) {
+	if blockID == "" {
+		return "", ""
+	}
+	var text string
+	found := false
+	for _, b := range blocks {
+		if b.ID == blockID {
+			text, found = b.Text, true
+			break
+		}
+	}
+	if !found {
+		return "", ""
+	}
+	runes := []rune(text)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(runes) {
+		offset = len(runes)
+	}
+	end := offset + quoteLen
+	if quoteLen < 0 {
+		end = offset
+	}
+	if end > len(runes) {
+		end = len(runes)
+	}
+	start := offset - commentContextRadius
+	if start < 0 {
+		start = 0
+	}
+	tail := end + commentContextRadius
+	if tail > len(runes) {
+		tail = len(runes)
+	}
+	return string(runes[start:offset]), string(runes[end:tail])
+}
+
+// ContextMatchBlock 在引用文本已消失时，用前后文快照找最可能的块与偏移。
+// 只有前文或后文命中才返回 ok=true；两者都命中但位置矛盾时默认不匹配。
+func ContextMatchBlock(blocks []Block, before, after string) (blockID string, offset int, ok bool) {
+	before = strings.TrimSpace(before)
+	after = strings.TrimSpace(after)
+	if before == "" && after == "" {
+		return "", -1, false
+	}
+	bestID := ""
+	bestOff := -1
+	bestScore := 0
+	for _, b := range blocks {
+		text := b.Text
+		switch {
+		case before != "" && after != "":
+			bi := strings.LastIndex(text, before)
+			ai := strings.Index(text, after)
+			if bi >= 0 && ai >= 0 && bi+len(before) <= ai {
+				score := len(before) + len(after)
+				if score > bestScore {
+					bestScore = score
+					bestID = b.ID
+					bestOff = utf8.RuneCountInString(text[:bi+len(before)])
+				}
+			}
+		case before != "":
+			if bi := strings.LastIndex(text, before); bi >= 0 {
+				score := len(before)
+				if score > bestScore {
+					bestScore = score
+					bestID = b.ID
+					bestOff = utf8.RuneCountInString(text[:bi+len(before)])
+				}
+			}
+		default:
+			if ai := strings.Index(text, after); ai >= 0 {
+				score := len(after)
+				if score > bestScore {
+					bestScore = score
+					bestID = b.ID
+					bestOff = utf8.RuneCountInString(text[:ai])
+				}
+			}
+		}
+	}
+	if bestID == "" {
+		return "", -1, false
+	}
+	return bestID, bestOff, true
+}
+
 func mapRuneOffset(oldText, newText string, off int) (int, bool) {
 	oldR := []rune(oldText)
 	newR := []rune(newText)

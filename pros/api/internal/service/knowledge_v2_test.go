@@ -71,6 +71,10 @@ type docCommentSQLite struct {
 	BlockID      *uuid.UUID     `gorm:"type:uuid;index:idx_dc_block"`
 	BlockOffset  int            `gorm:"not null;default:-1"`
 	YRel         string         `gorm:"type:text;not null;default:''"`
+	ContextBefore string        `gorm:"type:text;not null;default:''"`
+	ContextAfter  string        `gorm:"type:text;not null;default:''"`
+	AnchorState   string        `gorm:"type:varchar(16);not null;default:'live';index:idx_dc_doc_state"`
+	RemovedBy     string        `gorm:"type:varchar(16);not null;default:''"`
 	Mentions     string         `gorm:"type:varchar(512);not null;default:''"`
 	Reactions    datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'"`
 	Content      string         `gorm:"type:text;not null"`

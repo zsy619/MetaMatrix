@@ -72,17 +72,26 @@ func (s *KnowledgeService) AddCommentDetailed(ownerID, docID uuid.UUID, parentID
 	if blockOffset < 0 {
 		blockOffset = -1
 	}
-	if blockID == nil {
+	// 需要解析块锚点或取上下文快照时，读一次正文派生块。
+	var blocks []doccontent.Block
+	if blockID == nil || strings.TrimSpace(quote) != "" {
 		var doc model.CanvasDocument
 		if err := s.db.Select("id", "current_data").Where("id = ?", docID).First(&doc).Error; err == nil {
-			blocks := doccontent.ExtractDocBlocks([]byte(doc.CurrentData))
-			if bid, off, ok := doccontent.ResolveCommentAnchor(blocks, quote, anchorFrom); ok {
-				if id, err := uuid.Parse(bid); err == nil {
-					blockID = &id
-					blockOffset = off
-				}
+			blocks = doccontent.ExtractDocBlocks([]byte(doc.CurrentData))
+		}
+	}
+	if blockID == nil && len(blocks) > 0 {
+		if bid, off, ok := doccontent.ResolveCommentAnchor(blocks, quote, anchorFrom); ok {
+			if id, err := uuid.Parse(bid); err == nil {
+				blockID = &id
+				blockOffset = off
 			}
 		}
+	}
+	contextBefore, contextAfter := "", ""
+	if blockID != nil && strings.TrimSpace(quote) != "" {
+		contextBefore, contextAfter = doccontent.CommentContext(
+			blocks, blockID.String(), blockOffset, utf8.RuneCountInString(strings.TrimSpace(quote)))
 	}
 	now := time.Now().UTC()
 	comment := &model.DocComment{
@@ -97,6 +106,9 @@ func (s *KnowledgeService) AddCommentDetailed(ownerID, docID uuid.UUID, parentID
 		BlockID:      blockID,
 		BlockOffset:  blockOffset,
 		YRel:         firstYRel(yRel),
+		ContextBefore: contextBefore,
+		ContextAfter:  contextAfter,
+		AnchorState:   "live",
 		Mentions:     strings.Join(ids, ","),
 		Reactions:    datatypes.JSON([]byte(`{}`)),
 		Content:      content,
@@ -192,8 +204,12 @@ func (s *KnowledgeService) commentUnreadState(ownerID, docID uuid.UUID, rows []m
 	return nil
 }
 
-// ListCommentsFiltered 列评论并带上未读标记。
-func (s *KnowledgeService) ListCommentsFiltered(ownerID, docID uuid.UUID, resolved *bool, unreadOnly bool) ([]model.DocComment, error) {
+// ListCommentsFiltered 列评论并带上未读标记。anchorState 可选：live / detached。
+func (s *KnowledgeService) ListCommentsFiltered(ownerID, docID uuid.UUID, resolved *bool, unreadOnly bool, anchorState ...string) ([]model.DocComment, error) {
+	wantAnchor := ""
+	if len(anchorState) > 0 {
+		wantAnchor = strings.TrimSpace(anchorState[0])
+	}
 	rows, err := s.ListComments(ownerID, docID)
 	if err != nil {
 		return nil, err
@@ -209,9 +225,72 @@ func (s *KnowledgeService) ListCommentsFiltered(ownerID, docID uuid.UUID, resolv
 		if unreadOnly && !c.Unread {
 			continue
 		}
+		if wantAnchor != "" {
+			state := c.AnchorState
+			if state == "" {
+				state = "live"
+			}
+			if state != wantAnchor {
+				continue
+			}
+		}
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// ReanchorComment 用引用文本 / 上下文快照在当前正文里重新钉住一条失效批注。
+// 找不到引用时返回 ErrValidation（前端提示「原文已不在，无法重新钉住」），批注保持失效归档。
+func (s *KnowledgeService) ReanchorComment(ownerID, docID, commentID uuid.UUID) (*model.DocComment, error) {
+	doc, err := s.accessDocument(ownerID, docID, SpaceRoleViewer)
+	if err != nil {
+		return nil, err
+	}
+	need := SpaceRoleEditor
+	if doc.ProjectID != nil {
+		if sp := s.spaceForDocumentComment(*doc.ProjectID, docID); sp != nil && sp.ViewerCanComment {
+			need = SpaceRoleViewer
+		}
+	}
+	if need == SpaceRoleEditor {
+		if _, err := s.accessDocument(ownerID, docID, SpaceRoleEditor); err != nil {
+			return nil, err
+		}
+	}
+	var comment model.DocComment
+	if err := s.db.Where("id = ? AND doc_id = ?", commentID, docID).First(&comment).Error; err != nil {
+		return nil, ErrNodeNotFound
+	}
+	var row model.CanvasDocument
+	if err := s.db.Select("id", "current_data").Where("id = ?", docID).First(&row).Error; err != nil {
+		return nil, err
+	}
+	blocks := doccontent.ExtractDocBlocks([]byte(row.CurrentData))
+	blockID, offset, ok := doccontent.ResolveCommentAnchor(blocks, comment.Quote, comment.AnchorFrom)
+	if !ok {
+		blockID, offset, ok = doccontent.ContextMatchBlock(blocks, comment.ContextBefore, comment.ContextAfter)
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: 引用原文已不在正文中，无法重新钉住", ErrValidation)
+	}
+	id, err := uuid.Parse(blockID)
+	if err != nil {
+		return nil, ErrValidation
+	}
+	now := time.Now().UTC()
+	if err := s.db.Model(&model.DocComment{}).Where("id = ?", comment.ID).
+		Updates(map[string]interface{}{
+			"block_id": id, "block_offset": offset,
+			"anchor_state": "live", "removed_by": "", "updated_at": now,
+		}).Error; err != nil {
+		return nil, err
+	}
+	comment.BlockID = &id
+	comment.BlockOffset = offset
+	comment.AnchorState = "live"
+	comment.RemovedBy = ""
+	comment.UpdatedAt = now
+	return &comment, nil
 }
 
 // VersionComments 返回某个历史版本当时的评论：版本时间点之前已存在的评论。

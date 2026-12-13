@@ -99,6 +99,14 @@ type DocComment struct {
 	BlockOffset int        `gorm:"not null;default:-1" json:"blockOffset"`
 	// YRel 是可选的 Yjs 相对位置 JSON。空时仍走 Quote / 块偏移降级。
 	YRel string `gorm:"type:text;not null;default:''" json:"yRel,omitempty"`
+	// ContextBefore / ContextAfter 是引用文本前后各约 40 字的上下文快照：
+	// 正文改写导致引用文字被删除时，用于人工核对与候选找回。
+	ContextBefore string `gorm:"type:text;not null;default:''" json:"contextBefore"`
+	ContextAfter  string `gorm:"type:text;not null;default:''" json:"contextAfter"`
+	// AnchorState 是锚点状态：live（引用仍在正文）/ detached（引用已被删除，批注保留并归档）。
+	AnchorState string `gorm:"type:varchar(16);not null;default:'live';index:idx_dc_doc_state" json:"anchorState"`
+	// RemovedBy 记录失效原因：edit（正文编辑删除）/ command（删除块/段），空表示未失效。
+	RemovedBy string `gorm:"type:varchar(16);not null;default:''" json:"removedBy"`
 	// Mentions 是被 @ 的用户 ID（逗号分隔）。
 	Mentions string `gorm:"type:varchar(512);not null;default:''" json:"mentions"`
 	// Reactions 是表情回应：{"👍": ["userId"]}。

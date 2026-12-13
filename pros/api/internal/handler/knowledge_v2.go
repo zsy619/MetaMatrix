@@ -438,7 +438,8 @@ func (h *KnowledgeHandler) ListComments(ctx context.Context, c *app.RequestConte
 		resolved = &v
 	}
 	unreadOnly := c.Query("unread") == "1" || c.Query("unread") == "true"
-	rows, err := h.svc.ListCommentsFiltered(uid, docID, resolved, unreadOnly)
+	anchorState := strings.TrimSpace(c.Query("anchor"))
+	rows, err := h.svc.ListCommentsFiltered(uid, docID, resolved, unreadOnly, anchorState)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
@@ -524,6 +525,27 @@ func (h *KnowledgeHandler) DeleteComment(ctx context.Context, c *app.RequestCont
 		return
 	}
 	c.JSON(http.StatusOK, map[string]bool{"deleted": true})
+}
+
+// ReanchorComment 重新钉住一条失效批注（引用原文重新出现在正文时）。
+func (h *KnowledgeHandler) ReanchorComment(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	commentID, ok := parseID(c, "commentId")
+	if !ok {
+		return
+	}
+	comment, err := h.svc.ReanchorComment(uid, docID, commentID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, comment)
 }
 
 // ---------------------------------------------------------------- 最近浏览

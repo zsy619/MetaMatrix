@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"metamatrix/api/internal/content"
@@ -196,6 +197,14 @@ func syncDocBlocks(tx *gorm.DB, docID uuid.UUID, data []byte, now time.Time) err
 			Update("deleted_at", now).Error; err != nil {
 			return err
 		}
+		// 整块被删除：指向它的批注不级联删除，标记为失效归档。
+		if tx.Migrator().HasTable(&model.DocComment{}) {
+			if err := tx.Model(&model.DocComment{}).
+				Where("block_id = ? AND anchor_state <> ?", row.ID, "detached").
+				Updates(map[string]interface{}{"anchor_state": "detached", "removed_by": "command"}).Error; err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -213,11 +222,29 @@ func remapDocBlockComments(tx *gorm.DB, blockID uuid.UUID, oldText, newText stri
 	}
 	for _, row := range comments {
 		off, ok := content.MapCommentAnchor(oldText, newText, row.Quote, row.BlockOffset)
-		if !ok || off == row.BlockOffset {
+		if !ok {
+			// 引用文本在改写后消失：不删批注，标记为失效（detached）保留在归档区。
+			// 没有引用文本时无法判定是否失效，保持原状态。
+			if strings.TrimSpace(row.Quote) == "" || row.AnchorState == "detached" {
+				continue
+			}
+			if err := tx.Model(&model.DocComment{}).Where("id = ?", row.ID).
+				Updates(map[string]interface{}{"anchor_state": "detached", "removed_by": "edit"}).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		updates := map[string]interface{}{"block_offset": off}
+		// 引用文本重新出现（例如撤销编辑）时恢复为有效锚点。
+		if row.AnchorState == "detached" {
+			updates["anchor_state"] = "live"
+			updates["removed_by"] = ""
+		}
+		if off == row.BlockOffset && len(updates) == 1 {
 			continue
 		}
 		if err := tx.Model(&model.DocComment{}).Where("id = ?", row.ID).
-			Update("block_offset", off).Error; err != nil {
+			Updates(updates).Error; err != nil {
 			return err
 		}
 	}
