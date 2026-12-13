@@ -24,12 +24,14 @@ describe('目录树筛选状态持久化', () => {
       JSON.stringify({
         typeFilter: 'unknown',
         sortMode: 'weird',
+        mixedOrder: 'yes',
         onlyMissingSummary: true,
         onlyPinned: 'yes',
       }),
     )
     expect(state.typeFilter).toBe('all')
     expect(state.sortMode).toBe('tree')
+    expect(state.mixedOrder).toBe(false)
     expect(state.onlyMissingSummary).toBe(true)
     expect(state.onlyPinned).toBe(false)
   })
@@ -38,9 +40,17 @@ describe('目录树筛选状态持久化', () => {
     const state = {
       typeFilter: 'doc' as const,
       sortMode: 'updated' as const,
+      mixedOrder: true,
       onlyMissingSummary: true,
       onlyPinned: true,
     }
     expect(parseTreeFilters(serializeTreeFilters(state))).toEqual(state)
+  })
+
+  it('五档排序都认（清单 007）', () => {
+    for (const mode of ['tree', 'updated', 'title', 'created', 'words'] as const) {
+      const state = parseTreeFilters(JSON.stringify({ sortMode: mode }))
+      expect(state.sortMode).toBe(mode)
+    }
   })
 })

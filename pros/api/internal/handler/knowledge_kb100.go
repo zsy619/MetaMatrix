@@ -1079,12 +1079,15 @@ func (h *KnowledgeHandler) PutTreePrefs(ctx context.Context, c *app.RequestConte
 	}
 	var body struct {
 		CollapsedJSON string `json:"collapsedJson"`
+		// SortMode / MixedOrder 是目录排序偏好（清单 007）。可选：传空则保持原值。
+		SortMode   string `json:"sortMode"`
+		MixedOrder *bool  `json:"mixedOrder"`
 	}
 	if err := c.BindAndValidate(&body); err != nil {
 		BadRequest(c, "invalid body")
 		return
 	}
-	row, err := h.svc.PutTreePrefs(uid, projectID, spaceID, body.CollapsedJSON)
+	row, err := h.svc.PutTreePrefs(uid, projectID, spaceID, body.CollapsedJSON, body.SortMode, body.MixedOrder)
 	if handleKnowledgeErr(c, err) {
 		return
 	}

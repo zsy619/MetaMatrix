@@ -48,6 +48,8 @@ export type KnowledgeNode = {
   documentTemplateId: string
   createdAt: string
   updatedAt: string
+  /** 正文去掉 HTML 标签后的字符数：目录按字数排序用（服务端拼上）。 */
+  wordCount?: number
 }
 
 /**
@@ -82,6 +84,8 @@ export type KnowledgeSpace = {
   versionRetainCount?: number
   createdAt: string
   updatedAt: string
+  /** 正文去掉 HTML 标签后的字符数：目录按字数排序用（服务端拼上）。 */
+  wordCount?: number
 }
 
 /**
@@ -1496,6 +1500,8 @@ export type KnowledgeSpaceGroup = {
   role: string
   createdAt: string
   updatedAt: string
+  /** 正文去掉 HTML 标签后的字符数：目录按字数排序用（服务端拼上）。 */
+  wordCount?: number
 }
 
 export function listKnowledgeSpaceGroups(projectId: string, spaceId: string) {
@@ -1787,6 +1793,8 @@ export type KnowledgeAccessRequest = {
   status: string
   createdAt: string
   updatedAt: string
+  /** 正文去掉 HTML 标签后的字符数：目录按字数排序用（服务端拼上）。 */
+  wordCount?: number
 }
 
 export function listAccessRequests(projectId: string, status = 'pending') {
@@ -1976,6 +1984,10 @@ export function putBackupSchedule(projectId: string, spaceId: string, enabled: b
 export type KnowledgeTreePrefs = {
   id?: string
   collapsedJson: string
+  /** 目录排序偏好：tree | updated | title | created | words。 */
+  sortMode?: string
+  /** 文件夹是否排在文档前面（混排开关）。 */
+  mixedOrder?: boolean
   updatedAt?: string
   /** 库中已有记录；true 时即使 collapsedJson 为 [] 也表示远端全展开。 */
   exists: boolean
@@ -1988,10 +2000,19 @@ export function getTreePrefs(projectId: string, spaceId: string) {
   )
 }
 
-export function putTreePrefs(projectId: string, spaceId: string, collapsedJson: string) {
+/**
+ * 保存目录树偏好。collapsedJson 必传；sortMode / mixedOrder 可选，
+ * 不传时服务端保持原值（避免「只改折叠却把排序偏好抹了」）。
+ */
+export function putTreePrefs(
+  projectId: string,
+  spaceId: string,
+  collapsedJson: string,
+  extra?: { sortMode?: string; mixedOrder?: boolean },
+) {
   return apiRequest<KnowledgeTreePrefs>(`/projects/${projectId}/knowledge/spaces/${spaceId}/tree-prefs`, {
     method: 'PUT',
-    body: { collapsedJson },
+    body: { collapsedJson, ...(extra ?? {}) },
   })
 }
 

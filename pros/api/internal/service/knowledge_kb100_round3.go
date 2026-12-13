@@ -127,7 +127,14 @@ type KnowledgeTreePrefs struct {
 	ProjectID     uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:uniq_kb_tree_prefs,priority:2" json:"projectId"`
 	SpaceID       uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:uniq_kb_tree_prefs,priority:3" json:"spaceId"`
 	CollapsedJSON string    `gorm:"type:text;not null;default:'[]'" json:"collapsedJson"`
-	UpdatedAt     time.Time `gorm:"not null" json:"updatedAt"`
+	// SortMode 是目录排序偏好（清单 007）：tree | updated | title | created | words。
+	// 之前排序偏好只存在浏览器 localStorage，换设备就没了；
+	// 这里落到服务端，跟着项目 + 知识库走。
+	SortMode string `gorm:"type:varchar(16);not null;default:'tree'" json:"sortMode"`
+	// MixedOrder 控制文件夹与文档是否混排（清单 007）。
+	// true = 文件夹在前；false = 保持各自的手工顺序混在一起。
+	MixedOrder bool `gorm:"not null;default:false" json:"mixedOrder"`
+	UpdatedAt  time.Time `gorm:"not null" json:"updatedAt"`
 	// Exists：库中已有记录（含空折叠）。
 	Exists bool `gorm:"-" json:"exists"`
 }
@@ -144,7 +151,7 @@ func (s *KnowledgeService) GetTreePrefs(userID, projectID, spaceID uuid.UUID) (*
 	if err == gorm.ErrRecordNotFound {
 		return &KnowledgeTreePrefs{
 			UserID: userID, ProjectID: projectID, SpaceID: spaceID,
-			CollapsedJSON: "[]", Exists: false,
+			CollapsedJSON: "[]", SortMode: "tree", Exists: false,
 		}, nil
 	}
 	if err != nil {
@@ -154,12 +161,24 @@ func (s *KnowledgeService) GetTreePrefs(userID, projectID, spaceID uuid.UUID) (*
 	return &row, nil
 }
 
-func (s *KnowledgeService) PutTreePrefs(userID, projectID, spaceID uuid.UUID, collapsedJSON string) (*KnowledgeTreePrefs, error) {
+// validTreeSortModes 是允许的排序档位（清单 007）。
+var validTreeSortModes = map[string]bool{
+	"tree": true, "updated": true, "title": true, "created": true, "words": true,
+}
+
+// PutTreePrefs 保存目录树偏好（折叠 + 排序 + 混排）。
+// collapsedJSON 为空时按空数组处理；sortMode 非法时回落 tree。
+func (s *KnowledgeService) PutTreePrefs(userID, projectID, spaceID uuid.UUID, collapsedJSON string, sortMode string, mixedOrder *bool) (*KnowledgeTreePrefs, error) {
 	if err := s.assertSpaceAccess(userID, projectID, SpaceRoleViewer); err != nil {
 		return nil, err
 	}
 	if collapsedJSON == "" {
 		collapsedJSON = "[]"
+	}
+	// sortMode 为空表示「本次不改排序」，保留库里已有的值；
+	// 传了非法值才回落 tree。
+	if sortMode != "" && !validTreeSortModes[sortMode] {
+		sortMode = "tree"
 	}
 	_ = s.db.AutoMigrate(&KnowledgeTreePrefs{})
 	var row KnowledgeTreePrefs
@@ -171,6 +190,12 @@ func (s *KnowledgeService) PutTreePrefs(userID, projectID, spaceID uuid.UUID, co
 		return nil, err
 	}
 	row.CollapsedJSON = collapsedJSON
+	if sortMode != "" {
+		row.SortMode = sortMode
+	}
+	if mixedOrder != nil {
+		row.MixedOrder = *mixedOrder
+	}
 	row.UpdatedAt = now
 	if err := s.db.Save(&row).Error; err != nil {
 		return nil, err

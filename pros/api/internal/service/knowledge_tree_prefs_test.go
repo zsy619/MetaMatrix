@@ -28,7 +28,7 @@ func TestTreePrefsEmptyCollapseStillExists(t *testing.T) {
 	if got.Exists {
 		t.Fatal("未保存时应 Exists=false")
 	}
-	saved, err := svc.PutTreePrefs(owner, project.ID, space.ID, "[]")
+	saved, err := svc.PutTreePrefs(owner, project.ID, space.ID, "[]", "tree", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

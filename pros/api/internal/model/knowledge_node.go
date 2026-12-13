@@ -54,6 +54,9 @@ type KnowledgeNode struct {
 	TrashParent        string    `gorm:"-" json:"trashParent,omitempty"`
 	DocumentCanvasType string    `gorm:"-" json:"documentCanvasType"`
 	DocumentTemplateID string    `gorm:"-" json:"documentTemplateId"`
+	// WordCount 是正文去掉 HTML 标签后的字符数（拼上来的，不是本表的列）：
+	// 目录树按「字数」排序时用它（清单 007）。
+	WordCount int `gorm:"-" json:"wordCount"`
 	CreatedAt          time.Time `gorm:"type:timestamptz;not null" json:"createdAt"`
 	UpdatedAt          time.Time `gorm:"type:timestamptz;not null" json:"updatedAt"`
 }

@@ -82,6 +82,13 @@ import {
   type KnowledgeTreeTypeFilter,
 } from '../../utils/knowledgeTreeFilter'
 import {
+  TREE_SORT_MODES,
+  TREE_SORTERS,
+  isTreeSortMode,
+  sortSiblings,
+  type TreeSortMode,
+} from '../../utils/treeSort'
+import {
   flattenTreeIds,
   resolveSelectionMode,
   selectRange,
@@ -230,7 +237,9 @@ watch(view, (next) => {
 const showSearchFilters = false
 const archivedNodes = ref<KnowledgeNode[]>([])
 /** 目录排序视图：按树结构 / 按最近更新。 */
-const sortMode = ref<'tree' | 'updated'>('tree')
+const sortMode = ref<TreeSortMode>('tree')
+/** 文件夹与文档混排开关（清单 007）：开启后文件夹排在前面。 */
+const mixedOrder = ref(false)
 /** 图标 Emoji 面板的目标节点。 */
 /** 节点悬浮统计缓存（子节点数 / 字数 / 评论数）。 */
 const statsCache = new Map<string, knowledgeApi.KnowledgeNodeStats>()
@@ -369,6 +378,13 @@ async function loadCollapsedState() {
           const remoteIds = parseCollapsed(remote.collapsedJson)
           collapsedIds.value = remoteIds
           treePrefsUpdatedAt.value = remote.updatedAt || ''
+          // 服务端也存了排序偏好（清单 007）：有值时以服务端为准（跟折叠一个口径）。
+          if (remote.sortMode && isTreeSortMode(remote.sortMode)) {
+            sortMode.value = remote.sortMode
+          }
+          if (typeof remote.mixedOrder === 'boolean') {
+            mixedOrder.value = remote.mixedOrder
+          }
           try {
             localStorage.setItem(
               collapsedStorageKey(props.projectId, props.spaceId),
@@ -553,14 +569,36 @@ function loadFilterState() {
     )
     typeFilter.value = state.typeFilter
     sortMode.value = state.sortMode
+    mixedOrder.value = state.mixedOrder
     onlyMissingSummary.value = state.onlyMissingSummary
     onlyPinned.value = state.onlyPinned
   } catch {
     typeFilter.value = 'all'
     sortMode.value = 'tree'
+    mixedOrder.value = false
     onlyMissingSummary.value = false
     onlyPinned.value = false
   }
+}
+
+/** 排序偏好同步到服务端（清单 007）：跟着用户 + 项目 + 知识库走，换设备不丢。 */
+function syncSortPrefsToServer() {
+  if (!props.spaceId) return
+  void knowledgeApi
+    .putTreePrefs(props.projectId, props.spaceId, serializeCollapsed(collapsedIds.value), {
+      sortMode: sortMode.value,
+      mixedOrder: mixedOrder.value,
+    })
+    .then((row) => {
+      treePrefsUpdatedAt.value = row.updatedAt || ''
+    })
+    .catch(() => undefined)
+}
+
+/** 排序 / 混排变化：写本机 + 写服务端。 */
+function persistSortPrefs() {
+  persistFilterState()
+  syncSortPrefsToServer()
 }
 
 function persistFilterState() {
@@ -570,6 +608,7 @@ function persistFilterState() {
       serializeTreeFilters({
         typeFilter: typeFilter.value,
         sortMode: sortMode.value,
+        mixedOrder: mixedOrder.value,
         onlyMissingSummary: onlyMissingSummary.value,
         onlyPinned: onlyPinned.value,
       }),
@@ -683,15 +722,19 @@ const visibleNodes = computed(() => {
   return list
 })
 const onlyPinned = ref(false)
-/** 按最近更新排序时目录拉平成一列。 */
+/**
+ * 目录排序（清单 007）。
+ *
+ * tree 档保留父子层级（按手工顺序 + 可选文件夹优先）；
+ * 其余档位把目录拉平成一列，按对应字段排序。
+ */
 const treeData = computed<TreeNode[]>(() => {
   let base: TreeNode[]
-  if (sortMode.value === 'updated') {
-    base = [...visibleNodes.value]
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((n) => ({ id: n.id, node: n }))
-  } else {
+  if (sortMode.value === 'tree') {
     base = buildTree(visibleNodes.value)
+  } else {
+    const sorter = TREE_SORTERS[sortMode.value]
+    base = [...visibleNodes.value].sort(sorter).map((n) => ({ id: n.id, node: n }))
   }
   // 类型过滤只裁剪显示，不动数据；命中节点为空时父级也会一起消失。
   return filterTreeByType(base, typeFilter.value)
@@ -774,9 +817,9 @@ function buildTree(list: KnowledgeNode[]): TreeNode[] {
   }
   const make = (parentId: string | null): TreeNode[] => {
     const kids = byParent.get(parentId) || []
-    kids.sort((a, b) => a.sortOrder - b.sortOrder)
     // 不读 title：改标题只重绘那一行，不会重建整棵树把折叠状态冲掉。
-    return kids.map((n) => ({ id: n.id, node: n, children: make(n.id) }))
+    // 排序：手工顺序（sort_order），混排开关开启时文件夹排前面（清单 007）。
+    return sortSiblings(kids, mixedOrder.value).map((n) => ({ id: n.id, node: n, children: make(n.id) }))
   }
   return make(null)
 }
@@ -1179,9 +1222,10 @@ watch(view, () => void load())
 watch(treeData, () => void applyExpandedState())
 
 // 筛选条件变化即落盘（按项目 + 知识库分桶），下次进同一空间直接恢复上次筛选。
+// 排序 / 混排还要同步到服务端（清单 007）：换设备时也能恢复。
 watch(
-  [typeFilter, sortMode, onlyMissingSummary, onlyPinned],
-  () => persistFilterState(),
+  [typeFilter, sortMode, mixedOrder, onlyMissingSummary, onlyPinned],
+  () => persistSortPrefs(),
 )
 
 /** 右侧编辑器改标题：先本地回写左侧，再防抖落库到节点（否则刷新后标题回退）。 */
@@ -3347,10 +3391,22 @@ onBeforeUnmount(() => {
         </el-radio-button>
       </el-radio-group>
       <div v-if="view !== 'trash' && view !== 'archived'" class="kn-tree__sort">
-        <el-radio-group v-model="sortMode" size="small">
-          <el-radio-button value="tree">树结构</el-radio-button>
-          <el-radio-button value="updated">最近更新</el-radio-button>
-        </el-radio-group>
+        <el-select
+          v-model="sortMode"
+          size="small"
+          class="kn-tree__sort-select"
+          aria-label="目录排序方式"
+        >
+          <el-option
+            v-for="mode in TREE_SORT_MODES"
+            :key="mode.value"
+            :label="mode.label"
+            :value="mode.value"
+          />
+        </el-select>
+        <el-tooltip content="文件夹排前面（文档混排）" placement="top">
+          <el-checkbox v-model="mixedOrder" size="small" class="kn-tree__semantic">文件夹优先</el-checkbox>
+        </el-tooltip>
         <el-tooltip content="语义检索：用向量召回补充关键词结果" placement="top">
           <el-checkbox v-model="semanticSearchOn" size="small" class="kn-tree__semantic">语义</el-checkbox>
           <span v-if="semanticSearchOn" class="kn-tree__semantic-hint" title="未配置外部向量服务时会退回关键词检索">无向量服务时自动降级</span>
@@ -4291,6 +4347,13 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+/* 排序下拉（清单 007）：五档排序用下拉，比分段控件省地方。 */
+.kn-tree__sort-select { width: 108px; }
+.kn-tree__sort-select :deep(.el-select__wrapper) {
+  min-height: 26px;
+  border-radius: 999px;
+  padding: 0 10px;
 }
 /* 树结构 / 最近更新：与上面同一套胶囊分段 */
 .kn-tree__sort :deep(.el-radio-group) {

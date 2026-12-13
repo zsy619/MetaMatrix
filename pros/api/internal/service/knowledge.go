@@ -196,8 +196,14 @@ func (s *KnowledgeService) TreeInSpace(ownerID, projectID uuid.UUID, spaceID *uu
 func (s *KnowledgeService) treeQuery(spaceID *uuid.UUID) (string, []any) {
 	orderBy := "n.parent_id NULLS FIRST, n.sort_order ASC, n.id ASC"
 	templateID := "COALESCE(d.template_id, '')"
+	// WordCount：目录按字数排序时需要（清单 007）。
+	// Postgres 用 regexp_replace 去掉 HTML 标签再数字符；
+	// SQLite（单测）没有正则函数，退化为「原文字符数」——排序近似，测试不依赖精确值。
+	wordCount := "LENGTH(COALESCE(d.content_text, ''))"
 	if s.db != nil && !strings.EqualFold(s.db.Dialector.Name(), "postgres") {
 		orderBy = "CASE WHEN n.parent_id IS NULL THEN 0 ELSE 1 END, n.sort_order ASC, n.id ASC"
+	} else {
+		wordCount = "LENGTH(REGEXP_REPLACE(COALESCE(d.content_text, ''), '<[^>]*>', '', 'g'))"
 	}
 	spaceClause := ""
 	var args []any
@@ -213,7 +219,8 @@ SELECT n.id, n.project_id, n.parent_id, n.node_type, n.document_id, n.title,
        n.space_id,
        CASE WHEN d.id IS NULL THEN NULL ELSE d.title END AS doc_title,
        CASE WHEN d.id IS NULL THEN '' ELSE d.canvas_type END AS doc_canvas_type,
-       CASE WHEN d.id IS NULL THEN '' ELSE ` + templateID + ` END AS doc_template_id
+       CASE WHEN d.id IS NULL THEN '' ELSE ` + templateID + ` END AS doc_template_id,
+       CASE WHEN d.id IS NULL THEN 0 ELSE ` + wordCount + ` END AS doc_words
 FROM kb_nodes n
 LEFT JOIN kb_documents d ON d.id = n.document_id AND d.owner_user_id = ?
 WHERE n.project_id = ? AND n.trashed_at IS NULL AND n.archived_at IS NULL
@@ -250,6 +257,8 @@ type treeNodeRow struct {
 	DocTitle      *string
 	DocCanvasType string
 	DocTemplateID string
+	// DocWords 是正文去掉 HTML 标签后的字符数：目录按字数排序用。
+	DocWords int
 }
 
 // toNode 把查询行转成节点：文档标题是文档的唯一事实来源，有文档就用文档标题。
@@ -282,6 +291,7 @@ func (r treeNodeRow) toNode() model.KnowledgeNode {
 		UpdatedAt:          r.UpdatedAt,
 		DocumentCanvasType: r.DocCanvasType,
 		DocumentTemplateID: r.DocTemplateID,
+		WordCount:         r.DocWords,
 	}
 }
 
@@ -349,9 +359,14 @@ func (s *KnowledgeService) Create(ownerID, projectID uuid.UUID, in KnowledgeNode
 	}
 
 	// 新节点排在同级的末尾：取同级 max(sort_order)+1。
+	//
+	// 只统计**可见**的同级节点（清单 007）：回收站 / 归档里的节点不参与。
+	// 否则一个被删掉的节点留下的巨大 sort_order 会把新节点顶到很后面，
+	// 看上去就像「新节点总落末尾」而不是「落在当前可见顺序的末尾」。
 	var maxOrder int
 	if err := s.db.Model(&model.KnowledgeNode{}).
-		Where("project_id = ? AND parent_id IS NOT DISTINCT FROM ?", projectID, in.ParentID).
+		Where("project_id = ? AND parent_id IS NOT DISTINCT FROM ? AND trashed_at IS NULL AND archived_at IS NULL",
+			projectID, in.ParentID).
 		Select("COALESCE(MAX(sort_order), -1)").Scan(&maxOrder).Error; err != nil {
 		return nil, err
 	}

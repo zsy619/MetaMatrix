@@ -292,7 +292,29 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := ensureProjectItemsOrderingSchema(gdb); err != nil {
 		log.Printf("ensureProjectItemsOrderingSchema warning: %v", err)
 	}
+	if err := ensureTreeSortPrefsSchema(gdb); err != nil {
+		log.Printf("ensureTreeSortPrefsSchema warning: %v", err)
+	}
 	log.Println("AutoMigrate OK: core_users, core_projects, kb_documents, kb_revisions, kb_content_blocks, kb_save_operations, core_backup_imports, media_categories, media_assets, media_references, core_password_reset_tokens")
+	return nil
+}
+
+// ensureTreeSortPrefsSchema 给目录树偏好表补「排序偏好」两列（清单 007）。
+//
+// 背景：排序偏好之前只存在浏览器 localStorage，换设备就没了；
+// 现在落到 kb_tree_prefs，跟着「用户 + 项目 + 知识库」走。
+//
+// 幂等：重复执行不会重复加列。
+func ensureTreeSortPrefsSchema(gdb *gorm.DB) error {
+	stmts := []string{
+		`ALTER TABLE kb_tree_prefs ADD COLUMN IF NOT EXISTS sort_mode varchar(16) NOT NULL DEFAULT 'tree'`,
+		`ALTER TABLE kb_tree_prefs ADD COLUMN IF NOT EXISTS mixed_order boolean NOT NULL DEFAULT false`,
+	}
+	for _, stmt := range stmts {
+		if err := gdb.Exec(stmt).Error; err != nil {
+			log.Printf("tree sort prefs schema skip/warn: %v (%s)", err, stmt)
+		}
+	}
 	return nil
 }
 
