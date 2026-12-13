@@ -32,6 +32,12 @@ const (
 // SetAIClient 注入 AI 客户端。没调用时所有能力走本地降级。
 func (s *KnowledgeService) SetAIClient(c *ai.Client) { s.ai = c }
 
+// AIEnabled 报告外部模型是否已配置。
+func (s *KnowledgeService) AIEnabled() bool { return s.ai != nil && s.ai.Enabled() }
+
+// AIClient 返回注入的 AI 客户端（调用前先检查 AIEnabled）。
+func (s *KnowledgeService) AIClient() *ai.Client { return s.ai }
+
 // aiMode 返回当前模式：ai 或 local。
 func (s *KnowledgeService) aiMode() string {
 	if s.ai != nil && s.ai.Enabled() {

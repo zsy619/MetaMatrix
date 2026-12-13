@@ -109,6 +109,13 @@ const routes = [
     meta: { scrollable: true, requiresAuth: true },
   },
   {
+    // AI 构建模式：对话 + 画布双栏演示流程。
+    path: '/ai-builder',
+    name: 'ai-builder',
+    component: () => import('../views/AiBuilderView.vue'),
+    meta: { scrollable: false, requiresAuth: true },
+  },
+  {
     // 节点画布：富文本节点 + 画布引用节点 + 连线。
     path: '/projects/:projectId/canvas/:canvasId',
     name: 'node-graph',

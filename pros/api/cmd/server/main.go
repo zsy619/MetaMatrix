@@ -114,6 +114,7 @@ func main() {
 	knSvc.SetPresenceStore(presenceStore)
 	log.Printf("MetaMatrix presence backend: %s (REDIS_URL empty or unreachable stays same-instance; redis is not document persistence)", presenceBackend)
 	knH := handler.NewKnowledgeHandler(knSvc, cfg.JWTSecret)
+	aiBuildH := handler.NewAiBuildHandler(knSvc)
 	collabH := handler.NewCollabHandler(service.NewCollabService(gdb, knSvc.PresenceStore()), cfg.JWTSecret)
 	collabH.SetBus(presenceBus)
 	auditH := handler.NewDocAuditHandler(service.NewDocAuditService(gdb), cfg.JWTSecret)
@@ -497,6 +498,11 @@ func main() {
 		baseGroup.DELETE("/views/:viewId", baseH.DeleteView)
 	}
 
+	// AI 构建模式：对话规划接口。
+	aiBuild := h.Group("/ai-builder", middleware.AuthRequired(cfg.JWTSecret))
+	{
+		aiBuild.POST("/plan", aiBuildH.Plan)
+	}
 	// 知识库目录树：挂在项目下的文档/文件夹组织。
 	knowledge := h.Group("/projects/:projectId/knowledge", middleware.AuthRequired(cfg.JWTSecret))
 	{

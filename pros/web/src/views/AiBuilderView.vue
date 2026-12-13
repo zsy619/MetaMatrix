@@ -1,0 +1,613 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import TgDialog from '../components/ui/TgDialog.vue'
+import { aiBuilderPlan, type AiBuildPlan } from '../api/aiBuilder'
+
+/* ---------------- 布局三形态 ---------------- */
+type LayoutMode = 'chat' | 'split' | 'canvas-full'
+const layoutMode = ref<LayoutMode>('split')
+const splitRatio = ref(42)
+const showSessions = ref(false)
+
+const dragState = reactive({ dragging: false })
+const shellRef = ref<HTMLElement | null>(null)
+const OVER_COLLAPSE = 4 // 拖过头阈值（%）
+
+function onDividerDown() {
+  dragState.dragging = true
+  const shell = shellRef.value
+  if (!shell) return
+  const rect = shell.getBoundingClientRect()
+  const move = (ev: MouseEvent) => {
+    const pct = ((ev.clientX - rect.left) / rect.width) * 100
+    splitRatio.value = Math.min(80, Math.max(0, pct))
+    if (pct < OVER_COLLAPSE - 2) shell.classList.add('over-left')
+    else if (pct > 96) shell.classList.add('over-right')
+    else shell.classList.remove('over-left', 'over-right')
+  }
+  const up = (ev: MouseEvent) => {
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', up)
+    dragState.dragging = false
+    shell.classList.remove('over-left', 'over-right')
+    const pct = ((ev.clientX - rect.left) / rect.width) * 100
+    if (pct < OVER_COLLAPSE) { layoutMode.value = 'canvas-full'; splitRatio.value = 42 }
+    else if (pct > 96) layoutMode.value = 'chat'
+  }
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', up)
+}
+
+function exitCanvasFull() { layoutMode.value = 'split' }
+function onEsc(e: KeyboardEvent) {
+  if (e.key === 'Escape' && layoutMode.value === 'canvas-full') exitCanvasFull()
+}
+onMounted(() => window.addEventListener('keydown', onEsc))
+onBeforeUnmount(() => window.removeEventListener('keydown', onEsc))
+
+/* ---------------- 构建阶段状态机 ---------------- */
+type Phase = 'idle' | 'thinking' | 'drafting' | 'drawing' | 'relating' | 'pages' | 'approval' | 'done'
+const phase = ref<Phase>('idle')
+const chatInput = ref('')
+const streamingText = ref('')
+const thinkingLines = ref<string[]>([])
+
+const suggestions = [
+  { icon: '📋', title: '合同审计系统', desc: '合同台账 + 审批流程 + 审计留痕' },
+  { icon: '🧾', title: '报销管理', desc: '报销单 + 多级审批 + 月度汇总' },
+  { icon: '👥', title: '客户跟进', desc: '客户档案 + 跟进记录 + 看板' },
+]
+
+interface TableItem { name: string; fields: string[]; status: 'pending' | 'drawing' | 'done' }
+const tables = reactive<TableItem[]>([])
+interface Cursor { id: string; kind: 'main' | 'sub'; x: number; y: number }
+const cursors = reactive<Cursor[]>([])
+
+let timers: number[] = []
+function clearTimers() { timers.forEach((t) => clearTimeout(t)); timers = [] }
+function later(fn: () => void, ms: number) { timers.push(window.setTimeout(fn, ms)) }
+
+const THINK_STEPS = [
+  '理解需求：提取实体与业务流程…',
+  '识别核心对象：合同、审批记录、审计日志',
+  '设计表结构与字段类型…',
+  '规划页面：列表页 / 表单页 / 审批视图',
+]
+
+function startBuild(prompt: string) {
+  if (!prompt.trim() || phase.value !== 'idle') return
+  userPrompt.value = prompt
+  phase.value = 'thinking'
+  thinkingLines.value = []
+  // 03: 调后端规划接口；失败时降级回内置演示脚本。
+  aiBuilderPlan(prompt)
+    .then((plan) => applyPlan(plan))
+    .catch(() => applyPlan(fallbackPlan(prompt)))
+}
+
+const userPrompt = ref('')
+
+// 降级规划：后端不可用时用，保持演示流程完整。
+function fallbackPlan(prompt: string): AiBuildPlan {
+  return {
+    mode: 'local',
+    plan: '我为你设计了「' + prompt + '」：\n\n核心表：contracts（合同台账）、approvals（审批记录）、audit_logs（审计日志）\n\n接下来我会在画布上把它们建出来，并连通审批关系。',
+    tables: [
+      { name: 'contracts 合同台账', fields: ['合同编号', '合同名称', '签订日期', '金额', '状态'] },
+      { name: 'approvals 审批记录', fields: ['单据', '审批人', '审批结果', '审批日期'] },
+      { name: 'audit_logs 审计日志', fields: ['操作人', '操作类型', '操作时间', '详情'] },
+    ],
+    thought: [...THINK_STEPS],
+  }
+}
+
+function applyPlan(plan: AiBuildPlan) {
+  // 03: 思考过程逐行流出。
+  const lines = plan.thought.length ? plan.thought : [...THINK_STEPS]
+  lines.forEach((line, i) => later(() => thinkingLines.value.push(line), 350 * (i + 1)))
+  later(() => { phase.value = 'drafting' }, 350 * (lines.length + 1))
+  const planText = plan.plan
+  let i = 0
+  const typeTimer = window.setInterval(() => {
+    streamingText.value = planText.slice(0, ++i)
+    if (i >= planText.length) {
+      clearInterval(typeTimer)
+      tables.splice(0, tables.length, ...plan.tables.slice(0, 3).map((t) => ({
+        name: t.name,
+        fields: [...t.fields],
+        status: 'pending' as const,
+      })))
+      later(() => {
+        phase.value = 'drawing'
+        cursors.push({ id: 'main', kind: 'main', x: 30, y: 40 })
+        drawSequentially()
+      }, 900)
+    }
+  }, 24)
+  timers.push(typeTimer as unknown as number)
+}
+
+function drawSequentially() {
+  for (let idx = 0; idx < 3; idx++) {
+    const idx2 = idx
+    later(() => {
+      const t = tables[idx2]
+      if (t) t.status = 'drawing'
+      if (idx2 > 0) cursors.push({ id: `sub-${idx2}`, kind: 'sub', x: 30 + idx2 * 18, y: 55 })
+    }, 1400 * idx2)
+    later(() => { const t = tables[idx2]; if (t) t.status = 'done' }, 1400 * (idx2 + 1) - 200)
+  }
+  later(() => { phase.value = 'relating' }, 1400 * 3 + 300)
+  later(() => { phase.value = 'pages' }, 1400 * 3 + 1600)
+  later(() => { phase.value = 'approval' }, 1400 * 3 + 2600)
+  later(() => { phase.value = 'done' }, 1400 * 3 + 3400)
+}
+
+function reset() {
+  clearTimers()
+  phase.value = 'idle'
+  streamingText.value = ''
+  thinkingLines.value = []
+  tables.splice(0, tables.length)
+  cursors.splice(0, cursors.length)
+  changes.splice(0, changes.length)
+}
+
+/* ---------------- 变更追踪（12~16） ---------------- */
+interface Change { id: number; target: string; field: string; by: 'me' | 'AI' }
+const changes = reactive<Change[]>([])
+let changeId = 0
+function addChange(target: string, field: string, by: 'me' | 'AI') {
+  changes.push({ id: ++changeId, target, field, by })
+}
+function changeOf(t: string, f: string) { return changes.find((c) => c.target === t && c.field === f) }
+
+/* 属性面板 */
+const selectedTable = ref<TableItem | null>(null)
+const selectedNode = ref<{ id: string; lane: number; name: string } | null>(null)
+const inspectorOpen = ref(false)
+function openTable(t: TableItem) { selectedTable.value = t; selectedNode.value = null; inspectorOpen.value = true }
+
+const newField = reactive({ name: '', type: '文本' })
+const FIELD_TYPES = ['文本', '数字', '日期', '选项', '人员']
+function addField() {
+  const t = selectedTable.value
+  if (!t || !newField.name.trim() || t.fields.includes(newField.name)) return
+  if (newField.name.includes('日期')) newField.type = '日期'
+  t.fields.push(newField.name)
+  addChange(t.name, newField.name, 'me')
+  newField.name = ''; newField.type = '文本'
+}
+function aiEditTable() {
+  const t = selectedTable.value
+  if (!t) return
+  const f = `备注${t.fields.length + 1}`
+  t.fields.push(f)
+  addChange(t.name, f, 'AI')
+}
+
+/* 审批泳道 */
+const lanes = ['发起', '审批', '完成'] as const
+interface FlowNode { id: string; lane: number; name: string }
+const nodes = reactive<FlowNode[]>([
+  { id: 'n1', lane: 0, name: '提交合同' }, { id: 'n2', lane: 0, name: '上传附件' },
+  { id: 'n3', lane: 1, name: '法务审批' }, { id: 'n4', lane: 1, name: '财务审批' },
+  { id: 'n5', lane: 2, name: '归档' },
+])
+function openNode(n: FlowNode) { selectedNode.value = n; selectedTable.value = null; inspectorOpen.value = true }
+
+/* 09: 拖节点边上的「+」连线 */
+interface FlowEdge { from: string; to: string }
+const edges = reactive<FlowEdge[]>([
+  { from: 'n1', to: 'n3' }, { from: 'n1', to: 'n4' }, { from: 'n2', to: 'n3' }, { from: 'n3', to: 'n5' }, { from: 'n4', to: 'n5' },
+])
+const linking = reactive({ active: false, from: '', x: 0, y: 0, hoverId: '' })
+const laneRef = ref<HTMLElement | null>(null)
+
+function nodeEl(id: string): HTMLElement | null {
+  if (!laneRef.value) return null
+  return laneRef.value.querySelector<HTMLElement>(`[data-node-id="${id}"]`)
+}
+function nodeCenter(id: string): { x: number; y: number } | null {
+  const el = nodeEl(id)
+  const host = laneRef.value
+  if (!el || !host) return null
+  const r = el.getBoundingClientRect()
+  const h = host.getBoundingClientRect()
+  // 换算到 SVG 容器内的局部坐标。
+  return { x: r.left + r.width / 2 - h.left, y: r.top + r.height / 2 - h.top }
+}
+function startLink(nodeId: string, e: MouseEvent) {
+  e.stopPropagation()
+  e.preventDefault()
+  linking.active = true
+  linking.from = nodeId
+  linking.x = e.clientX
+  linking.y = e.clientY
+  updateLinkPos(e)
+  window.addEventListener('mousemove', onLinkMove)
+  window.addEventListener('mouseup', onLinkEnd)
+}
+function updateLinkPos(e: MouseEvent) {
+  const host = laneRef.value
+  if (!host) return
+  const h = host.getBoundingClientRect()
+  linking.x = e.clientX - h.left
+  linking.y = e.clientY - h.top
+}
+function onLinkMove(e: MouseEvent) {
+  updateLinkPos(e)
+  const el = document.elementFromPoint(e.clientX, e.clientY)
+  const hit = el?.closest?.('[data-node-id]') as HTMLElement | null
+  linking.hoverId = hit?.dataset.nodeId ?? ''
+}
+function onLinkEnd(e: MouseEvent) {
+  window.removeEventListener('mousemove', onLinkMove)
+  window.removeEventListener('mouseup', onLinkEnd)
+  const el = document.elementFromPoint(e.clientX, e.clientY)
+  const hit = el?.closest?.('[data-node-id]') as HTMLElement | null
+  const to = hit?.dataset.nodeId ?? ''
+  if (linking.from && to && to !== linking.from && !edges.some((x) => x.from === linking.from && x.to === to)) {
+    edges.push({ from: linking.from, to })
+  }
+  linking.active = false
+  linking.from = ''
+  linking.hoverId = ''
+}
+function curve(a: { x: number; y: number }, b: { x: number; y: number }): string {
+  const mx = (a.x + b.x) / 2
+  return `M ${a.x} ${a.y} C ${mx} ${a.y}, ${mx} ${b.y}, ${b.x} ${b.y}`
+}
+const edgePaths = computed(() =>
+  edges
+    .map((e) => {
+      const p1 = nodeCenter(e.from)
+      const p2 = nodeCenter(e.to)
+      return p1 && p2 ? { key: `${e.from}-${e.to}`, d: curve(p1, p2) } : null
+    })
+    .filter((e): e is { key: string; d: string } => !!e),
+)
+const linkPreview = computed(() => {
+  if (!linking.active || !linking.from) return ''
+  const p1 = nodeCenter(linking.from)
+  if (!p1) return ''
+  return curve(p1, { x: linking.x, y: linking.y })
+})
+
+const buildDialog = ref(false)
+function confirmBuild() { buildDialog.value = false; reset() }
+
+const progressPct = computed(() => {
+  const m: Record<Phase, number> = { idle: 0, thinking: 8, drafting: 20, drawing: 45, relating: 60, pages: 75, approval: 88, done: 100 }
+  return m[phase.value]
+})
+const phaseLabel = computed(() => {
+  const m: Record<Phase, string> = { idle: '待开始', thinking: '思考中', drafting: '撰写方案', drawing: '绘制表结构', relating: '连接关系', pages: '搭建页面', approval: '设计审批流', done: '构建完成' }
+  return m[phase.value]
+})
+const canvasVisible = computed(() => layoutMode.value !== 'chat')
+</script>
+
+<template>
+  <div class="ab-shell" ref="shellRef" :class="{ dragging: dragState.dragging }">
+    <!-- 22: 会话列表 -->
+    <aside v-show="showSessions" class="ab-sessions">
+      <div class="ab-sessions-title">会话</div>
+      <button class="ab-session-item is-active"><span class="dot" />合同审计系统</button>
+      <button class="ab-session-item">报销管理</button>
+      <button class="ab-session-item">客户跟进</button>
+    </aside>
+
+    <!-- 对话栏 -->
+    <section v-if="layoutMode !== 'canvas-full'" class="ab-chat" :style="{ width: layoutMode === 'split' ? splitRatio + '%' : '100%' }">
+      <header class="ab-chat-head">
+        <button class="ab-icon-btn" title="会话列表" @click="showSessions = !showSessions">☰</button>
+        <strong>AI 构建模式</strong>
+        <span class="ab-phase-chip">{{ phaseLabel }}</span>
+        <button v-if="phase === 'done'" class="ab-btn-primary" @click="buildDialog = true">构建应用</button>
+        <button v-else-if="phase !== 'idle'" class="ab-btn-ghost" @click="reset">重新开始</button>
+      </header>
+
+      <div class="ab-chat-body">
+        <template v-if="phase === 'idle'">
+          <div class="ab-hello">
+            <div class="ab-hello-title">你想构建什么应用？</div>
+            <div class="ab-hello-sub">描述需求，我来设计表结构、页面和审批流程</div>
+            <div class="ab-suggestion-list">
+              <button v-for="s in suggestions" :key="s.title" class="ab-suggestion" @click="startBuild(s.title + '：' + s.desc)">
+                <span class="s-icon">{{ s.icon }}</span>
+                <span><strong>{{ s.title }}</strong><br /><small>{{ s.desc }}</small></span>
+              </button>
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <div class="ab-msg user">{{ userPrompt }}</div>
+          <div v-if="thinkingLines.length" class="ab-thinking">
+            <div v-for="(l, i) in thinkingLines" :key="i" class="think-line">· {{ l }}</div>
+          </div>
+          <div v-if="streamingText" class="ab-msg ai">{{ streamingText }}<span class="caret" /></div>
+          <!-- 06: 表清单 -->
+          <div v-if="tables.length" class="ab-tables">
+            <div v-for="t in tables" :key="t.name" class="ab-table-row" :class="'st-' + t.status" @click="t.status === 'done' && openTable(t)">
+              <span class="st-icon">
+                <span v-if="t.status === 'pending'">○</span>
+                <span v-else-if="t.status === 'drawing'" class="st-spin" />
+                <span v-else class="st-done">✓</span>
+              </span>
+              <span class="st-name">{{ t.name }}</span>
+              <small class="st-count">{{ t.fields.length }} 字段</small>
+            </div>
+          </div>
+          <!-- 10: 完成后收起过程成一行 -->
+          <div v-if="phase === 'done'" class="ab-collapse">
+            <details>
+              <summary>构建过程（思考 4 步 · 画 3 张表 · 连 2 组关系 · 搭 2 个页面 · 审批流 5 节点）</summary>
+              <div class="ab-collapse-body">
+                <div v-for="(l, i) in thinkingLines" :key="'c' + i" class="think-line">· {{ l }}</div>
+              </div>
+            </details>
+            <div class="ab-result-cards">
+              <button v-for="t in tables" :key="'r' + t.name" class="ab-result-card" @click="openTable(t)">📋 {{ t.name }}</button>
+              <button class="ab-result-card" @click="openNode(nodes[2])">🧭 审批流程（5 节点）</button>
+              <button class="ab-result-card">📄 合同列表页</button>
+              <button class="ab-result-card">📝 合同表单页</button>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <footer class="ab-input-area">
+        <span v-if="changes.length" class="ab-change-chip">🌿 {{ changes.length }} 处改动</span>
+        <span
+          v-if="selectedTable"
+          class="ab-ref-chip"
+          title="当前引用的表"
+        >📋 {{ selectedTable.name }}<button class="chip-x" @click="selectedTable = null">×</button></span>
+        <input
+          v-model="chatInput"
+          class="ab-input"
+          :placeholder="phase === 'idle' ? '例如：帮我搭一个合同审计系统' : '继续对话，或选中画布元素后输入…'"
+          @keydown.enter="startBuild(chatInput); chatInput = ''"
+        />
+        <button class="ab-btn-primary" :disabled="phase !== 'idle'" @click="startBuild(chatInput); chatInput = ''">发送</button>
+      </footer>
+    </section>
+
+    <!-- 分隔线（17/18/20） -->
+    <div v-if="layoutMode === 'split'" class="ab-divider" @mousedown.prevent="onDividerDown" />
+
+    <!-- 画布栏 -->
+    <section v-if="canvasVisible" class="ab-canvas">
+      <header v-if="layoutMode === 'canvas-full'" class="ab-canvas-head">
+        <button class="ab-btn-ghost" @click="exitCanvasFull">‹ 对话</button>
+        <span class="ab-phase-chip">{{ phaseLabel }} · {{ progressPct }}%</span>
+      </header>
+
+      <div v-if="phase === 'idle'" class="ab-canvas-empty">画布将在这里出现</div>
+
+      <div v-else class="ab-canvas-body" @click="selectedTable = null; selectedNode = null">
+        <!-- 表节点 -->
+        <div
+          v-for="(t, idx) in tables" :key="'cv' + t.name"
+          class="ab-table-node"
+          :class="{ 'is-drawing': t.status === 'drawing', 'is-selected': selectedTable === t }"
+          :style="{ left: 6 + idx * 24 + '%', top: 14 + (idx % 2) * 32 + '%' }"
+          @click.stop="openTable(t)"
+        >
+          <div class="tn-head">{{ t.name }}</div>
+          <div v-for="f in t.fields" :key="f" class="tn-field" :class="{ 'is-new': !!changeOf(t.name, f) }">
+            {{ f }}
+            <em v-if="changeOf(t.name, f)" class="tg-badge">{{ changeOf(t.name, f)!.by === 'AI' ? 'AI' : '我' }}</em>
+          </div>
+        </div>
+        <!-- 07: 关系连线 -->
+        <svg class="ab-relations" v-if="['relating','pages','approval','done'].includes(phase)">
+          <line class="rel" x1="26%" y1="26%" x2="52%" y2="44%" />
+          <line class="rel rel2" x1="52%" y1="44%" x2="78%" y2="26%" />
+        </svg>
+        <!-- 04/05: 光标 -->
+        <span v-for="c in cursors" :key="c.id" class="ab-cursor" :class="'c-' + c.kind" :style="{ left: c.x + '%', top: c.y + '%' }">
+          <span class="cur-dot" /><span class="cur-tag">{{ c.kind === 'main' ? 'AI 主光标' : 'AI' }}</span>
+        </span>
+
+        <!-- 08: 页面搭建 -->
+        <div v-if="['pages','approval','done'].includes(phase)" class="ab-pages">
+          <div class="ab-page-card"><span class="pg-cursor" />📄 合同列表页 <small>搭建中…</small></div>
+          <div class="ab-page-card"><span class="pg-cursor pg-cursor2" />📝 合同表单页 <small>搭建中…</small></div>
+        </div>
+
+        <!-- 09/11: 审批泳道 -->
+        <div v-if="['approval','done'].includes(phase)" class="ab-swimlanes" @click.stop ref="laneRef">
+          <svg class="flow-edges">
+            <path v-for="e in edgePaths" :key="e.key" :d="e.d" class="flow-edge" />
+            <path v-if="linkPreview" :d="linkPreview" class="flow-edge flow-edge-preview" />
+          </svg>
+          <div v-for="(lane, li) in lanes" :key="lane" class="lane">
+            <div class="lane-title">{{ lane }}</div>
+            <button
+              v-for="n in nodes.filter((x) => x.lane === li)" :key="n.id"
+              class="lane-node" :class="{ 'is-selected': selectedNode === n, 'is-link-target': linking.hoverId === n.id }"
+              :data-node-id="n.id"
+              @click.stop="openNode(n)"
+            >{{ n.name }}<span class="node-plus" title="拖动到另一个节点以连线" @mousedown="startLink(n.id, $event)">+</span></button>
+          </div>
+        </div>
+
+        <!-- 14: 右上角改动徽标 -->
+        <div v-if="changes.length" class="ab-change-badge">🌿 {{ changes.length }} 处改动（构建时一起生效）</div>
+      </div>
+
+      <!-- 21: 收起后的小标签 -->
+      <button v-if="layoutMode === 'chat'" class="ab-canvas-tab" @click="layoutMode = 'split'">‹ 画布</button>
+    </section>
+
+    <!-- 属性面板 / 节点设置（11/12/13/16） -->
+    <TgDialog v-model="inspectorOpen" :title="selectedTable ? '表属性 · ' + selectedTable.name : selectedNode ? '节点设置 · ' + selectedNode.name : ''" width="440px">
+      <div v-if="selectedTable" class="inspector">
+        <div v-for="f in selectedTable.fields" :key="f" class="ins-field" :class="{ 'is-new': !!changeOf(selectedTable!.name, f) }">
+          {{ f }}
+        </div>
+        <div class="ins-add">
+          <input v-model="newField.name" class="ab-input" placeholder="新字段名（含「日期」自动识别）" @keydown.enter="addField" />
+          <select v-model="newField.type" class="ab-select">
+            <option v-for="ty in FIELD_TYPES" :key="ty">{{ ty }}</option>
+          </select>
+          <button class="ab-btn-primary" @click="addField">添加</button>
+        </div>
+        <button class="ab-btn-ghost" @click="aiEditTable">让 AI 补充建议字段</button>
+      </div>
+      <div v-else-if="selectedNode" class="inspector">
+        <div class="ins-row"><label>节点名称</label><input class="ab-input" :value="selectedNode.name" /></div>
+        <div class="ins-row"><label>处理人</label><select class="ab-select"><option>发起人</option><option>法务组</option><option>财务组</option><option>系统</option></select></div>
+        <div class="ins-row"><label>时限</label><input class="ab-input" value="3 天" /></div>
+      </div>
+    </TgDialog>
+
+    <!-- 23: 构建确认 -->
+    <TgDialog v-model="buildDialog" title="构建应用" width="380px">
+      <p class="bd-line">将把全部改动一次性生效：</p>
+      <ul class="bd-list">
+        <li>3 张表（含 {{ changes.length }} 处改动）</li>
+        <li>2 个页面（列表页 + 表单页）</li>
+        <li>审批流程 5 节点</li>
+      </ul>
+      <template #footer>
+        <button class="ab-btn-ghost" @click="buildDialog = false">取消</button>
+        <button class="ab-btn-primary" @click="confirmBuild">开始构建</button>
+      </template>
+    </TgDialog>
+  </div>
+</template>
+
+<style scoped>
+.ab-shell { position: relative; display: flex; height: 100vh; overflow: hidden; background: #fff; }
+
+.ab-sessions { width: 220px; flex-shrink: 0; border-right: 1px solid rgba(15,23,42,.08); padding: 12px; animation: slidein .16s cubic-bezier(.2,.8,.3,1); }
+@keyframes slidein { from { opacity: 0; margin-left: -220px; } }
+.ab-sessions-title { font-size: 12px; color: #64748b; margin-bottom: 8px; }
+.ab-session-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--tg-radius-sm); border: none; background: transparent; cursor: pointer; font-size: 13px; }
+.ab-session-item:hover { background: rgba(15,23,42,.05); }
+.ab-session-item.is-active { background: var(--tg-blue-soft); color: var(--tg-blue); }
+.ab-session-item .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+.ab-chat { display: flex; flex-direction: column; min-width: 0; }
+.ab-chat-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid rgba(15,23,42,.08); }
+.ab-chat-head strong { font-size: 14px; }
+.ab-icon-btn { width: 28px; height: 28px; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-sm); background: #fff; cursor: pointer; }
+.ab-phase-chip { font-size: 12px; color: var(--tg-blue); background: var(--tg-blue-soft); border-radius: var(--tg-radius-pill); padding: 2px 10px; }
+.ab-chat-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.ab-hello-title { font-size: 20px; font-weight: 600; }
+.ab-hello-sub { color: #64748b; font-size: 13px; margin: 4px 0 16px; }
+.ab-suggestion-list { display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+.s-icon { font-size: 20px; }
+.ab-suggestion { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: var(--tg-radius-md); border: 1px solid rgba(15,23,42,.1); background: #fff; cursor: pointer; text-align: left; font-size: 13.5px; transition: border-color .16s cubic-bezier(.2,.8,.3,1), box-shadow .16s, transform .16s; }
+.ab-suggestion:hover { border-color: var(--tg-blue); box-shadow: 0 4px 16px rgba(51,144,236,.15); transform: translateY(-1px); }
+.ab-suggestion small { color: #64748b; }
+.ab-msg { padding: 10px 14px; border-radius: var(--tg-radius-md); max-width: 85%; white-space: pre-wrap; font-size: 13.5px; line-height: 1.6; }
+.ab-msg.user { align-self: flex-end; background: var(--tg-blue); color: #fff; }
+.ab-msg.ai { align-self: flex-start; background: rgba(15,23,42,.04); }
+.caret { display: inline-block; width: 2px; height: 1em; background: var(--tg-blue); vertical-align: text-bottom; animation: blink 1s steps(2) infinite; margin-left: 2px; }
+@keyframes blink { 50% { opacity: 0; } }
+.ab-thinking { align-self: flex-start; padding: 6px 12px; border-left: 2px solid var(--tg-blue-soft); color: #64748b; font-size: 12.5px; }
+.think-line { animation: fadein .3s ease; }
+@keyframes fadein { from { opacity: 0; transform: translateY(3px); } }
+
+.ab-tables { align-self: stretch; border: 1px solid rgba(15,23,42,.1); border-radius: var(--tg-radius-md); overflow: hidden; }
+.ab-table-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid rgba(15,23,42,.06); cursor: pointer; font-size: 13px; }
+.ab-table-row:last-child { border-bottom: none; }
+.ab-table-row:hover { background: rgba(15,23,42,.03); }
+.st-spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--tg-blue-soft); border-top-color: var(--tg-blue); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.st-done { color: #22a55e; font-weight: 700; }
+.st-count { margin-left: auto; color: #94a3b8; }
+
+.ab-collapse summary { cursor: pointer; font-size: 12.5px; color: #64748b; }
+.ab-collapse-body { padding: 6px 0 0 12px; }
+.ab-result-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.ab-result-card { padding: 12px; border-radius: var(--tg-radius-md); border: 1px solid rgba(15,23,42,.1); background: #fff; cursor: pointer; text-align: left; font-size: 13px; }
+.ab-result-card:hover { border-color: var(--tg-blue); }
+
+.ab-input-area { display: flex; gap: 8px; align-items: center; padding: 12px 14px; border-top: 1px solid rgba(15,23,42,.08); }
+.ab-input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: var(--tg-radius-md); border: 1px solid rgba(15,23,42,.14); background: #fff; font-size: 13.5px; outline: none; }
+.ab-input:focus { border-color: var(--tg-blue); box-shadow: 0 0 0 3px var(--tg-blue-soft); }
+.ab-select { height: 36px; border-radius: var(--tg-radius-md); border: 1px solid rgba(15,23,42,.14); padding: 0 8px; background: #fff; }
+.ab-btn-primary { height: 36px; padding: 0 16px; border-radius: var(--tg-radius-md); border: none; background: var(--tg-blue); color: #fff; cursor: pointer; font-size: 13.5px; min-width: 72px; flex-shrink: 0; }
+.ab-btn-primary:hover { background: var(--tg-blue-hover); }
+.ab-btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+.ab-btn-ghost { height: 36px; padding: 0 16px; border-radius: var(--tg-radius-md); border: 1px solid rgba(15,23,42,.14); background: #fff; cursor: pointer; font-size: 13.5px; }
+.ab-change-chip { font-size: 12px; color: #16a34a; background: rgba(34,165,94,.1); border-radius: var(--tg-radius-pill); padding: 3px 10px; white-space: nowrap; flex-shrink: 0; }
+
+.ab-divider { width: 5px; cursor: col-resize; background: transparent; position: relative; flex-shrink: 0; }
+.ab-divider::after { content: ''; position: absolute; inset: 0 2px; border-radius: 3px; transition: background .16s; }
+.ab-divider:hover::after, .dragging .ab-divider::after { background: var(--tg-blue); }
+
+.ab-canvas { flex: 1; position: relative; min-width: 0; background: rgba(15,23,42,.02); }
+.ab-canvas-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid rgba(15,23,42,.08); }
+.ab-canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; color: #94a3b8; font-size: 14px; }
+.ab-canvas-body { position: absolute; inset: 0; }
+.ab-table-node { position: absolute; min-width: 180px; background: #fff; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-md); box-shadow: 0 8px 24px rgba(15,23,42,.08); font-size: 12.5px; overflow: hidden; animation: nodein .3s cubic-bezier(.2,.8,.3,1); cursor: pointer; }
+@keyframes nodein { from { opacity: 0; transform: translateY(8px) scale(.97); } }
+.ab-table-node.is-selected { border-color: var(--tg-blue); box-shadow: 0 0 0 3px var(--tg-blue-soft); }
+.tn-head { padding: 8px 12px; background: rgba(51,144,236,.08); font-weight: 600; }
+.tn-field { padding: 6px 12px; border-top: 1px solid rgba(15,23,42,.05); position: relative; }
+.tn-field.is-new { background: rgba(34,165,94,.12); color: #15803d; }
+.tg-badge { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 10px; background: #16a34a; color: #fff; border-radius: 4px; padding: 1px 5px; }
+.ab-table-node.is-drawing { animation: pulse 1s ease infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px var(--tg-blue-soft); } }
+
+.ab-relations { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.rel { stroke: var(--tg-blue); stroke-width: 2; fill: none; stroke-dasharray: 400; stroke-dashoffset: 400; animation: drawline 1s cubic-bezier(.2,.8,.3,1) forwards; }
+.rel2 { animation-delay: .5s; }
+@keyframes drawline { to { stroke-dashoffset: 0; } }
+
+.ab-cursor { position: absolute; z-index: 5; display: flex; align-items: center; gap: 4px; animation: cursorin .5s cubic-bezier(.2,.8,.3,1); pointer-events: none; }
+@keyframes cursorin { from { transform: translate(-60vw, -40vh); } }
+.cur-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--tg-blue); box-shadow: 0 0 0 4px var(--tg-blue-soft); }
+.cur-tag { font-size: 10px; background: var(--tg-blue); color: #fff; border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
+.ab-cursor.c-sub .cur-dot { width: 9px; height: 9px; background: #7c3aed; box-shadow: 0 0 0 3px rgba(124,58,237,.15); }
+.ab-cursor.c-sub .cur-tag { background: #7c3aed; }
+
+.ab-pages { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 10px; }
+.ab-page-card { background: #fff; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-md); padding: 10px 14px; font-size: 12.5px; box-shadow: 0 8px 24px rgba(15,23,42,.08); animation: nodein .4s cubic-bezier(.2,.8,.3,1); display: flex; gap: 8px; align-items: center; }
+.ab-page-card small { color: #94a3b8; }
+.pg-cursor { width: 8px; height: 8px; border-radius: 50%; background: var(--tg-blue); animation: pulse 1.2s ease infinite; }
+.pg-cursor2 { background: #7c3aed; animation-delay: .4s; }
+
+.ab-swimlanes { position: absolute; left: 4%; right: 4%; bottom: 70px; display: flex; gap: 10px; animation: nodein .4s cubic-bezier(.2,.8,.3,1); }
+.lane { flex: 1; position: relative; z-index: 1; background: rgba(255,255,255,.7); border: 1px dashed rgba(15,23,42,.15); border-radius: var(--tg-radius-md); padding: 10px; min-height: 110px; }
+.lane-title { font-size: 12px; font-weight: 600; color: #64748b; margin-bottom: 8px; }
+.lane-node { position: relative; display: block; width: 100%; margin-bottom: 8px; padding: 8px 10px; border-radius: var(--tg-radius-sm); border: 1px solid rgba(15,23,42,.12); background: #fff; cursor: pointer; font-size: 12.5px; text-align: left; }
+.lane-node.is-selected { border-color: var(--tg-blue); box-shadow: 0 0 0 3px var(--tg-blue-soft); }
+.node-plus { position: absolute; right: -9px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid var(--tg-blue); color: var(--tg-blue); font-size: 12px; line-height: 16px; text-align: center; cursor: crosshair; user-select: none; }
+.node-plus:hover { background: var(--tg-blue); color: #fff; }
+.lane-node.is-link-target { border-color: var(--tg-blue); box-shadow: 0 0 0 3px var(--tg-blue-soft); }
+.flow-edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 0; }
+.flow-edge { fill: none; stroke: var(--tg-blue); stroke-width: 2; stroke-dasharray: 6 4; opacity: .75; }
+.flow-edge-preview { stroke-dasharray: 4 4; opacity: .9; }
+
+.ab-change-badge { position: absolute; top: 12px; right: 12px; z-index: 6; background: #fff; border: 1px solid rgba(34,165,94,.4); color: #16a34a; border-radius: var(--tg-radius-pill); padding: 5px 12px; font-size: 12.5px; box-shadow: 0 4px 16px rgba(15,23,42,.08); }
+
+.ab-canvas-tab { position: absolute; right: 0; top: 50%; transform: translateY(-50%); writing-mode: vertical-rl; padding: 14px 6px; border-radius: var(--tg-radius-md) 0 0 var(--tg-radius-md); border: 1px solid rgba(15,23,42,.12); border-right: none; background: #fff; cursor: pointer; font-size: 13px; box-shadow: -4px 0 16px rgba(15,23,42,.08); }
+.ab-canvas-tab:hover { color: var(--tg-blue); }
+
+.inspector { display: flex; flex-direction: column; gap: 10px; }
+.ins-field { padding: 8px 12px; border-radius: var(--tg-radius-sm); background: rgba(15,23,42,.03); font-size: 13px; }
+.ins-field.is-new { background: rgba(34,165,94,.12); color: #15803d; }
+.ins-add { display: flex; gap: 8px; }
+.ins-add .ab-input { height: 32px; font-size: 12.5px; }
+.ins-add .ab-btn-primary { height: 32px; min-width: 56px; }
+.ins-row { display: flex; align-items: center; gap: 10px; }
+.ins-row label { width: 64px; font-size: 13px; color: #64748b; flex-shrink: 0; }
+.ins-row .ab-input, .ins-row .ab-select { flex: 1; }
+
+.ab-ref-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tg-blue); background: var(--tg-blue-soft); border-radius: var(--tg-radius-pill); padding: 4px 10px; white-space: nowrap; flex-shrink: 0; }
+.chip-x { border: none; background: transparent; color: inherit; cursor: pointer; font-size: 13px; line-height: 1; padding: 0; }
+
+.bd-line { margin: 0 0 8px; font-size: 13.5px; }
+.bd-list { margin: 0 0 8px 18px; font-size: 13.5px; line-height: 1.8; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ab-shell *, .ab-shell *::before, .ab-shell *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+</style>
