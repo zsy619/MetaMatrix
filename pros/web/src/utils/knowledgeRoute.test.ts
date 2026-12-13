@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  KB_SPLIT_QUERY_KEY,
   buildCanvasOpenLocation,
   buildKnowledgeNodeOpenQuery,
   clearKnowledgeNodeOpenQuery,
   keepKnowledgeSpace,
+  parseKbSplitQuery,
   parseKnowledgeNodeOpenQuery,
   resolveCanvasTemplateParam,
+  withKbSplitQuery,
 } from './knowledgeRoute'
 
 describe('知识库路由', () => {
@@ -78,5 +81,41 @@ describe('结构化节点深链 round-trip（条 98）', () => {
       expect(parseKnowledgeNodeOpenQuery(q)).toEqual({ nodeId: 'n-' + nt, nodeType: nt })
       expect(clearKnowledgeNodeOpenQuery(q, 's1')).toEqual({ space: 's1' })
     }
+  })
+})
+
+describe('分屏深链（清单 004）', () => {
+  it('参数 key 是 split', () => {
+    expect(KB_SPLIT_QUERY_KEY).toBe('split')
+  })
+
+  it('解析出分屏文档 id', () => {
+    expect(parseKbSplitQuery({ split: 'doc-1' })).toBe('doc-1')
+    expect(parseKbSplitQuery({ split: ['doc-2', 'doc-3'] })).toBe('doc-2')
+  })
+
+  it('没有或空白时返回空串', () => {
+    expect(parseKbSplitQuery({})).toBe('')
+    expect(parseKbSplitQuery({ split: '  ' })).toBe('')
+    expect(parseKbSplitQuery({ split: [] })).toBe('')
+  })
+
+  it('写入时保留其它参数与知识库', () => {
+    const next = withKbSplitQuery({ space: 's1', node: 'n1' }, 's2', 'doc-1')
+    expect(next.split).toBe('doc-1')
+    expect(next.space).toBe('s2')
+    expect(next.node).toBe('n1')
+  })
+
+  it('关闭时是删 key 而不是置空串（空串会被 vue-router 写进 URL）', () => {
+    const next = withKbSplitQuery({ split: 'doc-1', space: 's1' }, 's1', '')
+    expect('split' in next).toBe(false)
+    expect(next.space).toBe('s1')
+  })
+
+  it('空值参数不会被带过去', () => {
+    const next = withKbSplitQuery({ space: '', other: '' }, 's1', 'doc-1')
+    expect(next.other).toBeUndefined()
+    expect(next.space).toBe('s1')
   })
 })

@@ -24,7 +24,9 @@ import {
   buildKnowledgeNodeOpenQuery,
   clearKnowledgeNodeOpenQuery,
   keepKnowledgeSpace,
+  parseKbSplitQuery,
   parseKnowledgeNodeOpenQuery,
+  withKbSplitQuery,
 } from '../utils/knowledgeRoute'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -44,7 +46,58 @@ const route = useRoute()
 const router = useRouter()
 
 const projectId = computed(() => String(route.params.projectId ?? ''))
+/**
+ * 分屏并排编辑两篇文档（清单 004）。
+ *
+ * 清单描述是「单编辑区，切文档即替换」，与现状不符：分屏早就有了（树右键菜单
+ * 「分屏」→ emit split-doc），但有两个真缺口：
+ *   1. 分屏文档只存在内存 ref 里，刷新就没了；
+ *   2. 分屏的 DocView 堆在主区**下方**（纵向），不是并排。
+ * 这里把状态提到路由（?split=<documentId>）里，并改成左右并排。
+ */
 const splitDocumentId = ref('')
+const splitRatio = ref(52)
+
+/** 从路由同步分屏文档：刷新 / 分享链接都能还原。 */
+watch(
+  () => route.query.split,
+  (raw) => {
+    const id = parseKbSplitQuery(route.query)
+    if (id) splitDocumentId.value = id
+    else if (!raw) splitDocumentId.value = ''
+  },
+  { immediate: true },
+)
+
+/** 分屏栏宽度：拖动结束时落盘，刷新回到同一位置。 */
+function onSplitResizeEnd(_index: number, sizes: number[]) {
+  const width = sizes?.[0]
+  if (typeof width !== 'number') return
+  splitRatio.value = width
+}
+
+/** 打开分屏（右栏）：写路由，刷新不丢。 */
+function openSplitDoc(documentId: string) {
+  if (!documentId) return
+  splitDocumentId.value = documentId
+  showHome.value = false
+  mainTab.value = 'doc'
+  void router.replace({
+    name: 'knowledge-doc',
+    params: { projectId: projectId.value, documentId: activeDocumentId.value || '' },
+    query: withKbSplitQuery(route.query, currentSpaceId.value, documentId),
+  })
+}
+
+/** 关闭分屏：清掉路由参数。 */
+function closeSplitDoc() {
+  splitDocumentId.value = ''
+  void router.replace({
+    name: 'knowledge-doc',
+    params: { projectId: projectId.value, documentId: activeDocumentId.value || '' },
+    query: withKbSplitQuery(route.query, currentSpaceId.value, ''),
+  })
+}
 
 // ────────────────────────────────────────────────────────────────
 // 条 003：知识库内的前进 / 后退导航栈。
@@ -691,11 +744,141 @@ loadSpaces()
           @node-meta="onTreeNodeMeta"
           @home="openHome"
           @graph="openGraph"
-          @split-doc="(id: string) => { splitDocumentId = id; showHome = false; mainTab = 'doc' }"
+          @split-doc="(id: string) => openSplitDoc(id)"
         />
       </el-splitter-panel>
       <el-splitter-panel :min="360">
-        <main class="kn-main">
+        <!-- 分屏时主区拆成左右两栏（清单 004）：左栏当前文档，右栏对照文档。 -->
+        <el-splitter
+          v-if="splitDocumentId && splitDocumentId !== activeDocumentId"
+          class="kn-layout kn-layout--split"
+          @resize-end="onSplitResizeEnd"
+        >
+          <el-splitter-panel :size="splitRatio" :min="320">
+            <main class="kn-main">
+              <div class="kn-main__tabs">
+                <el-radio-group v-model="mainTab" size="small">
+                  <el-radio-button value="home" @click="openHome()">
+                    <el-icon class="kn-main__tab-icon"><Odometer /></el-icon>概览
+                  </el-radio-button>
+                  <el-radio-button value="doc" @click="showHome = false">
+                    <el-icon class="kn-main__tab-icon"><Document /></el-icon>内容
+                  </el-radio-button>
+                  <el-radio-button value="graph">
+                    <el-icon class="kn-main__tab-icon"><Share /></el-icon>图谱
+                  </el-radio-button>
+                </el-radio-group>
+                <span class="kn-split-hint">分屏对照中</span>
+              </div>
+              <KnowledgeGraph
+                v-if="mainTab === 'graph'"
+                ref="graphRef"
+                :project-id="projectId"
+                :space-id="currentSpaceId"
+                @open-node="openDocById"
+                @search-title="onGraphSearchTitle"
+              />
+              <BaseEngineView
+                v-else-if="structuredNode && structuredNode.nodeType === 'sheet'"
+                :key="structuredNode.id"
+                :project-id="projectId"
+                :node-id="structuredNode.id"
+                :title="structuredNode.title"
+                @open-doc="openKnowledgeNodeById"
+              />
+              <MindmapEditor
+                v-else-if="structuredNode && structuredNode.nodeType === 'mindmap'"
+                :key="structuredNode.id"
+                :project-id="projectId"
+                :node-id="structuredNode.id"
+              />
+              <AttachmentPanel
+                v-else-if="attachmentNode"
+                :key="attachmentNode.id"
+                :project-id="projectId"
+                :node="attachmentNode"
+              />
+              <CanvasPanel
+                v-else-if="canvasNode"
+                ref="canvasPanelRef"
+                :key="canvasNode.id"
+                :document-id="canvasNode.documentId ?? ''"
+                :template-id="(canvasNode.documentTemplateId || canvasNode.documentCanvasType || '').replace(/_/g, '-')"
+                :icon="canvasNode.icon"
+                @saved="(title) => onCanvasSaved(canvasNode!, title)"
+                @icon-change="(icon) => setCanvasIcon(canvasNode!, icon)"
+                @open-full="openCanvasFull(canvasNode!)"
+              />
+              <FolderPanel
+                v-else-if="folderView && !showHome"
+                :key="folderView.folder.id"
+                :folder="folderView.folder"
+                :children="folderView.children"
+                @open="openFolderChild"
+                @back="openHome"
+                @create="createInFolder"
+                @import-files="importInFolder"
+              />
+              <DocView
+                v-else-if="activeDocumentId && !showHome"
+                ref="docViewRef"
+                :viewer-can-comment="viewerCanComment"
+                :can-edit="canEditTree"
+                :compact="true"
+                :key="activeDocumentId"
+                :document-id="activeDocumentId"
+                :project-id="projectId"
+                :icon="treeRef?.docIcon(activeDocumentId)"
+                :editor-template="pendingEditorTemplate"
+                :locked="treeRef?.nodeOf(activeDocumentId)?.locked"
+                :breadcrumb="treeRef?.pathOf(activeDocumentId) ?? []"
+                :node-id="treeRef?.nodeOf(activeDocumentId)?.id"
+                @back="backToTree"
+                @open-related="openDocById"
+                @open-sheet-node="openSheetFromEmbed"
+                @open-node="openKnowledgeNodeById"
+                @title-change="(title) => treeRef?.setDocTitle(activeDocumentId, title)"
+                @locate="(nodeId) => treeRef?.revealInTree(nodeId)"
+                @icon-change="(icon) => treeRef?.setDocIcon(activeDocumentId, icon)"
+                @editor-template-applied="pendingEditorTemplate = ''"
+              />
+              <SpaceHome
+                v-else
+                :project-id="projectId"
+                :space-id="currentSpaceId"
+                @open-doc="openDocById"
+              />
+            </main>
+          </el-splitter-panel>
+          <el-splitter-panel :min="320">
+            <div class="kn-split">
+              <div class="kn-split__head">
+                <span class="kn-split__label">对照文档</span>
+                <button
+                  type="button"
+                  class="kn-split__close"
+                  title="关闭分屏"
+                  aria-label="关闭分屏"
+                  @click="closeSplitDoc"
+                >×</button>
+              </div>
+              <DocView
+                :key="`split-${splitDocumentId}`"
+                class="kn-split__doc"
+                :document-id="splitDocumentId"
+                :project-id="projectId"
+                :can-edit="canEditTree"
+                :viewer-can-comment="viewerCanComment"
+                :compact="true"
+                :icon="treeRef?.docIcon(splitDocumentId)"
+                :locked="treeRef?.nodeOf(splitDocumentId)?.locked"
+                @back="closeSplitDoc"
+                @open-related="openDocById"
+              />
+            </div>
+          </el-splitter-panel>
+        </el-splitter>
+        <main v-else class="kn-main">
           <div class="kn-main__tabs">
             <el-radio-group v-model="mainTab" size="small">
               <el-radio-button value="home" @click="openHome()">
@@ -785,17 +968,6 @@ loadSpaces()
             :project-id="projectId"
             :space-id="currentSpaceId"
             @open-doc="openDocById"
-          />
-          <!-- split DocView outside main v-else-if chain -->
-          <DocView
-            v-if="splitDocumentId && splitDocumentId !== activeDocumentId"
-            :key="`split-${splitDocumentId}`"
-            :document-id="splitDocumentId"
-            :project-id="projectId"
-            :can-edit="canEditTree"
-            :viewer-can-comment="viewerCanComment"
-            @back="splitDocumentId = ''"
-            @open-related="openDocById"
           />
         </main>
       </el-splitter-panel>
@@ -975,6 +1147,57 @@ loadSpaces()
 .kn-layout {
   flex: 1;
   min-height: 0;
+}
+
+/* 分屏时外层面板本身要能撑满，内部再分左右两栏。 */
+.kn-layout--split {
+  width: 100%;
+  height: 100%;
+}
+
+.kn-split {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  border-left: 1px solid var(--glass-ring, rgba(15, 23, 42, 0.09));
+  background: transparent;
+}
+.kn-split__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--tg-sep, var(--glass-ring, rgba(15, 23, 42, 0.09)));
+  background: rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+}
+.kn-split__label {
+  font-size: 12px;
+  color: var(--tg-text-2, #707579);
+}
+.kn-split__close {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tg-text-2, #707579);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+.kn-split__close:hover { background: rgba(15, 23, 42, 0.08); color: var(--tg-text-1, #1d2129); }
+.kn-split__doc {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.kn-split-hint {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--tg-blue, #3390ec);
 }
 
 /* 左侧目录与右侧主区之间的分隔线 */

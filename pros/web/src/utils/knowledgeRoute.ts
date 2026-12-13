@@ -73,14 +73,51 @@ export function parseKnowledgeNodeOpenQuery(query: LocationQuery): {
   nodeType: string
 } | null {
   const rawId = query.node
-  const id = String(Array.isArray(rawId) ? rawId[0] : rawId || '').trim()
+  const firstId = Array.isArray(rawId) ? rawId[0] : rawId
+  // 空数组时 firstId 是 undefined：先判空再转字符串，避免得到字面量 "undefined"。
+  const id = firstId == null ? '' : String(firstId).trim()
   if (!id) return null
   const rawNt = query.nt
-  const nodeType = String(Array.isArray(rawNt) ? rawNt[0] : rawNt || '').trim()
+  const firstNt = Array.isArray(rawNt) ? rawNt[0] : rawNt
+  const nodeType = firstNt == null ? '' : String(firstNt).trim()
   return { nodeId: id, nodeType }
 }
 
-/** 回到首页 / 打开文档时去掉结构化深链参数。 */
+/**
+ * 分屏深链参数（清单 004）。
+ *
+ * 清单写的是「路由加 ?split=<nodeId>」，但分屏打开的是**文档**而不是目录节点
+ * （树右键菜单里发的是 `documentId`），所以参数存文档 id。
+ */
+export const KB_SPLIT_QUERY_KEY = 'split'
+
+/** 从路由 query 解析分屏文档 id；没有或非法时返回空串。 */
+export function parseKbSplitQuery(query: LocationQuery): string {
+  const raw = query[KB_SPLIT_QUERY_KEY]
+  const first = Array.isArray(raw) ? raw[0] : raw
+  // 注意：空数组时 first 是 undefined，必须先判空再转字符串，
+  // 否则 String(undefined) 会得到字面量 "undefined"。
+  if (first == null) return ''
+  return String(first).trim()
+}
+
+/**
+ * 在保留现有 query 的前提下写入 / 清除分屏参数。
+ *
+ * 清除时用 `delete` 而不是置空串：vue-router 会把空串参数也写进 URL，
+ * 刷新后分屏就“看起来还开着”但其实没内容。
+ */
+export function withKbSplitQuery(
+  query: LocationQuery,
+  spaceId: string,
+  splitDocumentId: string,
+): Record<string, LocationQueryValue | LocationQueryValue[]> {
+  const next = keepKnowledgeSpace(query, spaceId)
+  if (splitDocumentId) next[KB_SPLIT_QUERY_KEY] = splitDocumentId
+  else delete next[KB_SPLIT_QUERY_KEY]
+  return next
+}
+
 export function clearKnowledgeNodeOpenQuery(
   query: LocationQuery,
   spaceId: string,

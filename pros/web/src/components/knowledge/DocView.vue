@@ -134,6 +134,11 @@ const props = defineProps<{
   nodeId?: string
   viewerCanComment?: boolean
   canEdit?: boolean
+  /**
+   * 紧凑模式（清单 004 分屏）：隐藏右侧 300px 的大纲/权限侧栏，
+   * 正文区独占宽度。两栏并排时那 300px 会把正文挤成一条。
+   */
+  compact?: boolean
 }>()
 const emit = defineEmits<{
   back: []
@@ -1978,7 +1983,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
 
     <div v-if="loading" class="doc-view__empty"><AppLoading /></div>
     <div v-else-if="!doc" class="doc-view__empty">文档不存在或已被删除。</div>
-    <div v-else class="doc-view__body" :class="{ 'is-focus': focusMode }">
+    <div v-else class="doc-view__body" :class="{ 'is-focus': focusMode, 'is-compact': props.compact }">
       <div v-if="otherTabOpen" class="doc-view__draft" role="status">这篇文档也在另一个标签页打开，同时编辑可能互相覆盖。</div>
       <div v-if="readingNote && !locked" class="doc-view__draft" role="status">
         <span>{{ readingNote }}</span>
@@ -2428,6 +2433,9 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   background: transparent;
 }
 .doc-view__body.is-focus { --doc-perf-right: 18px; }
+/* 分屏紧凑模式：隐藏右侧侧栏，正文占满；指标看板回到默认偏移。 */
+.doc-view__body.is-compact { --doc-perf-right: 18px; }
+.doc-view__body.is-compact .doc-view__sidebar { display: none; }
 .doc-view__editor {
   flex: 1;
   min-width: 0;
