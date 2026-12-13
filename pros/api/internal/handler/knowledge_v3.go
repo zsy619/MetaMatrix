@@ -615,6 +615,74 @@ func (h *KnowledgeHandler) SearchSpace(ctx context.Context, c *app.RequestContex
 	c.JSON(http.StatusOK, hits)
 }
 
+// ListTags 列出项目里用过的标签及文档数（条 005）。
+//
+// GET /projects/:projectId/knowledge/tags
+func (h *KnowledgeHandler) ListTags(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	tags, err := h.svc.ListProjectTags(ctx, uid, projectID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, tags)
+}
+
+// AggregateByTag 列出某个标签下的全部文档（条 005）。
+//
+// GET /projects/:projectId/knowledge/tags/:tag/documents
+func (h *KnowledgeHandler) AggregateByTag(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	tag := strings.TrimSpace(string(c.Param("tag")))
+	if tag == "" {
+		BadRequest(c, "invalid tag")
+		return
+	}
+	result, err := h.svc.AggregateByTag(ctx, uid, projectID, tag)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// SearchFacets 返回某次检索的分面计数（条 055）。
+//
+// GET /projects/:projectId/knowledge/search/facets?q=...
+func (h *KnowledgeHandler) SearchFacets(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	projectID, ok := parseID(c, "projectId")
+	if !ok {
+		return
+	}
+	facets, err := h.svc.SearchSpaceFacets(
+		ctx,
+		uid,
+		&projectID,
+		string(c.Query("q")),
+		queryFlagOn(c, "includeArchived"),
+	)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, facets)
+}
+
 type askBody struct {
 	Question string `json:"question"`
 }
