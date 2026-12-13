@@ -1014,6 +1014,78 @@ export type KnowledgeSearchHit = {
   hiddenReason?: string
 }
 
+/** 标签聚合（条 005）。 */
+
+/** 项目里用过的标签及文档数。 */
+export type KnowledgeTagAggregate = {
+  tag: string
+  count: number
+}
+
+/** 某个标签下的文档聚合结果。 */
+export type KnowledgeTagDocuments = {
+  tag: string
+  total: number
+  /** 挂进目录树的节点。 */
+  nodes: KnowledgeNode[]
+  /** 没挂进目录树的散落文档 id。 */
+  docIds: string[]
+}
+
+/** 列出项目里用过的标签及文档数。 */
+export function listProjectTags(projectId: string) {
+  return apiRequest<KnowledgeTagAggregate[]>(
+    `/projects/${projectId}/knowledge/tags`,
+    { cache: 'no-store' },
+  )
+}
+
+/** 列出某个标签下的全部文档（跨空间，按可见性过滤）。 */
+export function listTagDocuments(projectId: string, tag: string) {
+  return apiRequest<KnowledgeTagDocuments>(
+    `/projects/${projectId}/knowledge/tags/${encodeURIComponent(tag)}/documents`,
+    { cache: 'no-store' },
+  )
+}
+
+/** 检索分面（条 055）。 */
+export type KnowledgeSearchFacetValue = {
+  value: string
+  label?: string
+  count: number
+}
+
+export type KnowledgeSearchFacet = {
+  field: string
+  values: KnowledgeSearchFacetValue[]
+  total: number
+}
+
+export type KnowledgeSearchFacets = {
+  query: string
+  total: number
+  facets: KnowledgeSearchFacet[]
+}
+
+/**
+ * 取检索分面（按类型 / 知识库 / 作者 / 标签给出命中计数）。
+ *
+ * 分面计数与检索结果口径一致 —— 后端复用同一套 DSL 条件算命中集。
+ */
+export function searchKnowledgeFacets(
+  projectId: string,
+  params: { q?: string; includeArchived?: boolean } = {},
+) {
+  const query = new URLSearchParams()
+  if (params.q) query.set('q', params.q)
+  if (params.includeArchived) query.set('includeArchived', '1')
+  const suffix = query.toString() ? `?${query.toString()}` : ''
+  return apiRequest<KnowledgeSearchFacets>(
+    `/projects/${projectId}/knowledge/search/facets${suffix}`,
+    { cache: 'no-store' },
+  )
+}
+
 export function searchKnowledgeSpace(
   projectId: string,
   params: {

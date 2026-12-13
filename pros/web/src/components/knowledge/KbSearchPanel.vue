@@ -18,6 +18,7 @@ import {
   suggestKbSearchDsl,
 } from '../../utils/kbSearchDsl'
 import { formatDateTime } from '../../utils/formatDate'
+import { highlightParts } from '../../utils/kbDeep'
 
 const props = withDefaults(
   defineProps<{
@@ -168,40 +169,12 @@ onBeforeUnmount(() => {
 })
 
 // 高亮：命中词包一层 <mark>，避免 v-html。
+//
+// 条 052：复用共享的 highlightParts（按码点比较），
+// 不再在这里维护一份重复实现 —— 旧的重复实现用字节下标，
+// 在 'İ' 这类折叠后长度变化的字符上会高亮错位置。
 function parts(text: string, terms: string[]): { text: string; hit: boolean }[] {
-  const value = text || ''
-  const needles = [...new Set((terms || []).map((t) => t.trim()).filter(Boolean))]
-  if (!needles.length) return [{ text: value, hit: false }]
-  const lower = value.toLowerCase()
-  const marks: [number, number][] = []
-  for (const needle of needles) {
-    const low = needle.toLowerCase()
-    let at = lower.indexOf(low)
-    while (at >= 0) {
-      marks.push([at, at + low.length])
-      at = lower.indexOf(low, at + low.length)
-    }
-  }
-  if (!marks.length) return [{ text: value, hit: false }]
-  marks.sort((a, b) => a[0] - b[0] || b[1] - a[1])
-  const merged: [number, number][] = []
-  for (const [start, end] of marks) {
-    const last = merged[merged.length - 1]
-    if (last && start <= last[1]) {
-      last[1] = Math.max(last[1], end)
-      continue
-    }
-    merged.push([start, end])
-  }
-  const out: { text: string; hit: boolean }[] = []
-  let cursor = 0
-  for (const [start, end] of merged) {
-    if (start > cursor) out.push({ text: value.slice(cursor, start), hit: false })
-    out.push({ text: value.slice(start, end), hit: true })
-    cursor = end
-  }
-  if (cursor < value.length) out.push({ text: value.slice(cursor), hit: false })
-  return out
+  return highlightParts(text || '', terms || [], Number.MAX_SAFE_INTEGER)
 }
 
 // 每条结果命中的关键词：优先用后端给的 terms，退回标题与摘要。
@@ -267,8 +240,8 @@ function termsOf(hit: knowledgeApi.KnowledgeSearchHit): string[] {
         <h4>组合</h4>
         <ul>
           <li v-for="op in KB_DSL_OPERATORS" :key="op.token">
-            <button type="button" class="kb-search__guide-code" @click="applySnippet(op.token)">
-              <code>{{ op.token }}</code>
+            <button type="button" class="kb-search__guide-code" @click="applySnippet(op.example ?? op.token)">
+              <code>{{ op.example ?? op.token }}</code>
             </button>
             <span>{{ op.label }} · {{ op.hint }}</span>
           </li>

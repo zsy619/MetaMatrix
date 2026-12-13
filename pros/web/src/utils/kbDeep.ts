@@ -35,25 +35,51 @@ export function parseSearchQuery(raw: string): ParsedSearch {
 
 export type HighlightPart = { text: string; hit: boolean }
 
-/** 把文本按关键词切成命中/未命中片段，调用方用 <mark> 渲染，避免 v-html。 */
+/**
+ * 把文本按关键词切成命中/未命中片段，调用方用 <mark> 渲染，避免 v-html。
+ *
+ * 条 052：按 **rune（码点）** 比较，不按字节下标。
+ *
+ * 旧实现用 toLower() 后的字节下标去切原串，
+ * 但 toLower 不保证长度不变：'İ'(U+0130) 会折叠成 'i'+U+0307，
+ * 字节数从 3 变 2，整串变短一位 —— 于是下标错位，
+ * 实测 "İstanbul budget" 搜 "budget" 会高亮成 "udget"（漏掉 b）。
+ *
+ * 现在先按码点切片，逐码点小写后比较，命中区间用码点下标记录。
+ */
 export function highlightParts(text: string, terms: string[], maxLength = 160): HighlightPart[] {
-  const needles = [...new Set(terms.map((t) => t.trim()).filter(Boolean))].sort((a, b) => b.length - a.length)
-  if (!needles.length) return [{ text: text.slice(0, maxLength), hit: false }]
-  const lower = text.toLowerCase()
-  const first = Math.min(
-    ...needles.map((n) => lower.indexOf(n.toLowerCase())).filter((i) => i >= 0),
-    Number.POSITIVE_INFINITY,
+  const needles = [...new Set(terms.map((t) => t.trim()).filter(Boolean))].sort(
+    (a, b) => [...b].length - [...a].length,
   )
+  if (!needles.length) return [{ text: [...text].slice(0, maxLength).join(''), hit: false }]
+
+  const chars = [...text]
+  const lowerChars = chars.map((c) => c.toLowerCase())
+  const needleRunes = needles.map((n) => [...n.toLowerCase()])
+
+  // 找到第一个命中位置，用来决定截取起点（命中词往前 20 个码点）。
+  let first = Number.POSITIVE_INFINITY
+  for (const needle of needleRunes) {
+    if (!needle.length) continue
+    for (let i = 0; i + needle.length <= lowerChars.length; i++) {
+      if (runesEqual(lowerChars.slice(i, i + needle.length), needle)) {
+        if (i < first) first = i
+        break
+      }
+    }
+  }
   const start = Number.isFinite(first) ? Math.max(0, first - 20) : 0
-  const slice = text.slice(start, start + maxLength)
-  const sliceLower = slice.toLowerCase()
+  const sliceChars = chars.slice(start, start + maxLength)
+  const sliceLower = lowerChars.slice(start, start + maxLength)
+
   const marks: [number, number][] = []
-  for (const n of needles) {
-    const needle = n.toLowerCase()
-    let at = sliceLower.indexOf(needle)
-    while (at >= 0) {
-      marks.push([at, at + needle.length])
-      at = sliceLower.indexOf(needle, at + needle.length)
+  for (const needle of needleRunes) {
+    if (!needle.length) continue
+    for (let i = 0; i + needle.length <= sliceLower.length; i++) {
+      if (runesEqual(sliceLower.slice(i, i + needle.length), needle)) {
+        marks.push([i, i + needle.length])
+        i += needle.length - 1
+      }
     }
   }
   marks.sort((a, b) => a[0] - b[0] || b[1] - a[1])
@@ -66,13 +92,24 @@ export function highlightParts(text: string, terms: string[], maxLength = 160): 
   const parts: HighlightPart[] = []
   let cursor = 0
   for (const [a, b] of merged) {
-    if (a > cursor) parts.push({ text: slice.slice(cursor, a), hit: false })
-    parts.push({ text: slice.slice(a, b), hit: true })
+    if (a > cursor) parts.push({ text: sliceChars.slice(cursor, a).join(''), hit: false })
+    parts.push({ text: sliceChars.slice(a, b).join(''), hit: true })
     cursor = b
   }
-  if (cursor < slice.length) parts.push({ text: slice.slice(cursor), hit: false })
+  if (cursor < sliceChars.length) {
+    parts.push({ text: sliceChars.slice(cursor).join(''), hit: false })
+  }
   if (start > 0) parts.unshift({ text: '…', hit: false })
   return parts
+}
+
+/** 比较两个码点数组是否相等。 */
+function runesEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
 }
 
 export function pushSearchHistory(history: string[], query: string, max = 20): string[] {

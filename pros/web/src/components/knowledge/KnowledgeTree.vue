@@ -20,6 +20,9 @@ import * as knowledgeApiV6 from '../../api/knowledge_v6'
 import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import { loadPinyin, pinyinImpl } from '../../utils/pinyinRuntime'
 import { KB_TREE_VIRTUAL_THRESHOLD, KB_SEARCH_HIT_ROW_HEIGHT, computeVirtualWindow, sliceVirtualWindow, pageWindow } from '../../utils/kbTreeVirtual'
+import KbHighlightText from './KbHighlightText.vue'
+import { computeAccessMap, type AccessInfo } from '../../utils/kbAccessState'
+import { buildNodeDeepLink, copyText } from '../../utils/kbDeepLink'
 import { subscribeKbImportBackground } from '../../utils/kbImportBackground'
 import type { KnowledgeNode, KnowledgeTemplate } from '../../api/knowledge'
 import { createDocument, getDocument, updateDocument } from '../../api/documents'
@@ -801,6 +804,8 @@ const canvasGroups = computed(() => {
 /** 空间检索：支持关键词、节点类型与作者筛选。 */
 const searchQuery = ref('')
 const searchHits = ref<knowledgeApi.KnowledgeSearchHit[]>([])
+// 条 055：检索分面（按类型 / 知识库 / 作者 / 标签给出命中计数）。
+const searchFacets = ref<knowledgeApi.KnowledgeSearchFacets | null>(null)
 /** 检索结果窗口化：先渲染前 N 条，避免大结果列表撑爆 DOM（条 2 局部）。 */
 const searchHitsWindow = ref(40)
 const searchHitsScrollTop = ref(0)
@@ -901,6 +906,24 @@ function applySearchHint(example: string) {
   void runSearch()
 }
 
+/** 条 055：取检索分面。失败时静默忽略（分面是锦上添花，不该拖垮检索）。 */
+async function loadFacets(seq: number) {
+  if (searchScope.value !== 'space') {
+    searchFacets.value = null
+    return
+  }
+  try {
+    const facets = await knowledgeApi.searchKnowledgeFacets(props.projectId, {
+      q: searchQuery.value.trim(),
+      includeArchived: searchIncludeArchived.value,
+    })
+    if (seq !== searchSeq) return
+    searchFacets.value = facets
+  } catch {
+    if (seq === searchSeq) searchFacets.value = null
+  }
+}
+
 function onSearchInput() {
   if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(runSearch, 250)
@@ -987,6 +1010,8 @@ async function runSearch() {
     searchHitsPages.value = 1
     searchHitsScrollTop.value = 0
     searchDegraded.value = hits.some((hit) => hit.degraded === true)
+    // 条 055：分面与主检索并行取，失败不影响结果展示。
+    void loadFacets(seq)
   } catch {
     if (seq === searchSeq) {
       searchHits.value = []
@@ -1030,17 +1055,6 @@ function importFeishuDoc() {
 }
 
 /** 关键词高亮（054）：命中片段用 <mark> 标出。 */
-function highlight(text: string, query: string) {
-  const safe = text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-  const keyword = query.trim()
-  if (!keyword) return safe
-  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return safe.replace(new RegExp(escaped, 'gi'), (match) => `<mark>${match}</mark>`)
-}
-
 function openSearchHit(hit: knowledgeApi.KnowledgeSearchHit) {
   const node: KnowledgeNode = {
     id: hit.nodeId,
@@ -2280,6 +2294,118 @@ const filteredHits = computed(() => {
   )
 })
 
+// 条 005：标签聚合。
+const tagPanelOpen = ref(false)
+const tagLoading = ref(false)
+const projectTags = ref<knowledgeApi.KnowledgeTagAggregate[]>([])
+const tagDocsOpen = ref(false)
+const tagDocsLoading = ref(false)
+const activeTag = ref('')
+const tagDocNodes = ref<KnowledgeNode[]>([])
+const tagDocLooseIds = ref<string[]>([])
+
+async function openTagPanel() {
+  tagPanelOpen.value = true
+  if (projectTags.value.length) return
+  tagLoading.value = true
+  try {
+    projectTags.value = await knowledgeApi.listProjectTags(props.projectId)
+  } catch {
+    projectTags.value = []
+  } finally {
+    tagLoading.value = false
+  }
+}
+
+/** 点一个标签：列出它的全部文档。 */
+async function openTag(tag: string) {
+  activeTag.value = tag
+  tagDocsOpen.value = true
+  tagDocsLoading.value = true
+  try {
+    const result = await knowledgeApi.listTagDocuments(props.projectId, tag)
+    tagDocNodes.value = result.nodes ?? []
+    tagDocLooseIds.value = result.docIds ?? []
+  } catch {
+    tagDocNodes.value = []
+    tagDocLooseIds.value = []
+  } finally {
+    tagDocsLoading.value = false
+  }
+}
+
+/** 从标签列表打开一篇文档。 */
+function openTagDoc(node: KnowledgeNode) {
+  tagDocsOpen.value = false
+  if (!node.documentId) {
+    ElMessage.info('这个节点没有可打开的文档')
+    return
+  }
+  emit('open-doc', node)
+}
+
+// 条 011：节点的权限状态（哪些是被收紧的、收紧来自哪里）。
+//
+// 只保留「收紧」的节点（own / inherit）—— 空间内全员可见的不用标图标。
+const accessMap = computed(() => {
+  const list = nodes.value.map((n) => ({
+    id: n.id,
+    title: n.title,
+    parentId: n.parentId,
+    visibility: n.visibility,
+    allowedUsers: n.allowedUsers,
+  }))
+  return computeAccessMap(list)
+})
+
+/** 取某节点的权限状态（没有则 undefined）。 */
+function accessOf(nodeId: string): AccessInfo | undefined {
+  return accessMap.value.get(nodeId)
+}
+
+// 条 055：把后端分面整理成可展示的分组。
+//
+// 只展示有值的维度；每个维度最多展示前 6 个值（更多交给筛选器）。
+const FACET_LABELS: Record<string, string> = {
+  type: '类型',
+  space: '知识库',
+  author: '作者',
+  tag: '标签',
+}
+const FACET_MAX_SHOWN = 6
+const facetGroups = computed(() => {
+  const facets = searchFacets.value
+  if (!facets || !facets.facets.length) return []
+  const out: { field: string; label: string; values: { value: string; text: string; count: number }[] }[] = []
+  for (const facet of facets.facets) {
+    if (!facet.values.length) continue
+    out.push({
+      field: facet.field,
+      label: FACET_LABELS[facet.field] ?? facet.field,
+      values: facet.values.slice(0, FACET_MAX_SHOWN).map((v) => ({
+        value: v.value,
+        text: v.label || v.value,
+        count: v.count,
+      })),
+    })
+  }
+  return out
+})
+
+// 条 009：高亮用的关键词。
+//
+// 优先用后端给的 terms（它知道这条结果到底命中了哪个词），
+// 没有就退回查询串按空白拆词 —— 拆出来的词要能对上，
+// 标不出来的高亮反而误导用户。
+const hitTerms = computed(() => {
+  const fromHit = searchHits.value.flatMap((hit) => hit.terms ?? [])
+  if (fromHit.length) return [...new Set(fromHit.map((t) => t.trim()).filter(Boolean))]
+  return searchQuery.value
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+})
+
 const searchHitsVirtualWin = computed(() => {
   const total = filteredHits.value.length
   // 条 2：结果多时按滚动窗口化 DOM；少量结果仍整表渲染。
@@ -2689,6 +2815,8 @@ async function onContext(cmd: string, node: KnowledgeNode) {
   if (cmd === 'child') return openQuickCreate(node.id)
   if (cmd === 'sibling') return openQuickCreate(node.parentId)
   if (cmd === 'path') return copyNodePath(node)
+  if (cmd === 'link') return copyNodeDeepLink(node)
+  if (cmd === 'node-id') return copyNodeId(node)
   if (cmd === 'tab') return openNodeInNewTab(node)
   if (cmd === 'split' && node.documentId) return emit('split-doc', node.documentId)
   if (cmd === 'clone') return cloneKnowledgeNode(node)
@@ -2961,6 +3089,34 @@ async function copyNodePath(node: KnowledgeNode) {
   }
 }
 
+/**
+ * 条 002：复制节点深链。
+ *
+ * 有文档给 `/knowledge/docs/:docId`（与 @ mention 同一路由），
+ * 没文档（目录/附件）退回 `/knowledge?node=:nodeId`。
+ */
+async function copyNodeDeepLink(node: KnowledgeNode) {
+  const link = buildNodeDeepLink(window.location.origin, props.projectId, {
+    id: node.id,
+    documentId: node.documentId,
+    nodeType: node.nodeType,
+  })
+  if (await copyText(link)) {
+    ElMessage.success('已复制链接')
+  } else {
+    ElMessage.error('复制链接失败')
+  }
+}
+
+/** 条 002：复制节点 ID（外部集成用）。 */
+async function copyNodeId(node: KnowledgeNode) {
+  if (await copyText(node.id)) {
+    ElMessage.success(`已复制节点 ID：${node.id}`)
+  } else {
+    ElMessage.error('复制节点 ID 失败')
+  }
+}
+
 
 /** 固定到顶部 / 最近访问独立区（清单 #7）。 */
 const pinZoneNodes = computed(() => {
@@ -3186,6 +3342,22 @@ onBeforeUnmount(() => {
       <p v-if="typeaheadMatches.length" class="kn-tree__typeahead-tip">
         树内命中 {{ typeaheadMatches.length }} 个 · ↑↓ 切换 · 回车定位
       </p>
+      <!-- 条 055：分面计数。显示每个维度里各值的命中数。 -->
+      <div v-if="facetGroups.length" class="kn-tree__facets">
+        <div v-for="group in facetGroups" :key="group.field" class="kn-tree__facet">
+          <span class="kn-tree__facet-label">{{ group.label }}</span>
+          <span class="kn-tree__facet-values">
+            <span
+              v-for="item in group.values"
+              :key="item.value"
+              class="kn-tree__facet-value"
+              :class="{ 'is-empty': item.count === 0 }"
+            >
+              {{ item.text }}<b>{{ item.count }}</b>
+            </span>
+          </span>
+        </div>
+      </div>
       <div class="kn-tree__filters">
         <el-select v-if="showSearchFilters" v-model="searchType" size="small">
           <el-option label="全部类型" value="all" />
@@ -3267,13 +3439,13 @@ onBeforeUnmount(() => {
           class="kn-tree__hit"
           @click="openSearchHit(hit)"
         >
-          <span class="kn-tree__hit-title" v-html="highlight(hit.title, searchQuery)" />
+          <span class="kn-tree__hit-title">
+            <KbHighlightText :text="hit.title" :terms="hitTerms" />
+          </span>
           <span v-if="hit.author" class="kn-tree__hit-author">{{ hit.author }}</span>
-          <span
-            class="kn-tree__hit-snippet"
-            v-if="hit.snippet"
-            v-html="highlight(hit.snippet, searchQuery)"
-          />
+          <span class="kn-tree__hit-snippet" v-if="hit.snippet">
+            <KbHighlightText :text="hit.snippet" :terms="hitTerms" />
+          </span>
         </li>
         <li
           v-if="filteredHits.length > 40"
@@ -3423,6 +3595,21 @@ onBeforeUnmount(() => {
               </template>
             </IconPickerPopover>
             <!--
+              条 011：权限状态标记。
+              区分「独立设置」与「继承自私有祖先」——
+              后者最容易让人困惑（节点自己写着空间内可见，实际却被父级收紧）。
+            -->
+            <span
+              v-if="accessOf(data.node.id)"
+              class="kn-tree__access"
+              :class="`is-${accessOf(data.node.id)!.state}`"
+              :title="accessOf(data.node.id)!.hint"
+              :aria-label="accessOf(data.node.id)!.hint"
+              role="img"
+            >
+              <span aria-hidden="true">{{ accessOf(data.node.id)!.state === 'own' ? '🔒' : '🔗' }}</span>
+            </span>
+            <!--
               悬浮信息（清单 #43）：统计 + 「最近查看」合并成一个浮层，
               绝对定位覆盖在标题右侧，不参与行内 flex，
               否则 280px 的侧栏里标题会被压到只剩 35px。
@@ -3501,7 +3688,65 @@ onBeforeUnmount(() => {
           </div>
       </template>
     </el-tree>
+
+    <!-- 条 005：标签聚合区。点标签看它的全部文档。 -->
+    <div v-if="tagPanelOpen" class="kn-tree__tags">
+      <div class="kn-tree__tags-head">
+        <span>标签</span>
+        <el-button size="small" text @click="tagPanelOpen = false">收起</el-button>
+      </div>
+      <div v-if="tagLoading" class="kn-tree__tags-hint">加载中…</div>
+      <div v-else-if="!projectTags.length" class="kn-tree__tags-hint">还没有标签。</div>
+      <div v-else class="kn-tree__tag-list">
+        <button
+          v-for="t in projectTags"
+          :key="t.tag"
+          type="button"
+          class="kn-tree__tag-chip"
+          :class="{ 'is-active': activeTag === t.tag }"
+          @click="openTag(t.tag)"
+        >
+          {{ t.tag }}<b>{{ t.count }}</b>
+        </button>
+      </div>
     </div>
+    <button
+      v-else-if="!view || view === 'all'"
+      type="button"
+      class="kn-tree__tags-toggle"
+      @click="openTagPanel"
+    >
+      标签
+    </button>
+    </div>
+
+    <!-- 标签聚合的文档列表 -->
+    <el-dialog
+      v-model="tagDocsOpen"
+      :title="activeTag ? `标签「${activeTag}」的文档` : '标签文档'"
+      width="520px"
+      append-to-body
+    >
+      <div v-if="tagDocsLoading" class="kn-tree__tags-hint">加载中…</div>
+      <div v-else-if="!tagDocNodes.length && !tagDocLooseIds.length" class="kn-tree__tags-hint">
+        这个标签下还没有文档。
+      </div>
+      <ul v-else class="kn-tree__tag-docs">
+        <li
+          v-for="n in tagDocNodes"
+          :key="n.id"
+          class="kn-tree__tag-doc"
+          @click="openTagDoc(n)"
+        >
+          <span class="kn-tree__node-icon"><IconGlyph :char="iconForNode(n)" :size="17" /></span>
+          <span class="kn-tree__node-label">{{ n.title }}</span>
+        </li>
+        <li v-for="id in tagDocLooseIds" :key="id" class="kn-tree__tag-doc">
+          <span class="kn-tree__node-icon"><IconGlyph char="📄" :size="17" /></span>
+          <span class="kn-tree__node-label">散落文档 {{ id.slice(0, 8) }}</span>
+        </li>
+      </ul>
+    </el-dialog>
 
     <!-- 传送到 body：侧栏 overflow:hidden 会把浮层裁掉，菜单要能溢出面板 -->
     <Teleport to="body">
@@ -4027,6 +4272,40 @@ onBeforeUnmount(() => {
   color: var(--ent-text-3, #8a94a3);
   font-size: 14px;
 }
+/* 条 055：分面计数条 */
+.kn-tree__facets {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.04);
+}
+.kn-tree__facet { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.kn-tree__facet-label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--ent-text-2, #5a6472);
+}
+.kn-tree__facet-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.kn-tree__facet-value {
+  font-size: 11px;
+  color: var(--ent-text, #1f2733);
+  white-space: nowrap;
+}
+.kn-tree__facet-value b {
+  margin-left: 3px;
+  font-weight: 600;
+  color: var(--ent-text-2, #5a6472);
+}
+.kn-tree__facet-value.is-empty { opacity: 0.45; }
+
 .kn-tree__filters { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .kn-tree__filters :deep(.el-select) { flex: 1 1 40%; min-width: 84px; }
 /* 「包含归档 / 无摘要 / 钉住」三个开关同栏：统一间距，去掉 element 默认右边距 */
@@ -4292,6 +4571,97 @@ onBeforeUnmount(() => {
 .kn-tree__node-icon { order: 1; }
 .kn-tree__node-label { order: 2; }
 .kn-tree__node-tools { order: 4; }
+
+/* 条 005：标签聚合区 */
+.kn-tree__tags {
+  flex: none;
+  border-top: 1px solid var(--tg-sep, var(--ent-border, #e6e9ef));
+  padding: 8px 10px 10px;
+  max-height: 200px;
+  overflow: auto;
+}
+.kn-tree__tags-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ent-text-2, #5a6472);
+  margin-bottom: 6px;
+}
+.kn-tree__tags-hint {
+  font-size: 11px;
+  color: var(--ent-text-2, #5a6472);
+  padding: 2px 0;
+}
+.kn-tree__tag-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.kn-tree__tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-sep, var(--ent-border, #e6e9ef));
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  color: var(--ent-text, #1f2733);
+  cursor: pointer;
+}
+.kn-tree__tag-chip:hover { background: rgba(15, 23, 42, 0.06); }
+.kn-tree__tag-chip.is-active {
+  border-color: var(--tg-blue, #3390ec);
+  color: var(--tg-blue, #3390ec);
+}
+.kn-tree__tag-chip b {
+  font-weight: 600;
+  color: var(--ent-text-2, #5a6472);
+}
+.kn-tree__tags-toggle {
+  flex: none;
+  margin: 0 10px 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+  color: var(--ent-text-2, #5a6472);
+  cursor: pointer;
+  text-align: left;
+}
+.kn-tree__tags-toggle:hover { color: var(--tg-blue, #3390ec); }
+.kn-tree__tag-docs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kn-tree__tag-doc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.kn-tree__tag-doc:hover { background: rgba(15, 23, 42, 0.05); }
+
+/* 条 011：权限状态标记。
+   独立设置 = 实心锁；继承自私有祖先 = 链接符号（表示"受限来自别处"）。 */
+.kn-tree__access {
+  order: 3;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.75;
+  cursor: help;
+}
+.kn-tree__access.is-own { opacity: 0.9; }
+.kn-tree__access.is-inherit { opacity: 0.7; }
 /* 节点图标磁贴：圆角方块 + 细描边，像 Telegram 的 App 图标 */
 .kn-tree__node-icon {
   flex: none;

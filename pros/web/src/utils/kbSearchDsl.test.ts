@@ -75,8 +75,35 @@ describe('语法补全', () => {
       'author',
       'space',
       'title',
+      'folder',
       'from',
       'to',
     ])
+  })
+
+  // 条 051：竖线 OR 与 '-' 取反的前端识别。
+  it('竖线单独成 token，不并进普通词', () => {
+    const tokens = parseKbSearchDsl('预算 | 费用')
+    expect(tokens.map((t) => t.kind)).toEqual(['word', 'pipe', 'word'])
+    expect(tokens[1].text).toBe('|')
+  })
+
+  it('无空格的竖线也能识别', () => {
+    const tokens = parseKbSearchDsl('预算|费用')
+    expect(tokens.map((t) => t.kind)).toEqual(['word', 'pipe', 'word'])
+  })
+
+  it('普通词的 - 前缀标记为取反', () => {
+    const described = describeKbSearchDsl('预算 -草稿')
+    const negated = described.filter((t) => t.negated)
+    expect(negated).toHaveLength(1)
+    expect(negated[0].text).toBe('-草稿')
+  })
+
+  it('folder: 被识别为字段限定', () => {
+    const tokens = parseKbSearchDsl('folder:产品手册')
+    expect(tokens[0].kind).toBe('field')
+    expect(tokens[0].field).toBe('folder')
+    expect(tokens[0].value).toBe('产品手册')
   })
 })

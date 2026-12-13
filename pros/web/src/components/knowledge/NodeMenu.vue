@@ -10,6 +10,7 @@ import {
   DocumentCopy,
   EditPen,
   FolderChecked,
+  Link,
   Share,
   Star,
   View,
@@ -92,6 +93,13 @@ const menuStyle = computed(() => ({
     </button>
     <button type="button" @click="emit('command', 'path', node)">
       <el-icon><CopyDocument /></el-icon>复制路径
+    </button>
+    <!-- 条 002：节点深链。文档深链与 @ mention 同一套路由；节点深链用于在树里定位。 -->
+    <button v-if="node.documentId" type="button" @click="emit('command', 'link', node)">
+      <el-icon><Link /></el-icon>复制链接
+    </button>
+    <button type="button" @click="emit('command', 'node-id', node)">
+      <el-icon><Link /></el-icon>复制节点 ID
     </button>
     <button v-if="node.documentId" type="button" @click="emit('command', 'tab', node)">
       <el-icon><Share /></el-icon>在新标签打开

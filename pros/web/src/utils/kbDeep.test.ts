@@ -80,6 +80,49 @@ describe('高亮', () => {
   it('无关键词时只截断', () => {
     expect(highlightParts('abc', [])).toEqual([{ text: 'abc', hit: false }])
   })
+
+  // 条 052：多字节安全。
+  // 旧实现用 toLower() 后的字节下标切原串，
+  // 而 'İ'(U+0130) 折叠后字节数会变（3 → 2），
+  // 导致下标错位、高亮到错误的字符上。
+  it('大小写折叠会改变长度的字符不会让高亮错位', () => {
+    const parts = highlightParts('İstanbul budget', ['budget'])
+    expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(['budget'])
+    expect(parts.map((p) => p.text).join('')).toBe('İstanbul budget')
+  })
+
+  it('中文按码点命中', () => {
+    const parts = highlightParts('本季度预算超支', ['预算'])
+    expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(['预算'])
+  })
+
+  it('多处出现都会被标记', () => {
+    const parts = highlightParts('预算一，预算二', ['预算'])
+    expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(['预算', '预算'])
+  })
+
+  // 条 009：树搜索此前用 v-html + 「先整体转义再匹配」，
+  // 遇到 & < > 这类字符就匹配不上（搜 "A&B" 高亮不出来）。
+  it('含 & 的关键词能正常命中', () => {
+    const parts = highlightParts('A&B 预算', ['A&B'])
+    expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(['A&B'])
+  })
+
+  it('含 < 的关键词能正常命中', () => {
+    const parts = highlightParts('a<b 预算', ['a<b'])
+    expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(['a<b'])
+  })
+
+  it('多个关键词分别标记', () => {
+    // 用不重叠的词，避免触发重叠合并（重叠合并另有测试覆盖）。
+    const parts = highlightParts('预算 与 报告', ['预算', '报告'])
+    expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(['预算', '报告'])
+  })
+
+  it('原文内容不被改写（不会吞掉字符）', () => {
+    const parts = highlightParts('A&B 预算', ['A&B'])
+    expect(parts.map((p) => p.text).join('')).toBe('A&B 预算')
+  })
 })
 
 describe('检索历史', () => {
