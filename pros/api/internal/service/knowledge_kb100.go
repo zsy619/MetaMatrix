@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -913,24 +914,80 @@ func (s *KnowledgeService) PreviewDeleteSpace(ownerID, projectID, spaceID uuid.U
 }
 
 // TreeChildren 懒加载：只返回某一父节点下的直接子节点（parentID 为空=根级）。
+//
+// 条 12 后续：这里原来是「假懒加载」—— 先 TreeInSpace 全量拉整棵树
+// （带文档 JOIN + 逐行 regexp_replace 字数统计），再在内存里按 parent_id 过滤。
+// 于是每次展开一个文件夹，后端都要重跑一次全表查询：懒加载只省了前端 DOM，
+// 没省后端负载。
+//
+// 现在改成真正的服务端过滤：
+//   - SQL 层按 parent_id 过滤（走 idx_kn_project_parent 复合索引）；
+//   - 只查这一批节点需要的列，字数统计仍算（目录按字数排序要用），
+//     但**不再扫全表**。
+//
+// 可见性：父节点先做一次完整校验（含 8 层祖先链），子节点只判自身 ——
+// 依据见 knowledge_visibility.go 顶端的蕴含关系证明，
+// 与 nodeVisible 逐节点查库的结果完全一致。
 func (s *KnowledgeService) TreeChildren(ownerID, projectID uuid.UUID, spaceID, parentID *uuid.UUID) ([]model.KnowledgeNode, error) {
-	nodes, err := s.TreeInSpace(ownerID, projectID, spaceID)
+	if err := s.assertSpaceAccess(ownerID, projectID, SpaceRoleViewer); err != nil {
+		return nil, err
+	}
+	// 可见性骨架：只取 5 个轻量列，不 JOIN 文档表。
+	idx, err := s.buildNodeVisibilityIndex(projectID, ownerID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]model.KnowledgeNode, 0)
-	for _, n := range nodes {
-		if parentID == nil {
-			if n.ParentID == nil {
-				out = append(out, n)
-			}
-			continue
+	// 父节点校验：根级（parentID == nil）没有父节点要校验；
+	// 指定父节点时，它自己必须可见，否则整个子树都不可见。
+	if parentID != nil {
+		parentRow, err := s.nodeByIDForVisibility(*parentID)
+		if err != nil {
+			return nil, err
 		}
-		if n.ParentID != nil && *n.ParentID == *parentID {
-			out = append(out, n)
+		if !idx.visible(*parentRow) {
+			// 父节点不可见 ⇒ 子节点也不可见（父链继承）。返回空，不泄露存在性。
+			return []model.KnowledgeNode{}, nil
 		}
 	}
+
+	// SQL 层按 parent_id 过滤，只查这一批。
+	query, args := s.treeQuery(spaceID)
+	// treeQuery 的参数顺序：文档 JOIN 的 owner、project_id、空间过滤。
+	fullArgs := append([]any{ownerID, projectID}, args...)
+	if parentID == nil {
+		query = injectTreeWhere(query, " AND n.parent_id IS NULL")
+	} else {
+		query = injectTreeWhere(query, " AND n.parent_id = ?")
+		fullArgs = append(fullArgs, *parentID)
+	}
+
+	var rows []treeNodeRow
+	if err := s.db.Raw(query, fullArgs...).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]model.KnowledgeNode, 0, len(rows))
+	for _, row := range rows {
+		n := row.toNode()
+		// 父节点已确认可见 ⇒ 子节点只看自身。
+		if !idx.visibleSelf(n) {
+			continue
+		}
+		out = append(out, n)
+	}
 	return out, nil
+}
+
+// nodeByIDForVisibility 取一个节点（只取可见性判定需要的列）。
+func (s *KnowledgeService) nodeByIDForVisibility(nodeID uuid.UUID) (*model.KnowledgeNode, error) {
+	var node model.KnowledgeNode
+	if err := s.db.Select("id", "project_id", "parent_id", "visibility", "allowed_users", "created_by").
+		Where("id = ?", nodeID).First(&node).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNodeNotFound
+		}
+		return nil, err
+	}
+	return &node, nil
 }
 
 // NormalizeTitlePinyin 服务端规范化：去空白、小写拉丁；含汉字时生成「标题原文 + 拉丁片段」可检索键。
