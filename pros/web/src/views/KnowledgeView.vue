@@ -772,14 +772,21 @@ loadSpaces()
     </nav>
 
     <el-splitter class="kn-layout" @resize-end="onLayoutResizeEnd">
-      <!-- 窄屏时整栏移出 splitter（用 v-if 而不是 v-show）：
-           v-show 只藏 display，panel 仍占 flex 空间，正文还是会被挤窄。 -->
-      <!-- 宽屏：左栏只留占位（分隔条 + 宽度），目录树本体在 .kn-tree-host 里
-           绝对定位覆盖上来，这样宽窄切换时树实例不重建。 -->
-      <el-splitter-panel v-if="!narrow" :size="leftPanelSize" :min="200" :max="520">
+      <!-- 目录树那一栏。
+           窄屏时**不把 panel 用 v-if 删掉**，而是把它的 size 压成 0%：
+           el-splitter 移除 panel 时不会干净注销（浏览器实测：主区仍按
+           「1280 - 280」= 1000px 算，整个页面横向溢出到 1280px，
+           导航栏里的「目录」按钮因此落到 x=497、超出 375 视口点不到）。
+           两个 panel 都在，尺寸和为 100%，el-splitter 每次都会重算。
+           目录树本体在 .kn-tree-host 里（页面级），不依赖这一栏的宽度。 -->
+      <el-splitter-panel
+        :size="narrow ? '0%' : leftPanelSize"
+        :min="narrow ? 0 : 200"
+        :max="narrow ? 0 : 520"
+      >
         <div class="kn-tree-slot" />
       </el-splitter-panel>
-      <el-splitter-panel :min="360">
+      <el-splitter-panel :size="narrow ? '100%' : undefined" :min="narrow ? 0 : 360">
         <!-- 分屏时主区拆成左右两栏（清单 004）：左栏当前文档，右栏对照文档。 -->
         <el-splitter
           v-if="splitDocumentId && splitDocumentId !== activeDocumentId"
@@ -1089,13 +1096,16 @@ loadSpaces()
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  /* 一行放不下就横向滚动，绝不换行：换行会把导航栏撑到两三百像素高。 */
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 .kn-crumb::-webkit-scrollbar { display: none; }
-/* 目录按钮钉在最左，不随面包屑内容滚走 */
+/* 目录按钮钉在导航栏最左：DOM 里它在末尾，用 order 提到最前。
+   （曾用 position:sticky 试图钉住，但按钮初始就在滚动区之外时
+     sticky 不会把它夹回视口，实测仍落在 x=497 点不到。） */
 .kn-crumb .kn-tree-toggle {
-  position: sticky;
-  left: 0;
-  z-index: 1;
+  order: -1;
   flex-shrink: 0;
   background: rgba(255, 255, 255, 0.92);
 }
