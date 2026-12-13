@@ -22,6 +22,7 @@ import { loadPinyin, pinyinImpl } from '../../utils/pinyinRuntime'
 import { KB_TREE_VIRTUAL_THRESHOLD, KB_SEARCH_HIT_ROW_HEIGHT, computeVirtualWindow, sliceVirtualWindow, pageWindow } from '../../utils/kbTreeVirtual'
 import KbHighlightText from './KbHighlightText.vue'
 import { computeAccessMap, type AccessInfo } from '../../utils/kbAccessState'
+import { hybridKey, reorderByFusion, rrfFuse } from '../../utils/kbHybridRank'
 import { buildNodeDeepLink, copyText } from '../../utils/kbDeepLink'
 import { subscribeKbImportBackground } from '../../utils/kbImportBackground'
 import type { KnowledgeNode, KnowledgeTemplate } from '../../api/knowledge'
@@ -967,7 +968,14 @@ async function runSearch() {
         /* 附件检索失败不阻断主检索 */
       }
     }
-    // 语义召回：同空间下把向量结果并进关键词结果（按文档去重）。
+    // 语义召回：与关键词结果用 RRF 融合排序（条 056）。
+    //
+    // 之前是「把语义结果 push 到关键词结果末尾」—— 语义命中的文档永远
+    // 排在所有关键词命中之后，哪怕余弦相似度 0.95、而关键词只是正文里
+    // 偶然出现一次。
+    //
+    // 现在用 RRF（score = Σ 1/(k + rank)）：只用排名、不用原始分数，
+    // 因此天然免疫「8.0 分 vs 0.95 分」的量纲差异。
     if (semanticSearchOn.value && searchScope.value === 'space' && searchQuery.value.trim()) {
       try {
         const semantic = await knowledgeApiV6.semanticSearch(
@@ -983,10 +991,11 @@ async function runSearch() {
         const archivedDocs = new Set(
           archivedNodes.value.map((node) => node.documentId).filter((id): id is string => Boolean(id)),
         )
+        const semanticHits: knowledgeApi.KnowledgeSearchHit[] = []
         for (const item of omitArchivedOnlyDocuments(semantic, liveDocs, archivedDocs, searchIncludeArchived.value)) {
           if (!item.documentId || seen.has(item.documentId)) continue
           seen.add(item.documentId)
-          merged.push({
+          semanticHits.push({
             nodeId: '',
             documentId: item.documentId,
             title: item.title,
@@ -999,6 +1008,12 @@ async function runSearch() {
             snippet: item.snippet,
             words: 0,
           })
+        }
+        if (semanticHits.length) {
+          const keywordKeys = merged.map((hit) => hybridKey(hit)).filter(Boolean)
+          const semanticKeys = semanticHits.map((hit) => hybridKey(hit)).filter(Boolean)
+          const fused = rrfFuse([keywordKeys, semanticKeys])
+          merged = reorderByFusion([...merged, ...semanticHits], fused, hybridKey)
         }
       } catch {
         /* 语义检索不可用时退回关键词结果 */
