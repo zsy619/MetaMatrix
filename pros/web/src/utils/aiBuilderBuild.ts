@@ -14,6 +14,8 @@
 export interface PlannedTable {
   name: string
   fields: string[]
+  /** 字段名 → 显式类型。手工改过的字段用这个覆盖自动推断。 */
+  fieldTypes?: Record<string, string>
 }
 
 /** 要落库的字段描述。 */
@@ -79,21 +81,39 @@ export function inferSelectOptions(fieldName: string): string[] {
   return ['选项一', '选项二', '选项三']
 }
 
+/** 界面上用的中文类型 → Base 引擎类型。 */
+export const FIELD_TYPE_LABELS: Record<string, string> = {
+  文本: 'text',
+  长文本: 'long_text',
+  数字: 'number',
+  日期: 'date',
+  选项: 'single_select',
+  人员: 'user',
+}
+
+/** 把中文类型标签翻成 Base 类型；不认识的一律 text。 */
+export function toBaseFieldType(label: string): string {
+  return FIELD_TYPE_LABELS[(label || '').trim()] || 'text'
+}
+
 /**
  * 把一张规划表翻译成 Base 字段列表。
  *
  * 去重：同名字段只保留第一个（Base 的字段名唯一）。
  * 主字段（名称）已由 Base 自动建好，所以排除掉「名称」这类主字段名。
+ * 手工指定类型的字段（fieldTypes）优先于自动推断。
  */
 export function planTableToFields(table: PlannedTable): BuiltField[] {
   const seen = new Set<string>()
   const out: BuiltField[] = []
+  const explicit = table.fieldTypes || {}
   for (const raw of table.fields || []) {
     const name = (raw || '').trim()
     if (!name) continue
     if (seen.has(name)) continue
     seen.add(name)
-    const type = inferFieldType(name)
+    const explicitType = explicit[name]
+    const type = explicitType ? toBaseFieldType(explicitType) : inferFieldType(name)
     if (type === 'single_select') {
       out.push({ name, type, config: { options: inferSelectOptions(name) } })
       continue

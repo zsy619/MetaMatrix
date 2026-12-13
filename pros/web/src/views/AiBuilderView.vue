@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import TgDialog from '../components/ui/TgDialog.vue'
 import { ElMessage } from 'element-plus'
-import { aiBuilderPlan, type AiBuildPlan } from '../api/aiBuilder'
+import { aiBuilderPlan, aiBuilderEdit, type AiBuildPlan } from '../api/aiBuilder'
 import { applyAiBuildPlan, type AiBuildApplyResult } from '../api/aiBuilderApply'
 import { listProjects } from '../api/projects'
 import { listKnowledgeSpaces, type KnowledgeSpace } from '../api/knowledge'
@@ -141,7 +141,13 @@ const suggestions = [
   { icon: '👥', title: '客户跟进', desc: '客户档案 + 跟进记录 + 看板' },
 ]
 
-interface TableItem { name: string; fields: string[]; status: 'pending' | 'drawing' | 'done' }
+interface TableItem {
+  name: string
+  fields: string[]
+  /** 字段名 → 中文类型标签（手改或 AI 改过的字段会写进来）。 */
+  fieldTypes?: Record<string, string>
+  status: 'pending' | 'drawing' | 'done'
+}
 const tables = reactive<TableItem[]>([])
 interface Cursor { id: string; kind: 'main' | 'sub'; x: number; y: number }
 const cursors = reactive<Cursor[]>([])
@@ -264,6 +270,13 @@ function addChange(target: string, field: string, by: 'me' | 'AI') {
 }
 function changeOf(t: string, f: string) { return changes.find((c) => c.target === t && c.field === f) }
 
+/** 按作者统计改动数，给「谁改的」用。 */
+const changeStats = computed(() => {
+  const mine = changes.filter((c) => c.by === 'me').length
+  const ai = changes.filter((c) => c.by === 'AI').length
+  return { mine, ai, total: changes.length }
+})
+
 /* 属性面板 */
 const selectedTable = ref<TableItem | null>(null)
 const selectedNode = ref<{ id: string; lane: number; name: string } | null>(null)
@@ -277,8 +290,17 @@ function addField() {
   if (!t || !newField.name.trim() || t.fields.includes(newField.name)) return
   if (newField.name.includes('日期')) newField.type = '日期'
   t.fields.push(newField.name)
+  t.fieldTypes = t.fieldTypes || {}
+  t.fieldTypes[newField.name] = newField.type
   addChange(t.name, newField.name, 'me')
   newField.name = ''; newField.type = '文本'
+}
+function removeField(t: TableItem, field: string) {
+  const i = t.fields.indexOf(field)
+  if (i < 0) return
+  t.fields.splice(i, 1)
+  if (t.fieldTypes) delete t.fieldTypes[field]
+  addChange(t.name, field, 'me')
 }
 function aiEditTable() {
   const t = selectedTable.value
@@ -286,6 +308,111 @@ function aiEditTable() {
   const f = `备注${t.fields.length + 1}`
   t.fields.push(f)
   addChange(t.name, f, 'AI')
+}
+
+/* ---------------- B/C: 对话任意阶段可用，AI 改画布 ---------------- */
+/** 对话消息（含 AI 改动的回执）。 */
+interface ChatTurn { role: 'user' | 'ai'; text: string }
+const chatTurns = reactive<ChatTurn[]>([])
+const editing = ref(false)
+const aiEditSummary = ref('')
+
+/** 发一句话：idle 时是「开始构建」，其它阶段是「让 AI 改表结构」。 */
+function sendChat() {
+  const text = chatInput.value.trim()
+  if (!text) return
+  chatInput.value = ''
+  if (phase.value === 'idle') {
+    startBuild(text)
+    return
+  }
+  chatTurns.push({ role: 'user', text })
+  void runAiEdit(text)
+}
+
+/** 把指令交给后端，拿到结构化操作后在画布上落地并标绿记「AI」。 */
+async function runAiEdit(instruction: string) {
+  editing.value = true
+  aiEditSummary.value = ''
+  const scope = selectedTable.value ?? tables[0]
+  const scopeTables = scope ? tables.map((t) => t.name) : []
+  const scopeFields = scope ? scope.fields : []
+  try {
+    const res = await aiBuilderEdit({
+      prompt: instruction,
+      tables: scopeTables,
+      fields: scopeFields,
+    })
+    const target = selectedTable.value ?? tables[0]
+    if (!target) {
+      chatTurns.push({ role: 'ai', text: '画布上还没有表，先说个需求我来搭。' })
+      return
+    }
+    let applied = 0
+    for (const op of res.ops) {
+      // 模型常只给英文标识（contracts），我们的表名是「contracts 合同台账」，按前缀兜住。
+      const tbl =
+        tables.find((t) => t.name === op.table) ??
+        tables.find((t) => t.name.startsWith(op.table) || t.name.split(' ')[0] === op.table) ??
+        target
+      if (op.op === 'add') {
+        if (!tbl.fields.includes(op.field)) {
+          tbl.fields.push(op.field)
+          tbl.fieldTypes = tbl.fieldTypes || {}
+          tbl.fieldTypes[op.field] = baseTypeToLabel(op.type || 'text')
+          addChange(tbl.name, op.field, 'AI')
+          applied++
+        }
+      } else if (op.op === 'remove') {
+        const i = tbl.fields.indexOf(op.field)
+        if (i >= 0) {
+          tbl.fields.splice(i, 1)
+          if (tbl.fieldTypes) delete tbl.fieldTypes[op.field]
+          addChange(tbl.name, op.field, 'AI')
+          applied++
+        }
+      } else if (op.op === 'rename' && op.newName) {
+        const i = tbl.fields.indexOf(op.field)
+        if (i >= 0 && !tbl.fields.includes(op.newName)) {
+          tbl.fields[i] = op.newName
+          const oldType = tbl.fieldTypes?.[op.field]
+          if (oldType) {
+            tbl.fieldTypes = { ...tbl.fieldTypes, [op.newName]: oldType }
+            delete tbl.fieldTypes[op.field]
+          }
+          addChange(tbl.name, op.newName, 'AI')
+          applied++
+        }
+      }
+    }
+    aiEditSummary.value = res.summary
+    chatTurns.push({
+      role: 'ai',
+      text: applied ? `${res.summary}（已改动 ${applied} 处，标绿记作 AI）` : '这次没有需要改的地方。',
+    })
+  } catch (err) {
+    chatTurns.push({ role: 'ai', text: `改不动：${(err as Error)?.message || '接口出错'}` })
+  } finally {
+    editing.value = false
+  }
+}
+
+/** 字段类型的中文标签（与 utils/aiBuilderBuild 的推断规则一致）。 */
+function inferLabel(field: string): string {
+  if (field.includes('日期') || field.includes('时间')) return '日期'
+  if (field.includes('金额') || field.includes('数量')) return '数字'
+  if (field.includes('状态') || field.includes('结果')) return '选项'
+  if (field.includes('人员') || field.includes('审批人')) return '人员'
+  return '文本'
+}
+
+/** Base 类型 → 界面中文标签。 */
+function baseTypeToLabel(t: string): string {
+  const map: Record<string, string> = {
+    text: '文本', long_text: '文本', number: '数字', date: '日期',
+    single_select: '选项', user: '人员',
+  }
+  return map[t] || '文本'
 }
 
 /* 审批泳道 */
@@ -440,6 +567,8 @@ const linkPreview = computed(() => {
 })
 
 const buildDialog = ref(false)
+/** 改动明细弹窗 */
+const changesOpen = ref(false)
 /** 构建确认弹窗里的目标位置。 */
 const projects = ref<ProjectSummary[]>([])
 const spaces = ref<KnowledgeSpace[]>([])
@@ -487,7 +616,12 @@ async function doBuild() {
   applying.value = true
   try {
     const result = await applyAiBuildPlan(
-      tables.map((t) => ({ name: t.name, fields: [...t.fields] })),
+      // I: 把手改 / AI 改过的字段类型一并带上，构建时一起生效。
+      tables.map((t) => ({
+        name: t.name,
+        fields: [...t.fields],
+        fieldTypes: t.fieldTypes ? { ...t.fieldTypes } : undefined,
+      })),
       { projectId, spaceId: targetSpaceId.value || null },
     )
     appliedResult.value = result
@@ -550,7 +684,11 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
     </aside>
 
     <!-- 对话栏 -->
-    <section v-if="layoutMode !== 'canvas-full'" class="ab-chat" :style="{ width: layoutMode === 'split' ? splitRatio + '%' : '100%' }">
+    <section
+      class="ab-chat"
+      :class="{ 'is-fullscreen-bar': layoutMode === 'canvas-full' }"
+      :style="layoutMode === 'split' ? { width: splitRatio + '%' } : undefined"
+    >
       <header class="ab-chat-head">
         <button class="ab-icon-btn" title="会话列表" @click="showSessions = !showSessions">☰</button>
         <strong>AI 构建模式</strong>
@@ -562,7 +700,7 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         <button v-else-if="phase !== 'idle'" class="ab-btn-ghost" @click="reset">重新开始</button>
       </header>
 
-      <div class="ab-chat-body">
+      <div v-show="layoutMode !== 'canvas-full'" class="ab-chat-body">
         <template v-if="phase === 'idle'">
           <div class="ab-hello">
             <div class="ab-hello-title">你想构建什么应用？</div>
@@ -611,8 +749,16 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         </template>
       </div>
 
+      <!-- B/C: 对话回合（AI 改动的回执） -->
+      <div v-if="chatTurns.length" class="ab-chat-turns">
+        <div v-for="(t, i) in chatTurns" :key="'t' + i" class="ab-msg" :class="t.role === 'user' ? 'user' : 'ai'">{{ t.text }}</div>
+        <div v-if="editing" class="ab-msg ai">正在改画布…<span class="caret" /></div>
+      </div>
+
       <footer class="ab-input-area">
-        <span v-if="changes.length" class="ab-change-chip">🌿 {{ changes.length }} 处改动</span>
+        <span v-if="changes.length" class="ab-change-chip" title="我改 / AI 改">
+          🌿 {{ changes.length }} 处改动（我 {{ changeStats.mine }} · AI {{ changeStats.ai }}）
+        </span>
         <span
           v-if="selectedTable"
           class="ab-ref-chip"
@@ -621,10 +767,10 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         <input
           v-model="chatInput"
           class="ab-input"
-          :placeholder="phase === 'idle' ? '例如：帮我搭一个合同审计系统' : '继续对话，或选中画布元素后输入…'"
-          @keydown.enter="startBuild(chatInput); chatInput = ''"
+          :placeholder="phase === 'idle' ? '例如：帮我搭一个合同审计系统' : '说「给这张表加个归档日期字段」…'"
+          @keydown.enter="sendChat"
         />
-        <button class="ab-btn-primary" :disabled="phase !== 'idle'" @click="startBuild(chatInput); chatInput = ''">发送</button>
+        <button class="ab-btn-primary" :disabled="editing" @click="sendChat">{{ phase === 'idle' ? '发送' : '让 AI 改' }}</button>
       </footer>
     </section>
 
@@ -637,6 +783,10 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         <button class="ab-btn-ghost" @click="exitCanvasFull">‹ 对话</button>
         <span class="ab-phase-chip">{{ phaseLabel }} · {{ progressPct }}%</span>
       </header>
+      <!-- A: 全屏时底部进度条 -->
+      <div v-if="layoutMode === 'canvas-full'" class="ab-fullscreen-progress">
+        <i :style="{ width: progressPct + '%' }" />
+      </div>
 
       <div v-if="phase === 'idle'" class="ab-canvas-empty">画布将在这里出现</div>
 
@@ -700,7 +850,9 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         </div>
 
         <!-- 14: 右上角改动徽标 -->
-        <div v-if="changes.length" class="ab-change-badge">🌿 {{ changes.length }} 处改动（构建时一起生效）</div>
+        <div v-if="changes.length" class="ab-change-badge" @click.stop="changesOpen = true">
+          🌿 {{ changes.length }} 处改动（我 {{ changeStats.mine }} · AI {{ changeStats.ai }}）
+        </div>
       </div>
 
       <!-- 21: 收起后的小标签 -->
@@ -711,7 +863,12 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
     <TgDialog v-model="inspectorOpen" :title="selectedTable ? '表属性 · ' + selectedTable.name : selectedNode ? '节点设置 · ' + selectedNode.name : ''" width="440px">
       <div v-if="selectedTable" class="inspector">
         <div v-for="f in selectedTable.fields" :key="f" class="ins-field" :class="{ 'is-new': !!changeOf(selectedTable!.name, f) }">
-          {{ f }}
+          <span>{{ f }}</span>
+          <span class="ins-field-right">
+            <em class="ins-type">{{ selectedTable.fieldTypes?.[f] || inferLabel(f) }}</em>
+            <em v-if="changeOf(selectedTable!.name, f)" class="tg-badge">{{ changeOf(selectedTable!.name, f)!.by === 'AI' ? 'AI' : '我' }}</em>
+            <button class="ins-del" title="删除字段" @click="removeField(selectedTable!, f)">×</button>
+          </span>
         </div>
         <div class="ins-add">
           <input v-model="newField.name" class="ab-input" placeholder="新字段名（含「日期」自动识别）" @keydown.enter="addField" />
@@ -727,6 +884,22 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         <div class="ins-row"><label>处理人</label><select class="ab-select"><option>发起人</option><option>法务组</option><option>财务组</option><option>系统</option></select></div>
         <div class="ins-row"><label>时限</label><input class="ab-input" value="3 天" /></div>
       </div>
+    </TgDialog>
+
+    <!-- H: 改动明细（改了几处、谁改的） -->
+    <TgDialog v-model="changesOpen" title="改动明细" width="420px">
+      <div class="changes-summary">
+        <span class="chip-mine">我改 {{ changeStats.mine }} 处</span>
+        <span class="chip-ai">AI 改 {{ changeStats.ai }} 处</span>
+      </div>
+      <div class="changes-list">
+        <div v-for="c in changes" :key="c.id" class="changes-row">
+          <em class="tg-badge" :class="'by-' + c.by">{{ c.by === 'AI' ? 'AI' : '我' }}</em>
+          <span class="changes-target">{{ c.target }}</span>
+          <span class="changes-field">{{ c.field }}</span>
+        </div>
+      </div>
+      <p class="changes-note">构建应用时这些改动会一起生效。</p>
     </TgDialog>
 
     <!-- 23: 构建确认 -->
@@ -784,7 +957,36 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .ab-session-del { width: 22px; height: 22px; flex-shrink: 0; border: none; background: transparent; color: #94a3b8; cursor: pointer; border-radius: 6px; font-size: 14px; line-height: 1; }
 .ab-session-del:hover { background: rgba(15,23,42,.08); color: #ef4444; }
 
+/* A: 全屏形态下对话缩成底部一条（进度条 + 输入框）。 */
 .ab-chat { display: flex; flex-direction: column; min-width: 0; }
+.ab-chat.is-fullscreen-bar {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  width: 100%;
+  height: auto;
+  z-index: 20;
+  background: rgba(255, 255, 255, .96);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid rgba(15, 23, 42, .1);
+  box-shadow: 0 -8px 32px rgba(15, 23, 42, .08);
+}
+.ab-chat.is-fullscreen-bar .ab-chat-head { border-bottom: none; }
+.ab-chat.is-fullscreen-bar .ab-chat-body,
+.ab-chat.is-fullscreen-bar .ab-chat-turns { display: none; }
+.ab-fullscreen-progress {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 2px;
+  background: rgba(15, 23, 42, .08);
+  z-index: 21;
+}
+.ab-fullscreen-progress i {
+  display: block;
+  height: 100%;
+  background: var(--tg-blue);
+  transition: width .3s cubic-bezier(.2, .8, .3, 1);
+}
+.ab-chat-turns { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 8px; }
 .ab-chat-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid rgba(15,23,42,.08); }
 .ab-chat-head strong { font-size: 14px; }
 .ab-icon-btn { width: 28px; height: 28px; border: 1px solid rgba(15,23,42,.12); border-radius: var(--tg-radius-sm); background: #fff; cursor: pointer; }
@@ -895,7 +1097,23 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .ab-canvas-tab:hover { color: var(--tg-blue); }
 
 .inspector { display: flex; flex-direction: column; gap: 10px; }
-.ins-field { padding: 8px 12px; border-radius: var(--tg-radius-sm); background: rgba(15,23,42,.03); font-size: 13px; }
+.ins-field { padding: 8px 12px; border-radius: var(--tg-radius-sm); background: rgba(15,23,42,.03); font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ins-field.is-new { background: rgba(34,165,94,.12); color: #15803d; }
+.ins-field-right { display: inline-flex; align-items: center; gap: 6px; }
+.ins-type { font-style: normal; font-size: 11px; color: #64748b; background: rgba(15,23,42,.05); border-radius: 4px; padding: 1px 6px; }
+.ins-del { border: none; background: transparent; cursor: pointer; color: #94a3b8; font-size: 14px; line-height: 1; padding: 0 2px; }
+.ins-del:hover { color: #dc2626; }
+.changes-summary { display: flex; gap: 8px; margin-bottom: 12px; }
+.changes-summary span { font-size: 12px; border-radius: var(--tg-radius-pill); padding: 3px 10px; }
+.chip-mine { color: var(--tg-blue); background: var(--tg-blue-soft); }
+.chip-ai { color: #7c3aed; background: rgba(124,58,237,.1); }
+.changes-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+.changes-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--tg-radius-sm); background: rgba(15,23,42,.03); font-size: 13px; }
+.changes-target { color: #475569; }
+.changes-field { margin-left: auto; color: #15803d; font-weight: 500; }
+.changes-note { margin: 12px 0 0; font-size: 12px; color: #94a3b8; }
+.tg-badge.by-me { background: var(--tg-blue); }
+.tg-badge.by-AI { background: #7c3aed; }
 .ins-field.is-new { background: rgba(34,165,94,.12); color: #15803d; }
 .ins-add { display: flex; gap: 8px; }
 .ins-add .ab-input { height: 32px; font-size: 12.5px; }

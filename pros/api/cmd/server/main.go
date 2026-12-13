@@ -502,11 +502,14 @@ func main() {
 	aiBuild := h.Group("/ai-builder", middleware.AuthRequired(cfg.JWTSecret))
 	{
 		aiBuild.POST("/plan", aiBuildH.Plan)
+		aiBuild.POST("/edit", aiBuildH.Edit)
 	}
 	// 知识库目录树：挂在项目下的文档/文件夹组织。
 	knowledge := h.Group("/projects/:projectId/knowledge", middleware.AuthRequired(cfg.JWTSecret))
 	{
 		knowledge.GET("/tree", knH.Tree)
+		// 条 12：大库树的服务端游标分页（?cursor=&limit=）与增量变更（/tree/changes）。
+		knowledge.GET("/tree/changes", knH.TreeChanges)
 		// 知识库（知识空间）：一个项目可以有多个，项目页与画布并列展示。
 		knowledge.GET("/spaces", knH.ListSpaces)
 		knowledge.POST("/spaces", knH.CreateSpace)
