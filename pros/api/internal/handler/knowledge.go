@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"metamatrix/api/internal/middleware"
@@ -183,12 +184,48 @@ func (h *KnowledgeHandler) Tree(ctx context.Context, c *app.RequestContext) {
 		}
 		spaceID = &parsed
 	}
+	// 条 12：带 cursor 或 keyset=1 时走游标分页，返回 {items,nextCursor,hasMore,...}；
+	// 不带参数时保持旧的裸数组响应（前端与外部调用方不用改）。
+	cursor := strings.TrimSpace(string(c.Query("cursor")))
+	if cursor != "" || string(c.Query("keyset")) == "1" {
+		limit, err := parseTreeLimit(string(c.Query("limit")))
+		if err != nil {
+			BadRequest(c, "invalid limit")
+			return
+		}
+		page, err := h.svc.TreeCursorPage(uid, projectID, spaceID, limit, cursor)
+		if handleKnowledgeErr(c, err) {
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("X-Total-Count", strconv.FormatInt(page.Total, 10))
+		c.Header("X-Has-More", strconv.FormatBool(page.HasMore))
+		c.JSON(http.StatusOK, page)
+		return
+	}
 	nodes, err := h.svc.TreeInSpace(uid, projectID, spaceID)
 	if handleKnowledgeErr(c, err) {
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, nodes)
+}
+
+// parseTreeLimit 解析目录树游标分页的 limit。
+// 默认 200，上限 500（树节点比文档列表重，上限给得宽一些）。
+func parseTreeLimit(raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 200, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0, service.ErrValidation
+	}
+	if n > 500 {
+		n = 500
+	}
+	return n, nil
 }
 
 func (h *KnowledgeHandler) Create(ctx context.Context, c *app.RequestContext) {
