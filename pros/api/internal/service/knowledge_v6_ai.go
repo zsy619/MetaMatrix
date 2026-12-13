@@ -260,10 +260,37 @@ func (s *KnowledgeService) SemanticSearch(ctx context.Context, ownerID, projectI
 			qvec = normalize(vectors[0])
 		}
 	}
-	list := make([]scoredChunk, 0, len(chunks))
+	// 条 057：按向量维度分组，分别用对应维度的查询向量比较。
+	//
+	// 背景：cosine 只取前 min(len) 维，所以维度不同的向量**不能**直接比。
+	// 旧实现不管维度就比：索引用 AI（1536 维）、查询时 AI 不可用退回本地哈希
+	// （256 维）时，会拿 256 维去和 1536 维的前 256 维比，
+	// 得到一个无意义的低分（实测 0.025），被当成「不相关」丢掉 ——
+	// 表现就是「明明索引过却搜不到」。
+	//
+	// 现在按维度分组：
+	//   - 256 维（本地哈希嵌入）用 localEmbed；
+	//   - 其他维度（AI 嵌入）用 AI 查询向量；
+	// 这样索引期与查询期用的模型不一致时，两批向量各自都能被正确比较。
+	byDim := map[int][]model.KnowledgeChunk{}
 	for _, c := range chunks {
 		vec := decodeVector(c.Embedding)
-		list = append(list, scoredChunk{chunk: c, score: cosine(qvec, vec)})
+		if len(vec) == 0 {
+			continue
+		}
+		byDim[len(vec)] = append(byDim[len(vec)], c)
+	}
+	list := make([]scoredChunk, 0, len(chunks))
+	for dim, group := range byDim {
+		gq := queryVectorForDim(ctx, s, dim, query, qvec)
+		if gq == nil {
+			// 拿不到这个维度的查询向量，这一组整体跳过（宁可少召回也不给错分）。
+			continue
+		}
+		for _, c := range group {
+			vec := decodeVector(c.Embedding)
+			list = append(list, scoredChunk{chunk: c, score: cosine(gq, vec)})
+		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].score > list[j].score })
 	if len(list) > limit {
@@ -712,6 +739,28 @@ func cosine(a, b []float64) float64 {
 		dot += a[i] * b[i]
 	}
 	return dot
+}
+
+// queryVectorForDim 取一个指定维度的查询向量。
+//
+// dim == embedDim（本地哈希嵌入维度）时用 localEmbed；
+// 其他维度需要外部模型，这时才调 AI —— 避免为不需要的维度白花钱。
+//
+// 返回 nil 表示拿不到这个维度的查询向量。
+func queryVectorForDim(ctx context.Context, s *KnowledgeService, dim int, query string, fallback []float64) []float64 {
+	if dim == embedDim {
+		return localEmbed(query)
+	}
+	if s.ai != nil && s.ai.Enabled() {
+		if vectors, err := s.ai.Embed(ctx, []string{query}); err == nil && len(vectors) == 1 && len(vectors[0]) == dim {
+			return normalize(vectors[0])
+		}
+	}
+	// 拿不到外部向量时，只有当 fallback 的维度恰好匹配才能用。
+	if len(fallback) == dim {
+		return fallback
+	}
+	return nil
 }
 
 func decodeVector(raw datatypes.JSON) []float64 {
