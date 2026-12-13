@@ -1826,7 +1826,69 @@ async function commitInlineRename() {
  */
 const dropDenyReason = ref('')
 
+// ────────────────────────────────────────────────────────────────
+// 条 001：拖拽落点可视化。
+//
+// allow-drop 在 dragover 时高频调用，这里顺带更新「当前落点」的 DOM 标记
+// 与提示文案 —— 用户拖到边界/跨空间时不再盲拖。
+// ────────────────────────────────────────────────────────────────
+const dragHintText = ref('')
+let lastDropHost: HTMLElement | null = null
+const DROP_MARKS = ['is-kb-drop-before', 'is-kb-drop-after', 'is-kb-drop-inner'] as const
+
+function clearDropMark() {
+  if (lastDropHost) {
+    lastDropHost.classList.remove(...DROP_MARKS)
+    lastDropHost = null
+  }
+  dragHintText.value = ''
+}
+
+/** 兼容 Element Plus 的 prev/next 与内部使用的 before/after 两种写法。 */
+function dropEdge(type: string): 'before' | 'after' | 'inner' {
+  if (type === 'inner') return 'inner'
+  if (type === 'before' || type === 'prev') return 'before'
+  return 'after'
+}
+
+function markDropTarget(dropNode: { data: TreeNode } | undefined, type: string) {
+  clearDropMark()
+  const node = dropNode?.data?.node
+  if (!node?.id) return
+  const edge = dropEdge(type)
+  const host =
+    document
+      .querySelector<HTMLElement>(`[data-node-id="${CSS.escape(node.id)}"]`)
+      ?.closest<HTMLElement>('.el-tree-node') ?? null
+  if (host) {
+    host.classList.add(
+      edge === 'inner' ? 'is-kb-drop-inner' : edge === 'before' ? 'is-kb-drop-before' : 'is-kb-drop-after',
+    )
+    lastDropHost = host
+  }
+  dragHintText.value =
+    edge === 'inner'
+      ? `成为《${node.title}》的子级`
+      : `放到《${node.title}》${edge === 'before' ? '之前' : '之后'}`
+}
+
+/**
+ * 包一层：把「允许 / 拒绝」同步到落点标记上。
+ *
+ * 不把标记逻辑塞进原函数，是因为它有多处 return —— 包一层不会有漏掉的分支。
+ */
 function allowDrop(
+  draggingNode: { data: TreeNode; parent: unknown },
+  dropNode: { data: TreeNode; parent: unknown },
+  type: 'before' | 'after' | 'inner',
+): boolean {
+  const ok = allowDropInner(draggingNode, dropNode, type)
+  if (ok) markDropTarget(dropNode, type)
+  else clearDropMark()
+  return ok
+}
+
+function allowDropInner(
   draggingNode: { data: TreeNode; parent: unknown },
   dropNode: { data: TreeNode; parent: unknown },
   type: 'before' | 'after' | 'inner',
@@ -3260,7 +3322,13 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="dropDenyReason" class="kn-tree__drop-deny">{{ dropDenyReason }}</div>
+    <div
+      v-if="dropDenyReason || dragHintText"
+      class="kn-tree__drop-deny"
+      :class="{ 'is-hint': !dropDenyReason }"
+    >
+      {{ dropDenyReason || dragHintText }}
+    </div>
     <div v-if="flatNodeCount >= 400" class="kn-tree__virt-hint">
       当前 {{ flatNodeCount }} 个节点，已超过虚拟树阈值；请优先用搜索定位，可开启懒加载目录。
       <el-button size="small" text @click="lazyTreeMode = !lazyTreeMode; persistLazyTreePref(); void enableLazyTreeIfNeeded()">{{ lazyTreeMode ? '关闭懒加载' : '启用懒加载' }}</el-button>
@@ -3578,6 +3646,7 @@ onBeforeUnmount(() => {
       :props="{ label: 'label', children: 'children', isLeaf: 'isLeaf' }"
       :allow-drop="allowDrop"
       @node-drop="onDrop"
+      @node-drag-end="clearDropMark"
       @node-click="onNodeClick"
       :expand-on-click-node="false"
       :auto-expand-parent="false"
@@ -4586,6 +4655,37 @@ onBeforeUnmount(() => {
 .kn-tree__node-icon { order: 1; }
 .kn-tree__node-label { order: 2; }
 .kn-tree__node-tools { order: 4; }
+
+/* 条 001：拖拽落点可视化。
+   allow-drop 合法时给目标节点加标记：
+     - before / after：2px 插入线（用在 content 上，避免撑高行高）
+     - inner：整行浅蓝底 + 描边，表示「成为它的子级」
+   拒绝时由 .kn-tree__drop-deny 显示原因。 */
+:deep(.el-tree-node.is-kb-drop-before > .el-tree-node__content) {
+  box-shadow: inset 0 2px 0 0 var(--tg-blue, #3390ec);
+}
+:deep(.el-tree-node.is-kb-drop-after > .el-tree-node__content) {
+  box-shadow: inset 0 -2px 0 0 var(--tg-blue, #3390ec);
+}
+:deep(.el-tree-node.is-kb-drop-inner > .el-tree-node__content) {
+  background: rgba(51, 144, 236, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(51, 144, 236, 0.45);
+  border-radius: 8px;
+}
+
+/* 拖拽提示条：拒绝时是警告口径，允许时是行动提示口径 */
+.kn-tree__drop-deny {
+  margin: 4px 12px 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+}
+.kn-tree__drop-deny.is-hint {
+  color: var(--tg-blue, #3390ec);
+  background: rgba(51, 144, 236, 0.1);
+}
 
 /* 条 005：标签聚合区 */
 .kn-tree__tags {
