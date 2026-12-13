@@ -199,11 +199,15 @@ func (s *KnowledgeService) treeQuery(spaceID *uuid.UUID) (string, []any) {
 	// WordCount：目录按字数排序时需要（清单 007）。
 	// Postgres 用 regexp_replace 去掉 HTML 标签再数字符；
 	// SQLite（单测）没有正则函数，退化为「原文字符数」——排序近似，测试不依赖精确值。
-	wordCount := "LENGTH(COALESCE(d.content_text, ''))"
+	//
+	// 口径与检索命中的 Words 对齐（stripHTML）：先去标签，再解实体，最后去首尾空白。
+	// 这里只做「去标签 + 去首尾空白」：实体解码在 SQL 里做不划算，
+	// 而实体（&nbsp; 等）本来就是少数，差几个字符不影响排序。
+	wordCount := "LENGTH(TRIM(COALESCE(d.content_text, '')))"
 	if s.db != nil && !strings.EqualFold(s.db.Dialector.Name(), "postgres") {
 		orderBy = "CASE WHEN n.parent_id IS NULL THEN 0 ELSE 1 END, n.sort_order ASC, n.id ASC"
 	} else {
-		wordCount = "LENGTH(REGEXP_REPLACE(COALESCE(d.content_text, ''), '<[^>]*>', '', 'g'))"
+		wordCount = "LENGTH(TRIM(REGEXP_REPLACE(COALESCE(d.content_text, ''), '<[^>]*>', '', 'g')))"
 	}
 	spaceClause := ""
 	var args []any
