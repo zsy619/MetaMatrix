@@ -19,7 +19,8 @@ import (
 //   - 拒绝：去掉插入建议的文字，保留删除建议的文字（去掉标记）。
 
 var (
-	suggestionOpenRe = regexp.MustCompile(`(?i)<span\b[^>]*\bdata-suggestion="(insert|delete)"[^>]*>`)
+	// 条 013：format 是第三类建议标记（格式变更）。
+	suggestionOpenRe = regexp.MustCompile(`(?i)<span\b[^>]*\bdata-suggestion="(insert|delete|format)"[^>]*>`)
 	spanTagRe        = regexp.MustCompile(`(?i)</?span\b[^>]*>`)
 )
 
@@ -83,7 +84,9 @@ func htmlWithoutSuggestionMarksFilteredCounted(html, mode, onlyID string) (strin
 			inner = html[openEnd : openEnd+closeStart]
 		}
 		id := suggestionIDFromOpenTag(openTag)
-		match := onlyID == "" || id == onlyID
+		group := suggestionGroupFromOpenTag(openTag)
+		// 条 013：onlyID 可以是单条修订 id，也可以是批处理分组 id。
+		match := onlyID == "" || id == onlyID || (group != "" && group == onlyID)
 		out.WriteString(html[cursor:start])
 		if !match {
 			// 保留整段标记；内层仍可能含其它建议，按 onlyID 继续处理。
@@ -94,6 +97,20 @@ func htmlWithoutSuggestionMarksFilteredCounted(html, mode, onlyID string) (strin
 			out.WriteString("</span>")
 		} else {
 			decided++
+			if kind == "format" {
+				// 条 013：格式变更。接受 = 去掉 span 并补上格式标签；拒绝 = 只去掉 span。
+				innerNext, n := htmlWithoutSuggestionMarksFilteredCounted(inner, mode, onlyID)
+				decided += n
+				if mode == "accept" {
+					out.WriteString(applySuggestionFormatTags(innerNext, suggestionFormatTags(openTag)))
+				} else {
+					out.WriteString(innerNext)
+				}
+				// 注意：cursor / search 必须在这里推进，否则外层 for 会原地打转。
+				cursor = end
+				search = end
+				continue
+			}
 			keep := (mode == "accept" && kind == "insert") || (mode == "reject" && kind == "delete")
 			if keep {
 				innerNext, n := htmlWithoutSuggestionMarksFilteredCounted(inner, mode, onlyID)
@@ -108,12 +125,63 @@ func htmlWithoutSuggestionMarksFilteredCounted(html, mode, onlyID string) (strin
 	return out.String(), decided
 }
 
+// suggestionFormatTags 从 span 开标签里读 data-suggestion-tags（逗号分隔）。
+func suggestionFormatTags(openTag string) []string {
+	m := regexp.MustCompile(`(?i)data-suggestion-tags="([^"]*)"`).FindStringSubmatch(openTag)
+	if len(m) < 2 || m[1] == "" {
+		return nil
+	}
+	parts := strings.Split(m[1], ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// applySuggestionFormatTags 把文字用标签包起来（接受格式变更）。
+// 已经带着同名标签就不重复包，避免 <strong><strong>。
+func applySuggestionFormatTags(inner string, tags []string) string {
+	out := inner
+	for _, tag := range tags {
+		openRe := regexp.MustCompile(`(?i)<` + regexp.QuoteMeta(tag) + `\b`)
+		if openRe.MatchString(out) {
+			continue
+		}
+		out = "<" + tag + ">" + out + "</" + tag + ">"
+	}
+	return out
+}
+
 func suggestionIDFromOpenTag(openTag string) string {
 	lower := strings.ToLower(openTag)
 	key := `data-suggestion-id="`
 	i := strings.Index(lower, key)
 	if i < 0 {
 		key = `data-suggestion-id='`
+		i = strings.Index(lower, key)
+		if i < 0 {
+			return ""
+		}
+	}
+	rest := openTag[i+len(key):]
+	cut := strings.IndexAny(rest, `"'`)
+	if cut < 0 {
+		return strings.TrimSpace(rest)
+	}
+	return strings.TrimSpace(rest[:cut])
+}
+
+// suggestionGroupFromOpenTag 从 span 开标签里读 data-suggestion-group（批处理分组）。
+func suggestionGroupFromOpenTag(openTag string) string {
+	lower := strings.ToLower(openTag)
+	key := `data-suggestion-group="`
+	i := strings.Index(lower, key)
+	if i < 0 {
+		key = `data-suggestion-group='`
 		i = strings.Index(lower, key)
 		if i < 0 {
 			return ""

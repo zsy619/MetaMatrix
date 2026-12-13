@@ -1931,6 +1931,7 @@ export function decideDocSuggestions(
   mode: 'accept' | 'reject',
   suggestionId?: string,
 ) {
+  // suggestionId 可以是单条修订的 id，也可以是批处理分组 id（changeGroupId）。
   return apiRequest<{ html: string; decided: number; remaining: number; mode: string; suggestionId?: string }>(
     `/projects/${projectId}/knowledge/docs/${docId}/suggestions/decide`,
     { method: 'POST', body: { mode, ...(suggestionId ? { suggestionId } : {}) } },
