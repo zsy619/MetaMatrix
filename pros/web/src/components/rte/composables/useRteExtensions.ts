@@ -33,6 +33,7 @@ import { RteHorizontalRule } from '../../../extensions/rteHorizontalRule'
 import { Annotation } from '../../../extensions/annotation'
 import { CommentAnchor } from '../../../extensions/commentAnchor'
 import { SuggestionInsert, SuggestionDelete } from '../../../extensions/suggestionMarks'
+import { SuggestionFormat } from '../../../extensions/suggestionFormatMark'
 import { SuggestionMode } from '../../../extensions/suggestionMode'
 import { syncCaretWhenEndIsNoop } from '../../../utils/rteCaret'
 import { decidePasteFormat } from '../../../utils/rtePasteMarkdown'
@@ -538,6 +539,7 @@ const editorExtensions = [
     CommentAnchor,
     SuggestionInsert,
     SuggestionDelete,
+    SuggestionFormat,
     SuggestionMode.configure({
       enabled: deps.suggestingEnabled,
       author: deps.suggestionAuthor,

@@ -6832,6 +6832,56 @@ html.rte-image-preview-open .tippy-box {
   color: #d83931;
   text-decoration: line-through;
 }
+/* 条 013：格式变更建议。用虚线下边线与插入/删除区分开。 */
+.rte-suggestion-format {
+  background: #f6f0ff;
+  border-bottom: 2px dashed #722ed1;
+}
+/* 条 013：按组处理修订的面板。 */
+.rte-suggest-groups {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #4e5969;
+  background: rgba(255, 255, 255, 0.72);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+.rte-suggest-groups__label {
+  color: #86909c;
+}
+.rte-suggest-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px 2px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+}
+.rte-suggest-group__name {
+  font-weight: 600;
+  color: #1d2129;
+}
+.rte-suggest-group__count {
+  color: #86909c;
+}
+.rte-suggest-group button {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #fff;
+  color: #1d2129;
+  cursor: pointer;
+}
+.rte-suggest-group button:hover {
+  border-color: #245bdb;
+  color: #245bdb;
+}
 .rte-print-preview-paper .rte-page-break {
   height: 24px;
   margin: 16px 0;

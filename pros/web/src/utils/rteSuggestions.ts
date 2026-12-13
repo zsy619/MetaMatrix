@@ -2,13 +2,23 @@ import type { Editor } from '@tiptap/core'
 import { Fragment, type Mark, type Node as PMNode } from '@tiptap/pm/model'
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { ReplaceStep } from '@tiptap/pm/transform'
+import { AddMarkStep, RemoveMarkStep } from '@tiptap/pm/transform'
 import { isHistoryTransaction } from '@tiptap/pm/history'
 import { authorColor } from './rteCommentThreads'
 import { canEditRange } from '../extensions/blockPermissionGuard'
+import {
+  applyFormatTags,
+  isSuggestionMarkName,
+  markNameToTag,
+  netFormatTags,
+  parseTagList,
+  suggestionGroupId,
+  tagNameToMark,
+} from './rteSuggestionFormat'
 
 export type SuggestionAuthor = { id: string; name: string }
 
-export type SuggestionKind = 'insert' | 'delete'
+export type SuggestionKind = 'insert' | 'delete' | 'format'
 
 export type SuggestionRange = {
   id: string
@@ -18,6 +28,10 @@ export type SuggestionRange = {
   authorId: string
   authorName: string
   createdAt: string
+  /** 批处理分组：连续编辑合并成一条时同组。 */
+  groupId?: string
+  /** 格式变更接受后要加上的标签（逗号分隔），仅 kind==='format' 有值。 */
+  tags?: string
   /** 题注和图片组布局存在节点属性里，接受或拒绝时改属性，不删节点。 */
   structural?: 'caption' | 'layout'
 }
@@ -28,12 +42,19 @@ export function suggestionColor(authorId: string): string {
   return authorColor(authorId)
 }
 
-function newAttrs(author: SuggestionAuthor, reuse?: { id: string; createdAt: string }) {
+/** 新建一组修订的公共属性（带批处理分组）。 */
+function newAttrs(
+  author: SuggestionAuthor,
+  reuse?: { id: string; createdAt: string },
+  groupId?: string,
+) {
+  const createdAt = reuse?.createdAt || String(Date.now())
   return {
     id: reuse?.id || `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
     authorId: author.id || 'local',
     authorName: author.name || '我',
-    createdAt: reuse?.createdAt || String(Date.now()),
+    createdAt,
+    groupId: groupId || suggestionGroupId(author.id || 'local', Number(createdAt) || Date.now()),
   }
 }
 
@@ -165,6 +186,11 @@ export function trackTransaction(
   const tr = state.tr
   try {
     for (const step of transaction.steps) {
+      // 条 013：格式变更（加粗等）单独处理，走 AddMarkStep / RemoveMarkStep。
+      if (step instanceof AddMarkStep || step instanceof RemoveMarkStep) {
+        applyFormatStep(tr, step, author)
+        continue
+      }
       const mapped = asReplaceStep(step.map(tr.mapping) as ReplaceStep | null)
       if (!mapped || !isInlineReplace(mapped, tr.doc)) return null
       if (mapped.from === mapped.to && mapped.slice.content.size === 0) continue
@@ -178,6 +204,51 @@ export function trackTransaction(
   if (transaction.storedMarks) tr.setStoredMarks(transaction.storedMarks)
   tr.scrollIntoView()
   return tr
+}
+
+/**
+ * 条 013：把一次加粗 / 斜体之类的格式变更改写成格式建议。
+ *
+ * 做法是「先撤销原格式，再挂一个 suggestionFormat 标记」：
+ * 正文回到变更前的状态，标记里记着「接受后要加上什么」。
+ * 于是「拒绝」只需去掉标记，「接受」只需把标签补上，两边都简单。
+ */
+function applyFormatStep(tr: Transaction, step: AddMarkStep | RemoveMarkStep, author: SuggestionAuthor) {
+  const schema = tr.doc.type.schema
+  const formatType = schema.marks.suggestionFormat
+  if (!formatType) return
+  const mark = step.mark
+  if (!isTrackableFormatMark(mark)) return
+  const tag = markNameToTag(mark.type.name)
+  if (!tag) return
+  const from = Math.max(0, Math.min(step.from, tr.doc.content.size))
+  const to = Math.max(from, Math.min(step.to, tr.doc.content.size))
+  if (to <= from) return
+  if (step instanceof AddMarkStep) {
+    // 先撤销原格式：正文回到变更前的样子。
+    tr.removeMark(from, to, mark.type)
+    const groupId = suggestionGroupId(author.id || 'local', Date.now())
+    tr.addMark(from, to, formatType.create({ ...newAttrs(author, undefined, groupId), tags: tag }))
+    return
+  }
+  // RemoveMarkStep（取消格式）本轮不追踪：接受它需要把正文里已有的标签拆掉，
+  // 而正文此时已经被 Edit 流程改过，硬拆容易拆错。详见清单 013「本条未做」。
+}
+
+/** 判断一个 mark 是否是「可以记成格式变更」的常见格式。 */
+function isTrackableFormatMark(mark: Mark | undefined): boolean {
+  if (!mark) return false
+  if (isSuggestionMarkName(mark.type.name)) return false
+  if (mark.type.name === 'link') return false
+  return Boolean(markNameToTag(mark.type.name))
+}
+
+/** 一批格式变更的净结果：added 减去 removed。 */
+export function netFormatChange(
+  added: string[],
+  removed: string[],
+): { added: string[]; removed: string[] } {
+  return netFormatTags(added, removed)
 }
 
 export function collectSuggestionRanges(doc: PMNode): SuggestionRange[] {
@@ -210,7 +281,13 @@ export function collectSuggestionRanges(doc: PMNode): SuggestionRange[] {
     if (!node.isText) return
     for (const mark of node.marks) {
       const kind: SuggestionKind | null =
-        mark.type.name === 'suggestionInsert' ? 'insert' : mark.type.name === 'suggestionDelete' ? 'delete' : null
+        mark.type.name === 'suggestionInsert'
+          ? 'insert'
+          : mark.type.name === 'suggestionDelete'
+            ? 'delete'
+            : mark.type.name === 'suggestionFormat'
+              ? 'format'
+              : null
       if (!kind) continue
       const next: SuggestionRange = {
         id: String(mark.attrs.id || ''),
@@ -220,6 +297,8 @@ export function collectSuggestionRanges(doc: PMNode): SuggestionRange[] {
         authorId: String(mark.attrs.authorId || ''),
         authorName: String(mark.attrs.authorName || ''),
         createdAt: String(mark.attrs.createdAt || ''),
+        groupId: String(mark.attrs.groupId || '') || undefined,
+        tags: kind === 'format' ? String(mark.attrs.tags || '') : undefined,
       }
       const prev = ranges[ranges.length - 1]
       if (
@@ -243,13 +322,17 @@ export function applySuggestionDecision(
   id?: string,
   allowRange?: (from: number, to: number) => boolean,
 ): Transaction | null {
-  const ranges = collectSuggestionRanges(state.doc)
-    .filter((range) => (!id || range.id === id) && (!allowRange || allowRange(range.from, range.to)))
+  const all = collectSuggestionRanges(state.doc)
+  // id 可以是单条修订的 id，也可以是批处理分组 id（changeGroupId）。
+  const targets = id ? all.filter((range) => range.id === id || range.groupId === id) : all
+  const ranges = targets
+    .filter((range) => (!allowRange || allowRange(range.from, range.to)))
     .sort((a, b) => b.from - a.from)
   if (!ranges.length) return null
   const tr = state.tr
   const insertType = state.schema.marks.suggestionInsert
   const deleteType = state.schema.marks.suggestionDelete
+  const formatType = state.schema.marks.suggestionFormat
   for (const range of ranges) {
     if (range.structural) {
       const node = tr.doc.nodeAt(range.from)
@@ -273,6 +356,20 @@ export function applySuggestionDecision(
           layoutBefore: null,
           ...(mode === 'reject' ? { ratios: null, ratioMode: null, stackAt: null } : {}),
         })
+      }
+      continue
+    }
+    if (range.kind === 'format') {
+      // 拒绝：去掉格式建议标记，正文保持变更前的原样。
+      // 接受：去掉标记并把对应的格式 mark 加回去。
+      if (formatType) tr.removeMark(range.from, range.to, formatType)
+      if (mode === 'accept') {
+        for (const tag of parseTagList(range.tags)) {
+          const markName = tagNameToMark(tag)
+          const markType = markName ? state.schema.marks[markName] : undefined
+          if (!markType) continue
+          tr.addMark(range.from, range.to, markType.create())
+        }
       }
       continue
     }
@@ -305,20 +402,29 @@ function spanEnd(html: string, from: number): number {
   return -1
 }
 
-/** 接受后的正文：去掉删除建议，插入建议只留文字。拒绝则相反。 */
+/** 接受后的正文：去掉删除建议，插入建议只留文字，格式建议补上标签。拒绝则相反。 */
 export function htmlWithoutSuggestionMarks(html: string, mode: 'accept' | 'reject'): string {
-  const re = /<span\b[^>]*\bdata-suggestion="(insert|delete)"[^>]*>/gi
+  const re = /<span\b[^>]*\bdata-suggestion="(insert|delete|format)"[^>]*>/gi
   let cursor = 0
   let out = ''
   let match: RegExpExecArray | null
   while ((match = re.exec(html))) {
-    const kind = match[1] === 'insert' ? 'insert' : 'delete'
+    const kind = match[1] === 'insert' ? 'insert' : match[1] === 'format' ? 'format' : 'delete'
     const end = spanEnd(html, match.index + match[0].length)
     if (end < 0) break
     const innerStart = match.index + match[0].length
     const innerEnd = html.lastIndexOf('</span>', end)
     const inner = innerEnd >= innerStart ? html.slice(innerStart, innerEnd) : ''
     out += html.slice(cursor, match.index)
+    if (kind === 'format') {
+      // 接受：去掉 span 并补上格式标签；拒绝：去掉 span，文字原样。
+      const tags = formatTagsFromOpenTag(match[0])
+      const innerNext = htmlWithoutSuggestionMarks(inner, mode)
+      out += mode === 'accept' ? applyFormatTags(innerNext, tags) : innerNext
+      cursor = end
+      re.lastIndex = end
+      continue
+    }
     const keep = mode === 'accept' ? kind === 'insert' : kind === 'delete'
     if (keep) out += htmlWithoutSuggestionMarks(inner, mode)
     cursor = end
@@ -326,6 +432,16 @@ export function htmlWithoutSuggestionMarks(html: string, mode: 'accept' | 'rejec
   }
   out += html.slice(cursor)
   return out
+}
+
+/** 从 span 开标签里读 data-suggestion-tags。 */
+function formatTagsFromOpenTag(openTag: string): string[] {
+  const m = /data-suggestion-tags="([^"]*)"/i.exec(openTag)
+  if (!m || !m[1]) return []
+  return m[1]
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
 }
 
 export function htmlWithSuggestionsAccepted(html: string): string {

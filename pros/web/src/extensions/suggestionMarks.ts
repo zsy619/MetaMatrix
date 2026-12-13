@@ -3,6 +3,8 @@ import { suggestionColor } from '../utils/rteSuggestions'
 
 type SuggestionAttrs = {
   id?: string
+  /** 批处理分组：同一作者、同一时间窗内的修订归一组，可整组接受/拒绝。 */
+  groupId?: string
   authorId?: string
   authorName?: string
   createdAt?: string
@@ -14,6 +16,12 @@ function suggestionAttributes() {
       default: '',
       parseHTML: (element: HTMLElement) => element.getAttribute('data-suggestion-id') || '',
       renderHTML: (attrs: SuggestionAttrs) => (attrs.id ? { 'data-suggestion-id': attrs.id } : {}),
+    },
+    groupId: {
+      default: '',
+      parseHTML: (element: HTMLElement) => element.getAttribute('data-suggestion-group') || '',
+      renderHTML: (attrs: SuggestionAttrs) =>
+        attrs.groupId ? { 'data-suggestion-group': attrs.groupId } : {},
     },
     authorId: {
       default: '',

@@ -382,6 +382,32 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
       <button data-rte-own type="button" title="接受所有修订" :disabled="!rte.suggestionRanges.length" @click="rte.acceptAllSuggestions">全部接受</button>
       <button data-rte-own type="button" title="拒绝所有修订，全部恢复原文" :disabled="!rte.suggestionRanges.length" @click="rte.rejectAllSuggestions">全部拒绝</button>
     </div>
+    <!-- 条 013：批处理分组。同一作者一段时间内的修订归一组，可整组接受/拒绝。 -->
+    <div
+      data-rte-own
+      v-if="rte.suggesting && rte.viewMode === 'edit' && rte.suggestionGroups.length > 1"
+      class="rte-suggest-groups"
+      role="group"
+      aria-label="修订分组"
+    >
+      <span data-rte-own class="rte-suggest-groups__label">按组处理</span>
+      <div data-rte-own v-for="group in rte.suggestionGroups" :key="group.groupId" class="rte-suggest-group">
+        <span data-rte-own class="rte-suggest-group__name">{{ group.authorName || '我' }}</span>
+        <span data-rte-own class="rte-suggest-group__count">{{ group.count }} 条</span>
+        <button
+          data-rte-own
+          type="button"
+          title="接受这一组的全部修订"
+          @click="rte.acceptSuggestionGroup(group.groupId)"
+        >接受</button>
+        <button
+          data-rte-own
+          type="button"
+          title="拒绝这一组的全部修订"
+          @click="rte.rejectSuggestionGroup(group.groupId)"
+        >拒绝</button>
+      </div>
+    </div>
     <div data-rte-own
       class="rte-workspace"
       :class="{

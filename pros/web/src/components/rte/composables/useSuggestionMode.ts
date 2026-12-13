@@ -56,6 +56,28 @@ export function useSuggestionMode(deps: {
     const names = suggestionRanges.value.map((range) => range.authorName).filter(Boolean)
     return [...new Set(names)]
   })
+
+  /** 条 013：批处理分组。同一作者、同一时间窗内的修订归一组，可整组接受/拒绝。 */
+  const suggestionGroups = computed(() => {
+    const map = new Map<string, { groupId: string; authorId: string; authorName: string; count: number; kind: string }>()
+    for (const range of suggestionRanges.value) {
+      const groupId = range.groupId || range.id
+      if (!groupId) continue
+      const prev = map.get(groupId)
+      if (prev) {
+        prev.count += 1
+      } else {
+        map.set(groupId, {
+          groupId,
+          authorId: range.authorId,
+          authorName: range.authorName,
+          count: 1,
+          kind: range.kind,
+        })
+      }
+    }
+    return [...map.values()].sort((a, b) => b.count - a.count)
+  })
   const visibleSuggestionRanges = computed(() => {
     const list = [...suggestionRanges.value].sort(
       (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0),
@@ -83,8 +105,10 @@ export function useSuggestionMode(deps: {
       return
     }
     if (id) {
-      const hit = suggestionRanges.value.find((range) => range.id === id)
-      if (hit && !canEditRange(ed, hit.from, hit.to)) {
+      // id 可能是单条修订的 id，也可能是批处理分组 id。
+      const hits = suggestionRanges.value.filter((range) => range.id === id || range.groupId === id)
+      const blocked = hits.find((range) => !canEditRange(ed, range.from, range.to))
+      if (blocked) {
         ElMessage.warning('这块是只读的，不能接受或拒绝修订')
         return
       }
@@ -104,10 +128,14 @@ export function useSuggestionMode(deps: {
     suggestionRanges,
     visibleSuggestionRanges,
     suggestionAuthors,
+    suggestionGroups,
     suggestionAuthorFilter,
     activeSuggestionId,
     acceptAllSuggestions: () => decide('accept'),
     rejectAllSuggestions: () => decide('reject'),
+    /** 条 013：按批处理分组整组接受/拒绝。 */
+    acceptSuggestionGroup: (groupId: string) => decide('accept', groupId),
+    rejectSuggestionGroup: (groupId: string) => decide('reject', groupId),
     acceptActiveSuggestion: () => {
       if (activeSuggestionId.value) decide('accept', activeSuggestionId.value)
     },
