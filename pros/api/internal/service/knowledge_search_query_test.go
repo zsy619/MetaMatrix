@@ -182,7 +182,7 @@ func TestSearchCompilerProducesSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clause, args := newSearchCompiler(svc, true, false).compile(node)
+	clause, args := newSearchCompiler(svc, true, false, nil).compile(node)
 	if !strings.Contains(clause, "alias") || !strings.Contains(clause, "node_type IN") {
 		t.Fatalf("clause = %s", clause)
 	}
@@ -195,7 +195,7 @@ func TestSearchCompilerProducesSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clause, _ = newSearchCompiler(svc, true, false).compile(node)
+	clause, _ = newSearchCompiler(svc, true, false, nil).compile(node)
 	if !strings.HasPrefix(clause, "NOT (") {
 		t.Fatalf("clause = %s", clause)
 	}

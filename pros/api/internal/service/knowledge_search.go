@@ -48,6 +48,26 @@ func (s *KnowledgeService) ilike(col string) string {
 	return "LOWER(" + col + ") LIKE"
 }
 
+// isPostgres 报告当前连接是不是 PostgreSQL。
+//
+// PostgreSQL 侧用 ILIKE（能命中 pg_trgm 的 GIN 索引），
+// SQLite（单测）退回 LOWER(...) LIKE —— 语义等价但走不了索引。
+func (s *KnowledgeService) isPostgres() bool {
+	return s != nil && s.db != nil && strings.EqualFold(s.db.Dialector.Name(), "postgres")
+}
+
+// likeArg 构造「包含」的匹配参数。
+//
+// PostgreSQL 侧转义 % _ \（ILIKE 默认以 \ 为转义符），避免用户搜 "%" 匹配到全部；
+// SQLite 侧不转义（LOWER(x) LIKE 没有 ESCAPE 子句，转义反而会变成字面反斜杠）。
+func (s *KnowledgeService) likeArg(term string) string {
+	term = strings.ToLower(term)
+	if s.isPostgres() {
+		return "%" + escapeLike(term) + "%"
+	}
+	return "%" + term + "%"
+}
+
 // searchSpaceExtendedCtx 检索节点与文档。fullText=false 时只按标题类字段命中（降级模式）。
 func (s *KnowledgeService) searchSpaceExtendedCtx(
 	ctx context.Context,
@@ -80,21 +100,24 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 		f.Limit = 30
 	}
 	rawQuery := f.Query
-	// DSL 模式下由条件树接管匹配，旧的 title:/tag:/from: 语法不再重复解析，
-	// 否则同一条条件会被解析两次（from 的语义还不一样）。
-	var syn SearchSyntax
-	hasSyntax := false
-	if dsl == nil {
-		syn = ParseSearchSyntax(f.Query)
-		hasSyntax = syn.Title != "" || syn.Tag != "" || syn.From != ""
-		if hasSyntax {
-			f.Query = syn.Rest
+	// 条 051：两条检索路径（项目内检索 / 全局检索）统一用 DSL 解析。
+	//
+	// 之前这里用的是另一套解析器（knowledge_workspace.go 的 title:/tag:/from:），
+	// 于是同一个检索串在两个入口有两种语义，
+	// 而且老解析器不认识 OR / NOT / 排除 / 前缀，
+	// 老路径还会把整串当成一个 ILIKE 模式（"%预算 OR 费用%"）→ 永远搜不到。
+	//
+	// 现在统一走 ParseSearchDSL：语法一套，语义一致。
+	if dsl == nil && strings.TrimSpace(f.Query) != "" {
+		parsed, err := ParseSearchDSL(f.Query)
+		if err == nil {
+			dsl = parsed
 		}
+		// 解析失败（语法错误）时退回原路径：
+		// 至少还能按整串做模糊匹配，比直接报错更宽容。
 	}
 	query := strings.TrimSpace(f.Query)
-	like := "%" + strings.ToLower(query) + "%"
-	// matchTerms 是「用于截片段的关键词」：DSL 模式取条件树里的关键词，
-	// 老模式取整串查询词。
+	// matchTerms 是「用于截片段的关键词」：取条件树里的关键词。
 	var matchTerms []string
 	if dsl != nil {
 		matchTerms = searchDSLTerms(dsl)
@@ -106,15 +129,6 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 		matchTerm = matchTerms[0]
 	}
 	db := s.db.WithContext(ctx)
-	var syntaxAuthors []uuid.UUID
-	if dsl == nil && syn.From != "" {
-		syntaxAuthors = s.usersByName(syn.From)
-		if len(syntaxAuthors) == 0 {
-			return []KnowledgeSearchHit{}, nil
-		}
-	}
-	titleLike := "%" + strings.ToLower(syn.Title) + "%"
-	tagLike := "%" + strings.ToLower(syn.Tag) + "%"
 	// Postgres 用 ILIKE（能命中 pg_trgm 索引）；SQLite（单测）退回 LOWER(...) LIKE。
 	titleMatch := s.ilike("title")
 	summaryMatch := s.ilike("summary")
@@ -161,21 +175,11 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 	}
 	if dsl != nil {
 		// 整棵条件树编译成一条 SQL 布尔表达式，AND/OR/NOT 全部在数据库里求值。
-		clause, args := newSearchCompiler(s, fullText, false).compile(dsl)
+		clause, args := newSearchCompiler(s, fullText, false, projectID).compile(dsl)
 		if clause == "" {
 			return []KnowledgeSearchHit{}, nil
 		}
 		q = q.Where(clause, args...)
-	} else {
-		if syn.Title != "" {
-			q = q.Where(titleMatch+" ?", titleLike)
-		}
-		if syn.Tag != "" {
-			q = q.Where("("+aliasMatch+" ? OR document_id IN (SELECT doc_id FROM kb_doc_properties WHERE "+s.ilike("tags")+" ?))", tagLike, tagLike)
-		}
-		if len(syntaxAuthors) > 0 {
-			q = q.Where("created_by IN ?", syntaxAuthors)
-		}
 	}
 	if f.From != nil {
 		q = q.Where("updated_at >= ?", *f.From)
@@ -184,27 +188,58 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 		q = q.Where("updated_at <= ?", *f.To)
 	}
 	if query != "" && dsl == nil {
+		// 没有 DSL（解析失败或空查询）：按整串做模糊匹配。
 		// 拼音列由前端用 pinyin-pro 生成，中文场景可直接按拼音或首字母命中。
 		//
 		// 用 ILIKE（而不是 LOWER(x) LIKE）：ILIKE 能命中 pg_trgm 的 GIN 索引，
 		// 避免大表全表扫描；相关索引由 ensureKnowledgeSearchIndexes 建。
+		tLike := s.likeArg(query)
 		cond := titleMatch + " ? OR " + summaryMatch + " ? OR " + aliasMatch + " ? OR " + pinyinMatch + " ?"
-		args := []any{like, like, like, like}
+		condArgs := []any{tLike, tLike, tLike, tLike}
 		if fullText {
 			// 正文与评论命中要扫 kb_documents.content_text，是最贵的一段，
 			// 只有在全量模式下才拼进去。
 			cond += " OR document_id IN (SELECT id FROM kb_documents WHERE " + contentMatch + " ?)" +
 				" OR document_id IN (SELECT doc_id FROM kb_comments WHERE " + commentMatch + " ?)"
-			args = append(args, like, like)
+			condArgs = append(condArgs, tLike, tLike)
 		}
-		q = q.Where(cond, args...)
+		q = q.Where("("+cond+")", condArgs...)
 	}
 	if !f.IncludeArchived {
 		q = q.Where("archived_at IS NULL")
 	}
+	// 条 063：权限过滤在 SQL 之后做，所以这里要多取一些候选，
+	// 否则「取 limit 条 → 过滤掉几条」会让结果不足 limit 且不回补。
+	// 三倍余量：过滤 + hidden 块剔除（后者也会丢命中）都要留空间。
+	fetchLimit := f.Limit * 3
+	if fetchLimit < f.Limit {
+		// limit 为负数时按 0 处理，避免算出负的 Limit。
+		fetchLimit = 0
+	}
 	var nodes []model.KnowledgeNode
-	if err := q.Order("updated_at DESC").Limit(f.Limit * 2).Find(&nodes).Error; err != nil {
+	if err := q.Order("updated_at DESC").Limit(fetchLimit).Find(&nodes).Error; err != nil {
 		return nil, err
+	}
+	// 条 053：候选取回来后按相关性分排序。
+	// 之前只按 updated_at DESC 排 —— 检索结果与「相关程度」完全无关，
+	// 标题命中「预算」的文档会被正文里偶然出现「预算」的、
+	// 但更新更近的文档挤下去。
+	// 分数要在拿到正文后才能算，所以放在这里（SQL 里算不了正文子串匹配）。
+	relTerms := searchRelevanceTerms(dsl, query)
+	nodeScores := map[string]float64{}
+	if len(relTerms) > 0 {
+		bodies := s.docBodies(ownerID, nodeDocIDs(nodes))
+		for i := range nodes {
+			score := s.nodeRelevance(nodes[i], bodies, relTerms)
+			nodeScores[nodes[i].ID.String()] = score
+		}
+		sort.SliceStable(nodes, func(i, j int) bool {
+			si, sj := nodeScores[nodes[i].ID.String()], nodeScores[nodes[j].ID.String()]
+			if si != sj {
+				return si > sj
+			}
+			return nodes[i].UpdatedAt.After(nodes[j].UpdatedAt)
+		})
 	}
 
 	hits := make([]KnowledgeSearchHit, 0, len(nodes))
@@ -215,13 +250,16 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 		if !s.nodeVisible(ownerID, n) {
 			continue
 		}
-		if len(hits) >= f.Limit {
+		// 不在这里按 limit 截断：后面还有权限二次过滤与 hidden 块剔除，
+		// 提前截断会让最终结果不足 limit 条。这里只做软上限，避免候选过多。
+		if len(hits) >= fetchLimit {
 			break
 		}
 		hit := KnowledgeSearchHit{
 			NodeID:    n.ID.String(),
 			Title:     n.Title,
 			Summary:   n.Summary,
+			Score:     nodeScores[n.ID.String()],
 			NodeType:  n.NodeType,
 			AuthorID:  authorID(n.CreatedBy),
 			Tags:      n.Alias,
@@ -238,31 +276,23 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 	}
 
 	// 未挂进目录的文档也要能被搜到（跨类型检索）。
-	if query != "" || hasSyntax || dsl != nil {
+	if query != "" || dsl != nil {
 		// 散落文档：按项目 ACL 收口（有权项目内可见），不再仅限本人 owner_user_id。
 		docQ := db
 		if dsl != nil {
 			// 散落文档没有节点行，按 kb_documents 的列重新编译一份条件。
-			clause, args := newSearchCompiler(s, fullText, true).compile(dsl)
+			clause, args := newSearchCompiler(s, fullText, true, projectID).compile(dsl)
 			if clause != "" {
 				docQ = docQ.Where(clause, args...)
 			}
 		} else {
+			// 没有 DSL（只有空查询或解析失败）：按整串做模糊匹配。
 			if query != "" {
 				if fullText {
-					docQ = docQ.Where(contentMatch+" ?", like)
+					docQ = docQ.Where(contentMatch+" ?", s.likeArg(query))
 				} else {
-					docQ = docQ.Where(titleMatch+" ?", like)
+					docQ = docQ.Where(titleMatch+" ?", s.likeArg(query))
 				}
-			}
-			if syn.Title != "" {
-				docQ = docQ.Where(titleMatch+" ?", titleLike)
-			}
-			if syn.Tag != "" {
-				docQ = docQ.Where("id IN (SELECT doc_id FROM kb_doc_properties WHERE "+s.ilike("tags")+" ?)", tagLike)
-			}
-			if len(syntaxAuthors) > 0 {
-				docQ = docQ.Where("owner_user_id IN ?", syntaxAuthors)
 			}
 		}
 		if projectID != nil {
@@ -286,7 +316,8 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 			)`)
 		}
 		var loose []model.CanvasDocument
-		if err := docQ.Order("updated_at DESC").Limit(f.Limit).Find(&loose).Error; err != nil {
+		// 与节点查询同理：权限过滤在后，这里要多取候选。
+		if err := docQ.Order("updated_at DESC").Limit(fetchLimit).Find(&loose).Error; err != nil {
 			return nil, err
 		}
 		known := map[string]bool{}
@@ -294,13 +325,13 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 			known[hit.DocumentID] = true
 		}
 		for _, doc := range loose {
-			if len(hits) >= f.Limit {
+			if len(hits) >= fetchLimit {
 				break
 			}
 			if known[doc.ID.String()] {
 				continue
 			}
-			hits = append(hits, KnowledgeSearchHit{
+			hit := KnowledgeSearchHit{
 				DocumentID: doc.ID.String(),
 				Title:      doc.Title,
 				NodeType:   "loose-" + doc.CanvasType,
@@ -308,7 +339,16 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 				UpdatedAt:  doc.UpdatedAt,
 				Snippet:    snippetFromTerms(doc.ContentText, matchTerms),
 				Words:      len([]rune(strings.TrimSpace(stripHTML(doc.ContentText)))),
-			})
+			}
+			// 条 053：散落文档也要算相关性分，
+			// 否则它们永远排在节点命中后面（分数为 0）。
+			if len(relTerms) > 0 {
+				hit.Score = scoreRelevance(relevanceInput{
+					Title: doc.Title,
+					Body:  doc.ContentText,
+				}, relTerms)
+			}
+			hits = append(hits, hit)
 		}
 	}
 
@@ -350,6 +390,26 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 	// 若关键词只命中隐藏段则丢掉该命中（标题/摘要/标签/评论命中仍保留）。
 	hits = s.redactSearchHitsForHiddenBlocks(ownerID, hits, matchTerms)
 
+	// 条 053：按相关性排序必须在**截断之前**。
+	// 否则「先取前 limit 条（按更新时间）再排序」等于按更新时间取前 limit 条，
+	// 相关性再高也排不进去。
+	if f.Sort != "word" && f.Sort != "title" && len(relTerms) > 0 {
+		sort.SliceStable(hits, func(i, j int) bool {
+			if hits[i].Score != hits[j].Score {
+				return hits[i].Score > hits[j].Score
+			}
+			return hits[i].UpdatedAt.After(hits[j].UpdatedAt)
+		})
+	}
+
+	// 条 063：过滤完成后再按 limit 截断。
+	// 之前是先截断到 limit 再过滤，越权命中被剔掉后不回补，
+	// 结果条数会少于 limit（用户会看到「明明有更多却搜不出来」）。
+	// 现在多取了候选，过滤后仍能凑满 limit 条。
+	if len(hits) > f.Limit {
+		hits = hits[:f.Limit]
+	}
+
 	switch f.Sort {
 	case "word":
 		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Words > hits[j].Words })
@@ -359,6 +419,11 @@ func (s *KnowledgeService) searchSpaceExtendedDSLCtx(
 	if dsl != nil {
 		// DSL 模式的条件已经在 SQL 里求过值，不能再套老的内存布尔过滤，
 		// 否则 OR/NOT 语义会被老的 AND 语义二次裁掉。
+		return hits, nil
+	}
+	// 条 051：DSL 模式的条件已经在 SQL 里求过值，不能再套老的内存布尔过滤，
+	// 否则 OR/NOT 语义会被老的 AND 语义二次裁掉。
+	if dsl != nil {
 		return hits, nil
 	}
 	return filterSearchHits(rawQuery, hits), nil

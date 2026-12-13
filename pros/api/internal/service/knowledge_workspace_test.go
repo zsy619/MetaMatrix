@@ -141,21 +141,34 @@ func TestListOpenCommentsSkipsResolvedAndReplies(t *testing.T) {
 	}
 }
 
-func TestParseSearchSyntax(t *testing.T) {
+// 条 051：第二套检索语法解析器（title:/tag:/from:）删除后，
+// 字段限定统一由 ParseSearchDSL 负责。
+// 这里固定住 DSL 对同样输入的行为，防止退化。
+func TestParseSearchDSLFieldSyntax(t *testing.T) {
 	cases := []struct {
-		in   string
-		want SearchSyntax
+		in    string
+		field SearchField
+		value string
+		rest  string
 	}{
-		{"预算", SearchSyntax{Rest: "预算"}},
-		{"title:周报 tag:财务", SearchSyntax{Title: "周报", Tag: "财务"}},
-		{"季度 from:张三 预算", SearchSyntax{Rest: "季度 预算", From: "张三"}},
-		{`title:"项目 计划" 进度`, SearchSyntax{Rest: "进度", Title: "项目 计划"}},
-		{"tag：全角", SearchSyntax{Tag: "全角"}},
-		{"other:x title:", SearchSyntax{Rest: "other:x title:"}},
+		{"title:周报", SearchFieldTitle, "周报", ""},
+		{"tag:财务", SearchFieldTag, "财务", ""},
+		{"from:2026-01-01", SearchFieldFrom, "2026-01-01", ""},
+		{`title:"项目 计划"`, SearchFieldTitle, "项目 计划", ""},
+		{"tag：全角", SearchFieldTag, "全角", ""},
 	}
 	for _, tc := range cases {
-		if got := ParseSearchSyntax(tc.in); got != tc.want {
-			t.Errorf("ParseSearchSyntax(%q) = %+v, want %+v", tc.in, got, tc.want)
+		node, err := ParseSearchDSL(tc.in)
+		if err != nil {
+			t.Errorf("ParseSearchDSL(%q) 报错: %v", tc.in, err)
+			continue
+		}
+		if node == nil || node.Op != SearchOpLeaf {
+			t.Errorf("ParseSearchDSL(%q) 应是叶子节点: %+v", tc.in, node)
+			continue
+		}
+		if node.Field != tc.field || node.Value != tc.value {
+			t.Errorf("ParseSearchDSL(%q) = %s:%q, want %s:%q", tc.in, node.Field, node.Value, tc.field, tc.value)
 		}
 	}
 }

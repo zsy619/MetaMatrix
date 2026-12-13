@@ -72,6 +72,10 @@ const (
 	// 「文档在该窗内存在过更新」，因此需要 updated_at >= 下界
 	// 且 created_at <= 上界的重叠判定。
 	SearchFieldActive SearchField = "active"
+	// SearchFieldFolder 是目录限定（条 051）：folder:产品手册。
+	//
+	// 匹配该目录及其所有子孙。值可以是目录名（模糊匹配）或目录 id。
+	SearchFieldFolder SearchField = "folder"
 )
 
 // SearchNode 是条件树的一个节点。
@@ -93,6 +97,10 @@ const (
 	dslTokenRParen
 	dslTokenOr
 	dslTokenNot
+	// dslTokenPipe 是竖线 OR（条 051）。
+	// 单独一种 token 而不是复用 dslTokenOr，是因为竖线是「二元运算符」，
+	// 夹在两个词之间（预算 | 费用），而 OR 是「独立成词」的助词。
+	dslTokenPipe
 )
 
 // dslToken 是一个词法单元。
@@ -164,6 +172,12 @@ func lexSearchDSL(raw string) ([]dslToken, error) {
 			} else {
 				toks = append(toks, dslToken{kind: dslTokenRParen, text: ")"})
 			}
+		case !quoted && r == '|':
+			// 条 051：竖线 OR。
+			// 「预算|费用」这种不带空格的写法要拆成两个词，
+			// 所以先把当前词元冲掉，再记下竖线。
+			flush()
+			toks = append(toks, dslToken{kind: dslTokenPipe, text: "|"})
 		case !quoted && (r == ' ' || r == '\t' || r == '\n' || r == '　'):
 			flush()
 		default:
@@ -213,15 +227,28 @@ func (p *dslParser) parseExpr() (*SearchNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	for p.peekKind() == dslTokenOr {
-		p.pos++
-		right, err := p.parseAnd()
-		if err != nil {
-			return nil, err
+	for {
+		switch p.peekKind() {
+		case dslTokenOr:
+			p.pos++
+			right, err := p.parseAnd()
+			if err != nil {
+				return nil, err
+			}
+			left = &SearchNode{Op: SearchOpOr, Children: []*SearchNode{left, right}}
+		case dslTokenPipe:
+			// 条 051：竖线 OR。
+			// 「预算 | 费用」与「预算 |费用」两种写法都要能解析。
+			p.pos++
+			right, err := p.parseAnd()
+			if err != nil {
+				return nil, err
+			}
+			left = &SearchNode{Op: SearchOpOr, Children: []*SearchNode{left, right}}
+		default:
+			return left, nil
 		}
-		left = &SearchNode{Op: SearchOpOr, Children: []*SearchNode{left, right}}
 	}
-	return left, nil
 }
 
 // parseAnd 解析 AND 层：相邻条件之间默认是 AND。
@@ -307,7 +334,14 @@ func searchLeafFromToken(text string) (*SearchNode, error) {
 	normalized := strings.ReplaceAll(raw, "：", ":")
 	key, val, ok := cutSearchFieldAny(normalized)
 	if !ok {
-	return &SearchNode{Op: SearchOpLeaf, Field: SearchFieldKeyword, Value: unquoteSearchValue(raw)}, nil
+		// 条 051：普通词也支持取反（"-草稿"）。
+		// 修复前 negate 标志在这一分支被丢掉了 —— "-草稿" 变成了搜「草稿」，
+		// 正好与用户意图相反（用户要的是「排除草稿」）。
+		leaf := &SearchNode{Op: SearchOpLeaf, Field: SearchFieldKeyword, Value: unquoteSearchValue(raw)}
+		if negate {
+			return &SearchNode{Op: SearchOpNot, Children: []*SearchNode{leaf}}, nil
+		}
+		return leaf, nil
 	}
 	node := &SearchNode{Op: SearchOpLeaf, Field: SearchField(key), Value: val}
 	if negate {
@@ -330,7 +364,7 @@ func cutSearchFieldAny(tok string) (key, val string, ok bool) {
 	switch SearchField(key) {
 	case SearchFieldTitle, SearchFieldTag, SearchFieldType,
 		SearchFieldAuthor, SearchFieldSpace, SearchFieldFrom, SearchFieldTo,
-		SearchFieldActive:
+		SearchFieldActive, SearchFieldFolder:
 		return key, val, true
 	}
 	return "", "", false
@@ -357,6 +391,8 @@ func searchFieldAlias(key string) string {
 		return string(SearchFieldTo)
 	case "活跃时间", "活跃区间", "活跃":
 		return string(SearchFieldActive)
+	case "目录", "文件夹":
+		return string(SearchFieldFolder)
 	}
 	return key
 }
@@ -422,19 +458,24 @@ type searchCompiler struct {
 	svc      *KnowledgeService
 	fullText bool
 	// forDocs 为真时按 kb_documents 的列编译：散落在目录树之外的文档没有节点行。
-	forDocs    bool
+	forDocs   bool
 	authorIDs map[string][]uuid.UUID
 	spaceIDs  map[string][]uuid.UUID
+	// projectID 是当前检索的项目。folder: 限定需要它来展开目录子树。
+	projectID *uuid.UUID
 }
 
 // newSearchCompiler 建一个编译器。
-func newSearchCompiler(svc *KnowledgeService, fullText, forDocs bool) *searchCompiler {
+//
+// projectID 是当前检索的项目（可为 nil）；folder: 限定需要它来展开目录子树。
+func newSearchCompiler(svc *KnowledgeService, fullText, forDocs bool, projectID *uuid.UUID) *searchCompiler {
 	return &searchCompiler{
 		svc:       svc,
 		fullText:  fullText,
 		forDocs:   forDocs,
 		authorIDs: map[string][]uuid.UUID{},
 		spaceIDs:  map[string][]uuid.UUID{},
+		projectID: projectID,
 	}
 }
 
@@ -495,6 +536,8 @@ func (c *searchCompiler) compileLeaf(node *SearchNode) (string, []any) {
 		return c.authorClause(node.Value)
 	case SearchFieldSpace:
 		return c.spaceClause(node.Value)
+	case SearchFieldFolder:
+		return c.folderClause(node.Value)
 	case SearchFieldFrom:
 		// from 兼容两种写法：能当日期解析就是时间下界，否则按老语义当作者。
 		if t, ok := parseSearchDate(node.Value); ok {
@@ -518,12 +561,62 @@ func (c *searchCompiler) compileLeaf(node *SearchNode) (string, []any) {
 }
 
 // keywordClause 编译普通关键词：标题/摘要/别名/拼音，全文模式再加正文与评论。
+// keywordClause 编译关键词条件。
+//
+// 条 051：词尾带 '*' 表示前缀匹配（"知*" 命中「知识库」）。
+//
+// 为什么不走 tsquery：simple 配置不产生前缀词元
+// （实测 to_tsquery('simple','知*') → '知'），前缀只能靠 ILIKE 的 LIKE '前缀%'。
 func (c *searchCompiler) keywordClause(value string) (string, []any) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", nil
 	}
+	// 条 051：词尾 '*' 是前缀匹配。
+	if strings.HasSuffix(value, "*") {
+		base := strings.TrimSpace(strings.TrimSuffix(value, "*"))
+		if base == "" {
+			// 光一个 '*' 没法匹配什么，当成普通词处理。
+			return c.keywordClause("*")
+		}
+		return c.prefixClause(base)
+	}
 	like := "%" + strings.ToLower(value) + "%"
+	if c.forDocs {
+		parts := []string{c.svc.ilike("title") + " ?"}
+		args := []any{like}
+		if c.fullText {
+			parts = append(parts, c.svc.ilike("content_text")+" ?")
+			args = append(args, like)
+		}
+		return "(" + strings.Join(parts, " OR ") + ")", args
+	}
+	parts := []string{
+		c.svc.ilike("title") + " ?",
+		c.svc.ilike("summary") + " ?",
+		c.svc.ilike("alias") + " ?",
+		c.svc.ilike("pinyin") + " ?",
+	}
+	args := []any{like, like, like, like}
+	if c.fullText {
+		parts = append(parts,
+			"document_id IN (SELECT id FROM kb_documents WHERE "+c.svc.ilike("content_text")+" ?)",
+			"document_id IN (SELECT doc_id FROM kb_comments WHERE "+c.svc.ilike("content")+" ?)")
+		args = append(args, like, like)
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", args
+}
+
+// prefixClause 编译前缀匹配（"知*" 命中「知识库」）。
+//
+// 条 051。simple 配置的 tsquery 不产生前缀词元
+// （实测 to_tsquery('simple','知*') → '知'），所以前缀只能靠 ILIKE 的 LIKE '前缀%'。
+//
+// 前缀匹配的是「词的开头」，所以匹配串不带前导 %。
+// 中文没有词边界，所以这里用「整串以该前缀开头」而不是「任意位置出现」。
+func (c *searchCompiler) prefixClause(base string) (string, []any) {
+	base = strings.ToLower(strings.TrimSpace(base))
+	like := base + "%"
 	if c.forDocs {
 		parts := []string{c.svc.ilike("title") + " ?"}
 		args := []any{like}
@@ -630,6 +723,62 @@ func (c *searchCompiler) spaceClause(value string) (string, []any) {
 		return "(id IN (SELECT document_id FROM kb_nodes WHERE space_id IN ?))", []any{ids}
 	}
 	return "(space_id IN ?)", []any{ids}
+}
+
+// folderClause 编译目录限定（条 051）：folder:产品手册。
+//
+// 语义：匹配该目录及其所有子孙目录里的节点。
+// 值可以是目录 id，也可以是目录名（模糊匹配标题）。
+//
+// 没有项目上下文时无法展开子树，返回恒假（匹配不到）而不是忽略条件 ——
+// 忽略会让「限定了目录」却搜出全库内容，比搜不到更糟。
+func (c *searchCompiler) folderClause(value string) (string, []any) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	if c.projectID == nil {
+		return "(1 = 0)", nil
+	}
+	ids := c.resolveFolderIDs(value)
+	if len(ids) == 0 {
+		return "(1 = 0)", nil
+	}
+	if c.forDocs {
+		// 散落文档没有节点行，只能通过挂在目录里的节点反查。
+		return "(id IN (SELECT document_id FROM kb_nodes WHERE id IN ?))", []any{ids}
+	}
+	return "(id IN ?)", []any{ids}
+}
+
+// resolveFolderIDs 把目录名或目录 id 解析成目录 id 列表。
+func (c *searchCompiler) resolveFolderIDs(value string) []uuid.UUID {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	// 先按 id 解析。
+	if id, err := uuid.Parse(trimmed); err == nil {
+		return c.svc.folderSubtreeIDs(*c.projectID, id)
+	}
+	// 再按标题模糊匹配目录名。
+	like := "%" + strings.ToLower(trimmed) + "%"
+	var rows []model.KnowledgeNode
+	if err := c.svc.db.Select("id").Table("kb_nodes").
+		Where("project_id = ? AND trashed_at IS NULL AND LOWER(title) LIKE ?", *c.projectID, like).
+		Limit(20).Find(&rows).Error; err != nil {
+		return nil
+	}
+	var out []uuid.UUID
+	seen := map[uuid.UUID]bool{}
+	for _, r := range rows {
+		if seen[r.ID] {
+			continue
+		}
+		seen[r.ID] = true
+		out = append(out, c.svc.folderSubtreeIDs(*c.projectID, r.ID)...)
+	}
+	return out
 }
 
 // rangeClause 编译时间范围。

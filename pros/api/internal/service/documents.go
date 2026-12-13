@@ -1619,10 +1619,25 @@ func (s *DocumentsService) Search(ownerID uuid.UUID, in SearchInput) ([]model.Se
 	like := "%" + escapeLike(q) + "%"
 	var rows []model.SearchHit
 	// FTS (simple) + ILIKE fallback on title/content_text; order by rank then updated_at
+	// 条 052：摘要要定位到**命中处**，不能截正文开头。
+	//
+	// 修复前用的是 substr(content_text, 1, 160) —— 永远取正文前 160 字。
+	// 对于「命中词在第 4691 字」的长文档，摘要是完全无关的开头，
+	// 用户看到的是「命中了但摘要在说什么完全对不上」。
+	//
+	// 现在用 strpos 找到命中位置，从那里往前退一点开始截；
+	// 找不到位置才退回正文开头。
 	sql := `
 SELECT id, title, notes, template_id, canvas_type, created_at, updated_at,
   CASE
-    WHEN content_text ILIKE ? THEN substr(content_text, 1, 200)
+    WHEN content_text ILIKE ? THEN
+      CASE
+        WHEN strpos(lower(content_text), lower(?)) > 0 THEN
+          substr(content_text,
+                 greatest(1, strpos(lower(content_text), lower(?)) - 60),
+                 200)
+        ELSE substr(content_text, 1, 200)
+      END
     WHEN title ILIKE ? THEN title
     ELSE substr(content_text, 1, 160)
   END AS snippet,
@@ -1639,7 +1654,19 @@ WHERE owner_user_id = ? AND deleted_at IS NULL
     OR title ILIKE ?
     OR content_text ILIKE ?
   )`
-	args := []interface{}{like, like, q, q, like, like, ownerID, q, like, like}
+	// 参数顺序要与 SQL 里的问号一一对应：
+	//   1 like            —— content_text ILIKE ?
+	//   2 like            —— 摘要里 lower(?) 的第一个
+	//   3 q               —— 摘要里 lower(?) 的第二个
+	//   4 q               —— rank 里的 plainto_tsquery
+	//   5 q               —— rank 里的 plainto_tsquery
+	//   6 like            —— rank 里的 title ILIKE
+	//   7 like            —— rank 里的 content_text ILIKE
+	//   8 ownerID
+	//   9 q               —— WHERE 里的 plainto_tsquery
+	//  10 like            —— WHERE 里的 title ILIKE
+	//  11 like            —— WHERE 里的 content_text ILIKE
+	args := []interface{}{like, like, q, q, q, like, like, ownerID, q, like, like}
 	if in.TemplateID != "" {
 		sql += ` AND template_id = ?`
 		args = append(args, in.TemplateID)
@@ -1670,19 +1697,33 @@ WHERE owner_user_id = ? AND deleted_at IS NULL
 		if in.ExcludeDoc {
 			fq = fq.Where("canvas_type <> ?", DocCanvasType)
 		}
-		err2 := fq.Select("id, title, notes, template_id, canvas_type, created_at, updated_at, substr(content_text, 1, 160) AS snippet").
+		// 条 052：降级路径同样要让摘要定位到命中处。
+		err2 := fq.Select(`id, title, notes, template_id, canvas_type, created_at, updated_at,
+			CASE
+				WHEN content_text ILIKE ? THEN
+					CASE
+						WHEN strpos(lower(content_text), lower(?)) > 0 THEN
+							substr(content_text,
+								greatest(1, strpos(lower(content_text), lower(?)) - 60),
+								200)
+						ELSE substr(content_text, 1, 200)
+					END
+				ELSE substr(content_text, 1, 160)
+			END AS snippet`, like, q, q).
 			Order("updated_at DESC").Limit(limit).Find(&fb).Error
 		if err2 != nil {
 			return nil, err2
 		}
 		for i := range fb {
-			fb[i].Snippet = highlightSnippet(fb[i].Snippet, q)
+			fb[i].Snippet = plainSnippet(fb[i].Snippet, []string{q})
 		}
 		s.attachBlockMatches(fb, q)
 		return fb, nil
 	}
 	for i := range rows {
-		rows[i].Snippet = highlightSnippet(rows[i].Snippet, q)
+		// 条 052：摘要是纯文本（前端按文本渲染，不走 v-html），
+		// 所以先去掉 HTML 标签再打高亮标记。
+		rows[i].Snippet = plainSnippet(rows[i].Snippet, []string{q})
 	}
 	s.attachBlockMatches(rows, q)
 	return rows, nil
@@ -1727,7 +1768,7 @@ ORDER BY document_id, sort_order
 		rows[i].PanelID = match.PanelID
 		rows[i].PanelTitle = match.PanelTitle
 		if match.TextContent != "" {
-			rows[i].Snippet = highlightSnippet(match.TextContent, q)
+			rows[i].Snippet = plainSnippet(match.TextContent, []string{q})
 		}
 	}
 }
@@ -1737,25 +1778,6 @@ func escapeLike(s string) string {
 	s = strings.ReplaceAll(s, `%`, `\%`)
 	s = strings.ReplaceAll(s, `_`, `\_`)
 	return s
-}
-
-func highlightSnippet(snippet, q string) string {
-	if q == "" || snippet == "" {
-		return snippet
-	}
-	// case-insensitive simple wrap
-	lower := strings.ToLower(snippet)
-	lq := strings.ToLower(q)
-	idx := strings.Index(lower, lq)
-	if idx < 0 {
-		return snippet
-	}
-	end := idx + len(q)
-	// adjust for multi-byte: use rune-safe by operating on original with byte index from ToLower (same len for ASCII/CJK)
-	if end > len(snippet) {
-		end = len(snippet)
-	}
-	return snippet[:idx] + "«" + snippet[idx:end] + "»" + snippet[end:]
 }
 
 type DiffResult struct {

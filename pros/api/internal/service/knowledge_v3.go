@@ -780,6 +780,9 @@ type KnowledgeSearchHit struct {
 	Degraded bool `json:"degraded"`
 	// FolderPath 是目录面包屑，例如「手册 / 入门」。
 	FolderPath string `json:"folderPath,omitempty"`
+	// Score 是相关性分（条 053）。标题命中权重高于正文命中。
+	// 只在有查询词时大于 0。
+	Score float64 `json:"score,omitempty"`
 	// HiddenReason 在结果被权限过滤前不会出现；留给前端解释占位（当前仅空）。
 	HiddenReason string `json:"hiddenReason,omitempty"`
 }

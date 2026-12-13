@@ -159,54 +159,15 @@ func (s *KnowledgeService) ListOpenComments(userID, projectID uuid.UUID, limit i
 	return out, nil
 }
 
-// SearchSyntax 是从检索串里拆出的字段限定：title:xx tag:xx from:xx。
-type SearchSyntax struct {
-	Rest  string
-	Title string
-	Tag   string
-	From  string
-}
-
-// ParseSearchSyntax 解析 `title:` / `tag:` / `from:` 前缀（也认全角冒号），
-// 其余文本原样留在 Rest。值里有空格时用英文或中文双引号包起来。
-func ParseSearchSyntax(raw string) SearchSyntax {
-	var out SearchSyntax
-	rest := make([]string, 0, 4)
-	for _, tok := range splitSearchTokens(raw) {
-		key, val, ok := cutSearchField(tok)
-		if !ok {
-			rest = append(rest, tok)
-			continue
-		}
-		switch key {
-		case "title":
-			out.Title = val
-		case "tag":
-			out.Tag = val
-		case "from":
-			out.From = val
-		}
-	}
-	out.Rest = strings.TrimSpace(strings.Join(rest, " "))
-	return out
-}
-
-func cutSearchField(tok string) (key, val string, ok bool) {
-	tok = strings.ReplaceAll(tok, "：", ":")
-	i := strings.Index(tok, ":")
-	if i <= 0 {
-		return "", "", false
-	}
-	key = strings.ToLower(tok[:i])
-	if key != "title" && key != "tag" && key != "from" {
-		return "", "", false
-	}
-	val = strings.Trim(tok[i+1:], "\"“”")
-	if val == "" {
-		return "", "", false
-	}
-	return key, val, true
-}
+// 条 051：这里的第二套检索语法解析器（title:/tag:/from:）已经删除。
+//
+// 原因：项目内检索走 ParseSearchDSL（knowledge_search_query.go），
+// 而全局检索曾经走这里的一套独立解析器 —— 同一个检索串在两个入口
+// 有两种语义，正是这次「OR 搜不出结果」这类问题的根源。
+// 现在两个入口统一用 ParseSearchDSL，字段限定也由它负责
+// （title: / tag: / type: / author: / space: / folder: / from: / to:）。
+//
+// splitSearchTokens 仍被 knowledge_expand.go 的旧布尔过滤使用，保留。
 
 func splitSearchTokens(raw string) []string {
 	var toks []string
