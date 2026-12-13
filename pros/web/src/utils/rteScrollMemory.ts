@@ -1,9 +1,17 @@
 /**
  * 编辑器阅读位置记忆。
  *
- * 按「文档作用域」（如 doc:xxx）把正文滚动位置存到 localStorage，
+ * 按「文档作用域」（如 doc:xxx）把正文滚动位置存下来，
  * 下次打开同一篇文档时直接回到那个位置。
+ *
+ * **存储介质：sessionStorage（清单 038）**。
+ * 之前存 localStorage，两个标签页打开同一篇文档会互相抢滚动位置
+ * （A 页滚到第 3 屏，B 页打开就被拽过去）。
+ * 滚动位置属于 tldraw 所说的 `session` 态（相机 / 选区 / 当前页），
+ * 本来就该按 tab 隔离；sessionStorage 本身就是浏览器级的「每个标签页一份」。
  */
+
+import { viewStateStorage } from './viewState'
 
 const PREFIX = 'rte:scroll:'
 /** 记忆有效期 30 天：过期后视为无效，避免很久以前的阅读位置把人带到奇怪的地方。 */
@@ -11,12 +19,8 @@ export const SCROLL_MEMORY_TTL = 30 * 24 * 60 * 60 * 1000
 
 function safeStorage(storage?: Storage | null): Storage | null {
   if (storage) return storage
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return null
-    return window.localStorage
-  } catch {
-    return null
-  }
+  // 默认落 sessionStorage：阅读位置是视图态，按标签页隔离（清单 038）。
+  return viewStateStorage()
 }
 
 export function scrollMemoryKey(scope: string): string {
