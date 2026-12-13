@@ -40,6 +40,12 @@ import { watchDocument, unwatchDocument, listDocWatches, requestDocumentAccess }
 import ShareDialog from './ShareDialog.vue'
 import DocPolicyPanel from './DocPolicyPanel.vue'
 import DocPerfPanel from './DocPerfPanel.vue'
+import {
+  handleRailWheel,
+  railEdgesOf,
+  revealScrollLeft,
+  type RailEdges,
+} from '../../utils/tabRailScroll'
 // 图标库按需加载。
 const IconPickerPopover = defineAsyncComponent(() => import('../common/IconPickerPopover.vue'))
 import IconGlyph from '../common/IconGlyph.vue'
@@ -183,6 +189,80 @@ const exporting = ref(false)
 const sourceFile = ref<{ path: string; name: string; mime: string; size: number } | null>(null)
 const sourcePreviewOpen = ref(false)
 const sidebarTab = ref<'outline' | 'permission' | 'tasks' | 'properties' | 'comments' | 'backrefs' | 'network' | 'history' | 'versions' | 'audit' | 'ai'>('outline')
+/**
+ * 侧栏页签轨道可用性（11 个页签一行放不下）：
+ * 鼠标滚轮在轨道上转成横向滚动，两端按是否有余量给渐隐提示，
+ * 程序切换页签（如点正文批注跳到「评论」）时把该页签滚进可视区，
+ * 否则用户看到的是一个「点不到的页签」。
+ */
+const sidebarRef = ref<HTMLElement>()
+const tabRailEdges = ref<RailEdges>({ left: false, right: false })
+let tabRailObserver: ResizeObserver | null = null
+/** 已挂上 scroll 监听的轨道元素：el-tabs 可能晚于 onMounted 才渲染，需要幂等挂载。 */
+let tabRailBound: HTMLElement | null = null
+
+function tabRailEl(): HTMLElement | null {
+  return sidebarRef.value?.querySelector('.el-tabs__nav-scroll') ?? null
+}
+
+function syncTabRailEdges() {
+  const el = tabRailEl()
+  if (!el) return
+  tabRailEdges.value = railEdgesOf(el)
+}
+
+/**
+ * 幂等绑定：找到轨道就挂 scroll 监听（只挂一次），并同步两端状态。
+ * 观察的是侧栏容器而不是轨道本身 —— el-tabs 晚于 onMounted 渲染时，
+ * 直接观察轨道会拿到 null，首屏永远不出渐隐提示（实测踩过）。
+ */
+function bindTabRail() {
+  const rail = tabRailEl()
+  if (rail && rail !== tabRailBound) {
+    rail.addEventListener('scroll', syncTabRailEdges, { passive: true })
+    tabRailBound = rail
+  }
+  syncTabRailEdges()
+}
+
+/** 当前页签滚进可视区（居中优先，两端夹紧）。 */
+function revealActiveTab() {
+  const rail = tabRailEl()
+  if (!rail) return
+  const item = rail.querySelector<HTMLElement>('.el-tabs__item.is-active')
+  if (!item) return
+  const max = Math.max(0, rail.scrollWidth - rail.clientWidth)
+  const next = revealScrollLeft(item.offsetLeft, item.offsetWidth, rail.scrollLeft, rail.clientWidth, max)
+  if (next !== rail.scrollLeft) rail.scrollLeft = next
+  syncTabRailEdges()
+}
+
+function onTabRailWheel(e: WheelEvent) {
+  const el = tabRailEl()
+  if (!el) return
+  const result = handleRailWheel(el, e.deltaX, e.deltaY)
+  if (!result.handled) return
+  e.preventDefault()
+  el.scrollLeft = result.scrollLeft
+  syncTabRailEdges()
+}
+
+watch(sidebarTab, () => {
+  void nextTick(revealActiveTab)
+})
+
+/**
+ * 侧栏（含 el-tabs）由 `v-else` 挂在 doc 上：文档加载完成前轨道根本不存在，
+ * onMounted 里的 nextTick 只能拿到 null。所以首次挂载要等 doc 出现，
+ * 否则首屏没有两端渐隐提示，要等用户第一次滚动才「突然」出现（实测踩过）。
+ */
+watch(
+  () => !!doc.value,
+  (has) => {
+    if (has) void nextTick(bindTabRail)
+  },
+  { immediate: true },
+)
 const shareVisible = ref(false)
 const minutesVisible = ref(false)
 /** 协同编辑：开启后走正文 Yjs（A2a WebSocket），关掉后回到单人 HTTP 保存。 */
@@ -1686,9 +1766,23 @@ onMounted(() => {
   ensureLiveSheetSync()
   autoFlush.start()
   void offerUnsavedRecovery()
+  // 页签轨道：首屏同步两端渐隐；el-tabs 晚渲染时靠 ResizeObserver 补绑定。
+  void nextTick(() => {
+    bindTabRail()
+    revealActiveTab()
+    const host = sidebarRef.value
+    if (host && typeof ResizeObserver !== 'undefined') {
+      tabRailObserver = new ResizeObserver(() => bindTabRail())
+      tabRailObserver.observe(host)
+    }
+    window.addEventListener('resize', bindTabRail)
+  })
 })
 
 onUnmounted(() => {
+  tabRailObserver?.disconnect()
+  tabRailObserver = null
+  window.removeEventListener('resize', bindTabRail)
   clearCitationHighlight()
   if (typeof localStorage !== 'undefined' && tabSession) {
     try {
@@ -2024,8 +2118,13 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         @focusout="onEditorBlur"
         @ready="markPerfStage('editable')"
       />
-      <aside class="doc-view__sidebar">
-        <el-tabs v-model="sidebarTab" class="doc-view__tabs">
+      <aside ref="sidebarRef" class="doc-view__sidebar">
+        <el-tabs
+          v-model="sidebarTab"
+          class="doc-view__tabs"
+          :class="{ 'is-rail-left': tabRailEdges.left, 'is-rail-right': tabRailEdges.right }"
+          @wheel="onTabRailWheel"
+        >
           <el-tab-pane name="outline">
               <template #label>
                 <el-icon class="doc-view__tab-icon"><List /></el-icon>大纲
@@ -2483,9 +2582,32 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   scrollbar-width: none;
   -ms-overflow-style: none;
   border-radius: inherit;
-  /* 右侧渐隐：提示还可以继续横向滑动 */
+}
+/* 渐隐只在对应方向还有内容时出现：两端都到底就不再提示，
+   否则用户会以为「右边还有东西」一直往右滑（清单 014 实测发现的可达性问题）。 */
+.doc-view__tabs.is-rail-right :deep(.el-tabs__nav-scroll) {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
   mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
+}
+.doc-view__tabs.is-rail-left :deep(.el-tabs__nav-scroll) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px);
+  mask-image: linear-gradient(to right, transparent 0, #000 22px);
+}
+.doc-view__tabs.is-rail-left.is-rail-right :deep(.el-tabs__nav-scroll) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 22px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 22px,
+    #000 calc(100% - 22px),
+    transparent 100%
+  );
 }
 .doc-view__tabs :deep(.el-tabs__nav-scroll::-webkit-scrollbar) {
   display: none;
