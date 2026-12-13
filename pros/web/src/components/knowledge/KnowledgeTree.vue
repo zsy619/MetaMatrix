@@ -20,6 +20,7 @@ import * as knowledgeApiV6 from '../../api/knowledge_v6'
 import * as knowledgeApiV5 from '../../api/knowledge_v5'
 import { loadPinyin, pinyinImpl } from '../../utils/pinyinRuntime'
 import { KB_TREE_VIRTUAL_THRESHOLD, KB_SEARCH_HIT_ROW_HEIGHT, computeVirtualWindow, sliceVirtualWindow, pageWindow } from '../../utils/kbTreeVirtual'
+import { mergeTreeChanges, mergeTreePages } from '../../utils/kbTreeIncremental'
 import KbHighlightText from './KbHighlightText.vue'
 import { computeAccessMap, type AccessInfo } from '../../utils/kbAccessState'
 import { hybridKey, reorderByFusion, rrfFuse } from '../../utils/kbHybridRank'
@@ -171,6 +172,54 @@ function persistLazyTreePref() {
   } catch { /* ignore */ }
 }
 const lazyTreeData = ref<TreeNode[]>([])
+
+/** 条 12：游标分页的每页条数。 */
+const KB_TREE_PAGE_LIMIT = 200
+/** 条 12：游标翻页的最大页数，防止服务端返回坏游标导致死循环。 */
+const KB_TREE_MAX_PAGES = 50
+/** 条 12：目录树总节点数（游标分页返回的 total）。 */
+const treeTotal = ref(0)
+/** 条 12：是否还有下一页没拉完。 */
+const treeHasMore = ref(false)
+/** 条 12：增量变更的水位游标。 */
+const treeChangeCursor = ref('')
+
+/**
+ * 条 12：增量刷新目录树。
+ *
+ * 用服务端返回的变更集（added / updated / removed）在本地合并，
+ * 而不是整树重拉。目录树节点多时，整树重拉的代价随规模线性增长。
+ */
+async function refreshTreeIncremental(): Promise<boolean> {
+  try {
+    const changes = await knowledgeApi.getKnowledgeTreeChanges(props.projectId, {
+      spaceId: props.spaceId,
+      cursor: treeChangeCursor.value || undefined,
+    })
+    const merged = mergeTreeChanges<KnowledgeNode>(nodes.value, changes)
+    nodes.value = merged.nodes
+    treeChangeCursor.value = changes.cursor
+    if (merged.applied > 0) {
+      // 选中的节点可能被删了：回退到根，否则后端会因父节点不存在报错。
+      if (selectedTreeId.value && !merged.nodes.some((n) => n.id === selectedTreeId.value)) {
+        selectedTreeId.value = null
+      }
+      pruneCollapsedState()
+      void applyExpandedState()
+      emit('tree-updated')
+    }
+    return true
+  } catch {
+    // 增量失败就退回整树重拉：宁可慢一点，也不能让目录停在旧状态。
+    try {
+      nodes.value = await loadTreeNodes()
+      emit('tree-updated')
+      return true
+    } catch {
+      return false
+    }
+  }
+}
 
 async function enableLazyTreeIfNeeded() {
   // 节点过多时自动切懒加载：根级走 children API，展开再拉子级。
@@ -1147,11 +1196,54 @@ function openSearchHit(hit: knowledgeApi.KnowledgeSearchHit) {
   searchDegraded.value = false
 }
 
+/**
+ * 条 12：目录树的全量装载。
+ *
+ * 节点少时直接一次拉完（默认路径）；节点多时走游标分页，
+ * 避免一次性把整棵树塞进响应体。
+ */
+async function loadTreeNodes(): Promise<KnowledgeNode[]> {
+  const first = await knowledgeApi.getKnowledgeTreePage(props.projectId, {
+    spaceId: props.spaceId,
+    limit: KB_TREE_PAGE_LIMIT,
+  })
+  treeTotal.value = first.total
+  treeHasMore.value = first.hasMore
+  // 每页都带回自己的 cursor（= 该页最后一行在变更流里的位置）。
+  // 最后一页的 cursor 就是增量刷新的基线 —— 服务端分页与增量用同一套谓词。
+  let baseCursor = first.cursor || ''
+  if (!first.hasMore) {
+    treeChangeCursor.value = baseCursor
+    return first.items
+  }
+  // 继续按游标翻页，直到拉完。
+  const pages: KnowledgeNode[][] = [first.items]
+  let cursor = first.nextCursor || ''
+  let guard = 0
+  while (cursor && guard < KB_TREE_MAX_PAGES) {
+    guard += 1
+    const page = await knowledgeApi.getKnowledgeTreePage(props.projectId, {
+      spaceId: props.spaceId,
+      limit: KB_TREE_PAGE_LIMIT,
+      cursor,
+    })
+    pages.push(page.items)
+    treeTotal.value = page.total
+    treeHasMore.value = page.hasMore
+    baseCursor = page.cursor || baseCursor
+    cursor = page.hasMore ? page.nextCursor || '' : ''
+  }
+  treeHasMore.value = false
+  treeChangeCursor.value = baseCursor
+  // 分页期间服务端可能又有新写入，按 id 去重合并。
+  return mergeTreePages<KnowledgeNode>([], pages)
+}
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    nodes.value = await knowledgeApi.getKnowledgeTree(props.projectId, props.spaceId)
+    nodes.value = await loadTreeNodes()
     trashNodes.value = await knowledgeApi.listTrash(props.projectId, props.spaceId)
     archivedNodes.value = await knowledgeApi.listArchivedNodes(props.projectId, props.spaceId)
     // 选中的节点可能已经被删掉 / 移入回收站：新建与导入要回退到根，
@@ -1686,7 +1778,7 @@ function setSearchQuery(q: string, run = true) {
   searchQuery.value = q
   if (run) void runSearch()
 }
-defineExpose({ setDocTitle, docIcon, setDocIcon, pathOf, nodeOf, nodeById, childrenOf, openQuickCreate, openImport, revealInTree, setSearchQuery })
+defineExpose({ setDocTitle, docIcon, setDocIcon, pathOf, nodeOf, nodeById, childrenOf, openQuickCreate, openImport, revealInTree, setSearchQuery, refreshTreeIncremental })
 
 function onNodeClick(data: TreeNode, _node?: unknown, _component?: unknown, event?: MouseEvent) {
   // 点「⋯」这类操作按钮时不打开文档，只让菜单自己处理。
@@ -3284,16 +3376,27 @@ function onKeydown(event: KeyboardEvent) {
 let treePrefsChannel: BroadcastChannel | null = null
 
 onMounted(() => {
-  // 多标签目录重命名通知（条 91）
+  // 多标签目录重命名通知（条 91）。
+  // 条 12：这类「别的标签页改了目录」的信号走**增量**刷新，
+  // 不必整树重拉 —— 树大时整树重拉的代价随规模线性增长。
   let renameBc: BroadcastChannel | null = null
   try {
     renameBc = new BroadcastChannel('kb-tree-rename')
     renameBc.onmessage = (ev) => {
       const data = ev.data as { projectId?: string; nodeId?: string }
-      if (data?.projectId === props.projectId) void load()
+      if (data?.projectId === props.projectId) void refreshTreeIncremental()
     }
   } catch { /* ignore */ }
   onBeforeUnmount(() => { try { renameBc?.close() } catch { /* */ } })
+
+  // 条 12：窗口重新获得焦点时增量同步一次。
+  // 场景：另一个客户端改了目录，切回本窗口时目录还是旧的。
+  const onWindowFocus = () => {
+    if (document.visibilityState === 'hidden') return
+    void refreshTreeIncremental()
+  }
+  window.addEventListener('focus', onWindowFocus)
+  onBeforeUnmount(() => window.removeEventListener('focus', onWindowFocus))
 
   // 后台预热拼音库（拼音检索要用），不阻塞首屏渲染。
   void loadPinyin()

@@ -99,6 +99,66 @@ export function getKnowledgeTree(projectId: string, spaceId?: string | null) {
   })
 }
 
+/**
+ * 条 12：目录树的游标分页响应。
+ * 不带 cursor / keyset 参数时接口仍返回旧的裸数组，两种形态并存。
+ */
+export type KnowledgeTreePage = {
+  items: KnowledgeNode[]
+  nextCursor?: string
+  /** 本页最后一行在变更流里的位置，可直接作为增量变更的基线。 */
+  cursor?: string
+  hasMore: boolean
+  limit: number
+  total: number
+}
+
+/**
+ * 条 12：按游标取一页目录树。
+ * limit 默认 200，上限 500。
+ */
+export function getKnowledgeTreePage(
+  projectId: string,
+  options?: { spaceId?: string | null; limit?: number; cursor?: string },
+) {
+  const params = new URLSearchParams()
+  params.set('keyset', '1')
+  if (options?.spaceId) params.set('spaceId', options.spaceId)
+  if (options?.limit) params.set('limit', String(options.limit))
+  if (options?.cursor) params.set('cursor', options.cursor)
+  return apiRequest<KnowledgeTreePage>(
+    `/projects/${projectId}/knowledge/tree?${params.toString()}`,
+    { cache: 'no-store' },
+  )
+}
+
+/**
+ * 条 12：目录树的增量变更集（added / updated / removed）。
+ * since 是 RFC3339 时间水位；cursor 是上一次返回的水位游标（优先）。
+ */
+export type KnowledgeTreeChanges = {
+  added: KnowledgeNode[]
+  updated: KnowledgeNode[]
+  removed: KnowledgeNode[]
+  cursor: string
+  hasMore: boolean
+}
+
+export function getKnowledgeTreeChanges(
+  projectId: string,
+  options?: { spaceId?: string | null; since?: string; cursor?: string; limit?: number },
+) {
+  const params = new URLSearchParams()
+  if (options?.spaceId) params.set('spaceId', options.spaceId)
+  if (options?.cursor) params.set('cursor', options.cursor)
+  else if (options?.since) params.set('since', options.since)
+  if (options?.limit) params.set('limit', String(options.limit))
+  return apiRequest<KnowledgeTreeChanges>(
+    `/projects/${projectId}/knowledge/tree/changes?${params.toString()}`,
+    { cache: 'no-store' },
+  )
+}
+
 export function listKnowledgeSpaces(projectId: string) {
   return apiRequest<KnowledgeSpace[]>(`/projects/${projectId}/knowledge/spaces`, {
     cache: 'no-store',
