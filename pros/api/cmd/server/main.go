@@ -591,6 +591,7 @@ func main() {
 		knowledge.GET("/docs/:docId/required-sections", knH.MissingTemplateSections)
 		knowledge.GET("/docs/:docId/versions/:versionId/section", knH.VersionSection)
 		knowledge.POST("/docs/:docId/versions/:versionId/section", knH.ApplyVersionSection)
+		knowledge.POST("/docs/:docId/versions/:versionId/restore", knH.RestoreVersion)
 		knowledge.GET("/assets/:assetId/usages", knH.ListAssetUsages)
 		knowledge.POST("/assets/:assetId/retarget", knH.RetargetAsset)
 		knowledge.GET("/spaces/:spaceId/audit", knH.AuditSpace)

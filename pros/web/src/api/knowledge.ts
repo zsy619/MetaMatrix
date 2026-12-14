@@ -1642,7 +1642,7 @@ export async function importNotionZip(
 export async function exportKnowledgeSubtree(projectId: string, rootId: string) {
   return apiRequest<{ content: string; filename: string }>(`/projects/${projectId}/knowledge/export/subtree`, {
     method: 'POST',
-    body: JSON.stringify({ rootId }),
+    body: { rootId },
   })
 }
 
@@ -1792,7 +1792,7 @@ export function getAttachmentNodeData(projectId: string, nodeId: string) {
 export function restoreAttachmentVersion(projectId: string, nodeId: string, index: number) {
   return apiRequest(`/projects/${projectId}/knowledge/nodes/${nodeId}/restore-attachment`, {
     method: 'POST',
-    body: JSON.stringify({ index }),
+    body: { index },
   })
 }
 
@@ -1820,7 +1820,7 @@ export function listAttachmentDownloads(projectId: string) {
 export function recordAttachmentDownload(projectId: string, body: { nodeId?: string; detail?: string } = {}) {
   return apiRequest<{ ok: boolean }>(`/projects/${projectId}/knowledge/attachment-downloads`, {
     method: 'POST',
-    body: JSON.stringify(body),
+    body,
   })
 }
 

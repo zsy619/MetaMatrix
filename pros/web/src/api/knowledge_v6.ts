@@ -65,6 +65,11 @@ export type WritingSuggestion = {
   aiGenerated?: boolean
   /** 文字里命中的敏感信息类别（手机号 / 身份证 / 银行卡…），非空时前端要提醒。 */
   sensitiveKinds?: string[]
+  /**
+   * AI 改写前的正文快照版本 id（清单 015）。
+   * 插入后可用它整体撤回这次 AI 改写；为空表示这次没落快照。
+   */
+  snapshotVersionId?: string
 }
 
 export function suggestWriting(documentId: string, paragraph: string) {
@@ -72,6 +77,18 @@ export function suggestWriting(documentId: string, paragraph: string) {
     method: 'POST',
     body: { paragraph },
   })
+}
+
+/**
+ * 把某个历史版本整篇写回正文（清单 015：整体撤回 AI 改写）。
+ *
+ * 路由挂在项目知识库域下，所以要带 projectId；服务端会照常校验编辑权限与冻结状态。
+ */
+export function restoreDocVersion(projectId: string, docId: string, versionId: string) {
+  return apiRequest<unknown>(
+    `/projects/${projectId}/knowledge/docs/${docId}/versions/${versionId}/restore`,
+    { method: 'POST' },
+  )
 }
 
 /** 向量召回结果。 */

@@ -946,6 +946,27 @@ func (h *KnowledgeHandler) ApplyVersionSection(ctx context.Context, c *app.Reque
 	c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
 
+// RestoreVersion 把某个历史版本整篇写回正文（清单 015：整体撤回 AI 改写）。
+func (h *KnowledgeHandler) RestoreVersion(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "docId")
+	if !ok {
+		return
+	}
+	versionID, ok := parseID(c, "versionId")
+	if !ok {
+		return
+	}
+	doc, err := h.svc.RestoreVersion(uid, docID, versionID)
+	if handleKnowledgeErr(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, doc)
+}
+
 type retargetAssetBody struct {
 	NodeID string `json:"nodeId"`
 	Path   string `json:"path"`
@@ -1028,7 +1049,6 @@ func (h *KnowledgeHandler) AuditSpace(ctx context.Context, c *app.RequestContext
 	c.JSON(http.StatusOK, row)
 }
 
-
 // ListAccessRequests 列出项目访问申请（管理员）。
 func (h *KnowledgeHandler) ListAccessRequests(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)
@@ -1066,7 +1086,6 @@ func (h *KnowledgeHandler) GetSpaceQuota(ctx context.Context, c *app.RequestCont
 	}
 	c.JSON(http.StatusOK, q)
 }
-
 
 func (h *KnowledgeHandler) ReadingReport(ctx context.Context, c *app.RequestContext) {
 	uid, ok := h.owner(c)

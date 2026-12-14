@@ -1883,9 +1883,9 @@ func (s *KnowledgeService) ListDueRetention(userID, projectID uuid.UUID, now tim
 
 // NeighborDocs 是同一父级里按排序相邻的两篇，并附带同级列表供下拉切换。
 type NeighborDocs struct {
-	PrevID   string         `json:"prevId"`
-	NextID   string         `json:"nextId"`
-	Siblings []SiblingItem  `json:"siblings,omitempty"`
+	PrevID   string        `json:"prevId"`
+	NextID   string        `json:"nextId"`
+	Siblings []SiblingItem `json:"siblings,omitempty"`
 }
 
 // SiblingItem 是同级节点条目。
@@ -2199,6 +2199,58 @@ func (s *KnowledgeService) ApplyVersionSection(userID, docID, versionID uuid.UUI
 		"content_text": plainText(next),
 		"updated_at":   time.Now().UTC(),
 	}).Error
+}
+
+// RestoreVersion 把某个历史版本整篇写回当前正文（清单 015：AI 改写的整体撤回）。
+//
+// 与 ApplyVersionSection 的区别：那个只回写一节，这里回写整篇。
+// 权限、冻结、编辑策略的判定与保存正文保持一致，避免绕过只读限制。
+func (s *KnowledgeService) RestoreVersion(userID, docID, versionID uuid.UUID) (*model.CanvasDocument, error) {
+	doc, err := s.accessDocument(userID, docID, SpaceRoleEditor)
+	if err != nil {
+		return nil, err
+	}
+	if doc.ProjectID != nil {
+		if err := s.CheckDocEdit(userID, *doc.ProjectID, docID); err != nil {
+			return nil, err
+		}
+	} else if frozen, ferr := documentFrozen(s.db, docID); ferr != nil {
+		return nil, ferr
+	} else if frozen {
+		return nil, ErrDocFrozen
+	}
+	var row model.KnowledgeDocVersion
+	if err := s.db.Where("id = ? AND document_id = ?", versionID, docID).First(&row).Error; err != nil {
+		return nil, ErrNodeNotFound
+	}
+	html, err := materializeVersionHTML(s.db, &row)
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{}
+	if len(doc.CurrentData) > 0 {
+		_ = json.Unmarshal(doc.CurrentData, &payload)
+	}
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payload["html"] = html
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.db.Table("kb_documents").Where("id = ?", docID).Updates(map[string]any{
+		"current_data": datatypes.JSON(raw),
+		"content_text": plainText(html),
+		"updated_at":   time.Now().UTC(),
+	}).Error; err != nil {
+		return nil, err
+	}
+	var fresh model.CanvasDocument
+	if err := s.db.Where("id = ?", docID).First(&fresh).Error; err != nil {
+		return nil, err
+	}
+	return &fresh, nil
 }
 
 // documentFrozen 判断这篇文档是否被冻结。策略表还没建时当作没冻结。

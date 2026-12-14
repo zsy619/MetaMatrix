@@ -761,6 +761,11 @@ function insertSuggestion(text: string) {
   }
 }
 
+/** 撤回 AI 改写后重新读取正文：服务端已用快照覆盖 current_data。 */
+async function reloadAfterAiRevert() {
+  await load()
+}
+
 function stopLiveCollab() {
   liveSession.value?.stop()
   liveSession.value = null
@@ -2003,8 +2008,10 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         <div class="kn-doc__assist">
           <WriteAssist
             :document-id="props.documentId"
+            :project-id="props.projectId"
             :paragraph="currentParagraph()"
             @insert="insertSuggestion"
+            @reverted="reloadAfterAiRevert"
           />
         </div>
         <!-- 主要操作：分享（品牌蓝实心） -->

@@ -11,7 +11,7 @@ export interface AiBuildPlan {
 export function aiBuilderPlan(prompt: string): Promise<AiBuildPlan> {
   return apiRequest<AiBuildPlan>('/ai-builder/plan', {
     method: 'POST',
-    body: JSON.stringify({ prompt }),
+    body: { prompt },
   })
 }
 
@@ -37,6 +37,6 @@ export function aiBuilderEdit(payload: {
 }): Promise<AiBuildEdit> {
   return apiRequest<AiBuildEdit>('/ai-builder/edit', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: payload,
   })
 }

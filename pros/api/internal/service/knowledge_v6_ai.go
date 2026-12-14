@@ -62,6 +62,45 @@ type WritingSuggestion struct {
 	// 模型续写同样可能编出看似真实的号码：本地参考句来自自己的文档，
 	// 模型输出则完全不可信，所以两者都扫，前端据此提醒。
 	SensitiveKinds []string `json:"sensitiveKinds,omitempty"`
+	// SnapshotVersionID 是「AI 改写前」的正文快照版本 id（清单 015）。
+	// 前端插入 AI 文字后可用它一键撤回；为空表示这次没落快照（本地模式或无改动）。
+	SnapshotVersionID string `json:"snapshotVersionId,omitempty"`
+}
+
+// aiSnapshotLabel 是 AI 改写前快照的版本备注，便于在历史版本里识别与筛选。
+const aiSnapshotLabel = "ai-snapshot"
+
+// snapshotBeforeAI 在 AI 改写前落一条完整正文快照（kb_doc_versions）。
+//
+// 为什么复用历史版本表而不是新表：这条快照的语义就是「某次改动前的正文」，
+// 与历史版本完全一致，能直接复用现有的列表 / 对比 / 分节回写能力。
+// 落库失败只返回空 id，不影响本次建议生成（快照是回退手段，不是前置条件）。
+func (s *KnowledgeService) snapshotBeforeAI(doc *model.CanvasDocument, source string) string {
+	if doc == nil {
+		return ""
+	}
+	html := documentHTML(doc)
+	if strings.TrimSpace(html) == "" {
+		return ""
+	}
+	label := aiSnapshotLabel
+	if source = strings.TrimSpace(source); source != "" {
+		label = aiSnapshotLabel + ":" + truncateRunes(source, 24)
+	}
+	row := &model.KnowledgeDocVersion{
+		ID:           uuid.New(),
+		DocumentID:   doc.ID,
+		Title:        doc.Title,
+		HTML:         html,
+		AuthorUserID: doc.OwnerUserID,
+		SaveVersion:  doc.SaveVersion,
+		Label:        label,
+		CreatedAt:    time.Now().UTC(),
+	}
+	if err := s.db.Create(row).Error; err != nil {
+		return ""
+	}
+	return row.ID.String()
 }
 
 // sensitiveKindsOf 扫一段文字里的敏感信息类别（去重、保持顺序）。
@@ -104,10 +143,11 @@ func (s *KnowledgeService) SuggestWriting(ctx context.Context, ownerID, docID uu
 		if err == nil && strings.TrimSpace(out) != "" {
 			text := strings.TrimSpace(out)
 			return &WritingSuggestion{
-				Text:           text,
-				Mode:           "ai",
-				AIGenerated:    true,
-				SensitiveKinds: sensitiveKindsOf(text),
+				Text:              text,
+				Mode:              "ai",
+				AIGenerated:       true,
+				SensitiveKinds:    sensitiveKindsOf(text),
+				SnapshotVersionID: s.snapshotBeforeAI(doc, "ai"),
 			}, nil
 		}
 	}
@@ -116,10 +156,11 @@ func (s *KnowledgeService) SuggestWriting(ctx context.Context, ownerID, docID uu
 		return &WritingSuggestion{Text: "", Mode: "local"}, nil
 	}
 	return &WritingSuggestion{
-		Text:           ref,
-		Mode:           "local",
-		Source:         title,
-		SensitiveKinds: sensitiveKindsOf(ref),
+		Text:              ref,
+		Mode:              "local",
+		Source:            title,
+		SensitiveKinds:    sensitiveKindsOf(ref),
+		SnapshotVersionID: s.snapshotBeforeAI(doc, "local"),
 	}, nil
 }
 

@@ -8,13 +8,15 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { MagicStick } from '@element-plus/icons-vue'
-import { suggestWriting, type WritingSuggestion } from '../../api/knowledge_v6'
+import { restoreDocVersion, suggestWriting, type WritingSuggestion } from '../../api/knowledge_v6'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { aiGeneratedHTML } from '../../extensions/aiGenerated'
 import { announce } from '../../utils/a11yAnnounce'
 
 const props = defineProps<{
   documentId: string
+  /** 项目 id：撤回快照的接口挂在项目知识库域下。 */
+  projectId?: string
   /** 当前段落文本，作为续写上下文。 */
   paragraph?: string
 }>()
@@ -24,11 +26,18 @@ const props = defineProps<{
  * `html` 而不是纯文本：模型生成的文字必须带 `data-ai-generated` 标记落库，
  * 否则事后没人能回答「这段是谁让模型写的」。
  */
-const emit = defineEmits<{ insert: [html: string] }>()
+const emit = defineEmits<{
+  insert: [html: string]
+  /** 已整体撤回这次 AI 改写，调用方需要重新加载正文。 */
+  reverted: []
+}>()
 
 const visible = ref(false)
 const loading = ref(false)
 const suggestion = ref<WritingSuggestion | null>(null)
+/** 已插入、但还能用快照撤回。 */
+const inserted = ref(false)
+const reverting = ref(false)
 
 async function request() {
   if (!props.documentId) return
@@ -36,6 +45,7 @@ async function request() {
   try {
     const data = await suggestWriting(props.documentId, props.paragraph ?? '')
     suggestion.value = data
+    inserted.value = false
     visible.value = true
     if (!data.text) {
       ElMessage.info('暂时没有可用的续写建议')
@@ -60,7 +70,32 @@ function insert() {
     ElMessage.warning(`已插入含${sensitiveKinds.join('、')}的内容，发出去前请再看一眼`)
   }
   emit('insert', aiGenerated ? aiGeneratedHTML(text, 'writing') : text)
-  visible.value = false
+  // 清单 015：不直接关掉卡片，留一个「撤回本次 AI 插入」的出口。
+  // 正文改动仍可整体 Ctrl+Z，但协同场景下别人可能已经继续编辑，
+  // 快照撤回是唯一不依赖本地 undo 栈的回退方式。
+  inserted.value = true
+}
+
+/** 用 AI 改写前的快照整体撤回。 */
+async function revert() {
+  const versionId = suggestion.value?.snapshotVersionId
+  if (!versionId) return
+  if (!props.projectId) {
+    ElMessage.warning('缺少项目信息，无法撤回')
+    return
+  }
+  reverting.value = true
+  try {
+    await restoreDocVersion(props.projectId, props.documentId, versionId)
+    ElMessage.success('已撤回本次 AI 改写')
+    inserted.value = false
+    visible.value = false
+    emit('reverted')
+  } catch (err) {
+    ElMessage.error(friendlyApiMessage(err, '撤回失败'))
+  } finally {
+    reverting.value = false
+  }
 }
 </script>
 
@@ -78,7 +113,22 @@ function insert() {
         <p v-if="suggestion.sensitiveKinds?.length" class="write-assist__warn">
           含{{ suggestion.sensitiveKinds.join('、') }}，插入前请核对
         </p>
-        <el-button size="small" type="primary" @click="insert">插入正文</el-button>
+        <div class="write-assist__actions">
+          <el-button size="small" type="primary" :disabled="inserted" @click="insert">
+            {{ inserted ? '已插入' : '插入正文' }}
+          </el-button>
+          <el-button
+            v-if="inserted && suggestion.snapshotVersionId"
+            size="small"
+            :loading="reverting"
+            @click="revert"
+          >
+            撤回本次 AI 插入
+          </el-button>
+        </div>
+        <p v-if="inserted && suggestion.snapshotVersionId" class="write-assist__snap">
+          已记录改写前快照，可随时整体撤回。
+        </p>
       </div>
     </transition>
   </div>
@@ -127,6 +177,16 @@ function insert() {
   color: var(--el-text-color-primary);
   font-size: 13px;
   line-height: 1.6;
+}
+.write-assist__actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.write-assist__snap {
+  margin: 8px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 .write-assist__warn {
   margin: 0 0 10px;
