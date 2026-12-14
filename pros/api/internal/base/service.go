@@ -54,8 +54,17 @@ type Service struct {
 	//
 	// 字段结构变化不频繁，没必要每次写入都去全库扫一遍依赖关系；
 	// 缓存 60s，结构变更时由 invalidateDepCache 主动失效。
+	// depCache 缓存「这张表有没有被引用 / 汇总字段依赖」的判定结果。
+	//
+	// 字段结构变化不频繁，没必要每次写入都去全库扫一遍依赖关系；
+	// 缓存 60s，结构变更时由 invalidateDepCache 主动失效。
 	depCache map[uuid.UUID]depCacheEntry
 	depMu    sync.Mutex
+	// queryCache 缓存「同一口径」的查询结果（清单 078）。
+	//
+	// 缓存键带用户身份与角色，权限边界不会被缓存绕过；
+	// 写入 / 结构变更 / 成员变更会主动失效，TTL 30s 兜底。
+	queryCache *queryCache
 }
 
 // depCacheEntry 是依赖判定的缓存项。
@@ -82,6 +91,7 @@ func NewService(db *gorm.DB) *Service {
 		recalcCursor: map[uuid.UUID]uuid.UUID{},
 		recalcSem:    make(chan struct{}, 1),
 		depCache:     map[uuid.UUID]depCacheEntry{},
+		queryCache:   newQueryCache(),
 	}
 }
 
@@ -1487,6 +1497,12 @@ type writeIO struct {
 	// 改成事务收尾时批量插入，往返数与行数脱钩。
 	pendingAudits []BaseOperationLog
 	pendingEvents []BaseEventOutbox
+
+	// queryCache 是本次写入要失效的缓存（清单 078）。
+	//
+	// 批量写入的事件不走 writeEventTyped（逐条失效太贵），统一在 flushPending
+	// 里按表批量失效一次。
+	queryCache *queryCache
 }
 
 // tableFormulas 载入本表公式（一次写入只载一次）。
@@ -1510,6 +1526,21 @@ func (io *writeIO) flushPending(tx *gorm.DB) error {
 	if len(io.pendingEvents) > 0 {
 		if err := tx.CreateInBatches(&io.pendingEvents, 200).Error; err != nil {
 			return err
+		}
+		// 批量写入的事件不走 writeEventTyped（那里会逐条失效缓存），
+		// 这里按表批量失效一次：先收集涉及的表，再逐表清。
+		tables := make([]uuid.UUID, 0, 4)
+		seen := map[uuid.UUID]bool{}
+		for i := range io.pendingEvents {
+			tid := io.pendingEvents[i].TableID
+			if tid == nil || seen[*tid] {
+				continue
+			}
+			seen[*tid] = true
+			tables = append(tables, *tid)
+		}
+		for _, tid := range tables {
+			io.queryCache.invalidateTable(tid)
 		}
 		io.pendingEvents = io.pendingEvents[:0]
 	}
@@ -1549,6 +1580,7 @@ func (s *Service) newWriteIO(ctx context.Context, userID, projectID, tableID uui
 		idx:        idx,
 		projFields: projFields,
 		subj:       s.subjectOf(userID, projectID),
+		queryCache: s.queryCache,
 	}, nil
 }
 
@@ -3495,7 +3527,17 @@ func (s *Service) writeEvent(tx *gorm.DB, projectID, baseID uuid.UUID, tableID, 
 // 订阅端据此决定要不要重新拉取。
 func (s *Service) writeEventTyped(tx *gorm.DB, projectID, baseID uuid.UUID, tableID, aggregateID *uuid.UUID, aggregateType, eventType string, payload map[string]any) error {
 	row := newEventRow(projectID, baseID, tableID, aggregateID, aggregateType, eventType, payload)
-	return tx.Create(&row).Error
+	if err := tx.Create(&row).Error; err != nil {
+		return err
+	}
+	// 领域事件 = 「数据变了」的唯一可靠信号。
+	// 缓存条目是「旧数据」，必须在这时清掉，否则会返回改了之前的行。
+	//
+	// 失效放在写成功之后：事务回滚时事件也没落库，缓存自然保持有效。
+	if tableID != nil {
+		s.queryCache.invalidateTable(*tableID)
+	}
+	return nil
 }
 
 // newEventRow 构造一条发件箱事件行（不落库）。
@@ -3518,6 +3560,11 @@ func newEventRow(projectID, baseID uuid.UUID, tableID, aggregateID *uuid.UUID, a
 func (s *Service) writeEventOptional(tx *gorm.DB, projectID, baseID uuid.UUID, tableID, aggregateID *uuid.UUID, aggregateType, eventType string, payload map[string]any) error {
 	// 同上：发件箱表没迁移时不能直接执行 INSERT —— 失败的语句会毒死整个事务。
 	if !tx.Migrator().HasTable(&BaseEventOutbox{}) {
+		// 发件箱不存在时事件发不出去，但**数据可能已经变了**，
+		// 所以仍要失效缓存（清单 078）。
+		if tableID != nil {
+			s.queryCache.invalidateTable(*tableID)
+		}
 		return nil
 	}
 	err := s.writeEventTyped(tx, projectID, baseID, tableID, aggregateID, aggregateType, eventType, payload)
@@ -3528,6 +3575,10 @@ func (s *Service) writeEventOptional(tx *gorm.DB, projectID, baseID uuid.UUID, t
 	if strings.Contains(msg, "no such table") ||
 		strings.Contains(msg, "doesn't exist") ||
 		strings.Contains(msg, "does not exist") {
+		// 发件箱写不进去，但业务数据已经变了 → 仍要失效缓存。
+		if tableID != nil {
+			s.queryCache.invalidateTable(*tableID)
+		}
 		return nil
 	}
 	return err

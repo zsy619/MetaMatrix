@@ -34,6 +34,10 @@ var (
 	idempotencyConflicts atomic.Int64
 	// activeSubscribers 当前 SSE 订阅数。
 	activeSubscribers atomic.Int64
+	// queryCacheHits 查询缓存命中次数。
+	queryCacheHits atomic.Int64
+	// queryCacheMisses 查询缓存未命中次数。
+	queryCacheMisses atomic.Int64
 	// slowQueryThreshold 慢查询阈值（毫秒）。
 	slowQueryThreshold = 500
 	// latencyWindow 查询耗时采样窗口大小。
@@ -109,6 +113,12 @@ func ObserveSubscriberInc() { activeSubscribers.Add(1) }
 // ObserveSubscriberDec 跟踪 SSE 订阅数。
 func ObserveSubscriberDec() { activeSubscribers.Add(-1) }
 
+// ObserveQueryCacheHit 记录一次查询缓存命中。
+func ObserveQueryCacheHit() { queryCacheHits.Add(1) }
+
+// ObserveQueryCacheMiss 记录一次查询缓存未命中。
+func ObserveQueryCacheMiss() { queryCacheMisses.Add(1) }
+
 // BaseMetricsSnapshot 是 Base Engine 的指标快照。
 type BaseMetricsSnapshot struct {
 	Operations           map[string]int64 `json:"operations"`
@@ -123,6 +133,8 @@ type BaseMetricsSnapshot struct {
 	OutboxDead           int64            `json:"outboxDead"`
 	IdempotencyConflicts int64            `json:"idempotencyConflicts"`
 	ActiveSubscribers    int64            `json:"activeSubscribers"`
+	QueryCacheHits       int64            `json:"queryCacheHits"`
+	QueryCacheMisses     int64            `json:"queryCacheMisses"`
 }
 
 // SnapshotBaseMetrics 采样当前指标。
@@ -142,6 +154,8 @@ func SnapshotBaseMetrics() BaseMetricsSnapshot {
 		OutboxDead:           outboxDead.Load(),
 		IdempotencyConflicts: idempotencyConflicts.Load(),
 		ActiveSubscribers:    activeSubscribers.Load(),
+		QueryCacheHits:       queryCacheHits.Load(),
+		QueryCacheMisses:     queryCacheMisses.Load(),
 	}
 	for op, counter := range queryCountByType {
 		out.Operations[op] = atomic.LoadInt64(counter)
@@ -189,6 +203,12 @@ func PrometheusBaseMetrics() string {
 	buf += "# HELP metamatrix_base_active_subscribers Current SSE subscribers.\n"
 	buf += "# TYPE metamatrix_base_active_subscribers gauge\n"
 	buf += "metamatrix_base_active_subscribers " + itoa(snap.ActiveSubscribers) + "\n"
+	buf += "# HELP metamatrix_base_query_cache_hits_total Query cache hits.\n"
+	buf += "# TYPE metamatrix_base_query_cache_hits_total counter\n"
+	buf += "metamatrix_base_query_cache_hits_total " + itoa(snap.QueryCacheHits) + "\n"
+	buf += "# HELP metamatrix_base_query_cache_misses_total Query cache misses.\n"
+	buf += "# TYPE metamatrix_base_query_cache_misses_total counter\n"
+	buf += "metamatrix_base_query_cache_misses_total " + itoa(snap.QueryCacheMisses) + "\n"
 	return buf
 }
 

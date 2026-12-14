@@ -241,6 +241,8 @@ export type QueryResult = {
     offset: number;
   };
   fields: FieldMeta[];
+  /** 本次结果来自服务端查询缓存（只用于排查，客户端不依赖它判断）。 */
+  cacheHit?: boolean;
 };
 
 /** 汇总请求（E-07 汇总行 / 分组小计）。 */

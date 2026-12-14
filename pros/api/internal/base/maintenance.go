@@ -136,11 +136,25 @@ func (s *Service) PurgeTombstonedRecords(ctx context.Context, keepDays int) (int
 	).Error; err != nil && !isMissingTable(err) {
 		return 0, err
 	}
+	// 先记下受影响的表：物理删除后这些行就没了，事后再查不到。
+	var affected []uuid.UUID
+	if err := s.db.WithContext(ctx).Model(&BaseRecord{}).
+		Unscoped().
+		Where("deleted_at IS NOT NULL AND deleted_at < ?", deadline).
+		Distinct().
+		Pluck("table_id", &affected).Error; err != nil {
+		affected = nil
+	}
 	res := s.db.WithContext(ctx).Unscoped().
 		Where("deleted_at IS NOT NULL AND deleted_at < ?", deadline).
 		Delete(&BaseRecord{})
 	if res.Error != nil {
 		return 0, res.Error
+	}
+	// 清理掉的记录之前已经被软删除（不可见），但缓存里可能还留着
+	// 删除前的快照 —— 失效对应表的缓存（清单 078）。
+	for _, tid := range affected {
+		s.queryCache.invalidateTable(tid)
 	}
 	return res.RowsAffected, nil
 }

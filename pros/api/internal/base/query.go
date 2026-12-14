@@ -97,6 +97,11 @@ type QueryResult struct {
 	Page           PageInfo    `json:"page"`
 	Fields         []FieldMeta `json:"fields"`
 	ComputedFields []string    `json:"computedFields,omitempty"`
+	// CacheHit 表示本次结果来自查询缓存（清单 078）。
+	//
+	// 只用于排查（「为什么这次这么快 / 为什么数据没变」），
+	// 客户端不依赖它做任何判断。
+	CacheHit bool `json:"cacheHit,omitempty"`
 }
 
 // PageInfo 描述分页信息。
@@ -698,14 +703,39 @@ func (s *Service) query(ctx context.Context, userID, projectID uuid.UUID, req Qu
 	if err != nil {
 		return nil, fmt.Errorf("%w: bad table id", ErrQueryInvalid)
 	}
+	// 查询缓存（清单 078）。
+	//
+	// 命中条件：
+	//   - 请求本身可缓存（无关键字、无游标）；
+	//   - 缓存键包含**用户身份与空间角色** —— 否则会把 A 用户能看到的字段
+	//     与行发给 B 用户，构成字段级 / 记录级权限绕过。
+	//
+	// 顺序很关键：**先跑惰性重算与权限校验，再查缓存**。
+	//   - 惰性重算（跨天补算 TODAY()）会直接改记录，不查缓存就会拿到重算前的旧值；
+	//   - 权限校验决定这个人能不能看这张表，不该被缓存短路。
+	cacheable := shouldCacheQuery(req)
 	table, idx, err := s.loadTableSchema(ctx, userID, projectID, tableID)
 	if err != nil {
 		return nil, err
 	}
 	// 惰性补算：跨天打开表格时，先把 TODAY() 这类时间敏感公式重算一遍，
 	// 否则用户会看到昨天的值。失败不阻断查询（最坏情况是显示旧值）。
+	//
+	// 重算会直接改 base_records（不发领域事件），所以重算完必须清掉这张表的缓存，
+	// 否则命中缓存的用户会看到重算前的旧值。
 	if err := s.EnsureTableTimeRecalc(ctx, tableID); err != nil {
 		log.Printf("base: lazy time recalc for %s failed: %v", tableID, err)
+	}
+	var cacheKey string
+	if cacheable {
+		role := s.roleOf(userID, projectID)
+		cacheKey = queryCacheKey(projectID, tableID, userID, role, req)
+		if cached, ok := s.queryCache.get(cacheKey); ok {
+			ObserveQueryCacheHit()
+			cached.CacheHit = true
+			return cached, nil
+		}
+		ObserveQueryCacheMiss()
 	}
 	// 字段级权限：隐藏字段对当前角色既不返回元信息，也不返回值。
 	subj := s.subjectOf(userID, projectID)
@@ -982,6 +1012,13 @@ func (s *Service) query(ctx context.Context, userID, projectID uuid.UUID, req Qu
 		}
 	} else if int64(offset+len(rows)) < total {
 		result.Page.NextCursor = encodeCursor(offset + len(rows))
+	}
+	// 回填缓存（清单 078）。
+	//
+	// 只写**非关键字、非游标**的查询：这两种的输入组合几乎不重复，
+	// 缓存命中率低、内存占用高。
+	if cacheable {
+		s.queryCache.put(cacheKey, cloneQueryResult(result))
 	}
 	return result, nil
 }

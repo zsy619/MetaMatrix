@@ -125,6 +125,8 @@ func (s *Service) EnsureTableTimeRecalc(ctx context.Context, tableID uuid.UUID) 
 		return err
 	}
 	s.MarkRecalculated(tableID)
+	// 重算改了记录但不发领域事件 → 手动失效这张表的缓存（清单 078）。
+	s.queryCache.invalidateTable(tableID)
 	return nil
 }
 

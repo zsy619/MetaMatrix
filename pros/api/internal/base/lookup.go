@@ -322,6 +322,8 @@ func (s *Service) recalcComputedFields(ctx context.Context, table *BaseTable, id
 	s.recalcMu.Lock()
 	delete(s.recalcCursor, table.ID)
 	s.recalcMu.Unlock()
+	// 重算改了记录但不发领域事件 → 手动失效这张表的缓存（清单 078）。
+	s.queryCache.invalidateTable(table.ID)
 	return updated, nil
 }
 
