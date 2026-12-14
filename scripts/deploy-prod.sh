@@ -50,21 +50,21 @@ if [ -n "${DEPLOY_SSH_PROXY:-}" ]; then
   NC_WRAPPER="$(mktemp -t mm-ncproxy.XXXXXX)"
   cat > "$NC_WRAPPER" <<'PROXY_EOF'
 #!/bin/bash
-exec nc -x "$MM_SSH_PROXY" -X 5 "$@"
+exec nc -x "$MM_SSH_PROXY" -X connect "$@"
 PROXY_EOF
   chmod +x "$NC_WRAPPER"
   export MM_SSH_PROXY="${DEPLOY_SSH_PROXY}"
-  # 再包一层 ssh：rsync -e 传字符串，空格会被拆散。
-  SSH_WRAPPER="$(mktemp -t mm-sshwrap.XXXXXX)"
-  cat > "$SSH_WRAPPER" <<'SSH_EOF'
+  # rsync 的 -e 传字符串，ProxyCommand 里的空格会被拆散，包一层单 wrapper（直接 exec ssh + 内联 ProxyCommand）。
+  # 曾试过「ssh → ssh wrapper → nc wrapper」双层包装，实测会被代理提前断连（Connection closed），单层稳定。
+  RSYNC_SSH_WRAPPER="$(mktemp -t mm-rsyncssh.XXXXXX)"
+  cat > "$RSYNC_SSH_WRAPPER" <<'RSYNC_EOF'
 #!/bin/bash
-exec ssh -o "ProxyCommand=${MM_NC_WRAPPER} %h %p" "$@"
-SSH_EOF
-  chmod +x "$SSH_WRAPPER"
-  export MM_NC_WRAPPER="$NC_WRAPPER"
-  trap 'rm -f "$NC_WRAPPER" "$SSH_WRAPPER"' EXIT
+exec ssh -o "ProxyCommand=nc -x $MM_SSH_PROXY -X connect %h %p" -o BatchMode=yes "$@"
+RSYNC_EOF
+  chmod +x "$RSYNC_SSH_WRAPPER"
+  trap 'rm -f "$NC_WRAPPER" "$RSYNC_SSH_WRAPPER"' EXIT
   SSH_OPTS+=(-o "ProxyCommand=${NC_WRAPPER} %h %p")
-  RSYNC_SSH="ssh ${SSH_WRAPPER}"
+  RSYNC_SSH="$RSYNC_SSH_WRAPPER"
 else
   RSYNC_SSH="ssh"
 fi
