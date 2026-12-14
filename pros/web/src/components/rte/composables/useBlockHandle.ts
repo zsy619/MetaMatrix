@@ -8,6 +8,7 @@ import { moveHeadingAt } from '../../../utils/rteHeadingSection'
 import { blockHandleLeft, proseContentLeft } from '../../../utils/rteGutter'
 import { createRafScheduler } from '../../../utils/rteRafSchedule'
 import { pickBlockHandleTarget, type BlockCandidate } from '../../../utils/rteBlockHandleTarget'
+import { pickScoredBlock, type NestedBlockCandidate } from '../../../utils/rteBlockHandleScore'
 
 /** 指针离开「+」/面板后的宽限期：够跨过两者之间的空隙，又不至于赖着不走。 */
 const BLOCK_MENU_CLOSE_DELAY_MS = 200
@@ -131,7 +132,14 @@ function moveTopLevelBlock(from: number, toGap: number) {
   ed.view.focus()
 }
 
-const blockHandle = ref({ visible: false, top: 0, left: 0, index: -1 })
+/**
+ * 块手柄状态。
+ *
+ * `index` 一直是**顶层块**的下标（拖拽重排只支持顶层）；
+ * `depth` / `targetId` 描述「手柄当前贴在哪个更内层的块上」——
+ * 指针在列表项里时，手柄应贴在列表项而不是外层列表（清单 017）。
+ */
+const blockHandle = ref({ visible: false, top: 0, left: 0, index: -1, depth: 0, targetId: '' })
 const blockDropLine = ref<number | null>(null)
 let blockDragFrom = -1
 let blockDropGap = 0
@@ -188,6 +196,88 @@ function handleLeftFor(canvas: HTMLElement, blockRect: { left: number }): number
   return Math.max(0, Math.round(left))
 }
 
+/**
+ * 在顶层块内部找「指针真正指向的那个内层块」（清单 017）。
+ *
+ * 只看带 `data-block-id` 的内层元素：这些是 blockIdentity 认定的身份块
+ * （D3 约定：顶层 + 一级嵌套），数量可控，不必遍历所有后代节点。
+ * 容器白名单沿用 blockIdentity 的 IDENTITY_NEST_PARENTS，再加列表类容器
+ * （列表项是最容易「误抓父块」的场景）。
+ */
+/**
+ * 从 DOM 元素反推 TipTap 节点名。
+ *
+ * ProseMirror 渲染出来的是 HTML 标签（ul / ol / li / div…），
+ * 但白名单里写的是节点名（bulletList / orderedList / listItem…）。
+ * 优先读 ProseMirror 挂在 DOM 上的 `data-type`（自定义节点会带），
+ * 读不到就退回一张标签 → 节点名的映射表。
+ */
+function rteNodeNameOf(el: Element | null): string {
+  if (!el) return ''
+  const explicit = el.getAttribute('data-type')
+  if (explicit) return explicit
+  const tag = el.tagName.toLowerCase()
+  const map: Record<string, string> = {
+    ul: 'bulletList',
+    ol: 'orderedList',
+    li: 'listItem',
+    p: 'paragraph',
+    h1: 'heading',
+    h2: 'heading',
+    h3: 'heading',
+    h4: 'heading',
+    h5: 'heading',
+    h6: 'heading',
+    blockquote: 'blockquote',
+    pre: 'codeBlock',
+    hr: 'horizontalRule',
+    img: 'image',
+    table: 'table',
+    tr: 'tableRow',
+    td: 'tableCell',
+    th: 'tableHeader',
+  }
+  return map[tag] ?? tag
+}
+
+const NESTED_HANDLE_CONTAINERS = ['bulletList', 'orderedList', 'taskList', 'callout', 'toggleBlock', 'column', 'tabPane', 'timelineItem', 'blockquote']
+
+function pickNestedBlockTarget(
+  topBlock: HTMLElement,
+  x: number,
+  y: number,
+): { id: string; rect: DOMRect } | null {
+  const nestedEls = Array.from(topBlock.querySelectorAll<HTMLElement>('[data-block-id]')).filter(
+    (el) => el !== topBlock,
+  )
+  if (!nestedEls.length) return null
+  const candidates: NestedBlockCandidate[] = []
+  const rects = new Map<HTMLElement, DOMRect>()
+  nestedEls.forEach((el, i) => {
+    const rect = el.getBoundingClientRect()
+    rects.set(el, rect)
+    candidates.push({
+      index: i,
+      depth: 1,
+      // 容器类型用 TipTap 的**节点名**（bulletList / orderedList / callout…），
+      // 不是 HTML 标签名（ul / ol / div），否则白名单永远匹配不上。
+      containerType: rteNodeNameOf(el.parentElement),
+      type: rteNodeNameOf(el),
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+    })
+  })
+  const picked = pickScoredBlock(candidates, { x, y }, { allowedContainers: NESTED_HANDLE_CONTAINERS })
+  if (!picked) return null
+  const el = nestedEls[picked.index]
+  if (!el) return null
+  const rect = rects.get(el)
+  if (!rect) return null
+  return { id: el.getAttribute('data-block-id') || '', rect }
+}
+
 function onCanvasBlockHover(event: MouseEvent) {
   if (deps.viewMode().value !== 'edit' || blockDragFrom >= 0) return
   // 选中文字时字体菜单会浮在选区上方，「+」必须让位（清单：选区与块手柄互斥）。
@@ -208,11 +298,17 @@ function onCanvasBlockHover(event: MouseEvent) {
   const picked = pickBlockHandleTarget(candidates, { x: event.clientX, y: event.clientY })
   if (picked) {
     const rect = blocks[picked.index]!.getBoundingClientRect()
+    // 顶层块命中后，再看指针是不是落在某个**内层**块（列表项 / 引用内段落）上：
+    // 是的话手柄贴内层，避免「列表项内抓父块」。
+    const nested = pickNestedBlockTarget(blocks[picked.index]!, event.clientX, event.clientY)
+    const targetRect = nested?.rect ?? rect
     blockHandle.value = {
       visible: true,
-      top: rect.top - canvasRect.top + canvas.scrollTop,
-      left: handleLeftFor(canvas, rect),
+      top: targetRect.top - canvasRect.top + canvas.scrollTop,
+      left: handleLeftFor(canvas, targetRect),
       index: picked.index,
+      depth: nested ? 1 : 0,
+      targetId: nested?.id ?? '',
     }
     return
   }
@@ -316,6 +412,8 @@ function placeBlockToolsAtIndex(index: number) {
     top: rect.top - canvasRect.top + canvas.scrollTop,
     left: handleLeftFor(canvas, rect),
     index,
+    depth: 0,
+    targetId: el.getAttribute('data-block-id') || '',
   }
 }
 
