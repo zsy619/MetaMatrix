@@ -1,8 +1,19 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import type { NodeViewProps } from '@tiptap/vue-3'
-import type { Component } from 'vue'
-import BaseEmbedView from '../components/rte/baseEmbed/BaseEmbedView.vue'
+import { defineAsyncComponent, type Component } from 'vue'
+
+/**
+ * 内嵌 Base 视图改成**异步组件**。
+ *
+ * 它经 `BaseFieldCell` 拉起整套字段渲染（文本/数字/日期/公式/关联…），
+ * 是编辑器 chunk 里最重的一块；而绝大多数文档**根本没有** baseEmbed 块。
+ * 静态 import 会让每篇文档都先付这份解析成本，
+ * 异步之后只有真正渲染该块时才加载。
+ */
+const BaseEmbedView = defineAsyncComponent(
+  () => import('../components/rte/baseEmbed/BaseEmbedView.vue'),
+)
 
 /**
  * 文档内嵌多维表格视图块（Base Embed）。
