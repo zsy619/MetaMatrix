@@ -8,7 +8,12 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { MagicStick } from '@element-plus/icons-vue'
-import { restoreDocVersion, suggestWriting, type WritingSuggestion } from '../../api/knowledge_v6'
+import {
+  restoreDocVersion,
+  suggestWriting,
+  suggestWritingStream,
+  type WritingSuggestion,
+} from '../../api/knowledge_v6'
 import { friendlyApiMessage } from '../../utils/apiMessage'
 import { aiGeneratedHTML } from '../../extensions/aiGenerated'
 import { announce } from '../../utils/a11yAnnounce'
@@ -38,29 +43,72 @@ const suggestion = ref<WritingSuggestion | null>(null)
 /** 已插入、但还能用快照撤回。 */
 const inserted = ref(false)
 const reverting = ref(false)
+/** 正在流式接收：此时可以「停止」，已收到的部分保留。 */
+const streaming = ref(false)
+let streamAbort: AbortController | null = null
 
 async function request() {
   if (!props.documentId) return
   loading.value = true
+  inserted.value = false
+  // 先把卡片打开：流式下用户要能马上看到字一个个出来，而不是等整段。
+  suggestion.value = { text: '', mode: 'ai', source: '', aiGenerated: true }
+  visible.value = true
+  streaming.value = true
+  streamAbort = new AbortController()
+  let received = 0
   try {
-    const data = await suggestWriting(props.documentId, props.paragraph ?? '')
-    suggestion.value = data
-    inserted.value = false
-    visible.value = true
-    if (!data.text) {
-      ElMessage.info('暂时没有可用的续写建议')
-      return
+    const snapshotVersionId = await suggestWritingStream(props.documentId, props.paragraph ?? '', {
+      signal: streamAbort.signal,
+      onDelta: (text) => {
+        received += text.length
+        if (suggestion.value) suggestion.value.text += text
+      },
+    })
+    if (suggestion.value) {
+      suggestion.value.snapshotVersionId = snapshotVersionId || undefined
+      suggestion.value.sensitiveKinds = undefined
     }
-    if (data.sensitiveKinds?.length) {
-      // 模型续写同样可能编出看似真实的号码：先说清楚，再让用户决定插不插。
-      ElMessage.warning(`建议里含${data.sensitiveKinds.join('、')}，插入前请核对`)
-      announce(`建议里含${data.sensitiveKinds.join('、')}，插入前请核对`, { assertive: true })
+    if (!received) {
+      ElMessage.info('暂时没有可用的续写建议')
+      visible.value = false
     }
   } catch (err) {
-    ElMessage.error(friendlyApiMessage(err, '生成建议失败'))
+    // 已经被用户停止：保留已收到的部分，不算失败。
+    if ((err as { name?: string }).name === 'AbortError') {
+      return
+    }
+    // 流式通道不可用（网关不支持 / 网络中断）时退回一次性接口。
+    try {
+      const data = await suggestWriting(props.documentId, props.paragraph ?? '')
+      suggestion.value = data
+      if (!data.text) {
+        ElMessage.info('暂时没有可用的续写建议')
+        visible.value = false
+        return
+      }
+    } catch (fallbackErr) {
+      ElMessage.error(friendlyApiMessage(fallbackErr, '生成建议失败'))
+      visible.value = false
+      return
+    }
   } finally {
+    streaming.value = false
+    streamAbort = null
     loading.value = false
   }
+  const data = suggestion.value
+  if (data?.sensitiveKinds?.length) {
+    // 模型续写同样可能编出看似真实的号码：先说清楚，再让用户决定插不插。
+    ElMessage.warning(`建议里含${data.sensitiveKinds.join('、')}，插入前请核对`)
+    announce(`建议里含${data.sensitiveKinds.join('、')}，插入前请核对`, { assertive: true })
+  }
+}
+
+/** 停止流式生成：保留已收到的文字，可继续插入。 */
+function stopStream() {
+  streamAbort?.abort()
+  streaming.value = false
 }
 
 function insert() {
@@ -109,12 +157,15 @@ async function revert() {
           <span v-if="suggestion.source" class="write-assist__source">来自《{{ suggestion.source }}》</span>
           <el-button link size="small" @click="visible = false">关闭</el-button>
         </div>
-        <p class="write-assist__text">{{ suggestion.text }}</p>
+        <p class="write-assist__text">
+          {{ suggestion.text }}<span v-if="streaming" class="write-assist__cursor">▍</span>
+        </p>
         <p v-if="suggestion.sensitiveKinds?.length" class="write-assist__warn">
           含{{ suggestion.sensitiveKinds.join('、') }}，插入前请核对
         </p>
         <div class="write-assist__actions">
-          <el-button size="small" type="primary" :disabled="inserted" @click="insert">
+          <el-button v-if="streaming" size="small" @click="stopStream">停止生成</el-button>
+          <el-button size="small" type="primary" :disabled="inserted || streaming" @click="insert">
             {{ inserted ? '已插入' : '插入正文' }}
           </el-button>
           <el-button
@@ -177,6 +228,13 @@ async function revert() {
   color: var(--el-text-color-primary);
   font-size: 13px;
   line-height: 1.6;
+}
+.write-assist__cursor {
+  color: var(--tg-blue, #3390ec);
+  animation: write-assist-blink 1s steps(2, start) infinite;
+}
+@keyframes write-assist-blink {
+  to { opacity: 0; }
 }
 .write-assist__actions {
   display: flex;

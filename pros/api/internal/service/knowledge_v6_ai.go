@@ -164,6 +164,46 @@ func (s *KnowledgeService) SuggestWriting(ctx context.Context, ownerID, docID uu
 	}, nil
 }
 
+// StreamWriting 流式写作建议（清单 016）：边收边回调，首块到达时才落快照。
+//
+// 与 SuggestWriting 的关系：同一套 prompt 与降级策略，只是把一次性返回换成增量回调。
+// 快照延迟到第一块才写，避免「模型失败但历史里多出一条空快照」。
+func (s *KnowledgeService) StreamWriting(ctx context.Context, ownerID, docID uuid.UUID, paragraph string, onDelta func(string) error) (string, error) {
+	doc, err := s.docs().GetOwned(ownerID, docID)
+	if err != nil {
+		return "", err
+	}
+	paragraph = strings.TrimSpace(paragraph)
+	if paragraph == "" {
+		paragraph = truncateRunes(strings.TrimSpace(stripHTML(doc.ContentText)), 200)
+	}
+	snapshotID := ""
+	emit := func(delta string) error {
+		if delta == "" {
+			return nil
+		}
+		if snapshotID == "" {
+			snapshotID = s.snapshotBeforeAI(doc, "ai-stream")
+		}
+		return onDelta(delta)
+	}
+	if s.ai != nil && s.ai.Enabled() {
+		prompt := "文档标题：" + doc.Title + "\n" +
+			"当前段落：" + paragraph + "\n" +
+			"请续写一句话（不超过 40 字），直接给出正文。"
+		if err := s.ai.CompleteStream(ctx, prompt, 120, emit); err == nil {
+			return snapshotID, nil
+		}
+	}
+	// 模型不可用 / 失败：退回本地参考句，一次吐出。
+	if ref, _ := s.referenceSentence(ownerID, docID, paragraph); ref != "" {
+		if err := emit(ref); err != nil {
+			return snapshotID, err
+		}
+	}
+	return snapshotID, nil
+}
+
 // referenceSentence 在本人其它文档里找与当前段落最相关的一句话。
 func (s *KnowledgeService) referenceSentence(ownerID, docID uuid.UUID, paragraph string) (string, string) {
 	terms := map[string]bool{}

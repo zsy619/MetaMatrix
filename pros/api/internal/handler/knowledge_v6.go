@@ -3,9 +3,12 @@ package handler
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"metamatrix/api/internal/service"
 
@@ -160,6 +163,57 @@ func (h *KnowledgeHandler) SuggestWriting(ctx context.Context, c *app.RequestCon
 		return
 	}
 	c.JSON(http.StatusOK, suggestion)
+}
+
+// SuggestWritingStream 流式写作建议（清单 016）：SSE 边生成边下发。
+//
+// 用 io.Pipe + SetBodyStream 而不是攒完再写：模型首字通常几百毫秒就到，
+// 攒完再发会让用户对着空卡片等整段生成。
+// 事件：`delta`（增量文本）/ `done`（带 snapshotVersionId）/ `error`。
+func (h *KnowledgeHandler) SuggestWritingStream(ctx context.Context, c *app.RequestContext) {
+	uid, ok := h.owner(c)
+	if !ok {
+		return
+	}
+	docID, ok := parseID(c, "id")
+	if !ok {
+		return
+	}
+	var body suggestBody
+	if err := c.BindAndValidate(&body); err != nil {
+		BadRequest(c, "invalid body")
+		return
+	}
+	pr, pw := io.Pipe()
+	c.Response.Header.SetContentType("text/event-stream")
+	c.Response.Header.Set("Cache-Control", "no-cache")
+	c.Response.Header.Set("Connection", "keep-alive")
+	// 反向代理（nginx / Caddy）默认会攒 buffer，显式关掉。
+	c.Response.Header.Set("X-Accel-Buffering", "no")
+	c.SetBodyStream(pr, -1)
+
+	go func() {
+		defer pw.Close()
+		write := func(event string, payload any) error {
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(pw, "event: %s\ndata: %s\n\n", event, raw)
+			return err
+		}
+		// 请求 ctx 在 handler 返回后可能被回收，这里用带超时的独立 ctx。
+		sctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		snapshotID, err := h.svc.StreamWriting(sctx, uid, docID, body.Paragraph, func(delta string) error {
+			return write("delta", map[string]string{"text": delta})
+		})
+		if err != nil {
+			_ = write("error", map[string]string{"message": "生成失败，请稍后重试"})
+			return
+		}
+		_ = write("done", map[string]string{"snapshotVersionId": snapshotID})
+	}()
 }
 
 // SemanticSearch 在空间内做向量召回。

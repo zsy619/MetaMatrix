@@ -750,6 +750,7 @@ func main() {
 		knowledgeDocs.POST("/:id/save-as-template", knH.SaveDocAsTemplate)
 		knowledgeDocs.GET("/:id/structure", knH.DocStructure)
 		knowledgeDocs.POST("/:id/suggest", knH.SuggestWriting)
+		knowledgeDocs.POST("/:id/suggest/stream", knH.SuggestWritingStream)
 		knowledgeDocs.GET("/:id/crdt", knH.CRDTUpdates)
 		knowledgeDocs.POST("/:id/crdt", knH.AppendCRDT)
 		// 正文协同操作日志：HTTP 仍走 Bearer 鉴权。WebSocket 在组外单独挂载。

@@ -72,6 +72,69 @@ export type WritingSuggestion = {
   snapshotVersionId?: string
 }
 
+/**
+ * 流式写作建议（清单 016）：SSE 增量下发，边收边回调。
+ *
+ * 走原生 fetch 而不是 apiRequest：需要读 ReadableStream，不能等整包 JSON。
+ * 事件：`delta`（增量文本）/ `done`（带 snapshotVersionId）/ `error`。
+ * 返回 `snapshotVersionId`（为空表示这次没落快照）。
+ */
+export async function suggestWritingStream(
+  documentId: string,
+  paragraph: string,
+  handlers: { onDelta: (text: string) => void; signal?: AbortSignal },
+): Promise<string> {
+  const token = getToken()
+  const res = await fetch(`/api/documents/${documentId}/suggest/stream`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ paragraph }),
+    signal: handlers.signal,
+  })
+  if (!res.ok || !res.body) {
+    throw new Error(`stream failed: ${res.status}`)
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let snapshotVersionId = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    // SSE 以空行分隔事件；保留最后一个不完整块等下一批数据。
+    let idx = buffer.indexOf('\n\n')
+    while (idx >= 0) {
+      const rawEvent = buffer.slice(0, idx)
+      buffer = buffer.slice(idx + 2)
+      const event = /^event:\s*(.+)$/m.exec(rawEvent)?.[1]?.trim() || 'message'
+      const data = rawEvent
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).trim())
+        .join('')
+      if (data) {
+        let payload: { text?: string; snapshotVersionId?: string; message?: string } | null = null
+        try {
+          payload = JSON.parse(data)
+        } catch {
+          // 单个坏分片忽略，别毁掉整次生成。
+        }
+        if (payload) {
+          if (event === 'delta' && payload.text) handlers.onDelta(payload.text)
+          else if (event === 'done') snapshotVersionId = payload.snapshotVersionId || ''
+          else if (event === 'error') throw new Error(payload.message || '生成失败')
+        }
+      }
+      idx = buffer.indexOf('\n\n')
+    }
+  }
+  return snapshotVersionId
+}
+
 export function suggestWriting(documentId: string, paragraph: string) {
   return apiRequest<WritingSuggestion>(`/documents/${documentId}/suggest`, {
     method: 'POST',
