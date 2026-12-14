@@ -45,12 +45,28 @@ export function useSuggestionMode(deps: {
   }
 
   const suggestionAuthorFilter = ref('')
+  /**
+   * 修订范围。
+   *
+   * 按 doc 引用缓存：`onUpdate` 与 `onSelectionUpdate` 都会 bump，
+   * 于是每次按键 / 每次光标移动都要重算一次。
+   * 而 collectSuggestionRanges 是**全篇 descendants 扫描** ——
+   * 大文档上这是每次按键都要付的一笔重活。
+   *
+   * 只有文档内容真的变了（doc 实例换了）才需要重算：
+   * 纯选区变化不会产生新 doc。
+   */
+  let rangesDoc: unknown = null
+  let rangesValue: ReturnType<typeof collectSuggestionRanges> = []
   const suggestionRanges = computed(() => {
     void suggestionTick.value
     const ed = deps.editor().value
     if (!ed) return []
-    void ed.state.doc
-    return collectSuggestionRanges(ed.state.doc)
+    const doc = ed.state.doc
+    if (rangesDoc === doc) return rangesValue
+    rangesValue = collectSuggestionRanges(doc)
+    rangesDoc = doc
+    return rangesValue
   })
   const suggestionAuthors = computed(() => {
     const names = suggestionRanges.value.map((range) => range.authorName).filter(Boolean)

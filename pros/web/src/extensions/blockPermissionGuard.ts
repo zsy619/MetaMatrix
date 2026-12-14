@@ -135,6 +135,14 @@ export const BlockPermissionGuard = Extension.create({
         props: {
           decorations: (state) => {
             const storage = extension.storage
+            // 没有权限表就没有任何块需要标记：直接返回空，不扫全篇。
+            //
+            // 早前这里每次 state 变化都 doc.descendants 全量扫描，
+            // 而绝大多数文档根本没有块级权限（permissions 为空），
+            // 等于每次按键都白扫一遍全文。
+            if (!storage.permissions || Object.keys(storage.permissions).length === 0) {
+              return DecorationSet.empty
+            }
             const decorations: Decoration[] = []
             state.doc.descendants((node, pos) => {
               const id = readBlockId(node)

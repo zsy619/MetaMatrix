@@ -293,7 +293,19 @@ export function createTableEnhancePlugin(editor: Editor): Plugin<TableEnhanceSta
       },
     },
     props: {
-      decorations: (state) => buildDecorations(state, clearFilter),
+      decorations: (state) => {
+        // 没有启用表格增强（排序 / 筛选 / 校验都没开）时不扫全篇。
+        //
+        // 早前这里每次 state 变化都 collectTables(doc) 全篇 descendants 一遍，
+        // 而绝大多数文档根本没开表格增强——等于每次按键白扫一遍全文。
+        const enhance = tableEnhanceKey.getState(state)
+        if (!enhance) return DecorationSet.empty
+        const active = Object.keys(enhance.sort || {}).length > 0
+          || Object.keys(enhance.filter || {}).length > 0
+          || Object.keys(enhance.rules || {}).length > 0
+        if (!active) return DecorationSet.empty
+        return buildDecorations(state, clearFilter)
+      },
       handleKeyDown: (view, event) => {
         // 单元格里按回车要换段落，不能把表格行拆了。
         if (event.key !== 'Enter') return false

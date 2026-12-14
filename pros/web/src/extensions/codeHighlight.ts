@@ -16,6 +16,10 @@ export const rteLowlight = createLowlight(common)
 
 const lineNumberKey = new PluginKey('rteCodeLineNumbers')
 
+/** 行号装饰的缓存：同一个 doc 实例直接复用（见 decorations 里）。 */
+let cacheDoc: unknown = null
+let cacheSet: DecorationSet | null = null
+
 export function codeBlockLineCount(text: string): number {
   if (!text) return 1
   return text.split('\n').length
@@ -85,9 +89,15 @@ export const RteCodeBlockLowlight = CodeBlockLowlight.extend({
       ...parent,
       new Plugin({
         key: lineNumberKey,
+        // 缓存上一次按 doc 算出的装饰。
         props: {
           decorations(state) {
-            return DecorationSet.create(state.doc, lineNumberDecorations(state.doc))
+            // 按 doc 引用缓存：只改选区 / 加 meta 的事务不会换 doc 实例，
+            // 原先这里每次 state 变化都 doc.descendants 全篇扫一遍。
+            if (cacheDoc === state.doc && cacheSet) return cacheSet
+            cacheSet = DecorationSet.create(state.doc, lineNumberDecorations(state.doc))
+            cacheDoc = state.doc
+            return cacheSet
           },
         },
       }),
