@@ -12,7 +12,8 @@ import {
 import { storeToRefs } from 'pinia'
 import { useAuthStore } from '../stores/auth'
 import { useDocumentStore } from '../stores/document'
-import { NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { isBlankHtml } from '../utils/rteBlankHtml'
 import { TABLE_CELL_BG_PRESETS, TABLE_BORDER_STYLE_PRESETS } from '../extensions/rteTableCells'
 import { HR_VARIANT_OPTIONS, type RteHrVariant } from '../extensions/rteHorizontalRule'
 import { letterSpacingTarget } from '../extensions/letterSpacing'
@@ -1756,6 +1757,27 @@ function focusTextCaretAtEnd(
 }
 
 
+/**
+ * 清空撤销栈，把「当前正文」当作历史起点。
+ *
+ * 为什么必须做：编辑器先以空内容挂载、文档异步到达后才 setContent，
+ * 这条 setContent 会进撤销历史；用户随后按 ⌘Z 就退回到「还没有内容」，
+ * 整篇正文被清空（实测发生过，还触发了保存冲突）。
+ * 用一份新 state 重建 plugin 实例，是最可靠的「重置历史」方式。
+ */
+function resetUndoHistory(ed: { state: EditorState; view: { updateState: (state: EditorState) => void } }) {
+  try {
+    // 用同一份 doc + plugins 新建 state：history 插件的内部计数归零，
+    // 于是「当前正文」成为撤销栈的起点。
+    ed.view.updateState(EditorState.create({ doc: ed.state.doc, plugins: ed.state.plugins }))
+  } catch {
+    /* 重建失败就保持原状，至少不阻断编辑 */
+  }
+}
+
+/** 首份外部正文是否已经落定（落定后要把历史起点前移一次）。 */
+let undoHistorySeeded = false
+
 watch(
   () => props.modelValue,
   (value) => {
@@ -1771,6 +1793,8 @@ watch(
     const nextNorm = normalizeHtml(next)
     const curNorm = normalizeHtml(ed.getHTML())
     if (curNorm === nextNorm) return
+    /** 应用前编辑器是不是空的：只有这一次需要重置撤销起点。 */
+    const wasBlankBeforeApply = isBlankHtml(curNorm)
     // 父级 itemsToHtml/syncItemsFromHtml 回声：内容等价于刚 emit 的，勿整篇 setContent
     if (lastEmittedHtmlNorm && lastEmittedHtmlNorm === nextNorm) return
     if (!looksLikeHtml(value ?? '') && ed.getText() === (value ?? '')) return
@@ -1802,6 +1826,13 @@ watch(
     }
     lastEmittedHtmlNorm = normalizeHtml(ed.getHTML())
     externalContentGuard.noteApplied(ed.getHTML())
+    // 从「空文档」变成「有正文」这一次，必须把撤销起点前移：
+    // 否则这条 setContent 留在历史里，⌘Z 会把整篇正文撤没。
+    // 之后的外部回写不再重置，避免把用户的正常撤销栈清掉。
+    if (!undoHistorySeeded && wasBlankBeforeApply) {
+      undoHistorySeeded = true
+      resetUndoHistory(ed)
+    }
     if (captured) {
       restoreFormNodeSelection(ed, captured)
     } else if (
