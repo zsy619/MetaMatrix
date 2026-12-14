@@ -965,12 +965,9 @@ function refreshSelectedBlock(e?: Event) {
     selectedBlockPermNeedsSave.value = false
     if (id) {
       void loadBlockPermission(id)
-      // 块级权限不再挂在正文下方，而是与大纲同处右侧标签面板。
-      // 选中新块时自动切到「权限」页，保证入口可见；同一块内再次点击不再跳页。
-      if (lastPermissionTabBlockId.value !== id) {
-        lastPermissionTabBlockId.value = id
-        sidebarTab.value = 'permission'
-      }
+      // 不再「选中任何块就跳权限页」：新建/刚落笔的块还没落库，
+      // 一律跳到权限页只会看到「该块还没有保存」，把正在读的评论/大纲顶掉。
+      // 改为在 loadBlockPermission 里确认「这个块确实设过块级权限」后再跳。
     } else {
       lastPermissionTabBlockId.value = ''
     }
@@ -984,6 +981,11 @@ async function loadBlockPermission(blockId: string) {
     selectedBlockPermission.value = row.permission || ''
     selectedBlockPermHint.value = ''
     selectedBlockPermNeedsSave.value = false
+    // 只有设过块级权限的块才自动露出「权限」页：否则每选一个普通段落都跳页。
+    if (row.permission && lastPermissionTabBlockId.value !== blockId) {
+      lastPermissionTabBlockId.value = blockId
+      sidebarTab.value = 'permission'
+    }
   } catch (err: unknown) {
     if (selectedBlockId.value !== blockId) return
     const status = (err as { status?: number }).status
