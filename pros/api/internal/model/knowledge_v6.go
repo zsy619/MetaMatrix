@@ -69,7 +69,12 @@ type KnowledgeChunk struct {
 	Text      string    `gorm:"type:text;not null" json:"text"`
 	// Embedding 是归一化后的向量。
 	Embedding datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'" json:"embedding"`
-	UpdatedAt time.Time      `gorm:"type:timestamptz;not null" json:"updatedAt"`
+	// ContentHash 是切片文本的哈希（清单 058）。
+	//
+	// 有了它，重复索引时可以只重算「内容变了」的切片：
+	// 外部 embedding 是按调用计费的，整篇重算等于每次保存都按全文付费。
+	ContentHash string    `gorm:"type:varchar(64);not null;default:'';index:idx_chunk_hash" json:"contentHash"`
+	UpdatedAt   time.Time `gorm:"type:timestamptz;not null" json:"updatedAt"`
 }
 
 func (KnowledgeChunk) TableName() string { return "kb_chunks" }

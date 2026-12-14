@@ -49,13 +49,14 @@ type docCRDTUpdateSQLite struct {
 func (docCRDTUpdateSQLite) TableName() string { return "kb_crdt_updates" }
 
 type knowledgeChunkSQLite struct {
-	ID        uuid.UUID      `gorm:"type:uuid;primaryKey"`
-	ProjectID uuid.UUID      `gorm:"type:uuid;not null;index:idx_chunk_project"`
-	DocID     uuid.UUID      `gorm:"type:uuid;not null;uniqueIndex:idx_chunk_doc_seq,priority:1"`
-	Seq       int            `gorm:"not null;uniqueIndex:idx_chunk_doc_seq,priority:2"`
-	Text      string         `gorm:"type:text;not null"`
-	Embedding datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
-	UpdatedAt time.Time      `gorm:"not null"`
+	ID          uuid.UUID      `gorm:"type:uuid;primaryKey"`
+	ProjectID   uuid.UUID      `gorm:"type:uuid;not null;index:idx_chunk_project"`
+	DocID       uuid.UUID      `gorm:"type:uuid;not null;uniqueIndex:idx_chunk_doc_seq,priority:1"`
+	Seq         int            `gorm:"not null;uniqueIndex:idx_chunk_doc_seq,priority:2"`
+	Text        string         `gorm:"type:text;not null"`
+	Embedding   datatypes.JSON `gorm:"type:jsonb;not null;default:'[]'"`
+	ContentHash string         `gorm:"type:varchar(64);not null;default:''"`
+	UpdatedAt   time.Time      `gorm:"not null"`
 }
 
 func (knowledgeChunkSQLite) TableName() string { return "kb_chunks" }

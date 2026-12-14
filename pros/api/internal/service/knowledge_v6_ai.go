@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"sort"
@@ -246,10 +248,24 @@ type SemanticHit struct {
 	Score      float64 `json:"score"`
 }
 
+// chunkHash 算切片文本的哈希（清单 058）。
+//
+// 用 SHA-256 而不是简单求和：切片文本可能重复，
+// 哈希必须唯一标识「内容完全相同」，否则会误判成没变。
+func chunkHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
 // IndexDocChunks 重建一篇文档的向量索引。
 //
 // 切片按段落合并到约 chunkSize 字；每片算一个向量。
 // 外部模型可用时用真嵌入，否则用本地哈希嵌入（字符二元组 TF，256 维）。
+//
+// 清单 058：**增量** —— 只重算内容变了的切片。
+// 之前每次都「全删 + 全量重算」，外部 embedding 是按调用计费的，
+// 等于每保存一次就按全文再付一次钱。现在按 content_hash 比对：
+// 没变的切片保留原向量，变的才重新嵌入。
 func (s *KnowledgeService) IndexDocChunks(ctx context.Context, ownerID, projectID, docID uuid.UUID) (int, error) {
 	doc, err := s.docs().GetOwned(ownerID, docID)
 	if err != nil {
@@ -258,23 +274,91 @@ func (s *KnowledgeService) IndexDocChunks(ctx context.Context, ownerID, projectI
 	text := strings.TrimSpace(stripHTML(doc.ContentText))
 	chunks := splitChunks(text, chunkSize)
 	now := time.Now().UTC()
-	if err := s.db.Where("doc_id = ?", docID).Delete(&model.KnowledgeChunk{}).Error; err != nil {
-		return 0, err
-	}
 	if len(chunks) == 0 {
+		if err := s.db.Where("doc_id = ?", docID).Delete(&model.KnowledgeChunk{}).Error; err != nil {
+			return 0, err
+		}
 		return 0, nil
 	}
-	vectors := s.embedChunks(ctx, chunks)
+	// 已有切片：按 seq 找到「同一位置的那一片」，用于判断是否需要重算。
+	//
+	// 为什么按 seq 而不是按哈希匹配：同一位置的切片内容变了应该**原地更新**
+	// （行 ID 不变），而不是删掉旧行、插入新行 —— 后者会让「这一片变没变」
+	// 变成无法判断，也破坏下游按行引用的稳定性。
+	var existing []model.KnowledgeChunk
+	if err := s.db.Where("doc_id = ?", docID).Find(&existing).Error; err != nil {
+		return 0, err
+	}
+	oldBySeq := make(map[int]model.KnowledgeChunk, len(existing))
+	for _, row := range existing {
+		oldBySeq[row.Seq] = row
+	}
+	// 1) 先算出每片的新哈希，标出哪些要重算。
+	hashes := make([]string, len(chunks))
+	needEmbed := make([]int, 0, len(chunks))
+	for i, chunk := range chunks {
+		hashes[i] = chunkHash(chunk)
+		old, ok := oldBySeq[i]
+		if ok && len(old.Embedding) > 0 && old.ContentHash == hashes[i] {
+			continue // 内容没变：复用旧向量
+		}
+		needEmbed = append(needEmbed, i)
+	}
+	// 2) 只对需要重算的切片调嵌入。
+	fresh := map[int][]float64{}
+	if len(needEmbed) > 0 {
+		pending := make([]string, 0, len(needEmbed))
+		for _, i := range needEmbed {
+			pending = append(pending, chunks[i])
+		}
+		vectors := s.embedChunks(ctx, pending)
+		for k, i := range needEmbed {
+			if k < len(vectors) {
+				fresh[i] = vectors[k]
+			}
+		}
+	}
+	// 3) 写回：位置没变就复用旧行 ID；内容没变的直接沿用旧向量。
 	rows := make([]model.KnowledgeChunk, 0, len(chunks))
 	for i, chunk := range chunks {
-		vec := vectors[i]
-		rows = append(rows, model.KnowledgeChunk{
+		row := model.KnowledgeChunk{
 			ID: uuid.New(), ProjectID: projectID, DocID: docID, Seq: i,
-			Text: chunk, Embedding: mustJSONVector(vec), UpdatedAt: now,
-		})
+			Text: chunk, ContentHash: hashes[i], UpdatedAt: now,
+		}
+		old, existed := oldBySeq[i]
+		if existed {
+			row.ID = old.ID
+			if old.ContentHash == hashes[i] && len(old.Embedding) > 0 {
+				row.Embedding = old.Embedding
+			} else {
+				row.Embedding = mustJSONVector(fresh[i])
+			}
+		} else {
+			row.Embedding = mustJSONVector(fresh[i])
+		}
+		rows = append(rows, row)
 	}
-	if err := s.db.CreateInBatches(rows, 50).Error; err != nil {
-		return 0, err
+	// 4) 清掉这次不存在的旧切片（文档变短了）。
+	keep := make(map[uuid.UUID]struct{}, len(rows))
+	for _, row := range rows {
+		keep[row.ID] = struct{}{}
+	}
+	stale := make([]uuid.UUID, 0)
+	for _, row := range existing {
+		if _, ok := keep[row.ID]; !ok {
+			stale = append(stale, row.ID)
+		}
+	}
+	if len(stale) > 0 {
+		if err := s.db.Where("id IN ?", stale).Delete(&model.KnowledgeChunk{}).Error; err != nil {
+			return 0, err
+		}
+	}
+	// 5) upsert：有 ID 的走更新（复用向量），没有的走插入。
+	for _, row := range rows {
+		if err := s.db.Save(&row).Error; err != nil {
+			return 0, err
+		}
 	}
 	return len(rows), nil
 }
