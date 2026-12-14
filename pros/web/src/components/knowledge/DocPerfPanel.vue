@@ -65,6 +65,7 @@ const rows = computed(() => {
     { label: '可编辑', value: timing.editableMs === null ? '—' : `${Math.round(timing.editableMs)} ms` },
     { label: '协同就绪', value: timing.collabReadyMs === null ? '—' : `${Math.round(timing.collabReadyMs)} ms` },
     { label: '·正文到手', value: fmtMs(timing.contentReadyMs) },
+    { label: '·扩展就绪', value: fmtMs(timing.extensionsBuiltMs) },
     { label: '·编辑器建成', value: fmtMs(timing.editorCreatedMs) },
     { label: '·收尾完成', value: fmtMs(timing.editorSettledMs) },
     {
@@ -98,6 +99,7 @@ const rows = computed(() => {
     :data-perf-open-editable="snapshot.open.editableMs ?? ''"
     :data-perf-open-collab="snapshot.open.collabReadyMs ?? ''"
     :data-perf-open-content-ready="snapshot.open.contentReadyMs ?? ''"
+    :data-perf-open-extensions-built="snapshot.open.extensionsBuiltMs ?? ''"
     :data-perf-open-editor-created="snapshot.open.editorCreatedMs ?? ''"
     :data-perf-open-editor-settled="snapshot.open.editorSettledMs ?? ''"
     :data-perf-hydration-chunked="snapshot.hydration.chunked ? '1' : '0'"

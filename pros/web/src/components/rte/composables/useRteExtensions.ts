@@ -586,6 +586,8 @@ function rteSchema() {
   }
 }
 
+// 扩展数组与 schema 都已就绪，接下来才是 Editor.create（解析 + 渲染）。
+markPerfStage('extensionsBuilt')
 const editor = useEditor({
   content: collabYDoc ? undefined : rewriteUnknownBlocksForSchema(initialEditorContent(), rteSchema()).html,
   extensions: editorExtensions,

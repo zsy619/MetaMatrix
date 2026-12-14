@@ -252,6 +252,8 @@ export type OpenStage =
   | 'collabReady'
   /** 正文 HTML 拿到（宿主已拿到数据） */
   | 'contentReady'
+  /** 扩展与 schema 就绪（构造完扩展数组 + 抽出 schema） */
+  | 'extensionsBuilt'
   /** 编辑器实例创建完成（初始内容已解析） */
   | 'editorCreated'
   /** 块身份回填等收尾维护完成 */
@@ -268,6 +270,7 @@ export interface OpenTiming {
   /** 正文 HTML 拿到（毫秒）。可选：老版本没有这几个分段。 */
   contentReadyMs?: number | null
   /** 编辑器实例创建完成（毫秒）。可选：老版本没有这几个分段。 */
+  extensionsBuiltMs?: number | null
   editorCreatedMs?: number | null
   /** 块身份回填等收尾维护完成（毫秒）。可选：老版本没有这几个分段。 */
   editorSettledMs?: number | null
@@ -323,6 +326,7 @@ export function measureOpen(options: OpenTimerOptions = {}): OpenTimer {
         editableMs: marks.editable ?? null,
         collabReadyMs: marks.collabReady ?? null,
         contentReadyMs: marks.contentReady ?? null,
+        extensionsBuiltMs: marks.extensionsBuilt ?? null,
         editorCreatedMs: marks.editorCreated ?? null,
         editorSettledMs: marks.editorSettled ?? null,
         totalMs: round2(now() - start),
