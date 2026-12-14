@@ -4,6 +4,13 @@
  *
  * 放在右下角悬浮，不占文档版面；默认收起，点一下展开。
  * 数据来自 `rtePerfSession`：打开耗时三段 + 保存成功/失败/冲突计数。
+ *
+ * 另外挂上「输入延迟」三项（最近 / 中位 / 超预算次数）。
+ * 这是「飞书级丝滑」唯一有意义的度量口径：**按键 → 文字出现在画面上**。
+ *
+ * 指标同时写进根节点的 `data-perf-*` 属性：
+ * 自动化测量**无法在页面里执行 JS**，只能读 DOM，
+ * 所以把数字放进属性里，测量脚本才能拿到真实数据（而不是靠轮询猜）。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
@@ -11,27 +18,49 @@ import {
   subscribePerfSession,
   type PerfSessionSnapshot,
 } from '../../utils/rtePerfSession'
+import { getInputLatencyMetrics, subscribeInputLatency } from '../../utils/rteInputLatency'
 
 const open = ref(false)
 const snapshot = ref<PerfSessionSnapshot>(perfSessionSnapshot())
+const latency = ref(getInputLatencyMetrics())
 let unsubscribe: (() => void) | null = null
+let unsubscribeLatency: (() => void) | null = null
+let timer: ReturnType<typeof setInterval> | null = null
+
+function refresh() {
+  snapshot.value = perfSessionSnapshot()
+  latency.value = getInputLatencyMetrics()
+}
 
 onMounted(() => {
-  unsubscribe = subscribePerfSession(() => {
-    snapshot.value = perfSessionSnapshot()
-  })
+  unsubscribe = subscribePerfSession(refresh)
+  // 输入延迟每记一个样本就推一次，保证 DOM 上的数字是实时的
+  // （实测靠 1 秒轮询会滞后一拍，自动化脚本读到的还是旧值）。
+  unsubscribeLatency = subscribeInputLatency(refresh)
+  // 保险：万一某个样本没触发通知（例如跨文档清理），低频轮询兜底。
+  timer = setInterval(refresh, 1000)
 })
 onBeforeUnmount(() => {
   unsubscribe?.()
   unsubscribe = null
+  unsubscribeLatency?.()
+  unsubscribeLatency = null
+  if (timer !== null) {
+    clearInterval(timer)
+    timer = null
+  }
 })
 
 const rows = computed(() => {
   const { open: timing, save } = snapshot.value
+  const lat = latency.value
   return [
     { label: '首屏可见', value: timing.firstPaintMs === null ? '—' : `${Math.round(timing.firstPaintMs)} ms` },
     { label: '可编辑', value: timing.editableMs === null ? '—' : `${Math.round(timing.editableMs)} ms` },
     { label: '协同就绪', value: timing.collabReadyMs === null ? '—' : `${Math.round(timing.collabReadyMs)} ms` },
+    { label: '输入延迟(中位)', value: lat.count ? `${Math.round(lat.p50Ms)} ms` : '—' },
+    { label: '输入延迟(最差)', value: lat.count ? `${Math.round(lat.maxMs)} ms` : '—' },
+    { label: '超预算按键', value: `${lat.overBudgetCount}` },
     { label: '保存次数', value: `${save.count}` },
     { label: '保存失败', value: `${save.failureCount}` },
     { label: '版本冲突', value: `${save.conflictCount}` },
@@ -40,7 +69,17 @@ const rows = computed(() => {
 </script>
 
 <template>
-  <div class="doc-perf">
+  <div
+    class="doc-perf"
+    :data-perf-input-latency-count="latency.count"
+    :data-perf-input-latency-last="latency.lastMs ?? ''"
+    :data-perf-input-latency-p50="latency.p50Ms"
+    :data-perf-input-latency-p95="latency.p95Ms"
+    :data-perf-input-latency-max="latency.maxMs"
+    :data-perf-input-latency-over-budget="latency.overBudgetCount"
+    :data-perf-input-latency-keydowns="latency.keydownCount"
+    :data-perf-input-latency-renders="latency.renderCount"
+  >
     <button
       type="button"
       class="doc-perf__chip"

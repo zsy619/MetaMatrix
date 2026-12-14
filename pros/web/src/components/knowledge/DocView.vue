@@ -106,6 +106,7 @@ import { htmlToMarkdown } from '../../utils/rteExportMd'
 import { addHighlight, getDocPolicy, getNeighbors, getReadingState, listDocPresence, putReadingState, type DocPerson } from '../../api/knowledgeExpand'
 import { plainSensitiveKinds } from '../../utils/sensitivePlain'
 import { recordSave, resetSaveMetrics } from '../../utils/rtePerfMetrics'
+import { resetInputLatencyMetrics } from '../../utils/rteInputLatency'
 import { createAutoFlush } from '../../utils/rteAutoFlush'
 import { clearUnsaved, stashUnsaved, takeUnsaved } from '../../utils/rteCrashRecovery'
 import { claimDocTab } from '../../utils/rteExpand'
@@ -690,6 +691,7 @@ async function load() {
   // 关键路径指标会话：一次打开 = 一个会话（清单 v6 #86）
   startPerfSession()
   resetSaveMetrics()
+  resetInputLatencyMetrics()
   try {
     doc.value = await getDocument(props.documentId)
     const data = doc.value.currentData as { html?: string; sourceFile?: unknown }

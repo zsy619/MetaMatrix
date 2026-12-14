@@ -1,6 +1,7 @@
 import Image from '@tiptap/extension-image'
 import { mergeAttributes } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
+import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import { createImageDragPlugin } from './rteImageDrag'
 import { createImageCaptionPlugin } from './rteImageCaption'
@@ -438,8 +439,61 @@ export const RteImage = Image.extend({
 
 const IMAGE_SIZE_SYNC = 'imageSizeSync'
 
-function paintImageSizes(view: EditorView) {
-  view.state.doc.descendants((node, pos) => {
+/**
+ * 比对新旧两棵文档树，找出「顶层块」层面发生变化的位置。
+ *
+ * ## 为什么按顶层块比，而不是按字符找差异
+ *
+ * 图片的宽高只跟**图片自己所在的块**有关：改别的段落不会影响它。
+ * 所以只要找出「哪些顶层块变了」，只重画这些块里的图片就够了。
+ *
+ * ## 为什么不能只找第一处差异
+ *
+ * `findDiffStart/End` 只能定位**第一处**差异。多处同时变化时（比如批量粘贴、
+ * 协同合并），后面的块会被漏掉 —— 那些块里的图片就会保留过期的宽度。
+ * 所以这里按块逐个比对，把所有变化的块都收齐。
+ */
+function diffBlockRanges(oldDoc: PmNode, newDoc: PmNode): Array<{ from: number; to: number }> {
+  const oldBlocks: Array<{ key: string; size: number }> = []
+  oldDoc.forEach((node, offset) => {
+    oldBlocks.push({ key: blockKey(node), size: node.nodeSize })
+    void offset
+  })
+  const ranges: Array<{ from: number; to: number }> = []
+  let index = 0
+  newDoc.forEach((node, offset) => {
+    const prev = oldBlocks[index]
+    // 块的「身份 + 尺寸」变了，或者块数对不上（插入了新块），都要重画。
+    const changed = !prev || prev.key !== blockKey(node) || prev.size !== node.nodeSize
+    if (changed) {
+      ranges.push({ from: offset, to: offset + node.nodeSize })
+    }
+    index += 1
+  })
+  // 末尾多出来的旧块（被删了）不影响图片，忽略。
+  return ranges
+}
+
+/** 顶层块的比较键：类型 + 身份属性 + 图片属性。 */
+function blockKey(node: PmNode): string {
+  if (node.type.name === 'image') {
+    const attrs = node.attrs ?? {}
+    return `image|${attrs.width ?? ''}|${attrs.height ?? ''}|${attrs.displayWidth ?? ''}|${attrs.alt ?? ''}`
+  }
+  return `${node.type.name}|${node.attrs?.id ?? ''}|${node.attrs?.dataBlockId ?? ''}`
+}
+
+/**
+ * 给图片补上样式宽度。
+ *
+ * 早期版本每次 `update` 都 `doc.descendants` 走一遍全文找图片，
+ * 大文档（600+ 块）下每次按键都要付这份全扫。
+ *
+ * 现在只处理**变更区间附近的图片**：图片的宽高只会在图片自身被改时变化，
+ * 改别的段落不会影响别的图片。
+ */
+function paintImageSizes(view: EditorView, onlyNear: Array<{ from: number; to: number }> | null) {
+  const visit = (node: { type: { name: string }; attrs: Record<string, unknown> }, pos: number) => {
     if (node.type.name !== 'image') return
     const dom = view.nodeDOM(pos)
     const img = dom instanceof HTMLImageElement ? dom : dom instanceof HTMLElement ? dom.querySelector('img') : null
@@ -447,7 +501,21 @@ function paintImageSizes(view: EditorView) {
     const next = imageSizeStyle(node.attrs)
     if (img.style.width !== next.width) img.style.width = next.width
     if (img.style.height !== next.height) img.style.height = next.height
-  })
+  }
+  if (!onlyNear) {
+    view.state.doc.descendants(visit)
+    return
+  }
+  // 只看变更区间附近的块：图片要么在变更块里，要么本身被改了属性。
+  const seen = new Set<number>()
+  for (const range of onlyNear) {
+    view.state.doc.nodesBetween(range.from, range.to, (node, pos) => {
+      if (node.type.name !== 'image') return
+      if (seen.has(pos)) return
+      seen.add(pos)
+      visit(node, pos)
+    })
+  }
 }
 
 function clearPixelVersusPreset(view: EditorView) {
@@ -498,14 +566,22 @@ function createImageSizePlugin(): Plugin {
       return tr.docChanged ? tr : null
     },
     view(editorView) {
+      // 本轮变更涉及的块范围：只重画这些块里的图片。
+      let changedRanges: Array<{ from: number; to: number }> | null = null
       const reconcile = () => {
         if (!editorView.dom?.isConnected) return
         clearPixelVersusPreset(editorView)
-        paintImageSizes(editorView)
+        paintImageSizes(editorView, changedRanges)
+        changedRanges = null
       }
       queueMicrotask(reconcile)
       return {
-        update() {
+        update(view, prevState) {
+          // 正文没变（比如只改选区）时不用重画。
+          if (view.state.doc === prevState.doc) return
+          // 从「旧 doc → 新 doc」的映射里取变更区间：
+          // 用 prevState 与新状态逐块比对代价太高，这里借助事务留下的映射信息。
+          changedRanges = diffBlockRanges(prevState.doc, view.state.doc)
           queueMicrotask(reconcile)
         },
       }

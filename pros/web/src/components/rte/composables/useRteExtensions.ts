@@ -98,6 +98,7 @@ import { LinkCard } from '../../../extensions/linkCard'
 import { Footnote } from '../../../extensions/footnote'
 import { SensitiveHighlight } from '../../../extensions/sensitiveHighlight'
 import { RevisionHighlight } from '../../../extensions/revisionHighlight'
+import { InputLatency } from '../../../extensions/inputLatency'
 import { Ruby } from '../../../extensions/ruby'
 import { StatusChip } from '../../../extensions/statusChip'
 import { HundredBlock } from '../../../extensions/hundredBlock'
@@ -432,6 +433,8 @@ const editorExtensions = [
     Footnote,
     SensitiveHighlight,
     RevisionHighlight,
+    // 输入延迟埋点：只观测、不改变编辑行为。
+    InputLatency,
     Ruby,
     StatusChip,
     HundredBlock,
