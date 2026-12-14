@@ -123,3 +123,82 @@ export function chunkTopLevelHtml(html: string, chunkSize = LONG_DOC_CHUNK_BLOCK
 export function needsChunkedHydration(html: string, threshold = LONG_DOC_BLOCK_THRESHOLD): boolean {
   return countTopLevelBlocks(html) > threshold
 }
+
+/* ------------------------------------------------------------------ *
+ * 分片规划器
+ * ------------------------------------------------------------------ */
+
+export type HydrationPlan = {
+  /** 应该立刻交给编辑器的首片（没分片时为空字符串）。 */
+  firstChunk: string
+  /** 其余待空闲追加的片（没分片时为空数组）。 */
+  restChunks: string[]
+  /** 总片数（没分片时为 1）。 */
+  total: number
+  /** 是否真的需要分片挂载。 */
+  chunked: boolean
+}
+
+export type HydrationPlanner = {
+  /**
+   * 规划一次。
+   *
+   * 语义要点（都是实测踩过的坑）：
+   * - **空内容不算已规划**：编辑器常先以空内容挂载、正文随后异步到达，
+   *   若把空内容当作「已规划」，正文到达后就再也不会分片。
+   * - 规划过一次且有过内容之后，后续调用直接复用结果（不重复扫全文）。
+   */
+  plan: (fullHtml: string) => HydrationPlan
+  /** 是否已经完成规划。 */
+  isPlanned: () => boolean
+  /** 测试用：重置。 */
+  reset: () => void
+}
+
+export function createHydrationPlanner(options: {
+  threshold?: number
+  chunkSize?: number
+  /** 协同文档由 Y.Doc 持有全文，永不分片。 */
+  collaborative?: boolean
+} = {}): HydrationPlanner {
+  const threshold = options.threshold ?? LONG_DOC_BLOCK_THRESHOLD
+  const chunkSize = options.chunkSize ?? LONG_DOC_CHUNK_BLOCKS
+  const collaborative = options.collaborative ?? false
+  let planned = false
+  let cached: HydrationPlan | null = null
+
+  function whole(): HydrationPlan {
+    return { firstChunk: '', restChunks: [], total: 1, chunked: false }
+  }
+
+  return {
+    plan(fullHtml: string): HydrationPlan {
+      if (collaborative) {
+        planned = true
+        cached = { firstChunk: fullHtml, restChunks: [], total: 1, chunked: false }
+        return cached
+      }
+      if (planned && cached) return cached
+      // 空内容不算已规划（见上方注释）。
+      if (!fullHtml.trim()) return whole()
+      planned = true
+      if (countTopLevelBlocks(fullHtml) <= threshold) {
+        cached = whole()
+        return cached
+      }
+      const chunks = chunkTopLevelHtml(fullHtml, chunkSize)
+      cached = {
+        firstChunk: chunks[0] ?? '',
+        restChunks: chunks.slice(1),
+        total: chunks.length,
+        chunked: chunks.length > 1,
+      }
+      return cached
+    },
+    isPlanned: () => planned,
+    reset() {
+      planned = false
+      cached = null
+    },
+  }
+}

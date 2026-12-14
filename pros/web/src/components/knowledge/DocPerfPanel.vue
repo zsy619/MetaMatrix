@@ -67,6 +67,12 @@ const rows = computed(() => {
     { label: '·正文到手', value: fmtMs(timing.contentReadyMs) },
     { label: '·编辑器建成', value: fmtMs(timing.editorCreatedMs) },
     { label: '·收尾完成', value: fmtMs(timing.editorSettledMs) },
+    {
+      label: '·分片挂载',
+      value: snapshot.value.hydration.chunked
+        ? `${snapshot.value.hydration.done}/${snapshot.value.hydration.total}`
+        : '未分片',
+    },
     { label: '输入延迟(中位)', value: lat.count ? `${Math.round(lat.p50Ms)} ms` : '—' },
     { label: '输入延迟(最差)', value: lat.count ? `${Math.round(lat.maxMs)} ms` : '—' },
     { label: '超预算按键', value: `${lat.overBudgetCount}` },
@@ -94,6 +100,10 @@ const rows = computed(() => {
     :data-perf-open-content-ready="snapshot.open.contentReadyMs ?? ''"
     :data-perf-open-editor-created="snapshot.open.editorCreatedMs ?? ''"
     :data-perf-open-editor-settled="snapshot.open.editorSettledMs ?? ''"
+    :data-perf-hydration-chunked="snapshot.hydration.chunked ? '1' : '0'"
+    :data-perf-hydration-total="snapshot.hydration.total"
+    :data-perf-hydration-done="snapshot.hydration.done"
+    :data-perf-hydration-finished="snapshot.hydration.finished ? '1' : '0'"
   >
     <button
       type="button"

@@ -16,6 +16,7 @@ import {
 export interface PerfSessionSnapshot {
   open: OpenTiming
   save: SaveMetricsSnapshot
+  hydration: HydrationSnapshot
 }
 
 let timer = measureOpen()
@@ -44,7 +45,7 @@ export function markPerfStage(stage: OpenStage): void {
 }
 
 export function perfSessionSnapshot(): PerfSessionSnapshot {
-  return { open: timer.snapshot(), save: getSaveMetrics() }
+  return { open: timer.snapshot(), save: getSaveMetrics(), hydration: hydrationSnapshot() }
 }
 
 /** 订阅指标变化，返回取消订阅函数。 */
@@ -53,4 +54,43 @@ export function subscribePerfSession(fn: () => void): () => void {
   return () => {
     listeners.delete(fn)
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * 分片挂载观测
+ *
+ * 为什么需要：分片挂载是否真的生效，从外部看不出差别 ——
+ * 效果只是「首屏先出前几片，其余在空闲时补上」，
+ * 如果采样点太晚，看到的段落数永远是满的，无法判断优化有没有起作用。
+ * 这里把「分了几片、追加到第几片」放进会话快照，看板与自动化脚本都能读。
+ * ------------------------------------------------------------------ */
+
+export interface HydrationSnapshot {
+  /** 是否需要分片挂载。 */
+  chunked: boolean
+  /** 总片数（未分片时为 1）。 */
+  total: number
+  /** 已挂载片数。 */
+  done: number
+  /** 是否已挂载完成。 */
+  finished: boolean
+}
+
+let hydrationState: HydrationSnapshot = { chunked: false, total: 1, done: 0, finished: false }
+
+/** 更新分片挂载状态（由编辑器在规划 / 每片完成 / 挂载结束时调用）。 */
+export function reportHydration(next: Partial<HydrationSnapshot>): void {
+  hydrationState = { ...hydrationState, ...next }
+  notify()
+}
+
+/** 读取当前分片挂载状态。 */
+export function hydrationSnapshot(): HydrationSnapshot {
+  return hydrationState
+}
+
+/** 清空分片状态（切文档时调用）。 */
+export function resetHydrationSnapshot(): void {
+  hydrationState = { chunked: false, total: 1, done: 0, finished: false }
+  notify()
 }

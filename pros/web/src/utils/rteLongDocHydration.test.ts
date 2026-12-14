@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
-import { Editor } from '@tiptap/core'
 import { EditorState } from '@tiptap/pm/state'
 import { Schema } from '@tiptap/pm/model'
 import { DOMParser as ProseMirrorDOMParser } from '@tiptap/pm/model'
 import { describe, expect, it } from 'vitest'
-import { chunkTopLevelHtml, countTopLevelBlocks, LONG_DOC_BLOCK_THRESHOLD } from './rteLongDoc'
+import {
+  chunkTopLevelHtml,
+  countTopLevelBlocks,
+  createHydrationPlanner,
+  LONG_DOC_BLOCK_THRESHOLD,
+} from './rteLongDoc'
 
 /**
  * 分片挂载的核心保证：**挂载完的正文必须和原文一字不差**。
@@ -73,6 +77,53 @@ describe('分片挂载：正文不能丢', () => {
     const tr = state.tr.insert(state.doc.content.size, schema.nodes.paragraph.create())
     tr.setMeta('addToHistory', false)
     expect(tr.getMeta('addToHistory')).toBe(false)
+  })
+
+  it('规划器：空内容不算已规划，正文异步到达后仍会分片', () => {
+    // 回归：知识库文档的真实路径是「编辑器先以空内容挂载，正文随后异步到达」。
+    // 早期把空内容也标记成「已规划」，导致正文到达后再也不分片（优化等于没做）。
+    const planner = createHydrationPlanner({ threshold: 300, chunkSize: 120 })
+    const empty = planner.plan('')
+    expect(empty.chunked).toBe(false)
+    expect(planner.isPlanned()).toBe(false)
+
+    const big = planner.plan(makeHtml(600))
+    expect(planner.isPlanned()).toBe(true)
+    expect(big.chunked).toBe(true)
+    expect(big.firstChunk).toContain('第 0 段')
+    expect(big.restChunks.length).toBe(big.total - 1)
+  })
+
+  it('规划器：短文档不分片，且只扫一次（后续调用复用结果）', () => {
+    const planner = createHydrationPlanner({ threshold: 300, chunkSize: 120 })
+    const plan = planner.plan(makeHtml(50))
+    expect(plan.chunked).toBe(false)
+    expect(plan.total).toBe(1)
+    expect(planner.isPlanned()).toBe(true)
+    // 第二次调用返回同一份缓存对象
+    expect(planner.plan(makeHtml(50))).toBe(plan)
+  })
+
+  it('规划器：协同文档永不分片', () => {
+    const planner = createHydrationPlanner({ threshold: 300, collaborative: true })
+    const plan = planner.plan(makeHtml(600))
+    expect(plan.chunked).toBe(false)
+    expect(plan.firstChunk).toBe(makeHtml(600))
+  })
+
+  it('规划器：分片拼接后能还原全部段落', () => {
+    const planner = createHydrationPlanner({ threshold: 300, chunkSize: 120 })
+    const html = makeHtml(600)
+    const plan = planner.plan(html)
+    let state = EditorState.create({ doc: schema.nodes.doc.create(null, []) })
+    state = appendChunk(state, plan.firstChunk)
+    for (const rest of plan.restChunks) state = appendChunk(state, rest)
+    const texts: string[] = []
+    state.doc.descendants((node) => {
+      if (node.type.name === 'paragraph') texts.push(node.textContent)
+    })
+    expect(texts).toHaveLength(600)
+    expect(texts[599]).toBe('第 599 段。')
   })
 
   it('300 块的文档会触发分片，100 块不会', () => {

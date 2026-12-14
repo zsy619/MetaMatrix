@@ -188,6 +188,7 @@ import { matchingFootnote } from '../extensions/footnote'
 import { TEXT_MENU_ITEMS, TEXT_TIDY_ACTIONS } from '../utils/rteTextTidy'
 import { applyTextTidy } from '../utils/rteTextPlay'
 import { countWordParts, countWords, extraWordParts, normalizeHtml, toEditorContent } from '../utils/rteContent'
+import { reportHydration } from '../utils/rtePerfSession'
 import { createExternalContentGuard } from '../utils/rteExternalContent'
 import { getToken } from '../api/http'
 import { uploadMediaFile } from '../api/mediaUpload'
@@ -238,8 +239,7 @@ import {
 import { DOC_PAYLOAD_TOO_LARGE_MESSAGE } from '../utils/docPayloadLimits'
 import { rewriteUnknownBlocksForSchema } from '../utils/rteUnknownBlocks'
 import {
-  chunkTopLevelHtml,
-  countTopLevelBlocks,
+  createHydrationPlanner,
   LONG_DOC_BLOCK_THRESHOLD,
   LONG_DOC_CHUNK_BLOCKS,
 } from '../utils/rteLongDoc'
@@ -1168,23 +1168,45 @@ function confirmPageSetup() {
   closePageSetup()
 }
 
+/**
+ * 规划超长文档的分片（清单 v6 #82）。
+ *
+ * 只做一次规划，返回「应该立刻交给编辑器的首片」。
+ * 其余片放进 `hydrationChunks`，由 `startHydration` 在空闲时逐片追加。
+ *
+ * ## 两处入口都要用它
+ *
+ * 文档正文有两条到达路径，**两条都要分片**，否则等于没优化：
+ * 1. **同步**：`props.modelValue` 在挂载时就有值（协同 / 已缓存的场景）；
+ * 2. **异步**：编辑器先以空内容挂载，正文随后通过 `modelValue` watch 到达
+ *    （知识库文档的实际路径 —— 之前只处理了第 1 条，所以大文档照样一次解析全文）。
+ */
+/**
+ * 分片规划器（纯逻辑在 `utils/rteLongDoc.createHydrationPlanner`，有单测兜着）。
+ *
+ * 关键点：**空内容不算已规划**——编辑器常先以空内容挂载、正文随后异步到达，
+ * 若把空内容当成「已规划」，正文到达后就再也不会分片（实测踩过）。
+ */
+const hydrationPlanner = createHydrationPlanner({
+  threshold: LONG_DOC_BLOCK_THRESHOLD,
+  chunkSize: LONG_DOC_CHUNK_BLOCKS,
+})
+
+function planHydration(fullHtml: string): string {
+  // 协同文档由 Y.Doc 持有全文，不能只塞第一片。
+  if (props.collabDocument) return fullHtml
+  const plan = hydrationPlanner.plan(fullHtml)
+  if (!plan.chunked) return fullHtml
+  hydrationChunks = plan.restChunks
+  hydrationTotal = plan.total
+  // 上报给看板：让「分片有没有生效」变成可观测的事实，而不是靠猜。
+  reportHydration({ chunked: true, total: plan.total, done: 1, finished: false })
+  return plan.firstChunk || fullHtml
+}
+
 function initialEditorContent(): string {
   try {
-    const full = toEditorContent(props.modelValue)
-    // 协同文档由 Y.Doc 持有全文，不能只塞第一片。
-    if (props.collabDocument) return full
-    // 超长文档（清单 v6 #82）：只把第一片交给编辑器，其余片在空闲时逐片挂载。
-    if (!hydrationPlanned) {
-      hydrationPlanned = true
-      const blocks = countTopLevelBlocks(full)
-      if (blocks > LONG_DOC_BLOCK_THRESHOLD) {
-        const chunks = chunkTopLevelHtml(full, LONG_DOC_CHUNK_BLOCKS)
-        hydrationFirstChunk = chunks[0] ?? ''
-        hydrationChunks = chunks.slice(1)
-        hydrationTotal = chunks.length
-      }
-    }
-    return hydrationFirstChunk || full
+    return planHydration(toEditorContent(props.modelValue))
   } catch {
     editorBootError.value = '正文无法解析，已从空白文档继续。'
     return '<p></p>'
@@ -1207,8 +1229,6 @@ const hydrating = ref(false)
 const hydrationProgress = ref({ done: 0, total: 0 })
 /** 待挂载的片。 */
 let hydrationChunks: string[] = []
-/** 首片（已随初始内容交给编辑器）。 */
-let hydrationFirstChunk = ''
 /** 总片数。 */
 let hydrationTotal = 0
 /** 是否已经规划过分片（初始内容只算一次）。 */
@@ -1279,6 +1299,7 @@ function startHydration() {
         total: hydrationTotal,
         finished: false,
       })
+      reportHydration({ done: hydrationProgress.value.done, total: hydrationTotal, finished: false })
     }
     if (hydrationChunks.length) {
       scheduleHydrationStep(step)
@@ -1320,6 +1341,7 @@ function finishHydration() {
     }
   }
   emit('hydration', { done: hydrationTotal, total: hydrationTotal, finished: true })
+  reportHydration({ done: hydrationTotal, total: hydrationTotal, finished: true })
   // 挂载完成 = 全文都在编辑器里、且已恢复可编辑。
   // 这才是用户真正能开始打字的那一刻，宿主的「可编辑」指标应打在这里。
   emit('ready')
@@ -1797,6 +1819,27 @@ function resetUndoHistory(ed: { state: EditorState; view: { updateState: (state:
 /** 首份外部正文是否已经落定（落定后要把历史起点前移一次）。 */
 let undoHistorySeeded = false
 
+/**
+ * 超长文档的「首片落地」。
+ *
+ * 与普通 `setContent` 的区别：
+ * - 只应用首片，其余片留给 `startHydration` 空闲追加；
+ * - 立刻进入 `hydrating` 只读态（避免用户在半截正文上编辑，也避免外部回写冲掉）；
+ * - 撤销起点照常重置一次（整篇正文都挂完后才允许用户撤销，
+ *   所以这里重置也只是把「空 → 有正文」这一步剔出历史）。
+ */
+function applyChunkedFirstSlice(ed: any, firstSlice: string) {
+  ed.commands.setContent(firstSlice, { emitUpdate: false })
+  lastEmittedHtmlNorm = normalizeHtml(ed.getHTML())
+  externalContentGuard.noteApplied(ed.getHTML())
+  if (!undoHistorySeeded) {
+    undoHistorySeeded = true
+    resetUndoHistory(ed)
+  }
+  // 由 startHydration 接管只读态与进度；挂完 finishHydration 恢复可编辑。
+  startHydration()
+}
+
 watch(
   () => props.modelValue,
   (value) => {
@@ -1828,6 +1871,22 @@ watch(
     const curNorm = normalizeHtml(ed.getHTML())
     // 内容与编辑器现状一致：不需要 setContent。
     if (nextNorm === curNorm) return
+    /*
+     * 超长文档：**第一次**拿到正文时不要一次 setContent 全文。
+     *
+     * 知识库文档的实际路径是「编辑器先以空内容挂载，正文随后异步到达」，
+     * 走的就是这里。之前只在同步入口做了分片，于是这条路径上一次
+     * `setContent` 解析 + 渲染 600 段要 700ms 以上（实测
+     * `editor-created 874ms`，其中 800ms 花在这个 setContent 上）。
+     *
+     * 处理：只应用首片，其余片交给既有的空闲分片挂载（`startHydration`），
+     * 挂载期间编辑器只读、不向外发 HTML，挂完再恢复。
+     */
+    const chunked = !hydrationPlanned ? planHydration(next) : null
+    if (chunked !== null && hydrationChunks.length) {
+      applyChunkedFirstSlice(ed, chunked)
+      return
+    }
     /** 应用前编辑器是不是空的：只有这一次需要重置撤销起点。 */
     const wasBlankBeforeApply = isBlankHtml(curNorm)
     if (!looksLikeHtml(value ?? '') && ed.getText() === (value ?? '')) return
