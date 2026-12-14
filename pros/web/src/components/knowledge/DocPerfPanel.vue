@@ -51,6 +51,12 @@ onBeforeUnmount(() => {
   }
 })
 
+/** 可选的分段耗时可能没打点，统一显示成「—」。 */
+function fmtMs(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—'
+  return `${Math.round(value)} ms`
+}
+
 const rows = computed(() => {
   const { open: timing, save } = snapshot.value
   const lat = latency.value
@@ -58,6 +64,9 @@ const rows = computed(() => {
     { label: '首屏可见', value: timing.firstPaintMs === null ? '—' : `${Math.round(timing.firstPaintMs)} ms` },
     { label: '可编辑', value: timing.editableMs === null ? '—' : `${Math.round(timing.editableMs)} ms` },
     { label: '协同就绪', value: timing.collabReadyMs === null ? '—' : `${Math.round(timing.collabReadyMs)} ms` },
+    { label: '·正文到手', value: fmtMs(timing.contentReadyMs) },
+    { label: '·编辑器建成', value: fmtMs(timing.editorCreatedMs) },
+    { label: '·收尾完成', value: fmtMs(timing.editorSettledMs) },
     { label: '输入延迟(中位)', value: lat.count ? `${Math.round(lat.p50Ms)} ms` : '—' },
     { label: '输入延迟(最差)', value: lat.count ? `${Math.round(lat.maxMs)} ms` : '—' },
     { label: '超预算按键', value: `${lat.overBudgetCount}` },
@@ -79,6 +88,12 @@ const rows = computed(() => {
     :data-perf-input-latency-over-budget="latency.overBudgetCount"
     :data-perf-input-latency-keydowns="latency.keydownCount"
     :data-perf-input-latency-renders="latency.renderCount"
+    :data-perf-open-first-paint="snapshot.open.firstPaintMs ?? ''"
+    :data-perf-open-editable="snapshot.open.editableMs ?? ''"
+    :data-perf-open-collab="snapshot.open.collabReadyMs ?? ''"
+    :data-perf-open-content-ready="snapshot.open.contentReadyMs ?? ''"
+    :data-perf-open-editor-created="snapshot.open.editorCreatedMs ?? ''"
+    :data-perf-open-editor-settled="snapshot.open.editorSettledMs ?? ''"
   >
     <button
       type="button"

@@ -397,7 +397,12 @@ const emit = defineEmits<{
   'update:title': [title: string]
   focus: []
   blur: []
-  /** 编辑器实例已就绪（可编辑）——宿主用来打「可编辑」关键路径指标点。 */
+  /**
+   * 编辑器**真正可编辑**——宿主用来打「可编辑」关键路径指标点。
+   *
+   * 注意：分片挂载期间编辑器是只读的（`setEditable(false)`），
+   * 所以这个事件在**挂载完成**之后才发，不是编辑器实例建成时。
+   */
   ready: []
   /** 超长文档分片挂载进度（清单 v6 #82）。 */
   hydration: [state: { done: number; total: number; finished: boolean }]
@@ -1315,6 +1320,9 @@ function finishHydration() {
     }
   }
   emit('hydration', { done: hydrationTotal, total: hydrationTotal, finished: true })
+  // 挂载完成 = 全文都在编辑器里、且已恢复可编辑。
+  // 这才是用户真正能开始打字的那一刻，宿主的「可编辑」指标应打在这里。
+  emit('ready')
 }
 
 /** 最近一次已交给父级的 HTML。大文档节流期间用它挡住回声 setContent。 */
@@ -1517,11 +1525,21 @@ const editor = useRteExtensions({
   reapplyTableFilter: (ed, transaction, appended) => reapplyTableFilter(ed as never, transaction, appended),
 })
 
-// 编辑器就绪广播：宿主据此打点「可编辑」耗时（清单 v6 #86）。
+/**
+ * 编辑器就绪广播：宿主据此打点「可编辑」耗时（清单 v6 #86）。
+ *
+ * 分片挂载期间编辑器是只读的，所以要等挂载完成（`finishHydration`）才算真正可编辑；
+ * 短文档没有分片，`editorReady` 一到就绪。
+ */
 watch(
   editorReady,
   (ready) => {
-    if (ready) emit('ready')
+    if (!ready) return
+    // 还有待挂载的片：等挂载完成后由 finishHydration 发 ready。
+    // 这里查的是「还有没有片」而不是 hydrating 标志 ——
+    // 分片启动在另一个 watcher 里，标志置位的时机不保证在这里之前。
+    if (hydrationChunks.length || hydrationStarted) return
+    emit('ready')
   },
   { immediate: true },
 )

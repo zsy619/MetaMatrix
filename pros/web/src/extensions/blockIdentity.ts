@@ -321,10 +321,6 @@ export const BlockIdentity = Extension.create({
     }
   },
 
-  onCreate() {
-    this.editor.commands.ensureBlockIdentities()
-  },
-
   addProseMirrorPlugins() {
     return [
       new Plugin({

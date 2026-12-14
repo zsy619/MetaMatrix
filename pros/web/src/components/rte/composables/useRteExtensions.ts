@@ -38,6 +38,7 @@ import { SuggestionMode } from '../../../extensions/suggestionMode'
 import { syncCaretWhenEndIsNoop } from '../../../utils/rteCaret'
 import { decidePasteFormat } from '../../../utils/rtePasteMarkdown'
 import { installTransactionFallback } from '../../../utils/rtePmSafe'
+import { markPerfStage } from '../../../utils/rtePerfSession'
 import { MathInline, MathDisplay } from '../../../extensions/math'
 import { DateChip } from '../../../extensions/dateChip'
 import { DocTitle } from '../../../extensions/docTitle'
@@ -1224,7 +1225,8 @@ const editor = useEditor({
     },
   },
   onCreate: ({ editor: ed }) => {
-    editorReady.value = true
+    // 编辑器实例已建好：初始内容解析 + 首次渲染都完成了。
+    markPerfStage('editorCreated')
     // 装上事务兜底：插件在 appendTransaction 里抛错时，用户输入 / 删除不会被整笔丢弃。
     installTransactionFallback()
     // 协同文档若还没有片段，把当前 HTML 写入 Y.Doc，并回填 data-block-id。
@@ -1234,8 +1236,12 @@ const editor = useEditor({
         ed.commands.setContent(rewriteUnknownBlocksForSchema(initial, ed.schema).html)
       }
     }
-    ed.commands.ensureBlockIdentities()
+    // 块身份回填由 BlockIdentity 插件自己的 view() 钩子负责（同样在打开时跑一次），
+    // 这里不再重复调用 —— 两处都做等于把「全篇扫 + 逐块补 ID」付两遍。
     deps.syncLastEmittedHtml?.(ed)
+    // 收尾维护完成：到这里用户可以正常编辑了。
+    markPerfStage('editorSettled')
+    editorReady.value = true
   },
   onUpdate: ({ editor: ed }) => {
     scheduleHtmlEmit(ed)

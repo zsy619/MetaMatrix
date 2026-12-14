@@ -696,6 +696,8 @@ async function load() {
     doc.value = await getDocument(props.documentId)
     const data = doc.value.currentData as { html?: string; sourceFile?: unknown }
     html.value = data.html ?? ''
+    // 正文到手：后面「可编辑」耗时的起点参照。
+    markPerfStage('contentReady')
     // 上一次服务端认可的正文快照：块级增量保存以它为基线做差分。
     savedHtml.value = html.value
     sourceFile.value = readSourceFile(data.sourceFile)

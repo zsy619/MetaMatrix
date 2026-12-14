@@ -240,8 +240,22 @@ export function createFrameMonitor(options: FrameMonitorOptions = {}): FrameMoni
  * 084 · 打开耗时（三段计时）
  * ------------------------------------------------------------------ */
 
-/** 打开耗时的三个阶段。 */
-export type OpenStage = 'firstPaint' | 'editable' | 'collabReady'
+/**
+ * 打开耗时的阶段。
+ *
+ * 前三个是「用户能感知」的里程碑；后三个是**定位瓶颈用的分段**，
+ * 把「编辑器建起来」这一段拆开看，避免只能看到一个笼统的大数字。
+ */
+export type OpenStage =
+  | 'firstPaint'
+  | 'editable'
+  | 'collabReady'
+  /** 正文 HTML 拿到（宿主已拿到数据） */
+  | 'contentReady'
+  /** 编辑器实例创建完成（初始内容已解析） */
+  | 'editorCreated'
+  /** 块身份回填等收尾维护完成 */
+  | 'editorSettled'
 
 /** 打开耗时快照；未到达的阶段为 null。 */
 export interface OpenTiming {
@@ -251,6 +265,12 @@ export interface OpenTiming {
   editableMs: number | null
   /** 协同就绪耗时（毫秒） */
   collabReadyMs: number | null
+  /** 正文 HTML 拿到（毫秒）。可选：老版本没有这几个分段。 */
+  contentReadyMs?: number | null
+  /** 编辑器实例创建完成（毫秒）。可选：老版本没有这几个分段。 */
+  editorCreatedMs?: number | null
+  /** 块身份回填等收尾维护完成（毫秒）。可选：老版本没有这几个分段。 */
+  editorSettledMs?: number | null
   /** 从计时开始到快照时刻的总耗时（毫秒） */
   totalMs: number
 }
@@ -302,6 +322,9 @@ export function measureOpen(options: OpenTimerOptions = {}): OpenTimer {
         firstPaintMs: marks.firstPaint ?? null,
         editableMs: marks.editable ?? null,
         collabReadyMs: marks.collabReady ?? null,
+        contentReadyMs: marks.contentReady ?? null,
+        editorCreatedMs: marks.editorCreated ?? null,
+        editorSettledMs: marks.editorSettled ?? null,
         totalMs: round2(now() - start),
       }
     },
