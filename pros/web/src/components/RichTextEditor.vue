@@ -14,6 +14,7 @@ import { useAuthStore } from '../stores/auth'
 import { useDocumentStore } from '../stores/document'
 import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { isBlankHtml } from '../utils/rteBlankHtml'
+import { decideExternalApply } from '../utils/rteExternalApply'
 import { TABLE_CELL_BG_PRESETS, TABLE_BORDER_STYLE_PRESETS } from '../extensions/rteTableCells'
 import { HR_VARIANT_OPTIONS, type RteHrVariant } from '../extensions/rteHorizontalRule'
 import { letterSpacingTarget } from '../extensions/letterSpacing'
@@ -1786,21 +1787,35 @@ watch(
     // 分片挂载期间（清单 v6 #82）：正文还没挂完，
     // 外部任何一次 setContent 都会把已挂载的片段冲掉。宁可等挂完再应用。
     if (hydrating.value) return
+    /*
+     * 快速路径（飞书级丝滑的关键）：父层把我们刚 emit 的正文原样送回来时，
+     * **什么都不用做**。
+     *
+     * 代价对比（6 万字文档，每次按键都会走这里）：
+     *   慢路径：DOMParser 解析全文 + ed.getHTML() 全量序列化 + 两次 normalize
+     *   快路径：一次 normalizeHtml 的字符串比较
+     *
+     * 早前把回声判断放在最贵的操作**之后**，等于每次按键都先付一遍全文解析的钱，
+     * 再发现「其实不用动」——这正是「不丝滑」的主要来源。
+     */
+    const echo = decideExternalApply(value, lastEmittedHtmlNorm)
+    if (echo.skip) return
+
     // 外部内容同样要先按 schema 处理「不认识的组件」：
     // 父级 / 服务端 / 协同回写的 HTML 里可能有当前版本不认识的块，
     // 直接 setContent 会被解析成普通段落，保存后原结构丢失。
     const next = rewriteUnknownBlocksForSchema(toEditorContent(value), ed.schema).html
     const nextNorm = normalizeHtml(next)
+    // ed.getHTML() 是全量序列化，只取一次。
     const curNorm = normalizeHtml(ed.getHTML())
-    if (curNorm === nextNorm) return
+    // 内容与编辑器现状一致：不需要 setContent。
+    if (nextNorm === curNorm) return
     /** 应用前编辑器是不是空的：只有这一次需要重置撤销起点。 */
     const wasBlankBeforeApply = isBlankHtml(curNorm)
-    // 父级 itemsToHtml/syncItemsFromHtml 回声：内容等价于刚 emit 的，勿整篇 setContent
-    if (lastEmittedHtmlNorm && lastEmittedHtmlNorm === nextNorm) return
     if (!looksLikeHtml(value ?? '') && ed.getText() === (value ?? '')) return
     // 收到的是旧快照（父级 / 服务端 / 协同把更早的一份内容送回来）：
     // 编辑器里已经是用户改过的新内容，绝不能被这份旧快照整篇覆盖。
-    if (!externalContentGuard.shouldApply(next, ed.getHTML())) return
+    if (!externalContentGuard.shouldApply(next, curNorm)) return
 
     const captured = captureSelectedFormTarget(ed)
     // 属性面板改表单期间：即使外部 HTML 有微小序列化差异，也优先原地保留选区，避免跳到文末
@@ -1813,7 +1828,7 @@ watch(
       if (ensureTrailingParagraphIfNeeded(ed)) {
         /* 补尾段后 HTML 变了，下面重读 */
       }
-      lastEmittedHtmlNorm = normalizeHtml(ed.getHTML())
+      lastEmittedHtmlNorm = curNorm
       externalContentGuard.noteApplied(ed.getHTML())
       restoreFormNodeSelection(ed, captured)
       void nextTick(() => restoreFormNodeSelection(editor.value, captured))
