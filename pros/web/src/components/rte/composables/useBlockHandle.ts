@@ -247,7 +247,13 @@ function pickNestedBlockTarget(
   x: number,
   y: number,
 ): { id: string; rect: DOMRect } | null {
-  const nestedEls = Array.from(topBlock.querySelectorAll<HTMLElement>('[data-block-id]')).filter(
+  // 候选 = 列表项 + 带身份 id 的块。
+  //
+  // 为什么不能只靠 `[data-block-id]`：listItem 不在 blockIdentity 的
+  // IDENTITY_ATTR_TYPES 里，属性在解析时就被丢掉了（存储的 HTML 有，DOM 上没有），
+  // 于是「列表项内抓父块」永远修不掉。
+  // 这里自己按 DOM 结构收集，不动身份块语义（改那里会波及协同与补丁链路）。
+  const nestedEls = Array.from(topBlock.querySelectorAll<HTMLElement>('li, [data-block-id]')).filter(
     (el) => el !== topBlock,
   )
   if (!nestedEls.length) return null
@@ -261,6 +267,7 @@ function pickNestedBlockTarget(
       depth: 1,
       // 容器类型用 TipTap 的**节点名**（bulletList / orderedList / callout…），
       // 不是 HTML 标签名（ul / ol / div），否则白名单永远匹配不上。
+      // 对列表项来说父元素就是 ul/ol → bulletList/orderedList，正好命中白名单。
       containerType: rteNodeNameOf(el.parentElement),
       type: rteNodeNameOf(el),
       top: rect.top,
