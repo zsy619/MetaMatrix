@@ -112,6 +112,7 @@ function selectSession(session: AiBuildSession) {
   relations.splice(0, relations.length, ...(session.relations ?? []).map((r) => ({ ...r })))
   streamingText.value = session.plan
   phase.value = session.tables.length ? 'done' : 'idle'
+  orbVisible.value = false
   layoutMode.value = 'split'
 }
 
@@ -154,6 +155,18 @@ interface TableItem {
 const tables = reactive<TableItem[]>([])
 interface Cursor { id: string; kind: 'main' | 'sub'; x: number; y: number }
 const cursors = reactive<Cursor[]>([])
+/* J: 光球——从对话区方向飞入画布，落到主光标落点。 */
+const orbVisible = ref(false)
+const orbStyle = ref<Record<string, string>>({})
+function flyOrbTo(x: number, y: number, onLand: () => void) {
+  orbStyle.value = { left: '-34%', top: '58%', transition: 'none' }
+  orbVisible.value = true
+  // 双 rAF：先渲染初始位置一帧，再开启 transition 飞向目标，避免起始帧被合并。
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    orbStyle.value = { left: x + '%', top: y + '%', transition: 'left .65s cubic-bezier(.2,.8,.3,1), top .65s cubic-bezier(.2,.8,.3,1)' }
+  }))
+  later(() => { orbVisible.value = false; onLand() }, 700)
+}
 
 let timers: number[] = []
 function clearTimers() { timers.forEach((t) => clearTimeout(t)); timers = [] }
@@ -231,8 +244,11 @@ function applyPlan(plan: AiBuildPlan) {
       })))
       later(() => {
         phase.value = 'drawing'
-        cursors.push({ id: 'main', kind: 'main', x: 30, y: 40 })
-        drawSequentially()
+        // J: 光球从对话区方向飞入画布，落地后主光标才出现。
+        flyOrbTo(30, 40, () => {
+          cursors.push({ id: 'main', kind: 'main', x: 30, y: 40 })
+          drawSequentially()
+        })
       }, 900)
     }
   }, 24)
@@ -240,19 +256,32 @@ function applyPlan(plan: AiBuildPlan) {
 }
 
 function drawSequentially() {
-  for (let idx = 0; idx < 3; idx++) {
+  // D: 光标位置跟随表节点真实布局（模板里 left: 6+idx*24%, top: 14+(idx%2)*32%）。
+  const total = Math.min(tables.length, 3)
+  for (let idx = 0; idx < total; idx++) {
     const idx2 = idx
     later(() => {
       const t = tables[idx2]
       if (t) t.status = 'drawing'
-      if (idx2 > 0) cursors.push({ id: `sub-${idx2}`, kind: 'sub', x: 30 + idx2 * 18, y: 55 })
+      const tx = 6 + idx2 * 24 + 8
+      const ty = 14 + (idx2 % 2) * 32 + 8
+      const main = cursors.find((c) => c.id === 'main')
+      if (main) { main.x = tx; main.y = ty }
+      // 并行小光标贴在当前表内部偏右下，跟随真实表位置。
+      if (idx2 > 0) cursors.push({ id: `sub-${idx2}`, kind: 'sub', x: tx + 6, y: ty + 16 })
     }, 1400 * idx2)
-    later(() => { const t = tables[idx2]; if (t) t.status = 'done' }, 1400 * (idx2 + 1) - 200)
+    later(() => {
+      const t = tables[idx2]
+      if (t) t.status = 'done'
+      // 该表画完后回收对应小光标。
+      const si = cursors.findIndex((c) => c.id === `sub-${idx2}`)
+      if (si >= 0) cursors.splice(si, 1)
+    }, 1400 * (idx2 + 1) - 200)
   }
-  later(() => { phase.value = 'relating'; ensureDefaultRelations() }, 1400 * 3 + 300)
-  later(() => { phase.value = 'pages' }, 1400 * 3 + 1600)
-  later(() => { phase.value = 'approval' }, 1400 * 3 + 2600)
-  later(() => { phase.value = 'done' }, 1400 * 3 + 3400)
+  later(() => { phase.value = 'relating'; ensureDefaultRelations() }, 1400 * total + 300)
+  later(() => { phase.value = 'pages' }, 1400 * total + 1600)
+  later(() => { phase.value = 'approval' }, 1400 * total + 2600)
+  later(() => { phase.value = 'done' }, 1400 * total + 3400)
 }
 
 function reset() {
@@ -262,6 +291,7 @@ function reset() {
   thinkingLines.value = []
   tables.splice(0, tables.length)
   cursors.splice(0, cursors.length)
+  orbVisible.value = false
   changes.splice(0, changes.length)
   relations.splice(0, relations.length)
   selectedRelation.value = ''
@@ -616,6 +646,14 @@ function onEdgeClick(e: FlowEdge, ev: MouseEvent) {
   selectedEdge.value = selectedEdge.value === key ? '' : key
 }
 function onEdgeKeydown(e: KeyboardEvent) {
+  // K: % 键切换会话列表；输入框/富文本内不触发。
+  const el = e.target as HTMLElement | null
+  const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+  if (e.key === '%' && !typing) {
+    e.preventDefault()
+    showSessions.value = !showSessions.value
+    return
+  }
   if (e.key !== 'Delete' && e.key !== 'Backspace') return
   if (selectedEdge.value) {
     e.preventDefault()
@@ -869,7 +907,7 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
       :style="layoutMode === 'split' ? { width: splitRatio + '%' } : undefined"
     >
       <header class="ab-chat-head">
-        <button class="ab-icon-btn" title="会话列表" @click="showSessions = !showSessions">☰</button>
+        <button class="ab-icon-btn" title="会话列表（按 % 切换）" @click="showSessions = !showSessions">☰</button>
         <strong>AI 构建模式</strong>
         <span class="ab-phase-chip">{{ phaseLabel }}</span>
         <span class="ab-mode-chip" :class="'mode-' + planMode" :title="planMode === 'ai' ? '由外部大模型生成规划' : '未配置外部模型，使用本地模板规划'">
@@ -1011,6 +1049,9 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
         <span v-for="c in cursors" :key="c.id" class="ab-cursor" :class="'c-' + c.kind" :style="{ left: c.x + '%', top: c.y + '%' }">
           <span class="cur-dot" /><span class="cur-tag">{{ c.kind === 'main' ? 'AI 主光标' : 'AI' }}</span>
         </span>
+
+        <!-- 04: 光球从对话区飞入画布，落到主光标处 -->
+        <span v-if="orbVisible" class="ab-orb" :style="orbStyle" />
 
         <!-- 08: 页面搭建（基于真实表结构，点开看预览） -->
         <div v-if="['pages','approval','done'].includes(phase)" class="ab-pages">
@@ -1321,8 +1362,11 @@ const canvasVisible = computed(() => layoutMode.value !== 'chat')
 .rel2 { animation-delay: .5s; }
 @keyframes drawline { to { stroke-dashoffset: 0; } }
 
-.ab-cursor { position: absolute; z-index: 5; display: flex; align-items: center; gap: 4px; animation: cursorin .5s cubic-bezier(.2,.8,.3,1); pointer-events: none; }
-@keyframes cursorin { from { transform: translate(-60vw, -40vh); } }
+.ab-cursor { position: absolute; z-index: 5; display: flex; align-items: center; gap: 4px; animation: cursorin .35s cubic-bezier(.2,.8,.3,1); transition: left .4s cubic-bezier(.2,.8,.3,1), top .4s cubic-bezier(.2,.8,.3,1); pointer-events: none; }
+/* 飞入改由光球负责，光标只在落点淡入出现。 */
+@keyframes cursorin { from { opacity: 0; transform: scale(.6); } }
+/* J: 光球本体（发光圆点，飞行靠 inline transition）。 */
+.ab-orb { position: absolute; z-index: 6; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--tg-blue); box-shadow: 0 0 12px 4px rgba(51,144,236,.5), 0 0 36px 14px rgba(51,144,236,.22); pointer-events: none; }
 .cur-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--tg-blue); box-shadow: 0 0 0 4px var(--tg-blue-soft); }
 .cur-tag { font-size: 10px; background: var(--tg-blue); color: #fff; border-radius: 4px; padding: 1px 5px; white-space: nowrap; }
 .ab-cursor.c-sub .cur-dot { width: 9px; height: 9px; background: #7c3aed; box-shadow: 0 0 0 3px rgba(124,58,237,.15); }
