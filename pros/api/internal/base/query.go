@@ -713,7 +713,7 @@ func (s *Service) query(ctx context.Context, userID, projectID uuid.UUID, req Qu
 	// 顺序很关键：**先跑惰性重算与权限校验，再查缓存**。
 	//   - 惰性重算（跨天补算 TODAY()）会直接改记录，不查缓存就会拿到重算前的旧值；
 	//   - 权限校验决定这个人能不能看这张表，不该被缓存短路。
-	cacheable := shouldCacheQuery(req)
+	cacheable := shouldCacheQuery(req) && queryCacheEnabled()
 	table, idx, err := s.loadTableSchema(ctx, userID, projectID, tableID)
 	if err != nil {
 		return nil, err

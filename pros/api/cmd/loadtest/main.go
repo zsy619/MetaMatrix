@@ -36,6 +36,13 @@ type sample struct {
 	msg     string
 }
 
+// seedFieldIDs 临时压测表的全部字段 ID。
+//
+// 「不同排序」场景用它给每个 worker 换一个排序字段 ——
+// 不同排序 = 不同缓存条目，所以每次都真查库，
+// 用来测「缓存命中率低时的真实开销」。
+var seedFieldIDs []string
+
 type scenario struct {
 	Name    string
 	Target  func(worker int) string
@@ -195,9 +202,42 @@ func main() {
 
 	scenarios := []scenario{
 		{
-			Name: "首屏查询（100 条 × 20 字段）", Target: func(int) string { return prefix + "/tables/" + c.table + "/query" }, Method: http.MethodPost,
+			// 同口径重复查询：所有 worker 发**完全相同**的请求体。
+			//
+			// 缓存开启时，第二次起命中缓存、不再打库；
+			// 缓存关闭时，每个请求都真查库。
+			// A/B 对照时这个场景的差值 = 缓存带来的收益。
+			Name: "同口径重复查询（缓存命中 / 关闭时打库）", Target: func(int) string { return prefix + "/tables/" + c.table + "/query" }, Method: http.MethodPost,
 			Body: func(int) []byte {
 				return mustJSON(map[string]any{"tableId": c.table, "pageSize": 100})
+			},
+		},
+		{
+			// 缓存未命中场景：每个 worker 带不同的关键字。
+			//
+			// 关键字查询**设计上不缓存**（输入组合几乎不重复），
+			// 所以这个场景代表「缓存无命中时」的真实开销，
+			// 也是缓存开启时的真实下限。
+			Name: "缓存未命中（各 worker 不同关键字）", Target: func(int) string { return prefix + "/tables/" + c.table + "/query" }, Method: http.MethodPost,
+			Body: func(worker int) []byte {
+				return mustJSON(map[string]any{"tableId": c.table, "pageSize": 100, "keyword": fmt.Sprintf("k%d", worker)})
+			},
+		},
+		{
+			// 同口径但不同排序：每个 worker 换一个排序字段。
+			//
+			// 这类查询**会进缓存**（不同排序 = 不同缓存条目），
+			// 但条目几乎不会二次命中 → 每次都真查库。
+			// 它代表「真实业务里筛选 + 排序组合」的开销。
+			Name: "不同排序（每 worker 一组筛选排序）", Target: func(int) string { return prefix + "/tables/" + c.table + "/query" }, Method: http.MethodPost,
+			Body: func(worker int) []byte {
+				body := map[string]any{"tableId": c.table, "pageSize": 100}
+				if len(seedFieldIDs) > 0 {
+					body["sorts"] = []map[string]string{
+						{"fieldId": seedFieldIDs[worker%len(seedFieldIDs)], "order": "asc"},
+					}
+				}
+				return mustJSON(body)
 			},
 		},
 		{
@@ -523,6 +563,11 @@ func (c *client) seedTempTable(ctx context.Context, prefix string, rows, fields 
 			writeField = f.ID
 			break
 		}
+	}
+	// 收集所有字段 ID：压测的「不同排序」场景要用它们。
+	seedFieldIDs = seedFieldIDs[:0]
+	for _, f := range schema.Fields {
+		seedFieldIDs = append(seedFieldIDs, f.ID)
 	}
 	// 分批播种
 	for start := 0; start < rows; start += 100 {

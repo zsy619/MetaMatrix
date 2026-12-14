@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -237,6 +238,28 @@ func shouldCacheQuery(req QueryRequest) bool {
 		return false
 	}
 	return true
+}
+
+// queryCacheEnabled 读取 BASE_QUERY_CACHE 开关。
+//
+// 取值：
+//   - "" / "on" / "1" / "true" —— 启用（默认）。
+//   - "off" / "0" / "false" —— 关闭。
+//
+// 用途：A/B 对照与故障排查 —— 关掉缓存后如果行为变了，
+// 说明问题出在缓存这一层。压测基线也靠它拿到「无缓存」对照数据。
+var queryCacheEnabled = sync.OnceValue(func() bool {
+	return !queryCacheDisabledBy(os.Getenv("BASE_QUERY_CACHE"))
+})
+
+// queryCacheDisabledBy 判断一个开关取值是否表示「关闭缓存」。
+func queryCacheDisabledBy(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "off", "0", "false", "no":
+		return true
+	default:
+		return false
+	}
 }
 
 // cloneQueryResult 复制一份结果，避免调用方改到缓存里的对象。

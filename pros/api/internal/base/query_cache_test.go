@@ -347,3 +347,19 @@ func TestQueryCacheKeyDistinguishesFilters(t *testing.T) {
 		t.Fatal("不同用户不应共用缓存键")
 	}
 }
+
+// 场景 13：`BASE_QUERY_CACHE=off` 能关掉缓存（A/B 对照与故障排查用）。
+func TestQueryCacheDisabledByEnv(t *testing.T) {
+	// sync.OnceValue 只认第一次求值，所以这里直接测开关的判定逻辑，
+	// 不去改环境变量（改了也不会生效）。
+	for _, off := range []string{"off", "OFF", "0", "false", "no", " off "} {
+		if !queryCacheDisabledBy(off) {
+			t.Fatalf("取值 %q 应视为关闭缓存", off)
+		}
+	}
+	for _, on := range []string{"", "on", "1", "true", "yes"} {
+		if queryCacheDisabledBy(on) {
+			t.Fatalf("取值 %q 应视为启用缓存", on)
+		}
+	}
+}
