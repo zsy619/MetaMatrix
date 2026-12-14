@@ -7,6 +7,7 @@ import { reorderIndexes } from '../../../utils/rteBatch3'
 import { moveHeadingAt } from '../../../utils/rteHeadingSection'
 import { blockHandleLeft, proseContentLeft } from '../../../utils/rteGutter'
 import { createRafScheduler } from '../../../utils/rteRafSchedule'
+import { pickBlockHandleTarget, type BlockCandidate } from '../../../utils/rteBlockHandleTarget'
 
 /** 指针离开「+」/面板后的宽限期：够跨过两者之间的空隙，又不至于赖着不走。 */
 const BLOCK_MENU_CLOSE_DELAY_MS = 200
@@ -199,20 +200,21 @@ function onCanvasBlockHover(event: MouseEvent) {
   const canvas = event.currentTarget as HTMLElement
   const blocks = topLevelBlockElements(canvas)
   const canvasRect = canvas.getBoundingClientRect()
-  let index = -1
-  for (let i = 0; i < blocks.length; i += 1) {
-    const rect = blocks[i]!.getBoundingClientRect()
-    if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
-      index = i
-      const left = handleLeftFor(canvas, rect)
-      blockHandle.value = {
-        visible: true,
-        top: rect.top - canvasRect.top + canvas.scrollTop,
-        left,
-        index,
-      }
-      return
+  // 判定抽到纯函数里：包含优先、重叠取更内层、缝隙里按垂直距离兜底（清单 017）。
+  const candidates: BlockCandidate[] = blocks.map((el, i) => {
+    const rect = el.getBoundingClientRect()
+    return { index: i, top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
+  })
+  const picked = pickBlockHandleTarget(candidates, { x: event.clientX, y: event.clientY })
+  if (picked) {
+    const rect = blocks[picked.index]!.getBoundingClientRect()
+    blockHandle.value = {
+      visible: true,
+      top: rect.top - canvasRect.top + canvas.scrollTop,
+      left: handleLeftFor(canvas, rect),
+      index: picked.index,
     }
+    return
   }
   blockHandle.value = { ...blockHandle.value, visible: false, index: -1 }
 }
