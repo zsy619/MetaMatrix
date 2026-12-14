@@ -234,6 +234,12 @@ func (h *CollabHandler) ServeWS(ctx context.Context, c *app.RequestContext) {
 	}
 	_ = h.svc.Heartbeat(uid, docID, true, "")
 
+	// 超限就不再升级：先把「为什么连不上」说清楚，避免客户端无限重连。
+	if h.hub.userConnCount(docID, uid) >= maxCollabConnsPerUser {
+		Fail(c, http.StatusTooManyRequests, "同一文档的协同连接数已达上限，请关闭多余的标签页后重试", "collab_too_many_connections")
+		return
+	}
+
 	err = h.upgrader.Upgrade(c, func(conn *websocket.Conn) {
 		defer conn.Close()
 		client := &collabClient{conn: conn, docID: docID, userID: uid, canWrite: access.CanWrite, role: access.Role}
@@ -556,6 +562,26 @@ type collabHub struct {
 
 func newCollabHub() *collabHub {
 	return &collabHub{rooms: make(map[uuid.UUID]map[*collabClient]struct{})}
+}
+
+// maxCollabConnsPerUser 限制「同一用户在同一篇文档」的并发连接数（清单 034）。
+//
+// 为什么要限：一条 WS 连接在服务端常驻（还有心跳 goroutine 与房间广播），
+// 客户端重连风暴或恶意脚本能瞬间把 fd 与内存吃满；此前 hub 没有任何上限。
+// 8 条足够覆盖「多标签页 + 手机 + 平板」，再多基本是重连泄漏或滥用。
+const maxCollabConnsPerUser = 8
+
+// userConnCount 统计某用户在某文档房间里的连接数。
+func (h *collabHub) userConnCount(docID, userID uuid.UUID) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for c := range h.rooms[docID] {
+		if c.userID == userID {
+			n++
+		}
+	}
+	return n
 }
 
 func (h *collabHub) add(c *collabClient) {

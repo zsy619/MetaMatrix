@@ -41,3 +41,36 @@ export function collectSensitiveHits(
   })
   return hits
 }
+
+/**
+ * 只扫指定区间（清单 018）：增量重建时把开销限在变更块内。
+ *
+ * 判定按「文本节点与区间相交」而不是逐字裁剪：装饰是块级粒度，
+ * 一个词跨到区间外一点点仍然要标出来，所以相交就整节点扫描。
+ */
+export function collectSensitiveHitsIn(
+  doc: { descendants: (f: (node: { isText?: boolean; text?: string }, pos: number) => void) => void },
+  ranges: Array<{ from: number; to: number }>,
+  dict: Array<{ word: string; hint: string }> = RTE_SENSITIVE_WORDS,
+): SensitiveHit[] {
+  if (!ranges.length) return []
+  const hits: SensitiveHit[] = []
+  const sorted = [...dict].sort((a, b) => b.word.length - a.word.length)
+  doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return
+    const end = pos + node.text.length
+    if (!ranges.some((r) => pos < r.to && end > r.from)) return
+    const text = node.text
+    for (const { word, hint } of sorted) {
+      if (!word) continue
+      let at = 0
+      while (at < text.length) {
+        const found = text.indexOf(word, at)
+        if (found < 0) break
+        hits.push({ from: pos + found, to: pos + found + word.length, word, hint })
+        at = found + word.length
+      }
+    }
+  })
+  return hits
+}

@@ -47,6 +47,13 @@ type Config struct {
 	BaseRateLimitRPS int
 	// BaseRateLimitBurst 是多维表格接口允许的突发请求数。
 	BaseRateLimitBurst int
+	// CollabTicketRateLimitRPS 是协同票据签发的每用户限流（每秒请求数）。
+	//
+	// 清单 034：WS 握手走一次性票据，票据签发点是成本最低的限流闸口——
+	// 在这里挡住重连风暴，就不会产生大量 WS 升级与心跳 goroutine。
+	CollabTicketRateLimitRPS int
+	// CollabTicketRateLimitBurst 是协同票据签发允许的突发数。
+	CollabTicketRateLimitBurst int
 	// ShareRateLimitRPS 是分享页公开接口的**按 IP** 限流（每秒请求数）。
 	// 分享页不需要登录态，走不了按用户限流；不设限就会被批量抓正文。
 	ShareRateLimitRPS int
@@ -170,43 +177,45 @@ func Load() Config {
 	}
 	mediaRoot := layer.str("MEDIA_ROOT", func(c yamlConfig) *string { return c.Media.Root }, "data/media")
 	return Config{
-		DatabaseURL:              dbURL,
-		Port:                     port,
-		JWTSecret:                secret,
-		LoginWindow:              layer.duration("LOGIN_WINDOW", func(c yamlConfig) *string { return c.Auth.LoginWindow }, 15*time.Minute),
-		LoginPairLimit:           layer.int("LOGIN_PAIR_LIMIT", func(c yamlConfig) *int { return c.Auth.LoginPairLimit }, 8),
-		LoginIPLimit:             layer.int("LOGIN_IP_LIMIT", func(c yamlConfig) *int { return c.Auth.LoginIPLimit }, 30),
-		CaptchaTTL:               layer.duration("CAPTCHA_TTL", func(c yamlConfig) *string { return c.Captcha.TTL }, 5*time.Minute),
-		CaptchaDebug:             layer.bool("CAPTCHA_DEBUG", func(c yamlConfig) *bool { return c.Captcha.Debug }, false),
-		CaptchaDebugLoopback:     boolEnv("CAPTCHA_DEBUG_LOOPBACK", runningInCI()),
-		MediaRoot:                mediaRoot,
-		MediaSignSecret:          signSecret,
-		OfficeSofficePath:        strings.TrimSpace(os.Getenv("OFFICE_SOFFICE_PATH")),
-		MediaObject:              loadMediaObjectConfig(),
-		FeishuAppID:              os.Getenv("FEISHU_APP_ID"),
-		FeishuAppSecret:          os.Getenv("FEISHU_APP_SECRET"),
-		FeishuBlockID:            os.Getenv("FEISHU_DOC_BLOCK_ID"),
+		DatabaseURL:          dbURL,
+		Port:                 port,
+		JWTSecret:            secret,
+		LoginWindow:          layer.duration("LOGIN_WINDOW", func(c yamlConfig) *string { return c.Auth.LoginWindow }, 15*time.Minute),
+		LoginPairLimit:       layer.int("LOGIN_PAIR_LIMIT", func(c yamlConfig) *int { return c.Auth.LoginPairLimit }, 8),
+		LoginIPLimit:         layer.int("LOGIN_IP_LIMIT", func(c yamlConfig) *int { return c.Auth.LoginIPLimit }, 30),
+		CaptchaTTL:           layer.duration("CAPTCHA_TTL", func(c yamlConfig) *string { return c.Captcha.TTL }, 5*time.Minute),
+		CaptchaDebug:         layer.bool("CAPTCHA_DEBUG", func(c yamlConfig) *bool { return c.Captcha.Debug }, false),
+		CaptchaDebugLoopback: boolEnv("CAPTCHA_DEBUG_LOOPBACK", runningInCI()),
+		MediaRoot:            mediaRoot,
+		MediaSignSecret:      signSecret,
+		OfficeSofficePath:    strings.TrimSpace(os.Getenv("OFFICE_SOFFICE_PATH")),
+		MediaObject:          loadMediaObjectConfig(),
+		FeishuAppID:          os.Getenv("FEISHU_APP_ID"),
+		FeishuAppSecret:      os.Getenv("FEISHU_APP_SECRET"),
+		FeishuBlockID:        os.Getenv("FEISHU_DOC_BLOCK_ID"),
 		// 0 是有效取值（= 不限流），不能用 layer.int —— 它会把 0 当成「没设置」。
-		BaseRateLimitRPS:         layer.intAllowZero("BASE_RATE_LIMIT_RPS", func(c yamlConfig) *int { return c.Base.RateLimit.RPS }, 200),
-		BaseRateLimitBurst:       layer.int("BASE_RATE_LIMIT_BURST", func(c yamlConfig) *int { return c.Base.RateLimit.Burst }, 400),
-		BaseTenantScaleMax:       layer.int("BASE_TENANT_SCALE_MAX", func(c yamlConfig) *int { return c.Base.RateLimit.TenantScaleMax }, 8),
-		BaseImportBatchSize:      layer.int("BASE_IMPORT_BATCH_SIZE", func(c yamlConfig) *int { return c.Base.Import.BatchSize }, 200),
-		BaseImportKeepDays:       layer.int("BASE_IMPORT_KEEP_DAYS", func(c yamlConfig) *int { return c.Base.Import.KeepDays }, 30),
-		BaseOperationLogKeepDays: layer.int("BASE_OPERATION_LOG_KEEP_DAYS", func(c yamlConfig) *int { return c.Base.OperationLog.KeepDays }, 90),
-		BaseOutboxKeepDays:       layer.int("BASE_OUTBOX_KEEP_DAYS", func(c yamlConfig) *int { return c.Base.Outbox.KeepDays }, 7),
-		BaseOutboxMaxRetries:     layer.int("BASE_OUTBOX_MAX_RETRIES", func(c yamlConfig) *int { return c.Base.Outbox.MaxRetries }, 5),
-		BaseOutboxDeadKeepDays:   layer.int("BASE_OUTBOX_DEAD_KEEP_DAYS", func(c yamlConfig) *int { return c.Base.Outbox.DeadKeepDays }, 30),
-		DBMaxOpenConns:           layer.int("DB_MAX_OPEN_CONNS", func(c yamlConfig) *int { return c.Database.MaxOpenConns }, 50),
-		DBMaxIdleConns:           layer.int("DB_MAX_IDLE_CONNS", func(c yamlConfig) *int { return c.Database.MaxIdleConns }, 10),
-		DBConnMaxLifetimeMin:     layer.int("DB_CONN_MAX_LIFETIME_MIN", func(c yamlConfig) *int { return c.Database.ConnMaxLifeMin }, 30),
-		DBConnMaxIdleMin:         layer.int("DB_CONN_MAX_IDLE_MIN", func(c yamlConfig) *int { return c.Database.ConnMaxIdleMin }, 5),
-		RedisURL:                 firstNonEmpty(os.Getenv("REDIS_URL"), os.Getenv("PRESENCE_REDIS_URL")),
-		Mail:                     loadMailConfig(),
-		PasswordReset:            loadPasswordResetConfig(),
-		KnowledgeTrashKeepDays:   intEnv("KNOWLEDGE_TRASH_KEEP_DAYS", 30),
-		KnowledgeVersionKeep:     intEnv("KNOWLEDGE_VERSION_KEEP", 50),
-		ShareRateLimitRPS:        intEnv("SHARE_RATE_LIMIT_RPS", 5),
-		ShareRateLimitBurst:      intEnv("SHARE_RATE_LIMIT_BURST", 20),
+		BaseRateLimitRPS:           layer.intAllowZero("BASE_RATE_LIMIT_RPS", func(c yamlConfig) *int { return c.Base.RateLimit.RPS }, 200),
+		BaseRateLimitBurst:         layer.int("BASE_RATE_LIMIT_BURST", func(c yamlConfig) *int { return c.Base.RateLimit.Burst }, 400),
+		BaseTenantScaleMax:         layer.int("BASE_TENANT_SCALE_MAX", func(c yamlConfig) *int { return c.Base.RateLimit.TenantScaleMax }, 8),
+		BaseImportBatchSize:        layer.int("BASE_IMPORT_BATCH_SIZE", func(c yamlConfig) *int { return c.Base.Import.BatchSize }, 200),
+		BaseImportKeepDays:         layer.int("BASE_IMPORT_KEEP_DAYS", func(c yamlConfig) *int { return c.Base.Import.KeepDays }, 30),
+		BaseOperationLogKeepDays:   layer.int("BASE_OPERATION_LOG_KEEP_DAYS", func(c yamlConfig) *int { return c.Base.OperationLog.KeepDays }, 90),
+		BaseOutboxKeepDays:         layer.int("BASE_OUTBOX_KEEP_DAYS", func(c yamlConfig) *int { return c.Base.Outbox.KeepDays }, 7),
+		BaseOutboxMaxRetries:       layer.int("BASE_OUTBOX_MAX_RETRIES", func(c yamlConfig) *int { return c.Base.Outbox.MaxRetries }, 5),
+		BaseOutboxDeadKeepDays:     layer.int("BASE_OUTBOX_DEAD_KEEP_DAYS", func(c yamlConfig) *int { return c.Base.Outbox.DeadKeepDays }, 30),
+		DBMaxOpenConns:             layer.int("DB_MAX_OPEN_CONNS", func(c yamlConfig) *int { return c.Database.MaxOpenConns }, 50),
+		DBMaxIdleConns:             layer.int("DB_MAX_IDLE_CONNS", func(c yamlConfig) *int { return c.Database.MaxIdleConns }, 10),
+		DBConnMaxLifetimeMin:       layer.int("DB_CONN_MAX_LIFETIME_MIN", func(c yamlConfig) *int { return c.Database.ConnMaxLifeMin }, 30),
+		DBConnMaxIdleMin:           layer.int("DB_CONN_MAX_IDLE_MIN", func(c yamlConfig) *int { return c.Database.ConnMaxIdleMin }, 5),
+		RedisURL:                   firstNonEmpty(os.Getenv("REDIS_URL"), os.Getenv("PRESENCE_REDIS_URL")),
+		Mail:                       loadMailConfig(),
+		PasswordReset:              loadPasswordResetConfig(),
+		KnowledgeTrashKeepDays:     intEnv("KNOWLEDGE_TRASH_KEEP_DAYS", 30),
+		KnowledgeVersionKeep:       intEnv("KNOWLEDGE_VERSION_KEEP", 50),
+		CollabTicketRateLimitRPS:   intEnv("COLLAB_TICKET_RATE_LIMIT_RPS", 2),
+		CollabTicketRateLimitBurst: intEnv("COLLAB_TICKET_RATE_LIMIT_BURST", 10),
+		ShareRateLimitRPS:          intEnv("SHARE_RATE_LIMIT_RPS", 5),
+		ShareRateLimitBurst:        intEnv("SHARE_RATE_LIMIT_BURST", 20),
 		AI: AIConfig{
 			BaseURL:        strings.TrimSpace(os.Getenv("AI_BASE_URL")),
 			APIKey:         strings.TrimSpace(os.Getenv("AI_API_KEY")),

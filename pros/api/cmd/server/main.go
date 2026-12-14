@@ -372,6 +372,8 @@ func main() {
 	// 分享页是公开入口（靠 token 授权、无登录态），必须按 IP 限流：
 	// RateLimit 的维度是「登录用户 × 接口类别」，没有 uid 会直接放行。
 	shareLimiter := middleware.NewRateLimiter(float64(cfg.ShareRateLimitRPS), cfg.ShareRateLimitBurst)
+	// 协同票据签发：按用户限流，挡住重连风暴（清单 034）。
+	collabTicketLimiter := middleware.NewRateLimiter(float64(cfg.CollabTicketRateLimitRPS), cfg.CollabTicketRateLimitBurst)
 	// 租户级动态配额：空间成员越多，配额越高（上限由配置控制），
 	// 这样小空间不会因为多人同时操作而误伤，大空间也不会把服务打满。
 	baseLimiter.SetQuotaResolver(func(tenantID string) middleware.Quota {
@@ -778,7 +780,7 @@ func main() {
 
 	// 正文协同 WebSocket：先用 Bearer 换一次性票据（?ticket=），旧的 ?token= 仍兼容。
 	h.GET("/documents/:id/collab", collabH.ServeWS)
-	h.POST("/documents/:id/collab-ticket", middleware.AuthRequired(cfg.JWTSecret), collabH.CollabTicket)
+	h.POST("/documents/:id/collab-ticket", middleware.AuthRequired(cfg.JWTSecret), middleware.RateLimit(collabTicketLimiter), collabH.CollabTicket)
 
 	// 跨项目检索与问答：本人全部项目的语料。
 	h.GET("/knowledge/search/global", middleware.AuthRequired(cfg.JWTSecret), knH.GlobalSearch)

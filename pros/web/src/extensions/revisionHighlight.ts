@@ -75,6 +75,34 @@ export const RevisionHighlight = Extension.create({
       enabled: boolean
       baselineTexts: string[]
     }
+    // 按 doc 引用缓存装饰：只改选区 / 加 meta 的事务不会换 doc 实例，
+    // 原先 `props.decorations` 每次 state 变化都重扫全篇段落（清单 018）。
+    // 基线变化时（captureRevisionBaseline / 开关切换）用 mtime 让缓存失效。
+    let cacheDoc: unknown = null
+    let cacheBaselineRef: string[] | null = null
+    let cacheValue: DecorationSet | null = null
+    const build = (doc: any, baseline: string[]) => {
+      const current: Array<{ pos: number; size: number; text: string }> = []
+      doc.descendants((node: any, pos: number) => {
+        if (node.type.name === 'paragraph' || node.type.name === 'heading') {
+          current.push({ pos, size: node.nodeSize, text: node.textContent })
+        }
+      })
+      const decos: ReturnType<typeof Decoration.node>[] = []
+      // 与基线按顺序比对：多出的 / 文本变化的段落高亮
+      const max = Math.max(baseline.length, current.length)
+      for (let i = 0; i < max; i++) {
+        const cur = current[i]
+        const base = baseline[i]
+        if (!cur) continue
+        if (base === undefined) {
+          decos.push(Decoration.node(cur.pos, cur.pos + cur.size, { class: 'rte-rev-added' }))
+        } else if (base !== cur.text) {
+          decos.push(Decoration.node(cur.pos, cur.pos + cur.size, { class: 'rte-rev-changed' }))
+        }
+      }
+      return DecorationSet.create(doc, decos)
+    }
     return [
       new Plugin({
         key: revisionHighlightKey,
@@ -82,31 +110,13 @@ export const RevisionHighlight = Extension.create({
           decorations: (state) => {
             // 关闭时返回 null，避免跨 bundle 的 DecorationSet.empty 混入 DecorationGroup
             if (!storage.enabled) return null
-            const baseline = storage.baselineTexts
-            const current: Array<{ pos: number; size: number; text: string }> = []
-            state.doc.descendants((node, pos) => {
-              if (node.type.name === 'paragraph' || node.type.name === 'heading') {
-                current.push({ pos, size: node.nodeSize, text: node.textContent })
-              }
-            })
-            const decos: ReturnType<typeof Decoration.node>[] = []
-            // 与基线按顺序比对：多出的 / 文本变化的段落高亮
-            const max = Math.max(baseline.length, current.length)
-            for (let i = 0; i < max; i++) {
-              const cur = current[i]
-              const base = baseline[i]
-              if (!cur) continue
-              if (base === undefined) {
-                decos.push(
-                  Decoration.node(cur.pos, cur.pos + cur.size, { class: 'rte-rev-added' }),
-                )
-              } else if (base !== cur.text) {
-                decos.push(
-                  Decoration.node(cur.pos, cur.pos + cur.size, { class: 'rte-rev-changed' }),
-                )
-              }
+            if (cacheValue && cacheDoc === state.doc && cacheBaselineRef === storage.baselineTexts) {
+              return cacheValue
             }
-            return DecorationSet.create(state.doc, decos)
+            cacheValue = build(state.doc, storage.baselineTexts)
+            cacheDoc = state.doc
+            cacheBaselineRef = storage.baselineTexts
+            return cacheValue
           },
         },
       }),
