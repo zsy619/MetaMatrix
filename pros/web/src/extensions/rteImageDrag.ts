@@ -1,4 +1,4 @@
-import { NodeSelection, Plugin } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import {
   extractOrMoveImage,
@@ -11,6 +11,7 @@ import {
 } from './imageGroupOps'
 import { installImageGroupLayout, nextImageSelection, normalizeGroupLayout, rowCanAccept, IMAGE_ROW_LIMIT_TIP, type ImageSpot } from '../utils/rteImageGroup'
 import { nodeAtSafe } from '../utils/rtePmSafe'
+import { inlineMaintenanceSkipped } from './rteTypingFastPath'
 import {
   imageDropKind,
   sameImageDrop,
@@ -212,6 +213,22 @@ function imagePosFromDOM(view: EditorView, dom: HTMLElement): number | null {
     return false
   })
   return found
+}
+
+function groupPosFromDOM(view: EditorView, group: HTMLElement): number | null {
+  try {
+    const pos = view.posAtDOM(group, 0)
+    const direct = view.state.doc.nodeAt(pos)
+    if (direct?.type.name === 'imageGroup') return pos
+    const $pos = view.state.doc.resolve(Math.min(pos, view.state.doc.content.size))
+    for (let depth = $pos.depth; depth > 0; depth -= 1) {
+      if ($pos.node(depth).type.name === 'imageGroup') return $pos.before(depth)
+    }
+  } catch {
+    /* 组已经被拆掉 */
+  }
+  const raw = Number(group.dataset.rtePos)
+  return Number.isInteger(raw) ? raw : null
 }
 
 function imageVisualRect(frame: HTMLElement): DOMRect {
@@ -559,8 +576,18 @@ function imageSpots(view: EditorView): ImageSpot[] {
   return spots
 }
 
+const imageDragStampKey = new PluginKey<{ epoch: number }>('rteImageDragStamp')
+
 export function createImageDragPlugin(): Plugin {
   return new Plugin({
+    key: imageDragStampKey,
+    state: {
+      init: () => ({ epoch: 0 }),
+      apply(tr, prev, _old, state) {
+        if (inlineMaintenanceSkipped(state, [tr], ['image', 'imageGroup'])) return prev
+        return { epoch: prev.epoch + 1 }
+      },
+    },
     view(editorView) {
       installImageGroupLayout()
       const stamp = () => {
@@ -593,8 +620,10 @@ export function createImageDragPlugin(): Plugin {
         })
       }
       stamp()
-      const sizeTimer = window.setInterval(() => {
-        document.querySelectorAll('[data-resize-container][data-node="image"]').forEach((node) => {
+      let seen = 0
+      let sizeTimer: number | null = null
+      const tickSize = () => {
+        editorView.dom.querySelectorAll('[data-resize-container][data-node="image"]').forEach((node) => {
           if (!(node instanceof HTMLElement)) return
           const existing = node.querySelector('.rte-live-size')
           let badge: HTMLElement
@@ -613,7 +642,16 @@ export function createImageDragPlugin(): Plugin {
           const box = img instanceof HTMLElement ? img : node
           badge.textContent = `${box.clientWidth} × ${box.clientHeight}`
         })
-      }, 80)
+      }
+      const startSize = () => {
+        if (sizeTimer != null) return
+        sizeTimer = window.setInterval(tickSize, 80)
+      }
+      const stopSize = () => {
+        if (sizeTimer == null) return
+        window.clearInterval(sizeTimer)
+        sizeTimer = null
+      }
       const onDragOver = (event: DragEvent) => {
         if (dragFrom == null || !editorView.editable || pointerDrag) return
         event.preventDefault()
@@ -697,6 +735,7 @@ export function createImageDragPlugin(): Plugin {
         const handle = target.closest('[data-resize-handle]')
         const frame = target.closest('[data-resize-container][data-node="image"]')
         resizingFrame = handle && frame instanceof HTMLElement ? frame : null
+        if (resizingFrame) startSize()
       }
       const onMove = (event: MouseEvent) => {
         if (pointerDrag?.view === editorView) onPointerMove(event as PointerEvent)
@@ -710,6 +749,7 @@ export function createImageDragPlugin(): Plugin {
         else syncGroupResize(editorView, event)
         resizingFrame = null
         hideTip()
+        stopSize()
       }
       const clearDragging = () => {
         editorView.dom.querySelectorAll('.rte-image-drag-handle.is-dragging').forEach((node) => {
@@ -736,11 +776,10 @@ export function createImageDragPlugin(): Plugin {
         if (surface === 'group') {
           const group = event.target.closest('[data-type="image-group"]')
           if (!(group instanceof HTMLElement)) return
-          const raw = group.dataset.rtePos
-          const stamped = raw ? Number(raw) : NaN
-          if (!Number.isInteger(stamped)) return
+          const pos = groupPosFromDOM(editorView, group)
+          if (pos == null) return
           const grip = event.target.closest('.rte-image-group-handle')
-          armImageDrag(editorView, stamped, 'group', event, grip instanceof HTMLElement ? grip : group)
+          armImageDrag(editorView, pos, 'group', event, grip instanceof HTMLElement ? grip : group)
           return
         }
         const rawPos = surface.dataset.rtePos
@@ -778,9 +817,15 @@ export function createImageDragPlugin(): Plugin {
       window.addEventListener('pointerup', onPointerUp)
       window.addEventListener('pointercancel', onPointerCancel)
       return {
-        update: stamp,
+        update(view) {
+          if (view.composing) return
+          const epoch = imageDragStampKey.getState(view.state)?.epoch ?? 0
+          if (epoch === seen) return
+          seen = epoch
+          stamp()
+        },
         destroy() {
-          window.clearInterval(sizeTimer)
+          stopSize()
           document.removeEventListener('pointerdown', onPointerDown, true)
           document.removeEventListener('mousedown', onMouseDown, true)
           document.removeEventListener('mousemove', onMove)

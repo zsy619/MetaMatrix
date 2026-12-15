@@ -1,6 +1,7 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { ElMessageBox } from 'element-plus'
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state'
+import { inlineMaintenanceSkipped, structuralAppendBlocked } from './rteTypingFastPath'
 import type { EditorView } from '@tiptap/pm/view'
 import { normalizeImageAlign } from '../utils/rteImageLayout'
 import {
@@ -347,6 +348,39 @@ function paintCollageDividers(
   }
   place(columnPair[0]!, columnPair[1]!, 'column')
   place(stackPair[0]!, stackPair[1]!, 'stack')
+}
+
+type GroupChromeMode = 'skip' | 'selection' | 'full'
+
+const imageGroupChromeKey = new PluginKey<GroupChromeMode>('rteImageGroupChrome')
+
+function selectionInsideGroup(state: EditorState): boolean {
+  const sel = state.selection
+  for (const pos of [sel.from, sel.to]) {
+    const $pos = state.doc.resolve(Math.min(pos, state.doc.content.size))
+    for (let depth = $pos.depth; depth > 0; depth -= 1) {
+      if ($pos.node(depth).type.name === 'imageGroup') return true
+    }
+  }
+  return false
+}
+
+/** 选区进出图片组时只改选中样式，不读宽度、不重排。 */
+function syncImageGroupSelection(view: EditorView) {
+  const selected = new Set<HTMLElement>()
+  const sel = view.state.selection
+  for (const pos of [sel.from, sel.to]) {
+    const $pos = view.state.doc.resolve(Math.min(pos, view.state.doc.content.size))
+    for (let depth = $pos.depth; depth > 0; depth -= 1) {
+      if ($pos.node(depth).type.name !== 'imageGroup') continue
+      const dom = view.nodeDOM($pos.before(depth))
+      if (dom instanceof HTMLElement) selected.add(dom)
+    }
+  }
+  view.dom.querySelectorAll('[data-rte-pos].is-selected').forEach((node) => {
+    if (node instanceof HTMLElement && !selected.has(node)) node.classList.remove('is-selected')
+  })
+  selected.forEach((dom) => dom.classList.add('is-selected'))
 }
 
 export function layoutImageGroupChrome(view: EditorView) {
@@ -1080,8 +1114,21 @@ export const ImageGroup = Node.create({
   addProseMirrorPlugins() {
     return [
       new Plugin({
+        key: imageGroupChromeKey,
+        state: {
+          init: () => 'full' as GroupChromeMode,
+          apply(tr, _prev, oldState, newState) {
+            const selChanged = !oldState.selection.eq(newState.selection)
+            const inGroup = selectionInsideGroup(oldState) || selectionInsideGroup(newState)
+            if (!tr.docChanged) return inGroup ? 'selection' : 'skip'
+            if (inlineMaintenanceSkipped(newState, [tr], ['imageGroup', 'image'])) {
+              return selChanged && inGroup ? 'selection' : 'skip'
+            }
+            return 'full'
+          },
+        },
         appendTransaction(transactions, _old, state) {
-          if (!transactions.some((tr) => tr.docChanged)) return null
+          if (structuralAppendBlocked(state, transactions)) return null
           if (transactions.some((tr) => tr.getMeta('imageGroupMigrate'))) return null
           return buildImageGroupMigration(state)
         },
@@ -1089,7 +1136,16 @@ export const ImageGroup = Node.create({
           const paint = () => layoutImageGroupChrome(editorView)
           const frame = window.requestAnimationFrame(paint)
           return {
-            update: paint,
+            update(view) {
+              if (view.composing) return
+              const mode = imageGroupChromeKey.getState(view.state) ?? 'full'
+              if (mode === 'skip') return
+              if (mode === 'selection') {
+                syncImageGroupSelection(view)
+                return
+              }
+              paint()
+            },
             destroy() {
               window.cancelAnimationFrame(frame)
             },

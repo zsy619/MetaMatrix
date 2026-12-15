@@ -88,8 +88,18 @@ export function lockedBlockFingerprints(doc: PMNode, storage: BlockPermissionGua
   return out
 }
 
+function documentHasLocks(storage: BlockPermissionGuardStorage): boolean {
+  if (storage.canWrite === false) return true
+  for (const key in storage.permissions) {
+    if (storage.permissions[key]) return true
+  }
+  return false
+}
+
 export function transactionTouchesLockedBlocks(tr: Transaction, oldDoc: PMNode, storage: BlockPermissionGuardStorage): boolean {
   if (!tr.docChanged) return false
+  // 没有只读块时不必为了确认「没有」而走完整篇。
+  if (!documentHasLocks(storage)) return false
   const before = lockedBlockFingerprints(oldDoc, storage)
   if (!before.size) return false
   const after = new Map<string, string>()

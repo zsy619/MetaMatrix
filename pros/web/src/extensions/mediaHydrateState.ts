@@ -131,32 +131,50 @@ export function applyMediaBlobToEditor(root: ParentNode, src: string, blobUrl: s
   return applied
 }
 
+function mutationTouchesMedia(record: MutationRecord): boolean {
+  if (record.type === 'attributes') {
+    const target = record.target
+    return target instanceof Element && !!target.closest('img, audio, video')
+  }
+  const nodes = [...record.addedNodes, ...record.removedNodes]
+  for (const node of nodes) {
+    if (!(node instanceof Element)) continue
+    if (node.matches('img, audio, video, [data-node="image"], [data-resize-container]')) return true
+    if (node.querySelector('img, audio, video')) return true
+  }
+  return false
+}
+
 /**
  * 观察编辑器 DOM，一旦出现新的 /media/{id} 图片，就把缓存里的 blob 贴回去。
  *
  * ProseMirror 的图片节点视图（缩放框）会在选中/更新时重建 img 元素，
  * 新元素又变回文档里的 /media/{id}；没有观察器，重建后就没人再把 blob
  * 地址写回去，图片会一直停在「裂图」状态。
+ * 正文打字只改文本节点，不扫图片。
  */
 export function observeMediaBlobRestore(root: HTMLElement): () => void {
   if (typeof MutationObserver === 'undefined') return () => undefined
-  // 观察器回调会扫描整个编辑器 DOM，必须合并成「每帧一次」，
-  // 否则每次输入的每个字符都会触发一次全量查询。
   let scheduled = false
-  const observer = new MutationObserver(() => {
+  const pending: MutationRecord[] = []
+  const scan = () => {
+    scheduled = false
+    const records = pending.splice(0, pending.length)
+    if (!records.some(mutationTouchesMedia)) return
+    root.querySelectorAll<HTMLElement>('img[src^="/media/"], img[data-media-src^="/media/"]').forEach((node) => {
+      const src = node.dataset.mediaSrc || node.getAttribute('src') || ''
+      installMediaSrcResolver(node as HTMLImageElement)
+      const cached = mediaBlobs.get(src)
+      if (cached) applyMediaBlobToElement(node, src, cached)
+    })
+  }
+  const observer = new MutationObserver((records) => {
+    if (!records.some(mutationTouchesMedia)) return
+    pending.push(...records)
     if (scheduled) return
     scheduled = true
-    const run = () => {
-      scheduled = false
-      root.querySelectorAll<HTMLElement>('img[src^="/media/"], img[data-media-src^="/media/"]').forEach((node) => {
-        const src = node.dataset.mediaSrc || node.getAttribute('src') || ''
-        installMediaSrcResolver(node as HTMLImageElement)
-        const cached = mediaBlobs.get(src)
-        if (cached) applyMediaBlobToElement(node, src, cached)
-      })
-    }
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
-    else setTimeout(run, 0)
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(scan)
+    else setTimeout(scan, 0)
   })
   observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
   return () => observer.disconnect()

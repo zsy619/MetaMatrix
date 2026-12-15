@@ -7,9 +7,11 @@ import { Awareness, relayAwareness } from './collabAwareness'
 import {
   anchorFromSelection,
   buildRemoteSelectionDecorations,
+  collabRemoteSelectionPlugin,
   nearestBlockId,
   parseRemoteSelectionState,
   publishRemoteSelection,
+  remoteSelectionPluginKey,
   remoteSelections,
   resolveAnchorPos,
   resolveRemoteSelection,
@@ -212,6 +214,37 @@ describe('collabRemoteSelection · 装饰', () => {
     const list = after.find()
     expect(list).toHaveLength(1)
     expect(list[0].from).toBe(8)
+  })
+
+  it('本地打字只平移他人选区，不按块重查', () => {
+    const doc = makeDoc()
+    let reads = 0
+    const selections = [
+      {
+        clientId: 3,
+        anchor: { blockId: 'b2', offset: 0 },
+        head: { blockId: 'b2', offset: 2 },
+        color: '#2563eb',
+      },
+    ]
+    const plugin = collabRemoteSelectionPlugin({
+      awareness: makeAwareness(),
+      getSelections: () => {
+        reads += 1
+        return selections
+      },
+    })
+    let state = EditorState.create({ doc, schema, plugins: [plugin] })
+    const afterInit = reads
+    const beforeFrom = remoteSelectionPluginKey.getState(state)!.decos.find()[0]!.from
+    state = state.apply(state.tr.insertText('新增', 1))
+    expect(reads).toBe(afterInit)
+    const mapped = remoteSelectionPluginKey.getState(state)!.decos.find()[0]!
+    expect(mapped.from).toBe(beforeFrom + 2)
+    const caret = state.selection
+    state = state.apply(state.tr.setMeta(remoteSelectionPluginKey, { refresh: true }))
+    expect(reads).toBe(afterInit + 1)
+    expect(state.selection.eq(caret)).toBe(true)
   })
 })
 

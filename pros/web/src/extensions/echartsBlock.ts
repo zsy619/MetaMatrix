@@ -1,5 +1,6 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
+import { structuralAppendBlocked } from './rteTypingFastPath'
 import { tableGrid } from '../utils/rteTableFormulaOps'
 import { applyMappedDataToOption, tableGridToChartData } from '../utils/echarts/chartDataMapping'
 import {
@@ -678,7 +679,7 @@ export const EchartsBlock = Node.create({
     return [
       new Plugin({
         appendTransaction(transactions, _old, state) {
-          if (!transactions.some((tr) => tr.docChanged)) return null
+          if (structuralAppendBlocked(state, transactions, { unlessParent: ['tableCell', 'tableHeader'] })) return null
           if (transactions.some((tr) => tr.getMeta('chartTableSync'))) return null
           const tables = new Map<string, ReturnType<typeof tableGrid>>()
           state.doc.descendants((node) => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   DIALOG_FOCUS_SELECTOR,
   docChromeDelay,
+  htmlEmitDelay,
   focusDialogRoot,
   pasteVolume,
   previewShortcutAllowed,
@@ -22,6 +23,12 @@ assert.equal(previewShortcutAllowed({ key: '\\', alt: true, shift: true }), fals
 assert.equal(docChromeDelay(100), 280)
 assert.equal(docChromeDelay(20_000), 520)
 assert.equal(docChromeDelay(80_000), 900)
+
+assert.equal(htmlEmitDelay(100), 180)
+assert.equal(htmlEmitDelay(12_000), 360)
+assert.equal(htmlEmitDelay(40_000), 640)
+assert.equal(htmlEmitDelay(80_000), 1000)
+assert.equal(htmlEmitDelay(Number.NaN), 180)
 
 assert.equal(snapshotDue(0, 10, 0), true)
 assert.equal(snapshotDue(100, 100, 1000), false)

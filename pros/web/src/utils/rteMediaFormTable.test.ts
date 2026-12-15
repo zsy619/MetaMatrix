@@ -37,6 +37,9 @@ describe('图片题注', () => {
     ed.chain().focus().updateAttributes('image', { caption: '左边说明' }).run()
     const caption = ed.view.dom.querySelector('.rte-image-caption')
     expect(caption?.textContent).toBe('左边说明')
+    ed.chain().focus('start').insertContent('字').run()
+    expect(ed.view.dom.querySelector('.rte-image-caption')).toBe(caption)
+    expect(caption?.textContent).toBe('左边说明')
   })
 })
 

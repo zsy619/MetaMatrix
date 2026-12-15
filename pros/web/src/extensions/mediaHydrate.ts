@@ -1,5 +1,5 @@
 import { Extension } from '@tiptap/core'
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { getToken } from '../api/http'
 import { mediaFetchUrl } from '../utils/mediaPath'
@@ -18,6 +18,7 @@ import {
   observeMediaBlobRestore,
   clearMediaHydrateBlobs,
 } from './mediaHydrateState'
+import { inlineMaintenanceSkipped } from './rteTypingFastPath'
 
 // 状态与判定函数都放在 mediaHydrateState（不依赖 TipTap），
 // 这里原样转出，保持既有 import 路径可用。
@@ -37,11 +38,21 @@ export { mediaFetchUrl }
  * short-lived signed URL with the login token, then a blob URL. The blob is
  * not written back into the document.
  */
+const mediaHydrateKey = new PluginKey<{ epoch: number }>('rteMediaHydrate')
+
 export const MediaHydrate = Extension.create({
   name: 'mediaHydrate',
   addProseMirrorPlugins() {
     return [
       new Plugin({
+        key: mediaHydrateKey,
+        state: {
+          init: () => ({ epoch: 0 }),
+          apply(tr, prev, _old, state) {
+            if (inlineMaintenanceSkipped(state, [tr], ['image', 'audio', 'video'])) return prev
+            return { epoch: prev.epoch + 1 }
+          },
+        },
         view(editorView) {
           const run = () => {
             const token = getToken()
@@ -79,11 +90,16 @@ export const MediaHydrate = Extension.create({
             })
           }
           queueMicrotask(run)
-          // ProseMirror 的节点视图（图片缩放框）会在选中/更新时重建 img 元素，
-          // 新元素又变回文档里的 /media/{id}。观察器负责把缓存里的 blob 贴回去。
           const stopObserving = observeMediaBlobRestore(editorView.dom)
+          let seen = 0
           return {
-            update: run,
+            update(view) {
+              if (view.composing) return
+              const epoch = mediaHydrateKey.getState(view.state)?.epoch ?? 0
+              if (epoch === seen) return
+              seen = epoch
+              run()
+            },
             destroy: stopObserving,
           }
         },

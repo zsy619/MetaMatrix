@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import { compositionMutationBlocked, structuralAppendBlocked } from './rteTypingFastPath'
 import { nodeAtSafe } from '../utils/rtePmSafe'
 import { remapAttrs, type IdMap } from '../utils/rteBlockRefRemap'
 
@@ -106,6 +107,23 @@ export function newBlockId(): string {
   bytes[8] = (bytes[8]! & 0x3f) | 0x80
   const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+/** 击键落在还没有 data-block-id 的身份块上时，这一下仍要补 ID。 */
+function inlineIdentityHole(transactions: readonly Transaction[]): boolean {
+  for (const tr of transactions) {
+    for (let index = 0; index < tr.steps.length; index += 1) {
+      const step = tr.steps[index]
+      const doc = tr.docs[index]
+      if (!step || !doc || !('from' in step)) continue
+      const from = (step as { from?: unknown }).from
+      if (typeof from !== 'number') continue
+      const $pos = doc.resolve(Math.max(0, Math.min(from, doc.content.size)))
+      const parentType = $pos.depth > 0 ? $pos.node($pos.depth - 1).type.name : 'doc'
+      if (isIdentityBlock($pos.parent, parentType) && !readBlockId($pos.parent)) return true
+    }
+  }
+  return false
 }
 
 export function readBlockId(node: PmNode): string | null {
@@ -344,8 +362,11 @@ export const BlockIdentity = Extension.create({
           },
         },
         appendTransaction(transactions, oldState, state) {
+          // 组字期间不补 ID：改属性会重绘当前块，候选词被掐断。
+          if (compositionMutationBlocked(state, transactions)) return null
+          // 普通击键不扫整篇。缺 ID 的那一块仍要补上。
+          if (structuralAppendBlocked(state, transactions) && !inlineIdentityHole(transactions)) return null
           if (transactions.some((tr) => tr.getMeta(BLOCK_IDENTITY_META))) return null
-          if (!transactions.some((tr) => tr.docChanged)) return null
           try {
             const tr = state.tr
             if (!applyBlockIdentities(tr, oldState.doc)) return null

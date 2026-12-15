@@ -1,5 +1,6 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
+import { structuralAppendBlocked } from './rteTypingFastPath'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
 import type { Editor } from '@tiptap/core'
 import { findCrossRef, findCrossRefPos } from '../utils/rteBlockRef'
@@ -156,7 +157,7 @@ export const CrossRef = Node.create({
     return [
       new Plugin({
         appendTransaction(transactions, _old, state) {
-          if (!transactions.some((tr) => tr.docChanged)) return null
+          if (structuralAppendBlocked(state, transactions, { unlessParent: ['heading'] })) return null
           if (transactions.some((tr) => tr.getMeta('xrefSync'))) return null
           return syncXrefTransaction(state)
         },

@@ -1,5 +1,8 @@
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
+import { inlineMaintenanceSkipped } from '../extensions/rteTypingFastPath'
+
+const printHeadKey = new PluginKey<{ epoch: number }>('rtePrintTableHead')
 
 function childByTag(parent: Element, tag: string, predicate?: (el: Element) => boolean): HTMLElement | null {
   for (const child of parent.children) {
@@ -37,12 +40,30 @@ export function syncPrintTableHeads(root: ParentNode) {
 
 export function createPrintTableHeadPlugin(): Plugin {
   return new Plugin({
+    key: printHeadKey,
+    state: {
+      init: () => ({ epoch: 0 }),
+      apply(tr, prev, _old, state) {
+        // 正文打字不克隆表头。改到表格里才更新打印用的 thead。
+        if (inlineMaintenanceSkipped(state, [tr], ['table'])) return prev
+        return { epoch: prev.epoch + 1 }
+      },
+    },
     view(editorView: EditorView) {
       const paint = () => {
         if (!editorView.isDestroyed) syncPrintTableHeads(editorView.dom)
       }
       queueMicrotask(paint)
-      return { update: paint }
+      let seen = 0
+      return {
+        update(view) {
+          if (view.composing) return
+          const epoch = printHeadKey.getState(view.state)?.epoch ?? 0
+          if (epoch === seen) return
+          seen = epoch
+          paint()
+        },
+      }
     },
   })
 }

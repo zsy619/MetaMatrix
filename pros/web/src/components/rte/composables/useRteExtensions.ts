@@ -128,6 +128,8 @@ import { RteInlineMarkdown } from '../../../extensions/rteInlineMarkdown'
 import { RteAutoLink } from '../../../extensions/rteAutoLink'
 import { BlockIdentity } from '../../../extensions/blockIdentity'
 import { RteImeGuard } from '../../../extensions/rteImeGuard'
+import { RteUndoGroup } from '../../../extensions/rteUndoGroup'
+import { RTE_COMPOSITION_FLUSH, RteCompositionGate, editorIsComposing } from '../../../extensions/rteTypingFastPath'
 import {
   blockIdAt,
   collabBlockLockPlugin,
@@ -388,6 +390,7 @@ const editorExtensions = [
       // Collaboration 自带撤销；与 StarterKit 的 UndoRedo 同时开会冲突。
       ...(collabYDoc ? { undoRedo: false as const } : {}),
     }),
+    RteUndoGroup,
     Underline,
     Subscript,
     Superscript,
@@ -406,6 +409,7 @@ const editorExtensions = [
     BlockIdentity,
     BlockPermissionGuard,
     RteImeGuard.configure({ swallowDelete: true }),
+    RteCompositionGate,
     RteTableEnhance,
     ...(collabYDoc ? [Collaboration.configure({ document: collabYDoc })] : []),
     ...(collabYDoc && collabProvider
@@ -592,6 +596,9 @@ const editor = useEditor({
   content: collabYDoc ? undefined : rewriteUnknownBlocksForSchema(initialEditorContent(), rteSchema()).html,
   extensions: editorExtensions,
   editorProps: {
+    // 光标离视口边缘还有大约四行时就开始滚，避免贴边才猛地跳一下。
+    scrollThreshold: 96,
+    scrollMargin: 128,
     attributes: {
       class: 'rte-prose',
       spellcheck: 'false', // 运行时由 syncSpellcheckToDom 同步
@@ -1246,9 +1253,11 @@ const editor = useEditor({
     editorReady.value = true
   },
   onUpdate: ({ editor: ed }) => {
+    noteToolbarOrderEdited()
+    // 组字期间不序列化、不扫修订：getHTML 和整篇扫描会把候选词卡在半上屏。
+    if (editorIsComposing(ed.state)) return
     scheduleHtmlEmit(ed)
     scheduleDocChrome()
-    noteToolbarOrderEdited()
     deps.bumpSuggestions()
   },
   onFocus: () => emit('focus'),
@@ -1257,11 +1266,13 @@ const editor = useEditor({
     emit('blur')
   },
   onSelectionUpdate: ({ editor: ed }) => {
-    syncSelectedFormFromEditor(ed)
-    applyFormatPainterIfNeeded(ed)
-    syncImageBubbleCaption()
-    deps.syncImageCropState?.()
-    deps.bumpSuggestions()
+    if (!editorIsComposing(ed.state)) {
+      syncSelectedFormFromEditor(ed)
+      applyFormatPainterIfNeeded(ed)
+      syncImageBubbleCaption()
+      deps.syncImageCropState?.()
+      deps.bumpSuggestions()
+    }
     // 协同块锁：把「我现在编辑哪一块」广播出去，别人就不会同时改同一块。
     if (collabAwareness) {
       const blockId = blockIdAt(ed.state.doc, ed.state.selection.from)
@@ -1272,6 +1283,13 @@ const editor = useEditor({
     }
   },
   onTransaction: ({ editor: ed, transaction, appendedTransactions }) => {
+    const compositionFlush = transaction.getMeta(RTE_COMPOSITION_FLUSH) === true
+    if (editorIsComposing(ed.state) && !compositionFlush) return
+    if (compositionFlush) {
+      scheduleHtmlEmit(ed)
+      scheduleDocChrome()
+      deps.bumpSuggestions()
+    }
     if (selectedFormPos.value != null) formSelectionTick.value += 1
     syncSelectedFormFromEditor(ed)
     deps.reapplyTableFilter?.(ed, transaction, appendedTransactions)

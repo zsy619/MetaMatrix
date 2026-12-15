@@ -339,6 +339,7 @@ function createLinkCardRetryPlugin() {
     props: {
       decorations(state) {
         const entries = linkCardRetryKey.getState(state) || []
+        if (!entries.length) return null
         const decos: Decoration[] = []
         for (const e of entries) {
           const node = state.doc.nodeAt(e.pos)
@@ -363,9 +364,13 @@ function createLinkCardRetryPlugin() {
       return false
     },
     view() {
+      let hadBusy = false
       return {
         update(view) {
+          const entries = linkCardRetryKey.getState(view.state) || []
+          if (!entries.length && !hadBusy) return
           syncLinkCardRetryButtons(view)
+          hadBusy = entries.length > 0
         },
       }
     },

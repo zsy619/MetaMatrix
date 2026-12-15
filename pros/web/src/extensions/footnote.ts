@@ -1,6 +1,7 @@
 import { Mark, mergeAttributes } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin } from '@tiptap/pm/state'
+import { structuralAppendBlocked } from './rteTypingFastPath'
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -112,7 +113,7 @@ export const Footnote = Mark.create({
     return [
       new Plugin({
         appendTransaction(transactions, _old, state) {
-          if (!transactions.some((tr) => tr.docChanged)) return null
+          if (structuralAppendBlocked(state, transactions, { unlessMark: 'footnote' })) return null
           if (transactions.some((tr) => tr.getMeta('footnoteRenumber'))) return null
           const seen = new Map<string, string>()
           const hits: Array<{ from: number; to: number; id: string; n: number; place: string; attrs: Record<string, unknown> }> = []

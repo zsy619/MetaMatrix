@@ -19,6 +19,8 @@ import {
 import { tableFormulaUpdates } from '../../../utils/rteTableFormulaOps'
 import { maskShouldDismiss } from '../../../utils/rteDialogMask'
 import { duplicateTableRow, equalizeTableColumns } from '../../../utils/rteTableLayout'
+import type { Transaction } from '@tiptap/pm/state'
+import { editorIsComposing, transactionsAreInlineOnly } from '../../../extensions/rteTypingFastPath'
 
 /** 表格插入、单元格操作与表格菜单。模板绑定名与原先一致。 */
 export function useTableOps(deps: {
@@ -90,18 +92,32 @@ const tableColSticky = ref(false)
 const tableFilterQuery = ref('')
 const tableFilterPos = ref<number | null>(null)
 
+/** 已经扫过且没有任何行筛选时，普通击键不再整篇找表格。 */
+let rowFilterAbsent = false
+
 function reapplyTableFilter(
   ed: Editor,
-  transaction: { mapping: { map: (pos: number, assoc?: number) => number } },
-  appended: ReadonlyArray<{ mapping: { map: (pos: number, assoc?: number) => number } }> = [],
+  transaction: Transaction,
+  appended: readonly Transaction[] = [],
 ) {
+  const batch = [transaction, ...appended]
+  if (editorIsComposing(ed.state)) return
+  const structural = batch.some((tr) => tr.docChanged) && !transactionsAreInlineOnly(batch)
+  if (structural) rowFilterAbsent = false
+  if (rowFilterAbsent && !structural) return
   if (!tableFilterQuery.value) {
+    let found = false
     ed.state.doc.descendants((node, pos) => {
       if (node.type.name !== 'table' || !node.attrs.rowFilter) return
       tableFilterQuery.value = String(node.attrs.rowFilter)
       tableFilterPos.value = pos
+      found = true
       return false
     })
+    if (!found) {
+      rowFilterAbsent = true
+      return
+    }
   }
   if (!tableFilterQuery.value || tableFilterPos.value == null) return
   const pos = mapTableFilterPos(tableFilterPos.value, [transaction, ...appended])

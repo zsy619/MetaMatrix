@@ -87,6 +87,17 @@ describe('表格公式自动重算', () => {
     expect(ed.getHTML()).toContain('>272<')
     expect(ed.getHTML()).toContain('data-formula="=SUM(A1:A2)"')
   })
+
+  it('表格前面的正文打字不会改掉公式结果', () => {
+    const ed = makeEditor(`<p>正文</p>${html}`)
+    focusCell(ed, 2, 1)
+    const loc = findSelectedCell(ed.state)
+    expect(applyCellInput(ed, loc!, '=SUM(A1:A2)').display).toBe('266')
+    ed.commands.setTextSelection(1)
+    ed.commands.insertContent('字')
+    expect(ed.getHTML()).toContain('>266<')
+    expect(ed.getHTML()).toContain('data-formula="=SUM(A1:A2)"')
+  })
 })
 
 function formulasOf(ed: Editor): string[] {

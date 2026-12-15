@@ -9,16 +9,63 @@
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { common, createLowlight } from 'lowlight'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { inlineEditHitsParent, transactionsAreInlineOnly } from './rteTypingFastPath'
 
 export const rteLowlight = createLowlight(common)
 
-const lineNumberKey = new PluginKey('rteCodeLineNumbers')
+const lineNumberKey = new PluginKey<DecorationSet>('rteCodeLineNumbers')
+const syntaxKey = new PluginKey<DecorationSet>('rteCodeSyntax')
 
-/** 行号装饰的缓存：同一个 doc 实例直接复用（见 decorations 里）。 */
-let cacheDoc: unknown = null
-let cacheSet: DecorationSet | null = null
+type HastNode = {
+  value?: string
+  properties?: { className?: string[] }
+  children?: HastNode[]
+}
+
+function flattenHighlight(nodes: HastNode[], className: string[] = []): Array<{ text: string; classes: string[] }> {
+  const out: Array<{ text: string; classes: string[] }> = []
+  for (const node of nodes) {
+    const classes = [...className, ...(node.properties?.className ?? [])]
+    if (node.children?.length) out.push(...flattenHighlight(node.children, classes))
+    else if (node.value) out.push({ text: node.value, classes })
+  }
+  return out
+}
+
+/** 只在代码块本身变化时整篇重算高亮。正文击键只平移已有装饰。 */
+function syntaxDecorations(doc: PMNode): DecorationSet {
+  const decorations: Decoration[] = []
+  const languages = rteLowlight.listLanguages()
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'codeBlock') return
+    const language = String(node.attrs.language || '')
+    const result = language && languages.includes(language)
+      ? rteLowlight.highlight(language, node.textContent)
+      : rteLowlight.highlightAuto(node.textContent)
+    const nodes = (result as { children?: HastNode[] }).children ?? []
+    let from = pos + 1
+    for (const piece of flattenHighlight(nodes)) {
+      const to = from + piece.text.length
+      if (piece.classes.length && to > from) {
+        decorations.push(Decoration.inline(from, to, { class: piece.classes.join(' ') }))
+      }
+      from = to
+    }
+    return false
+  })
+  return DecorationSet.create(doc, decorations)
+}
+
+function reuseOrRebuild(tr: Transaction, old: DecorationSet, nextDoc: PMNode, rebuild: (doc: PMNode) => DecorationSet): DecorationSet {
+  if (!tr.docChanged) return old
+  const inline = transactionsAreInlineOnly([tr])
+  if (inline && !inlineEditHitsParent([tr], ['codeBlock'])) {
+    return old.find().length === 0 ? old : old.map(tr.mapping, tr.doc)
+  }
+  return rebuild(nextDoc)
+}
 
 export function codeBlockLineCount(text: string): number {
   if (!text) return 1
@@ -84,20 +131,30 @@ export const RteCodeBlockLowlight = CodeBlockLowlight.extend({
   },
 
   addProseMirrorPlugins() {
-    const parent = this.parent?.() ?? []
     return [
-      ...parent,
       new Plugin({
-        key: lineNumberKey,
-        // 缓存上一次按 doc 算出的装饰。
+        key: syntaxKey,
+        state: {
+          init: (_config, state) => syntaxDecorations(state.doc),
+          apply: (tr, old, _prev, next) => reuseOrRebuild(tr, old, next.doc, syntaxDecorations),
+        },
         props: {
           decorations(state) {
-            // 按 doc 引用缓存：只改选区 / 加 meta 的事务不会换 doc 实例，
-            // 原先这里每次 state 变化都 doc.descendants 全篇扫一遍。
-            if (cacheDoc === state.doc && cacheSet) return cacheSet
-            cacheSet = DecorationSet.create(state.doc, lineNumberDecorations(state.doc))
-            cacheDoc = state.doc
-            return cacheSet
+            return syntaxKey.getState(state) || null
+          },
+        },
+      }),
+      new Plugin({
+        key: lineNumberKey,
+        state: {
+          init: (_config, state) => DecorationSet.create(state.doc, lineNumberDecorations(state.doc)),
+          apply(tr, old, _prev, next) {
+            return reuseOrRebuild(tr, old, next.doc, (doc) => DecorationSet.create(doc, lineNumberDecorations(doc)))
+          },
+        },
+        props: {
+          decorations(state) {
+            return lineNumberKey.getState(state) || null
           },
         },
       }),

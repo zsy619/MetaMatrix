@@ -303,13 +303,29 @@ export type CollabBlockLockOptions = {
 
 type BlockLockPluginState = {
   locks: BlockLockEntry[]
+  sig: string
+  decos: DecorationSet
+}
+
+function lockSignature(locks: BlockLockEntry[]): string {
+  let sig = ''
+  for (const lock of locks) {
+    sig += `${lock.clientId}|${lock.blockId}|${lock.userId ?? ''}|${lock.name ?? ''}|${lock.color ?? ''}|${lock.at ?? ''};`
+  }
+  return sig
 }
 
 export const blockLockPluginKey = new PluginKey<BlockLockPluginState>('collabBlockLock')
 
 /** 读插件自己的 state（EditorState 上按 PluginKey 的字符串键挂载）。 */
 function lockStateOf(state: EditorState): BlockLockPluginState {
-  return blockLockPluginKey.getState(state) ?? { locks: [] }
+  return (
+    blockLockPluginKey.getState(state) ?? {
+      locks: [],
+      sig: '',
+      decos: DecorationSet.create(state.doc, []),
+    }
+  )
 }
 
 function readLocks(opts: CollabBlockLockOptions): BlockLockEntry[] {
@@ -344,15 +360,24 @@ export function buildLockDecorations(doc: PmNode, locks: BlockLockEntry[]): Deco
  */
 export function collabBlockLockPlugin(opts: CollabBlockLockOptions): Plugin {
   const key = blockLockPluginKey
+  const snapshot = (doc: PmNode): BlockLockPluginState => {
+    const locks = readLocks(opts)
+    return { locks, sig: lockSignature(locks), decos: buildLockDecorations(doc, locks) }
+  }
   return new Plugin({
     key,
     state: {
-      init: (): BlockLockPluginState => ({ locks: readLocks(opts) }),
+      init: (_, state): BlockLockPluginState => snapshot(state.doc),
       apply(tr, prev): BlockLockPluginState {
         const meta = tr.getMeta(key) as { refresh?: boolean } | undefined
-        if (meta?.refresh) return { locks: readLocks(opts) }
-        if (!tr.docChanged) return prev
-        return { locks: readLocks(opts) }
+        if (!meta?.refresh && !tr.docChanged) return prev
+        if (!meta?.refresh) return { ...prev, decos: prev.decos.map(tr.mapping, tr.doc) }
+        const locks = readLocks(opts)
+        const sig = lockSignature(locks)
+        if (sig === prev.sig) {
+          return tr.docChanged ? { ...prev, decos: prev.decos.map(tr.mapping, tr.doc) } : prev
+        }
+        return { locks, sig, decos: buildLockDecorations(tr.doc, locks) }
       },
     },
     filterTransaction(tr: Transaction, state: EditorState): boolean {
@@ -369,18 +394,47 @@ export function collabBlockLockPlugin(opts: CollabBlockLockOptions): Plugin {
     },
     props: {
       decorations(state: EditorState): DecorationSet {
-        const locks = lockStateOf(state).locks
-        return buildLockDecorations(state.doc, locks)
+        return lockStateOf(state).decos
       },
     },
     view(editorView) {
+      let pending = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const dispatchRefresh = () => {
+        timer = null
+        if (editorView.isDestroyed) return
+        if (editorView.composing) {
+          pending = true
+          return
+        }
+        pending = false
+        const current = key.getState(editorView.state)
+        if (current && lockSignature(readLocks(opts)) === current.sig) return
+        editorView.dispatch(
+          editorView.state.tr.setMeta(key, { refresh: true }).setMeta('addToHistory', false),
+        )
+      }
       const onChange = () => {
-        editorView.dispatch(editorView.state.tr.setMeta(key, { refresh: true }))
+        if (editorView.isDestroyed) return
+        if (editorView.composing) {
+          pending = true
+          return
+        }
+        if (timer != null) return
+        timer = setTimeout(dispatchRefresh, 16)
+      }
+      const onCompositionEnd = () => {
+        if (!pending || editorView.isDestroyed) return
+        if (timer != null) clearTimeout(timer)
+        timer = setTimeout(dispatchRefresh, 50)
       }
       opts.awareness.on('change', onChange)
+      editorView.dom.addEventListener('compositionend', onCompositionEnd)
       return {
         destroy() {
+          if (timer != null) clearTimeout(timer)
           opts.awareness.off('change', onChange)
+          editorView.dom.removeEventListener('compositionend', onCompositionEnd)
         },
       }
     },

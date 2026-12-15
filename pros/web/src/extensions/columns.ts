@@ -1,6 +1,7 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { Fragment, NodeRange, type Node as PMNode } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, TextSelection, type Transaction } from '@tiptap/pm/state'
+import { structuralAppendBlocked } from './rteTypingFastPath'
 import { nodeAtSafe } from '../utils/rtePmSafe'
 
 export type ColumnCount = 2 | 3 | 4 | 5 | 6
@@ -597,7 +598,7 @@ export const Columns = Node.create({
     return [
       new Plugin({
         appendTransaction(transactions, _old, state) {
-          if (!transactions.some((tr) => tr.docChanged)) return null
+          if (structuralAppendBlocked(state, transactions)) return null
           const para = state.schema.nodes.paragraph
           if (!para) return null
           let tr = state.tr

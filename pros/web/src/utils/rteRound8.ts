@@ -26,6 +26,17 @@ export function docChromeDelay(nodeSize: number): number {
   return 900
 }
 
+/**
+ * 把正文 HTML 交给父级的等待时间。
+ * 连续击键会把计时拨回起点，停手后才序列化，避免打字途中 getHTML 卡住这一帧。
+ */
+export function htmlEmitDelay(nodeSize: number): number {
+  if (!Number.isFinite(nodeSize) || nodeSize < 12_000) return 180
+  if (nodeSize < 40_000) return 360
+  if (nodeSize < 80_000) return 640
+  return 1000
+}
+
 export function snapshotDue(
   previousSize: number,
   nextSize: number,

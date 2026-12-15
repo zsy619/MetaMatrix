@@ -1,6 +1,7 @@
 import Image from '@tiptap/extension-image'
 import { mergeAttributes } from '@tiptap/core'
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { inlineMaintenanceSkipped } from './rteTypingFastPath'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import { createImageDragPlugin } from './rteImageDrag'
@@ -540,12 +541,24 @@ function clearPixelVersusPreset(view: EditorView) {
   }
 }
 
+const imageSizePaintKey = new PluginKey<{ epoch: number }>('rteImageSizePaint')
+
 /** 拖拽写入像素宽高后，清掉百分比，避免松手又弹回预设。 */
 function createImageSizePlugin(): Plugin {
   return new Plugin({
+    key: imageSizePaintKey,
+    state: {
+      init: () => ({ epoch: 0 }),
+      apply(tr, prev, _old, state) {
+        if (tr.getMeta(IMAGE_SIZE_SYNC)) return prev
+        if (inlineMaintenanceSkipped(state, [tr], ['image'])) return prev
+        return { epoch: prev.epoch + 1 }
+      },
+    },
     appendTransaction(transactions, _old, state) {
-      if (!transactions.some((tr) => tr.docChanged)) return null
       if (transactions.some((tr) => tr.getMeta(IMAGE_SIZE_SYNC))) return null
+      // 像素宽高和百分比预设互相覆盖只发生在图片上。正文击键不扫整篇图。
+      if (inlineMaintenanceSkipped(state, transactions, ['image'])) return null
       const fixes: number[] = []
       state.doc.descendants((node, pos) => {
         if (node.type.name !== 'image') return
@@ -575,12 +588,14 @@ function createImageSizePlugin(): Plugin {
         changedRanges = null
       }
       queueMicrotask(reconcile)
+      let seen = 0
       return {
         update(view, prevState) {
-          // 正文没变（比如只改选区）时不用重画。
+          if (view.composing) return
+          const epoch = imageSizePaintKey.getState(view.state)?.epoch ?? 0
+          if (epoch === seen) return
+          seen = epoch
           if (view.state.doc === prevState.doc) return
-          // 从「旧 doc → 新 doc」的映射里取变更区间：
-          // 用 prevState 与新状态逐块比对代价太高，这里借助事务留下的映射信息。
           changedRanges = diffBlockRanges(prevState.doc, view.state.doc)
           queueMicrotask(reconcile)
         },

@@ -248,6 +248,17 @@ export type CollabRemoteSelectionOptions = {
 
 type RemoteSelectionPluginState = {
   selections: CollabRemoteSelection[]
+  /** 远端选区没变时跳过按块 id 重定位。 */
+  sig: string
+  decos: DecorationSet
+}
+
+function selectionSignature(list: CollabRemoteSelection[]): string {
+  let sig = ''
+  for (const sel of list) {
+    sig += `${sel.clientId}|${sel.anchor.blockId ?? ''}|${sel.anchor.offset ?? ''}|${sel.anchor.pos ?? ''}|${sel.head.blockId ?? ''}|${sel.head.offset ?? ''}|${sel.head.pos ?? ''}|${sel.color ?? ''}|${sel.name ?? ''};`
+  }
+  return sig
 }
 
 export const remoteSelectionPluginKey = new PluginKey<RemoteSelectionPluginState>(
@@ -256,7 +267,13 @@ export const remoteSelectionPluginKey = new PluginKey<RemoteSelectionPluginState
 
 /** 读插件自己的 state（EditorState 上按 PluginKey 的字符串键挂载）。 */
 function selectionStateOf(state: EditorState): RemoteSelectionPluginState {
-  return remoteSelectionPluginKey.getState(state) ?? { selections: [] }
+  return (
+    remoteSelectionPluginKey.getState(state) ?? {
+      selections: [],
+      sig: '',
+      decos: DecorationSet.create(state.doc, []),
+    }
+  )
 }
 
 /**
@@ -271,31 +288,80 @@ export function collabRemoteSelectionPlugin(opts: CollabRemoteSelectionOptions):
   const key = remoteSelectionPluginKey
   const read = (): CollabRemoteSelection[] =>
     opts.getSelections ? opts.getSelections() : remoteSelections(opts.awareness)
+  const snapshot = (doc: PmNode): RemoteSelectionPluginState => {
+    const selections = read()
+    return {
+      selections,
+      sig: selectionSignature(selections),
+      decos: buildRemoteSelectionDecorations(doc, selections),
+    }
+  }
   return new Plugin({
     key,
     state: {
-      init: (): RemoteSelectionPluginState => ({ selections: read() }),
+      init: (_, state): RemoteSelectionPluginState => snapshot(state.doc),
       apply(tr, prev): RemoteSelectionPluginState {
         const meta = tr.getMeta(key) as { refresh?: boolean } | undefined
-        if (meta?.refresh) return { selections: read() }
-        if (!tr.docChanged) return prev
-        return { selections: read() }
+        if (!meta?.refresh && !tr.docChanged) return prev
+        if (!meta?.refresh) {
+          return { ...prev, decos: prev.decos.map(tr.mapping, tr.doc) }
+        }
+        const selections = read()
+        const sig = selectionSignature(selections)
+        if (sig === prev.sig) {
+          return tr.docChanged ? { ...prev, decos: prev.decos.map(tr.mapping, tr.doc) } : prev
+        }
+        return {
+          selections,
+          sig,
+          decos: buildRemoteSelectionDecorations(tr.doc, selections),
+        }
       },
     },
     props: {
       decorations(state: EditorState): DecorationSet {
-        const selections = selectionStateOf(state).selections
-        return buildRemoteSelectionDecorations(state.doc, selections)
+        return selectionStateOf(state).decos
       },
     },
     view(editorView) {
+      let pending = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const dispatchRefresh = () => {
+        timer = null
+        if (editorView.isDestroyed) return
+        if (editorView.composing) {
+          pending = true
+          return
+        }
+        pending = false
+        const current = key.getState(editorView.state)
+        if (current && selectionSignature(read()) === current.sig) return
+        // 只刷新装饰，不进撤销，也不滚动，避免别人移动选区时把本地光标拽走。
+        editorView.dispatch(
+          editorView.state.tr.setMeta(key, { refresh: true }).setMeta('addToHistory', false),
+        )
+      }
       const onChange = () => {
-        editorView.dispatch(editorView.state.tr.setMeta(key, { refresh: true }))
+        if (editorView.isDestroyed) return
+        if (editorView.composing) {
+          pending = true
+          return
+        }
+        if (timer != null) return
+        timer = setTimeout(dispatchRefresh, 16)
+      }
+      const onCompositionEnd = () => {
+        if (!pending || editorView.isDestroyed) return
+        if (timer != null) clearTimeout(timer)
+        timer = setTimeout(dispatchRefresh, 50)
       }
       opts.awareness.on('change', onChange)
+      editorView.dom.addEventListener('compositionend', onCompositionEnd)
       return {
         destroy() {
+          if (timer != null) clearTimeout(timer)
           opts.awareness.off('change', onChange)
+          editorView.dom.removeEventListener('compositionend', onCompositionEnd)
         },
       }
     },

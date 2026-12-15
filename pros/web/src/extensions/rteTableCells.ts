@@ -2,6 +2,11 @@ import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
 import { mergeAttributes } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
+import {
+  compositionMutationBlocked,
+  inlineEditHitsParent,
+  transactionsAreInlineOnly,
+} from './rteTypingFastPath'
 import { editedRanges, formulaFollowTransaction, formulaRecalcTransaction, TABLE_FORMULA_RECALC, TABLE_STRUCTURE } from '../utils/rteTableFormulaOps'
 import { createPrintTableHeadPlugin } from '../utils/rtePrintTableHead'
 import { cellWidthStyle } from '../utils/rteTableWidth'
@@ -11,10 +16,17 @@ import { createTableCrosshairPlugin } from './rteTableCrosshair'
 export function createTableFormulaPlugin(): Plugin {
   return new Plugin({
     appendTransaction(transactions, oldState, state) {
+      if (compositionMutationBlocked(state, transactions)) return null
       if (!transactions.some((tr) => tr.docChanged)) return null
       if (transactions.some((tr) => tr.getMeta(TABLE_FORMULA_RECALC))) return null
       // 撤销和重做会把公式原文一并还原，不能再按结构改一遍。
       if (transactions.some((tr) => tr.getMeta('history$'))) return null
+      // 段落里打字不会改公式，不必把每张表都扫一遍。
+      // 格子里打字只重算结果；插行、删列才让公式地址跟着走。
+      if (transactionsAreInlineOnly(transactions)) {
+        if (!inlineEditHitsParent(transactions, ['table'])) return null
+        return formulaRecalcTransaction(state, editedRanges(transactions))
+      }
       if (transactions.some((tr) => tr.getMeta(TABLE_STRUCTURE))) {
         return formulaRecalcTransaction(state, [])
       }

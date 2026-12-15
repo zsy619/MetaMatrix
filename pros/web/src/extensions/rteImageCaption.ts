@@ -1,20 +1,40 @@
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
+import { inlineMaintenanceSkipped } from './rteTypingFastPath'
 import {
   applyMediaPlaceholder,
   placeholderKind,
   type MediaPlaceholderStatus,
 } from '../utils/mediaPlaceholder'
 
-const editingCaptions = new WeakMap<EditorView, Set<number>>()
+const captionPaintKey = new PluginKey<{ full: boolean }>('rteImageCaptionPaint')
+const editingHosts = new WeakMap<EditorView, Set<HTMLElement>>()
 
-function editingSet(view: EditorView): Set<number> {
-  let set = editingCaptions.get(view)
+function editingSet(view: EditorView): Set<HTMLElement> {
+  let set = editingHosts.get(view)
   if (!set) {
     set = new Set()
-    editingCaptions.set(view, set)
+    editingHosts.set(view, set)
   }
   return set
+}
+
+function imagePosAt(view: EditorView, host: HTMLElement): number | null {
+  try {
+    const pos = view.posAtDOM(host, 0)
+    const direct = view.state.doc.nodeAt(pos)
+    if (direct?.type.name === 'image') return pos
+    const before = Math.max(0, pos - 1)
+    const prev = view.state.doc.nodeAt(before)
+    if (prev?.type.name === 'image') return before
+    const $pos = view.state.doc.resolve(Math.min(pos, view.state.doc.content.size))
+    for (let depth = $pos.depth; depth > 0; depth -= 1) {
+      if ($pos.node(depth).type.name === 'image') return $pos.before(depth)
+    }
+  } catch {
+    return null
+  }
+  return null
 }
 
 /** 题注画在图片格子内部，不作为图片组行里的额外子节点。 */
@@ -52,15 +72,16 @@ function paintCaptions(view: EditorView) {
   markBrokenImages(view)
   const editing = editingSet(view)
   view.dom.querySelectorAll('.rte-image-caption-inline').forEach((node) => {
-    if (editing.has(Number((node as HTMLElement).dataset.pos))) return
+    const host = node.parentElement
+    if (host && editing.has(host)) return
     node.remove()
   })
   view.state.doc.descendants((node, pos) => {
-    if (node.type.name !== 'image' || editing.has(pos)) return
+    if (node.type.name !== 'image') return
     const text = String(node.attrs.caption || '').trim()
     if (!text) return
     const host = captionHost(view, pos)
-    if (!(host instanceof HTMLElement) || host.tagName === 'IMG') return
+    if (!(host instanceof HTMLElement) || host.tagName === 'IMG' || editing.has(host)) return
     const cap = document.createElement('div')
     cap.className = 'rte-image-caption rte-image-caption-inline'
     cap.dataset.pos = String(pos)
@@ -80,7 +101,7 @@ function paintCaptions(view: EditorView) {
       event.preventDefault()
       event.stopPropagation()
       cancel = false
-      editing.add(pos)
+      editing.add(host)
       cap.contentEditable = 'true'
       cap.focus()
     })
@@ -96,15 +117,16 @@ function paintCaptions(view: EditorView) {
     })
     cap.addEventListener('blur', () => {
       cap.contentEditable = 'false'
-      editing.delete(pos)
+      editing.delete(host)
       const next = (cap.textContent || '').trim()
-      const current = view.state.doc.nodeAt(pos)
+      const at = imagePosAt(view, host) ?? pos
+      const current = view.state.doc.nodeAt(at)
       if (cancel || !current || current.type.name !== 'image' || next === String(current.attrs.caption || '').trim()) {
         paintCaptions(view)
         return
       }
       view.dispatch(
-        view.state.tr.setNodeMarkup(pos, undefined, {
+        view.state.tr.setNodeMarkup(at, undefined, {
           ...current.attrs,
           caption: next || null,
         }),
@@ -116,11 +138,24 @@ function paintCaptions(view: EditorView) {
 
 export function createImageCaptionPlugin(): Plugin {
   return new Plugin({
+    key: captionPaintKey,
+    state: {
+      init: () => ({ full: true }),
+      apply(tr, _prev, _old, state) {
+        // 正文击键不重画题注。图片增删、改题注才重画。
+        if (inlineMaintenanceSkipped(state, [tr], ['image'])) return { full: false }
+        return { full: true }
+      },
+    },
     view(editorView) {
       const paint = () => paintCaptions(editorView)
       queueMicrotask(paint)
       return {
-        update: paint,
+        update(view) {
+          if (view.composing) return
+          if (!captionPaintKey.getState(view.state)?.full) return
+          paint()
+        },
         destroy() {
           editorView.dom.querySelectorAll('.rte-image-caption-inline').forEach((node) => node.remove())
         },

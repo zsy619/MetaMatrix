@@ -9,6 +9,7 @@ declare module '@tiptap/core' {
   }
 }
 import { Plugin } from '@tiptap/pm/state'
+import { structuralAppendBlocked } from './rteTypingFastPath'
 import {
   outlineFromPmDoc,
   sameOutline,
@@ -103,7 +104,7 @@ export const TocBlock = Node.create({
           },
         },
         appendTransaction(transactions, _old, state) {
-          if (!transactions.some((tr) => tr.docChanged)) return null
+          if (structuralAppendBlocked(state, transactions, { unlessParent: ['heading'] })) return null
           if (transactions.some((tr) => tr.getMeta('tocSync'))) return null
           const items = outlineFromPmDoc(state.doc)
           let tr = state.tr

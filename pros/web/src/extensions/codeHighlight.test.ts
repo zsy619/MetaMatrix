@@ -40,6 +40,7 @@ describe('代码块行号与换行', () => {
     expect(html).not.toContain('data-word-wrap')
     expect(ed.view.dom.querySelector('.rte-code-gutter')).toBeNull()
     expect(ed.getAttributes('codeBlock').language).toBe('javascript')
+    expect(ed.view.dom.querySelector('.hljs-keyword, .hljs-title, [class*="hljs-"]')).toBeTruthy()
   })
 
   it('打开后写入 HTML，行号按逻辑行，且不进文本', () => {

@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
+import { inlineMaintenanceSkipped } from '../extensions/rteTypingFastPath'
 
 const CAPTION_RENUMBER = 'captionRenumber'
 
@@ -53,8 +54,9 @@ export function renumberCaptionTransaction(state: EditorState): Transaction | nu
 export function createCaptionRenumberPlugin(): Plugin {
   return new Plugin({
     appendTransaction(transactions, _old, state) {
-      if (!transactions.some((tr) => tr.docChanged)) return null
       if (transactions.some((tr) => tr.getMeta(CAPTION_RENUMBER))) return null
+      // 正文打字不改题注编号。插图、删图、粘贴仍按出现顺序重排。
+      if (inlineMaintenanceSkipped(state, transactions, ['image'])) return null
       return renumberCaptionTransaction(state)
     },
   })

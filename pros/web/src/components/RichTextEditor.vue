@@ -73,7 +73,7 @@ import {
 import { PAGE_MARGIN_PRESETS } from '../utils/rtePageMargin'
 import { buildExportStats } from '../utils/rteExportStats'
 import { createWordStatsClient, type WordStatsExtra } from '../utils/rteWordStatsClient'
-import { focusDialogRoot, rememberDialogReturnFocus, restoreDialogReturnFocus } from '../utils/rteRound8'
+import { focusDialogRoot, htmlEmitDelay, rememberDialogReturnFocus, restoreDialogReturnFocus } from '../utils/rteRound8'
 import { normalizeLinkHref } from '../utils/rteLinkHref'
 import { detectVideoEmbed } from '../utils/rteVideoEmbed'
 import { detectPlatformLinkCard } from '../utils/rtePlatformLinkCard'
@@ -188,6 +188,7 @@ import { matchingFootnote } from '../extensions/footnote'
 import { TEXT_MENU_ITEMS, TEXT_TIDY_ACTIONS } from '../utils/rteTextTidy'
 import { applyTextTidy } from '../utils/rteTextPlay'
 import { countWordParts, countWords, extraWordParts, normalizeHtml, toEditorContent } from '../utils/rteContent'
+import { editorIsComposing } from '../extensions/rteTypingFastPath'
 import { reportHydration } from '../utils/rtePerfSession'
 import { createExternalContentGuard } from '../utils/rteExternalContent'
 import { getToken } from '../api/http'
@@ -1357,7 +1358,11 @@ let htmlEmitTimer: ReturnType<typeof setTimeout> | null = null
 const externalContentGuard = createExternalContentGuard()
 
 function scheduleHtmlEmit(
-  ed: { isDestroyed?: boolean; getHTML: () => string } | null | undefined,
+  ed: {
+    isDestroyed?: boolean
+    getHTML: () => string
+    state?: { doc?: { nodeSize?: number } }
+  } | null | undefined,
   immediate = false,
 ) {
   const flush = () => {
@@ -1384,8 +1389,9 @@ function scheduleHtmlEmit(
     flush()
     return
   }
-  if (htmlEmitTimer != null) return
-  htmlEmitTimer = setTimeout(flush, 160)
+  if (htmlEmitTimer != null) clearTimeout(htmlEmitTimer)
+  const nodeSize = ed?.state?.doc?.nodeSize ?? 0
+  htmlEmitTimer = setTimeout(flush, htmlEmitDelay(nodeSize))
 }
 
 function rteAuthor() {
@@ -1977,36 +1983,15 @@ const syncHint = computed(() => {
   return '尚未建档'
 })
 
-/** 纯文字符数（去空白更贴近中文「字数」） */
-const charCount = computed(() => {
-  const text = editor.value?.getText() ?? ''
-  return Array.from(text.replace(/\s/g, '')).length
-})
-
-const wordParts = computed(() => {
-  const parts = countWordParts(editor.value?.getText() ?? '')
-  let images = 0
-  const extras: string[] = []
-  editor.value?.state.doc.descendants((node) => {
-    if (node.type.name === 'image') {
-      images += 1
-      const caption = String(node.attrs.caption || node.attrs.title || '').trim()
-      const alt = String(node.attrs.alt || '').trim()
-      if (caption) extras.push(caption)
-      if (alt && alt !== caption) extras.push(alt)
-    } else if (node.type.name === 'statusChip') {
-      extras.push(String(node.attrs.label || ''))
-    } else if (node.type.name === 'progressBar') {
-      const label = String(node.attrs.label || '').trim()
-      if (label) extras.push(label)
-    } else if (node.type.name === 'codeBlock') {
-      const filename = String(node.attrs.filename || '').trim()
-      if (filename) extras.push(filename)
-    }
-  })
-  const extra = extraWordParts(extras)
-  return { cn: parts.cn + extra.cn, en: parts.en + extra.en, total: parts.total + extra.total, images }
-})
+/**
+ * 底栏字数。getText() 会序列化整篇，不能跟在每次击键后面做。
+ * 停手约 280ms 后由 scheduleDocExtraStats 写入。
+ */
+const liveCharCount = ref(0)
+const liveTableCount = ref(0)
+const liveWordParts = reactive({ cn: 0, en: 0, total: 0, images: 0 })
+const charCount = computed(() => liveCharCount.value)
+const wordParts = computed(() => liveWordParts)
 const wordCount = computed(() => wordParts.value.total)
 
 const selectionStats = computed(() => {
@@ -2047,56 +2032,96 @@ let wordStatsSeq = 0
 
 async function refreshDocExtraStats() {
   const ed = editor.value
-  if (!ed) return
+  if (!ed || ed.isDestroyed) return
+  if (editorIsComposing(ed.state)) return
   let paragraphs = 0
   let headings = 0
+  let images = 0
+  let tables = 0
+  const extras: string[] = []
   ed.state.doc.descendants((node) => {
     if (node.type.name === 'paragraph' && node.textContent.trim()) paragraphs += 1
-    if (node.type.name === 'heading') headings += 1
+    else if (node.type.name === 'heading') headings += 1
+    else if (node.type.name === 'table') tables += 1
+    else if (node.type.name === 'image') {
+      images += 1
+      const caption = String(node.attrs.caption || node.attrs.title || '').trim()
+      const alt = String(node.attrs.alt || '').trim()
+      if (caption) extras.push(caption)
+      if (alt && alt !== caption) extras.push(alt)
+    } else if (node.type.name === 'statusChip') {
+      extras.push(String(node.attrs.label || ''))
+    } else if (node.type.name === 'progressBar') {
+      const label = String(node.attrs.label || '').trim()
+      if (label) extras.push(label)
+    } else if (node.type.name === 'codeBlock') {
+      const filename = String(node.attrs.filename || '').trim()
+      if (filename) extras.push(filename)
+    }
   })
+  const text = ed.getText()
+  const parts = countWordParts(text)
+  const extra = extraWordParts(extras)
+  liveCharCount.value = Array.from(text.replace(/\s/g, '')).length
+  liveWordParts.cn = parts.cn + extra.cn
+  liveWordParts.en = parts.en + extra.en
+  liveWordParts.total = parts.total + extra.total
+  liveWordParts.images = images
+  liveTableCount.value = tables
   docExtraStatsState.paragraphs = paragraphs
   docExtraStatsState.headings = headings
   const mySeq = ++wordStatsSeq
-  const next = await wordStatsClient.request(ed.getText(), paragraphs, headings)
+  const next = await wordStatsClient.request(text, paragraphs, headings)
   if (mySeq !== wordStatsSeq) return
   Object.assign(docExtraStatsState, next)
+}
+
+/** 连续击键只保留最后一次统计，避免 getText 堵在输入这一帧。 */
+let docStatsTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleDocExtraStats(ed: { state: EditorState; isDestroyed?: boolean }) {
+  if (ed.isDestroyed) return
+  if (editorIsComposing(ed.state)) return
+  if (docStatsTimer != null) clearTimeout(docStatsTimer)
+  docStatsTimer = setTimeout(() => {
+    docStatsTimer = null
+    void refreshDocExtraStats()
+  }, 280)
 }
 
 const docExtraStats = computed(() => docExtraStatsState)
 
 watch(
   editor,
-  (ed) => {
+  (ed, _prev, onCleanup) => {
     if (!ed) return
-    ed.on('update', () => void refreshDocExtraStats())
+    const onUpdate = () => scheduleDocExtraStats(ed)
+    ed.on('update', onUpdate)
+    const onComposeEnd = () => scheduleDocExtraStats(ed)
+    ed.view?.dom?.addEventListener('compositionend', onComposeEnd)
+    onCleanup(() => {
+      ed.off('update', onUpdate)
+      if (!ed.isDestroyed) ed.view.dom.removeEventListener('compositionend', onComposeEnd)
+    })
     void refreshDocExtraStats()
   },
   { immediate: true },
 )
 
-onBeforeUnmount(() => wordStatsClient.dispose())
+onBeforeUnmount(() => {
+  if (docStatsTimer != null) clearTimeout(docStatsTimer)
+  wordStatsClient.dispose()
+})
 
 /**
  * 导出前的篇幅预估（导出菜单顶部那一行）。
  * 表格与图片都从文档树里数，和正文导出的是同一份内容，不会对不上。
  */
-const exportStats = computed(() => {
-  void editor.value?.state
-  const ed = editor.value
-  if (!ed) return buildExportStats({})
-  let images = 0
-  let tables = 0
-  ed.state.doc.descendants((node) => {
-    if (node.type.name === 'image') images += 1
-    if (node.type.name === 'table') tables += 1
-  })
-  return buildExportStats({
-    chars: charCount.value,
-    images,
-    tables,
-    paragraphs: docExtraStats.value.paragraphs,
-  })
-})
+const exportStats = computed(() => buildExportStats({
+  chars: charCount.value,
+  images: liveWordParts.images,
+  tables: liveTableCount.value,
+  paragraphs: docExtraStats.value.paragraphs,
+}))
 
 function chain() {
   return editor.value?.chain().focus()

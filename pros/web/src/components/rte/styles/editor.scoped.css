@@ -1307,6 +1307,11 @@
   outline: none;
   min-height: 48px;
   color: #1f2329;
+  caret-color: #3370ff;
+  /* 块增高时不把视口拽走，光标附近的滚动只跟着选区走。Safari 不支持 overflow-anchor，靠 scroll-margin 留出同样的提前量。 */
+  overflow-anchor: none;
+  scroll-margin-top: 96px;
+  scroll-margin-bottom: 128px;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", Arial, sans-serif;
   font-size: 16px;
   line-height: 26px;

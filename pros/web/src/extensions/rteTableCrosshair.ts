@@ -7,8 +7,14 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
 import type { ResolvedPos } from '@tiptap/pm/model'
 import { CellSelection, TableMap, cellAround } from '@tiptap/pm/tables'
+import { transactionsAreInlineOnly } from './rteTypingFastPath'
 
-export const tableCrosshairKey = new PluginKey<number | null>('rteTableCrosshair')
+type CrosshairState = {
+  hover: number | null
+  decos: DecorationSet
+}
+
+export const tableCrosshairKey = new PluginKey<CrosshairState>('rteTableCrosshair')
 
 function cellAt(state: EditorState, pos: number): ResolvedPos | null {
   const max = state.doc.content.size
@@ -100,27 +106,48 @@ function hoverFromEvent(view: { posAtDOM: (node: Node, offset: number) => number
   }
 }
 
+function sameCaretCell(prev: EditorState, next: EditorState): boolean {
+  return (caretCell(prev)?.pos ?? null) === (caretCell(next)?.pos ?? null)
+}
+
 export function createTableCrosshairPlugin(): Plugin {
-  return new Plugin<number | null>({
+  return new Plugin<CrosshairState>({
     key: tableCrosshairKey,
     state: {
-      init: () => null,
-      apply(tr: Transaction, prev: number | null) {
+      init: (_, state): CrosshairState => ({
+        hover: null,
+        decos: tableCrosshairDecorations(state, null),
+      }),
+      apply(tr: Transaction, prev: CrosshairState, oldState, newState): CrosshairState {
         const meta = tr.getMeta(tableCrosshairKey)
-        if (meta === 'clear') return null
-        if (typeof meta === 'number') return meta
-        if (prev == null || !tr.docChanged) return prev
-        const mapped = tr.mapping.map(prev, -1)
-        return mapped
+        let hover = prev.hover
+        let hoverChanged = false
+        if (meta === 'clear') {
+          hover = null
+          hoverChanged = prev.hover != null
+        } else if (typeof meta === 'number') {
+          hover = meta
+          hoverChanged = hover !== prev.hover
+        } else if (hover != null && tr.docChanged) {
+          const mapped = tr.mapping.map(hover, -1)
+          hoverChanged = mapped !== hover
+          hover = mapped
+        }
+        if (!hoverChanged && !tr.docChanged && sameCaretCell(oldState, newState)) return prev
+        // 格子里打字只平移已有十字，不重新建表地图。
+        if (!hoverChanged && tr.docChanged && transactionsAreInlineOnly([tr])) {
+          return { hover, decos: prev.decos.map(tr.mapping, newState.doc) }
+        }
+        return { hover, decos: tableCrosshairDecorations(newState, hover) }
       },
     },
     props: {
       decorations(state) {
-        return tableCrosshairDecorations(state, tableCrosshairKey.getState(state) ?? null)
+        return tableCrosshairKey.getState(state)?.decos ?? null
       },
       handleDOMEvents: {
         mousedown(view) {
-          if (tableCrosshairKey.getState(view.state) != null) {
+          if (tableCrosshairKey.getState(view.state)?.hover != null) {
             view.dispatch(view.state.tr.setMeta(tableCrosshairKey, 'clear'))
           }
           return false
@@ -129,14 +156,14 @@ export function createTableCrosshairPlugin(): Plugin {
           if (event.buttons) return false
           const next = hoverFromEvent(view, event)
           if (next == null) return false
-          const current = tableCrosshairKey.getState(view.state) ?? null
+          const current = tableCrosshairKey.getState(view.state)?.hover ?? null
           const value = next === 'clear' ? null : next
           if (value === current) return false
           view.dispatch(view.state.tr.setMeta(tableCrosshairKey, next === 'clear' ? 'clear' : next))
           return false
         },
         mouseleave(view) {
-          if (tableCrosshairKey.getState(view.state) != null) {
+          if (tableCrosshairKey.getState(view.state)?.hover != null) {
             view.dispatch(view.state.tr.setMeta(tableCrosshairKey, 'clear'))
           }
           return false
