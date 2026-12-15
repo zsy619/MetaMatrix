@@ -27,7 +27,8 @@ import {
 } from '../utils/libraryDelete'
 import { looksLikeHtml, escapeHtml } from '../utils/itemsHtml'
 import { normalizePublishScope, publishStorageKey, readPublishSettings } from '../utils/rtePublish'
-import { formulaTexIssue, renderKatex } from '../extensions/math'
+import { ensureFormulaTexIssue, formulaTexIssue, renderKatex } from '../extensions/math'
+import { ensureKatex, getKatex, onKatexReady } from '../extensions/katexLoader'
 import {
   collectFormIssues,
   duplicateFormNode,
@@ -6233,9 +6234,17 @@ const formulaError = ref('')
 const formulaPreviewExpanded = ref(false)
 const formulaTexareaRef = ref<HTMLTextAreaElement | null>(null)
 
+/** katex 到位后重算公式预览（面板打开期间才需要下载 katex）。 */
+const formulaKatexReady = ref(getKatex() != null)
+onKatexReady(() => {
+  formulaKatexReady.value = true
+})
+
 const formulaPreviewHtml = computed(() => {
   const tex = formulaTex.value.trim()
   if (!tex) return ''
+  // formulaKatexReady 参与依赖：katex 到位后强制重算，把 TeX 原文换成排版结果。
+  void formulaKatexReady.value
   return renderKatex(tex, formulaMode.value === 'display')
 })
 
@@ -6316,6 +6325,8 @@ function openFormulaDialog() {
   formulaDialogOpen.value = true
   moreOpen.value = false
   noteDialogOpened()
+  // 面板打开就预热 katex，避免首次预览空白。
+  void ensureKatex().catch(() => undefined)
 }
 
 function closeFormulaDialog() {
@@ -6405,11 +6416,12 @@ async function insertDateChip(kind: 'date' | 'remind' = 'date') {
   ed.chain().focus().insertDateChip({ iso, kind: 'date', label: '' }).run()
 }
 
-function confirmInsertFormula() {
+async function confirmInsertFormula() {
   const ed = editor.value
   if (!ed) return
   const tex = formulaTex.value.trim()
-  const issue = formulaTexIssue(tex)
+  // katex 可能尚未加载完（面板刚打开就点确认），先确保到位再校验语法。
+  const issue = getKatex() ? formulaTexIssue(tex) : await ensureFormulaTexIssue(tex)
   if (issue) {
     formulaError.value = issue
     return

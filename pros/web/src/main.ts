@@ -2,7 +2,8 @@ import { createApp } from 'vue'
 // Element Plus 组件改为按需自动引入（unplugin-vue-components + ElementPlusResolver），
 // 这里只保留全量样式表，避免程序化弹层（ElMessage / ElMessageBox）缺样式。
 import 'element-plus/dist/index.css'
-import 'katex/dist/katex.min.css'
+// katex 的 CSS 改为随 katex JS 一起懒加载（见 extensions/katexLoader.ts），
+// 没有公式的文档不需要这份样式表。
 import './styles/base.css'
 import './styles/ui.css'
 import './styles/enterprise.css'

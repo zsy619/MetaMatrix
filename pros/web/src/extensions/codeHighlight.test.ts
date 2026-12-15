@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
-import { RteCodeBlockLowlight, codeBlockLineCount } from './codeHighlight'
+import { RteCodeBlockLowlight, codeBlockLineCount, rteLowlight } from './codeHighlight'
+import { registerCodeLanguage } from './codeLanguages'
 
 let editor: Editor | undefined
 
@@ -33,13 +34,18 @@ function selectInside(ed: Editor) {
 }
 
 describe('代码块行号与换行', () => {
-  it('缺省不写行号和换行属性', () => {
+  it('缺省不写行号和换行属性', async () => {
     const ed = makeEditor(SAMPLE)
     const html = ed.getHTML()
     expect(html).not.toContain('data-line-numbers')
     expect(html).not.toContain('data-word-wrap')
     expect(ed.view.dom.querySelector('.rte-code-gutter')).toBeNull()
     expect(ed.getAttributes('codeBlock').language).toBe('javascript')
+    // 语言定义是懒加载的：刚建编辑器时只有 plaintext，语法包到位后才着色。
+    await registerCodeLanguage('javascript', (name, grammar) => {
+      rteLowlight.register({ [name]: grammar } as never)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(ed.view.dom.querySelector('.hljs-keyword, .hljs-title, [class*="hljs-"]')).toBeTruthy()
   })
 

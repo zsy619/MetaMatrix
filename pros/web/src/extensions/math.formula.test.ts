@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
-import { MathDisplay, MathInline, formulaTexIssue } from './math'
+import { MathDisplay, MathInline, ensureFormulaTexIssue, formulaTexIssue } from './math'
 
 let editor: Editor | undefined
 
@@ -13,8 +13,16 @@ afterEach(() => {
 })
 
 describe('公式确认', () => {
-  it('不完整的 TeX 会说明原因，合法公式没有错误', () => {
+  it('不完整的 TeX 会说明原因，合法公式没有错误', async () => {
     expect(formulaTexIssue('')).toMatch(/请输入/)
+    // katex 未加载时同步版本放行；异步版本会先加载再判定。
+    expect(await ensureFormulaTexIssue('')).toMatch(/请输入/)
+    expect(await ensureFormulaTexIssue('\\frac{')).toBeTruthy()
+    expect(await ensureFormulaTexIssue('E=mc^2')).toBeNull()
+  })
+
+  it('katex 加载后同步校验也能给出结论', async () => {
+    await ensureFormulaTexIssue('E=mc^2')
     expect(formulaTexIssue('\\frac{')).toBeTruthy()
     expect(formulaTexIssue('E=mc^2')).toBeNull()
   })

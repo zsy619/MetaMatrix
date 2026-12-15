@@ -57,6 +57,28 @@ const PROSEMIRROR_DEDUPE = [
   'prosemirror-tables',
 ]
 
+/**
+ * highlight.js 也必须去重。
+ * `lowlight` 依赖 `highlight.js@~11.11`（npm 装在 node_modules/lowlight/node_modules/ 下），
+ * 而项目顶层又有 `highlight.js@^11.12`，再加上 @tiptap/extension-code-block-lowlight
+ * 直接 import 'highlight.js/lib/core' —— 结果编辑器 chunk 里打进了**两份** hljs core
+ * （各约 76 KB 源码）。
+ *
+ * 语法定义（languages/*）都是 `(hljs) => Grammar` 的纯函数，跨版本注册安全；
+ * 但 core 必须只有一份，否则 newInstance() 出来的注册表互不可见。
+ */
+const HIGHLIGHT_DEDUPE = ['highlight.js']
+
+/**
+ * katex 也去重。
+ * mermaid 11 依赖 katex@0.16，项目顶层是 katex@0.19 —— 两份各约 250 KB。
+ * mermaid 是动态 import 的（只在真正渲染流程图时才下载），所以它的 katex 不在首屏关键路径，
+ * 但两份共存确实浪费磁盘与缓存。
+ * 去重后 mermaid 会用 0.19：renderToString / render 的调用方式在 0.16→0.19 之间没有变化，
+ * 但**渲染结果可能有细微差异**（0.17 起调整过若干宏与错误提示），需实机验证流程图里的公式。
+ */
+const KATEX_DEDUPE = ['katex']
+
 export default defineConfig({
   plugins: [
     vue(),
@@ -72,7 +94,7 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    dedupe: [...PROSEMIRROR_DEDUPE, '@tiptap/pm', '@tiptap/core'],
+    dedupe: [...PROSEMIRROR_DEDUPE, ...HIGHLIGHT_DEDUPE, ...KATEX_DEDUPE, '@tiptap/pm', '@tiptap/core'],
     alias: [
       // echarts-gl 内部 import 'echarts/lib/echarts'，必须与应用侧的 'echarts/core'
       // 指向同一个模块实例，否则会拿到两套 core（地图注册、扩展注册互不可见）。
@@ -100,6 +122,17 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, ''),
+      },
+    },
+  },
+  // `vite preview` 跑生产包时也需要把 /api 转到后端，否则生产包页面拿不到数据。
+  preview: {
+    port: 4180,
     proxy: {
       '/api': {
         target: 'http://localhost:3000',
