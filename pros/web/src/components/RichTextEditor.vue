@@ -92,6 +92,7 @@ import { createAdvancedParagraphTools } from './rte/toolbarGroups/advancedParagr
 import { createBlockTools } from './rte/toolbarGroups/blockTools'
 import { createPagePrintTools } from './rte/toolbarGroups/pagePrintTools'
 import { createImageTools } from './rte/toolbarGroups/imageTools'
+import { createImageAppearanceTools } from './rte/toolbarGroups/imageAppearanceTools'
 import type { RteToolbarTool as ToolItem } from './rte/toolbarToolTypes'
 import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, LINE_HEIGHT_OPTIONS } from './rte/rteFontOptions'
 import { zoomToolTitle } from '../utils/rteToolbarOptimize'
@@ -6832,42 +6833,17 @@ const allTools = computed((): ToolItem[] => {
     }),
     { key: 'spoiler', label: '揭晓', title: '把选中文字收成揭晓文字', icon: '眼', iconComp: ic('eye'), run: toggleSpoiler },
     { key: 'dropCap', label: '首字', title: '把段落第一个字放大下沉', icon: 'A', iconComp: ic('dropCap'), run: toggleDropCap },
-    {
-      key: 'imageRadius',
-      label: '圆角',
-      title: '给选中图片加圆角',
-      icon: '圆',
-      iconComp: ic('image'),
-      kind: 'presetMenu',
-      presetOptions: IMAGE_RADIUS_PRESETS.map((opt) => ({ id: opt.value, label: opt.label })),
-      applyPreset: (id: string) => setImageBorderRadius(id),
-      currentPreset: () => currentImageAttr('borderRadius'),
-      disabled: () => !isImageNodeSelected(),
-    },
-    {
-      key: 'imageShadow',
-      label: '阴影',
-      title: '给选中图片加阴影',
-      icon: '影',
-      iconComp: ic('image'),
-      kind: 'presetMenu',
-      presetOptions: IMAGE_SHADOW_PRESETS.map((opt) => ({ id: opt.value, label: opt.label })),
-      applyPreset: (id: string) => setImageBoxShadow(id),
-      currentPreset: () => currentImageAttr('boxShadow'),
-      disabled: () => !isImageNodeSelected(),
-    },
-    {
-      key: 'imageBorder',
-      label: '边框',
-      title: '给选中图片加边框',
-      icon: '框',
-      iconComp: ic('image'),
-      kind: 'presetMenu',
-      presetOptions: IMAGE_BORDER_PRESETS.map((opt) => ({ id: opt.value, label: opt.label })),
-      applyPreset: (id: string) => setImageBorderStyle(id),
-      currentPreset: () => currentImageAttr('borderStyle'),
-      disabled: () => !isImageNodeSelected(),
-    },
+    ...createImageAppearanceTools({
+      icon: ic,
+      radiusPresets: IMAGE_RADIUS_PRESETS,
+      shadowPresets: IMAGE_SHADOW_PRESETS,
+      borderPresets: IMAGE_BORDER_PRESETS,
+      isImageNodeSelected,
+      currentImageAttr,
+      setImageBorderRadius,
+      setImageBoxShadow,
+      setImageBorderStyle,
+    }),
     { key: 'video', label: '视频', title: '插入本地或网络视频', icon: '▶', iconComp: ic('video'), run: insertVideo },
     {
       key: 'link',
