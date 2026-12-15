@@ -37,7 +37,6 @@ import {
 } from '../extensions/forms'
 import { toolbarIconMap, chartGroupIcon, IconTableRows, IconTableCols } from './rteToolbarIcons'
 import { NARROW_LAYOUT_MEDIA_QUERY, resolveToolbarLayout } from '../utils/rteNarrowLayout'
-import { RTE_CODE_LANGUAGES } from '../extensions/codeHighlight'
 import 'highlight.js/styles/github.css'
 import {
   RTE_DOC_TEMPLATES,
@@ -274,6 +273,7 @@ import {
 import { useImageTools } from './rte/composables/useImageTools'
 import { useDocChrome } from './rte/composables/useDocChrome'
 import { useOutlineMenu } from './rte/composables/useOutlineMenu'
+import { useCodeBlockTools } from '../extensions/useCodeBlockTools'
 import { useRteExtensions } from './rte/composables/useRteExtensions'
 import { useRteCommandLayer } from './rte/composables/useRteCommandLayer'
 import RteCommandPalette from './rte/RteCommandPalette.vue'
@@ -5100,45 +5100,7 @@ function toggleCodeBlock() {
   chain()?.toggleCodeBlock().run()
 }
 
-/** 代码块语言（lowlight）；仅在 codeBlock 内有效 */
-const CODE_LANG_OPTIONS: Array<{ label: string; value: string }> = [
-  { label: '纯文本', value: 'plaintext' },
-  { label: 'JavaScript', value: 'javascript' },
-  { label: 'TypeScript', value: 'typescript' },
-  { label: 'JSON', value: 'json' },
-  { label: 'HTML', value: 'xml' },
-  { label: 'CSS', value: 'css' },
-  { label: 'Python', value: 'python' },
-  { label: 'Java', value: 'java' },
-  { label: 'Go', value: 'go' },
-  { label: 'Rust', value: 'rust' },
-  { label: 'SQL', value: 'sql' },
-  { label: 'Bash', value: 'bash' },
-  { label: 'Markdown', value: 'markdown' },
-  { label: 'C', value: 'c' },
-  { label: 'C++', value: 'cpp' },
-].filter((o) => o.value === 'plaintext' || RTE_CODE_LANGUAGES.includes(o.value))
-
-function currentCodeLanguage(): string {
-  const ed = editor.value
-  if (!ed || !ed.isActive('codeBlock')) return ''
-  const lang = ed.getAttributes('codeBlock')?.language
-  return typeof lang === 'string' && lang ? lang : 'plaintext'
-}
-
-function setCodeLanguage(lang: string) {
-  const ed = editor.value
-  if (!ed || !ed.isActive('codeBlock')) return
-  const next = lang || 'plaintext'
-  ed.chain().focus().updateAttributes('codeBlock', { language: next }).run()
-}
-
-function currentCodeFilename(): string {
-  const ed = editor.value
-  if (!ed || !ed.isActive('codeBlock')) return ''
-  const name = ed.getAttributes('codeBlock')?.filename
-  return typeof name === 'string' ? name : ''
-}
+/** —— 代码块工具（已搬到 extensions/useCodeBlockTools.ts）—— */
 
 function applyGlossaryLinks() {
   const ed = editor.value
@@ -5152,66 +5114,6 @@ function applyGlossaryLinks() {
   }
   ed.commands.setContent(next, { emitUpdate: true })
   ElMessage.success(`已给 ${terms.length} 个术语加上链接`)
-}
-
-function setCodeFilename(name: string) {
-  const ed = editor.value
-  if (!ed || !ed.isActive('codeBlock')) return
-  ed.chain().focus().updateAttributes('codeBlock', { filename: name.trim().slice(0, 80) }).run()
-}
-
-const codeBlockUiTick = ref(0)
-
-function codeBlockFlag(name: 'lineNumbers' | 'wordWrap'): boolean {
-  void codeBlockUiTick.value
-  const ed = editor.value
-  if (!ed || !ed.isActive('codeBlock')) return false
-  return ed.getAttributes('codeBlock')?.[name] === true
-}
-
-function toggleCodeBlockFlag(name: 'lineNumbers' | 'wordWrap') {
-  const ed = editor.value
-  if (!ed || !ed.isActive('codeBlock')) {
-    ElMessage.warning('请先将光标放在代码块内')
-    return
-  }
-  const next = !codeBlockFlag(name)
-  ed.chain().focus().updateAttributes('codeBlock', { [name]: next }).run()
-  codeBlockUiTick.value += 1
-  const label = name === 'lineNumbers' ? '行号' : '自动换行'
-  announceRte(next ? `已打开代码${label}` : `已关闭代码${label}`)
-}
-
-const codeLangOpen = ref(false)
-
-function codeLanguageLabel(lang: string): string {
-  const hit = CODE_LANG_OPTIONS.find((o) => o.value === lang)
-  return hit?.label || lang || '纯文本'
-}
-
-function applyCodeLanguage(lang: string) {
-  setCodeLanguage(lang)
-  codeLangOpen.value = false
-  announceRte(`代码语言：${codeLanguageLabel(lang)}`)
-}
-
-async function copyActiveCodeBlock() {
-  const ed = editor.value
-  if (!ed || !ed.isActive('codeBlock')) {
-    ElMessage.warning('请先将光标放在代码块内')
-    return
-  }
-  const { $from } = ed.state.selection
-  let depth = $from.depth
-  while (depth > 0 && $from.node(depth).type.name !== 'codeBlock') depth -= 1
-  const node = depth > 0 ? $from.node(depth) : null
-  const text = node?.textContent ?? ''
-  try {
-    await navigator.clipboard.writeText(text)
-    ElMessage.success('已复制代码')
-  } catch {
-    ElMessage.error('复制失败，请检查剪贴板权限')
-  }
 }
 
 /** —— 插入表单控件 —— */
@@ -7220,6 +7122,23 @@ function announceRte(msg: string) {
   rteAriaStatus.value = msg
 }
 
+/** —— 代码块工具（已搬到 extensions/useCodeBlockTools.ts）—— */
+const {
+  CODE_LANG_OPTIONS,
+  codeLangOpen,
+  currentCodeLanguage,
+  setCodeLanguage,
+  currentCodeFilename,
+  setCodeFilename,
+  codeBlockFlag,
+  toggleCodeBlockFlag,
+  codeLanguageLabel,
+  applyCodeLanguage,
+  copyActiveCodeBlock,
+} = useCodeBlockTools({
+  editor,
+  announceRte,
+})
 
 function currentHighlightLabel(): string {
   return highlightColorLabel(currentHighlightColor())
