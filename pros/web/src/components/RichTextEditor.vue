@@ -27,8 +27,6 @@ import {
 } from '../utils/libraryDelete'
 import { looksLikeHtml, escapeHtml } from '../utils/itemsHtml'
 import { normalizePublishScope, publishStorageKey, readPublishSettings } from '../utils/rtePublish'
-import { ensureFormulaTexIssue, formulaTexIssue, renderKatex } from '../extensions/math'
-import { ensureKatex, getKatex, onKatexReady } from '../extensions/katexLoader'
 import {
   collectFormIssues,
   duplicateFormNode,
@@ -271,6 +269,7 @@ import { useImageTools } from './rte/composables/useImageTools'
 import { useDocChrome } from './rte/composables/useDocChrome'
 import { useOutlineMenu } from './rte/composables/useOutlineMenu'
 import { useLinkDialog } from './rte/composables/useLinkDialog'
+import { useFormulaDialog } from './rte/composables/useFormulaDialog'
 import { useCodeBlockTools } from '../extensions/useCodeBlockTools'
 import { useRteExtensions } from './rte/composables/useRteExtensions'
 import { useRteCommandLayer } from './rte/composables/useRteCommandLayer'
@@ -1375,8 +1374,9 @@ const editor = useRteExtensions({
     return armed
   },
   initialEditorContent,
-  insertFormula,
-  openFormulaFromChip,
+  // 这两个现在是 useFormulaDialog 的 const 导出（不提升），依赖对象里要用闭包避免 TDZ。
+  insertFormula: () => insertFormula(),
+  openFormulaFromChip: (el: HTMLElement) => openFormulaFromChip(el),
   // 这里是依赖对象，早于 useLinkDialog 的声明，用闭包包一层避免 TDZ。
   openLinkDialog: () => openLinkDialog(),
   onEditorLinkClick: (href: string) => {
@@ -5773,113 +5773,6 @@ void imageFileInputRef
 void videoFileInputRef
 void audioFileInputRef
 
-const FORMULA_SYMBOL_GROUPS: { title: string; items: { label: string; tex: string }[] }[] = [
-  {
-    title: '希腊字母',
-    items: [
-      { label: 'α', tex: '\\alpha' },
-      { label: 'β', tex: '\\beta' },
-      { label: 'γ', tex: '\\gamma' },
-      { label: 'δ', tex: '\\delta' },
-      { label: 'Δ', tex: '\\Delta' },
-      { label: 'θ', tex: '\\theta' },
-      { label: 'λ', tex: '\\lambda' },
-      { label: 'μ', tex: '\\mu' },
-      { label: 'π', tex: '\\pi' },
-      { label: 'σ', tex: '\\sigma' },
-      { label: 'φ', tex: '\\phi' },
-      { label: 'ω', tex: '\\omega' },
-      { label: 'Ω', tex: '\\Omega' },
-      { label: 'Σ', tex: '\\Sigma' },
-    ],
-  },
-  {
-    title: '运算',
-    items: [
-      { label: '±', tex: '\\pm' },
-      { label: '×', tex: '\\times' },
-      { label: '÷', tex: '\\div' },
-      { label: '·', tex: '\\cdot' },
-      { label: '∑', tex: '\\sum' },
-      { label: '∏', tex: '\\prod' },
-      { label: '∫', tex: '\\int' },
-      { label: '∞', tex: '\\infty' },
-      { label: '∂', tex: '\\partial' },
-    ],
-  },
-  {
-    title: '关系',
-    items: [
-      { label: '=', tex: '=' },
-      { label: '≠', tex: '\\neq' },
-      { label: '≈', tex: '\\approx' },
-      { label: '≤', tex: '\\leq' },
-      { label: '≥', tex: '\\geq' },
-      { label: '∈', tex: '\\in' },
-      { label: '⊂', tex: '\\subset' },
-      { label: '⊆', tex: '\\subseteq' },
-      { label: '∝', tex: '\\propto' },
-    ],
-  },
-  {
-    title: '结构',
-    items: [
-      { label: '√', tex: '\\sqrt{}' },
-      { label: '∛', tex: '\\sqrt[3]{}' },
-      { label: '( )', tex: '\\left(\\right)' },
-      { label: '[ ]', tex: '\\left[\\right]' },
-      { label: '{ }', tex: '\\left\\{\\right\\}' },
-      { label: 'x²', tex: '^{2}' },
-      { label: 'xₙ', tex: '_{n}' },
-      { label: 'x̄', tex: '\\bar{x}' },
-      { label: 'â', tex: '\\hat{a}' },
-      { label: '分数', tex: '\\frac{a}{b}' },
-    ],
-  },
-  {
-    title: '箭头',
-    items: [
-      { label: '→', tex: '\\rightarrow' },
-      { label: '←', tex: '\\leftarrow' },
-      { label: '⇒', tex: '\\Rightarrow' },
-      { label: '⇔', tex: '\\Leftrightarrow' },
-      { label: '↦', tex: '\\mapsto' },
-      { label: '↑', tex: '\\uparrow' },
-      { label: '↓', tex: '\\downarrow' },
-    ],
-  },
-]
-
-type FormulaMode = 'inline' | 'display'
-const formulaDialogOpen = ref(false)
-const formulaMode = ref<FormulaMode>('inline')
-const formulaTex = ref('')
-const formulaBaseline = ref('')
-const formulaError = ref('')
-const formulaPreviewExpanded = ref(false)
-const formulaTexareaRef = ref<HTMLTextAreaElement | null>(null)
-
-/** katex 到位后重算公式预览（面板打开期间才需要下载 katex）。 */
-const formulaKatexReady = ref(getKatex() != null)
-onKatexReady(() => {
-  formulaKatexReady.value = true
-})
-
-const formulaPreviewHtml = computed(() => {
-  const tex = formulaTex.value.trim()
-  if (!tex) return ''
-  // formulaKatexReady 参与依赖：katex 到位后强制重算，把 TeX 原文换成排版结果。
-  void formulaKatexReady.value
-  return renderKatex(tex, formulaMode.value === 'display')
-})
-
-function resetFormulaDialog() {
-  formulaMode.value = 'inline'
-  formulaTex.value = ''
-  formulaBaseline.value = ''
-  formulaError.value = ''
-  formulaPreviewExpanded.value = false
-}
 
 function focusOpenDialog() {
   nextTick(() => {
@@ -5900,6 +5793,33 @@ function noteDialogClosed() {
     restoreDialogReturnFocus(() => editor.value?.commands.focus())
   })
 }
+
+/** —— 插入公式（已搬到 rte/composables/useFormulaDialog.ts）—— */
+const {
+  FORMULA_SYMBOL_GROUPS,
+  formulaDialogOpen,
+  formulaMode,
+  formulaTex,
+  formulaError,
+  formulaPreviewExpanded,
+  formulaTexareaRef,
+  formulaPreviewHtml,
+  closeFormulaDialog,
+  onFormulaMask,
+  setFormulaMode,
+  insertFormulaSymbol,
+  insertFormula,
+  openFormulaFromChip,
+  confirmInsertFormula,
+} = useFormulaDialog({
+  editor,
+  noteDialogOpened,
+  noteDialogClosed,
+  closeMore: () => {
+    moreOpen.value = false
+  },
+  maskShouldDismiss,
+})
 
 useOverlayStack({
   askOpen: () => askOpen,
@@ -5945,83 +5865,6 @@ useOverlayStack({
   closePageSetup: () => closePageSetup(),
 })
 
-function openFormulaDialog() {
-  resetFormulaDialog()
-  formulaDialogOpen.value = true
-  moreOpen.value = false
-  noteDialogOpened()
-  // 面板打开就预热 katex，避免首次预览空白。
-  void ensureKatex().catch(() => undefined)
-}
-
-function closeFormulaDialog() {
-  formulaDialogOpen.value = false
-  resetFormulaDialog()
-  noteDialogClosed()
-}
-
-function onFormulaMask() {
-  const dirty = formulaTex.value.trim() !== formulaBaseline.value.trim()
-  if (!maskShouldDismiss({ dirty, filePickActive: false })) return
-  closeFormulaDialog()
-}
-
-function setFormulaMode(mode: FormulaMode) {
-  formulaMode.value = mode
-}
-
-function insertFormulaSymbol(tex: string) {
-  const el = formulaTexareaRef.value
-  const cur = formulaTex.value
-  if (!el) {
-    formulaTex.value = cur + tex
-    return
-  }
-  const start = el.selectionStart ?? cur.length
-  const end = el.selectionEnd ?? cur.length
-  formulaTex.value = cur.slice(0, start) + tex + cur.slice(end)
-  requestAnimationFrame(() => {
-    el.focus()
-    const caret = start + tex.length
-    // 若插入带 {}，尽量把光标放进第一个括号内
-    const brace = tex.indexOf('{')
-    if (brace >= 0) {
-      const pos = start + brace + 1
-      el.setSelectionRange(pos, pos)
-    } else {
-      el.setSelectionRange(caret, caret)
-    }
-  })
-}
-
-function insertFormula() {
-  openFormulaDialog()
-}
-
-function openFormulaFromChip(el: HTMLElement) {
-  const ed = editor.value
-  if (!ed) return
-  const display =
-    el.getAttribute('data-type') === 'math-display' || el.classList.contains('rte-math-display')
-  const tex = el.getAttribute('data-tex') || ''
-  try {
-    const pos = ed.view.posAtDOM(el, 0)
-    const node = ed.state.doc.nodeAt(pos)
-    if (node && (node.type.name === 'mathInline' || node.type.name === 'mathDisplay')) {
-      ed.view.dispatch(ed.state.tr.setSelection(NodeSelection.create(ed.state.doc, pos)))
-    }
-  } catch {
-    /* 点在公式渲染节点内部时仍打开编辑 */
-  }
-  formulaMode.value = display ? 'display' : 'inline'
-  formulaTex.value = tex
-  formulaBaseline.value = tex.trim()
-  formulaError.value = ''
-  formulaPreviewExpanded.value = false
-  formulaDialogOpen.value = true
-  noteDialogOpened()
-}
-
 async function insertDateChip(kind: 'date' | 'remind' = 'date') {
   const ed = editor.value
   if (!ed) return
@@ -6039,38 +5882,6 @@ async function insertDateChip(kind: 'date' | 'remind' = 'date') {
     return
   }
   ed.chain().focus().insertDateChip({ iso, kind: 'date', label: '' }).run()
-}
-
-async function confirmInsertFormula() {
-  const ed = editor.value
-  if (!ed) return
-  const tex = formulaTex.value.trim()
-  // katex 可能尚未加载完（面板刚打开就点确认），先确保到位再校验语法。
-  const issue = getKatex() ? formulaTexIssue(tex) : await ensureFormulaTexIssue(tex)
-  if (issue) {
-    formulaError.value = issue
-    return
-  }
-  formulaError.value = ''
-  const selected = ed.state.selection
-  const node = selected instanceof NodeSelection ? selected.node : null
-  const want = formulaMode.value === 'display' ? 'mathDisplay' : 'mathInline'
-  let ok = false
-  if (node && (node.type.name === 'mathInline' || node.type.name === 'mathDisplay')) {
-    ok =
-      node.type.name === want
-        ? ed.chain().focus().updateAttributes(node.type.name, { tex }).run()
-        : ed.chain().focus().insertContent({ type: want, attrs: { tex } }).run()
-  } else if (formulaMode.value === 'display') {
-    ok = ed.chain().focus().insertMathDisplay({ tex }).run()
-  } else {
-    ok = ed.chain().focus().insertMathInline({ tex }).run()
-  }
-  if (!ok) {
-    formulaError.value = '无法写入公式，请把光标放回正文后再试'
-    return
-  }
-  closeFormulaDialog()
 }
 
 const NOTE_TYPES = [
