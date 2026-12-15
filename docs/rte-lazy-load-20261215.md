@@ -141,6 +141,8 @@ const BaseEmbedView = defineAsyncComponent(() => import('.../BaseEmbedView.vue')
 | :--- | ---: | ---: |
 | `data-node-view-wrapper` 数量 | 0 | **1** |
 | 内嵌表格 `.rte-base-embed__table` | **不存在** | **存在** |
+| 表格行数 × 列数 | — | **4 行 × 17 列** |
+| 节点视图高度 | 115 px（静态占位） | **436 px**（真实表格） |
 | pageerror | 有 | **无** |
 | 编辑器 chunk | 1,541.60 kB | 1,545.08 kB（**+3.5 kB**） |
 
@@ -150,6 +152,13 @@ const BaseEmbedView = defineAsyncComponent(() => import('.../BaseEmbedView.vue')
 **防回归**：新增 `src/extensions/vueNodeView.test.ts`，
 含一条守卫用例 —— 扫 `src/extensions/` 下所有带 `addNodeView` 的文件，
 只要有人再用 `defineAsyncComponent(` 做节点视图就红。
+
+> [!NOTE]
+> 用 `vite preview`（4180 端口）做浏览器验证时，内嵌表格接口会 **403**：
+> 后端 `CORS_ORIGINS` 白名单里有 `localhost:5173` 但没有 `localhost:4180`，
+> 带 `Origin` 头的请求被拒。**这是预览环境的端口问题，不是产品 bug** ——
+> 同一个请求在 5173（开发服务器）上返回 200，表格正常渲染（4 行 × 17 列）。
+> 排查类似「预览包里数据不出来」时，先看是不是 CORS 白名单没覆盖那个端口。
 
 ## 五、这一轮**没做**的事（拆包方向）
 
