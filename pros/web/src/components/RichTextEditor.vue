@@ -150,7 +150,6 @@ import {
 import { QUOTE_STYLE_OPTIONS, type QuoteStyle } from '../extensions/rteBlockquote'
 import { collectCrossRefTargets } from '../extensions/crossRef'
 import { deepOptimizeDocument, type OptimizeAction, type OptimizeReportLine } from '../utils/rteDeepOptimize'
-import { cascadeHeadingAt, moveHeadingAt } from '../utils/rteHeadingSection'
 import { syncPrintTableHeads } from '../utils/rtePrintTableHead'
 import { printPageSideCss } from '../utils/rtePageChrome'
 import { setGroupLayout } from '../extensions/imageGroupOps'
@@ -274,6 +273,7 @@ import {
 } from './rte/selectionFormat'
 import { useImageTools } from './rte/composables/useImageTools'
 import { useDocChrome } from './rte/composables/useDocChrome'
+import { useOutlineMenu } from './rte/composables/useOutlineMenu'
 import { useRteExtensions } from './rte/composables/useRteExtensions'
 import { useRteCommandLayer } from './rte/composables/useRteCommandLayer'
 import RteCommandPalette from './rte/RteCommandPalette.vue'
@@ -589,93 +589,7 @@ async function resolveBaseEmbed(nodeId: string) {
 }
 
 /** —— 大纲右键菜单 —— */
-const outlineMenuOpen = ref(false)
-const outlineMenuIndex = ref(-1)
-const outlineMenuStyle = ref<Record<string, string>>({ position: 'fixed', left: '0px', top: '0px' })
-
-/** 点别处时收起大纲右键菜单 */
-function onDocPointerDownOutlineMenu(event: PointerEvent) {
-  if (!outlineMenuOpen.value) return
-  const t = event.target as HTMLElement | null
-  if (t?.closest?.('.rte-outline-item')) return
-  if (t?.closest?.('.rte-outline-menu')) return
-  closeOutlineMenu()
-}
-
-function openOutlineMenu(index: number, event: MouseEvent) {
-  outlineMenuIndex.value = index
-  outlineMenuOpen.value = true
-  outlineMenuStyle.value = {
-    position: 'fixed',
-    left: `${Math.max(8, event.clientX)}px`,
-    top: `${Math.max(8, event.clientY)}px`,
-  }
-}
-
-function closeOutlineMenu() {
-  outlineMenuOpen.value = false
-  outlineMenuIndex.value = -1
-}
-
-/** 大纲里当前右键的那一项 */
-function outlineMenuItem() {
-  const idx = outlineMenuIndex.value
-  if (idx < 0) return null
-  return outlineHeadings.value[idx] || null
-}
-
-function outlineMenuJump() {
-  const item = outlineMenuItem()
-  closeOutlineMenu()
-  if (item) jumpToOutlineHeading(item)
-}
-
-function outlineMenuCascade(delta: 1 | -1) {
-  const item = outlineMenuItem()
-  closeOutlineMenu()
-  const ed = editor.value
-  if (!item || !ed) return
-  if (!cascadeHeadingAt(ed, item.pos, delta)) ElMessage.info('这一级不能再调')
-}
-
-function outlineMenuMove(dir: -1 | 1) {
-  const item = outlineMenuItem()
-  closeOutlineMenu()
-  const ed = editor.value
-  if (!item || !ed) return
-  if (!moveHeadingAt(ed, item.pos, dir)) {
-    ElMessage.info(dir < 0 ? '这一节已经在最上面' : '这一节已经在最下面')
-  }
-}
-
-async function outlineMenuCopyTitle() {
-  const item = outlineMenuItem()
-  closeOutlineMenu()
-  if (!item) return
-  try {
-    await navigator.clipboard.writeText(item.text)
-    ElMessage.success('已复制标题')
-  } catch {
-    ElMessage.error('复制失败，请手动复制')
-  }
-}
-
-async function outlineMenuCopyLink() {
-  const item = outlineMenuItem()
-  closeOutlineMenu()
-  if (!item) return
-  const docId = document_id.value || ''
-  const panel = props.panelId || ''
-  const href = `#/canvas/${encodeURIComponent(docId)}${
-    panel ? `?panel=${encodeURIComponent(panel)}` : ''
-  }#${encodeURIComponent(item.text)}`
-  try {
-    await navigator.clipboard.writeText(href)
-    ElMessage.success('已复制标题链接')
-  } catch {
-    ElMessage.error('复制失败，请手动复制')
-  }
-}
+/* 已搬到 rte/composables/useOutlineMenu.ts（见下方 useOutlineMenu 调用）。 */
 
 /** —— 页面设置面板（页面大小 / 页边距 / 页眉 / 页脚 / 页码） —— */
 const pageSetupOpen = ref(false)
@@ -2426,6 +2340,32 @@ const {
       return
     }
     documentStore.setPanelRevisions(panelId, revisions)
+  },
+})
+
+/** —— 大纲右键菜单（已搬到 rte/composables/useOutlineMenu.ts）—— */
+const {
+  outlineMenuOpen,
+  outlineMenuIndex,
+  outlineMenuStyle,
+  onDocPointerDownOutlineMenu,
+  openOutlineMenu,
+  closeOutlineMenu,
+  outlineMenuJump,
+  outlineMenuMove,
+  outlineMenuCascade,
+  outlineMenuCopyTitle,
+  outlineMenuCopyLink,
+} = useOutlineMenu({
+  editor,
+  outlineHeadings,
+  jumpToOutlineHeading,
+  buildHeadingLink: (item) => {
+    const docId = document_id.value || ''
+    const panel = props.panelId || ''
+    return `#/canvas/${encodeURIComponent(docId)}${
+      panel ? `?panel=${encodeURIComponent(panel)}` : ''
+    }#${encodeURIComponent(item.text)}`
   },
 })
 
