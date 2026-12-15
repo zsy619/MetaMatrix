@@ -1,19 +1,26 @@
 import { Node, mergeAttributes } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import type { NodeViewProps } from '@tiptap/vue-3'
-import { defineAsyncComponent, type Component } from 'vue'
+import type { Component } from 'vue'
+import BaseEmbedView from '../components/rte/baseEmbed/BaseEmbedView.vue'
 
 /**
- * 内嵌 Base 视图改成**异步组件**。
+ * 内嵌 Base 视图。
  *
- * 它经 `BaseFieldCell` 拉起整套字段渲染（文本/数字/日期/公式/关联…），
- * 是编辑器 chunk 里最重的一块；而绝大多数文档**根本没有** baseEmbed 块。
- * 静态 import 会让每篇文档都先付这份解析成本，
- * 异步之后只有真正渲染该块时才加载。
+ * ⚠️ 这里**必须静态 import**，不能用 `defineAsyncComponent`。
+ *
+ * 原因：`VueNodeViewRenderer` 在 tiptap 侧是**同步**读 DOM 的 ——
+ * 它在 `VueRenderer` 首次 `render()` 之后立刻取 `renderer.element`，
+ * 并断言这个元素带 `data-node-view-wrapper` 属性。
+ * 异步组件首次渲染只会产出一个空注释节点（`<!---->`），
+ * `element` 为 null，于是 tiptap 抛
+ * `Please use the NodeViewWrapper component for your node view.`，
+ * 整个 baseEmbed 块退化成 spec 里的静态占位卡片（没有表格、没有刷新按钮）。
+ *
+ * 曾经的写法（`defineAsyncComponent(() => import(...))`）是为了给编辑器 chunk 减重，
+ * 但它把节点视图整个废掉了 —— 减重不能以功能失效为代价。
+ * 本块现在改为**静态引入**，代价是编辑器 chunk 变大（见 docs/rte-lazy-load-20261215.md）。
  */
-const BaseEmbedView = defineAsyncComponent(
-  () => import('../components/rte/baseEmbed/BaseEmbedView.vue'),
-)
 
 /**
  * 文档内嵌多维表格视图块（Base Embed）。

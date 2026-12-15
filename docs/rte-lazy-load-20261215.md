@@ -115,6 +115,42 @@
 > `renderToString` / `render` 的调用方式没有变化，但 0.17 起调整过若干宏与错误提示，
 > **流程图里带公式的渲染结果可能有细微差异**。这一条已在浏览器里实机验证（见第六节）。
 
+### 顺带修掉的一个真 bug：baseEmbed 节点视图整个失效
+
+上一轮记录过一条 pageerror：
+`Please use the NodeViewWrapper component for your node view.`
+
+本轮追到了根因，并确认它**不是噪声** —— 文档里的内嵌多维表格块
+**当时根本没渲染出表格**，只剩一张静态占位卡片。
+
+**根因**：`extensions/baseEmbed.ts` 把视图写成了
+
+```ts
+const BaseEmbedView = defineAsyncComponent(() => import('.../BaseEmbedView.vue'))
+```
+
+而 `VueNodeViewRenderer` 在 tiptap 侧是**同步**读 DOM 的：
+它在 `VueRenderer` 首次 `render()` 之后立刻取 `renderer.element`，
+并断言这个元素带 `data-node-view-wrapper` 属性。
+异步组件首次渲染只产出一个空注释节点（`<!---->`），
+`element` 为 null → tiptap 抛错 → 整块退化成 spec 里的静态占位。
+
+**修复**：改回静态 import。
+
+| | 修复前 | 修复后 |
+| :--- | ---: | ---: |
+| `data-node-view-wrapper` 数量 | 0 | **1** |
+| 内嵌表格 `.rte-base-embed__table` | **不存在** | **存在** |
+| pageerror | 有 | **无** |
+| 编辑器 chunk | 1,541.60 kB | 1,545.08 kB（**+3.5 kB**） |
+
+代价只有 **+3.5 kB**（源码 12.4 KB，压缩后 3.5 KB），
+换回的是一整个可用的内嵌表格视图。**减重不能以功能失效为代价。**
+
+**防回归**：新增 `src/extensions/vueNodeView.test.ts`，
+含一条守卫用例 —— 扫 `src/extensions/` 下所有带 `addNodeView` 的文件，
+只要有人再用 `defineAsyncComponent(` 做节点视图就红。
+
 ## 五、这一轮**没做**的事（拆包方向）
 
 - **没有拆自己的 100 个扩展**。附五已经算过：应用自己的扩展只占 520 KB（27%），
@@ -232,7 +268,9 @@ katex 资源（应为空）: []
 
 其中 `Please use the NodeViewWrapper component for your node view.` 这条 pageerror
 **在基线构建上也一模一样**（用 `git stash` 重建基线包跑同一脚本对比，错误集合完全相同），
-是既有问题（`baseEmbed` / `rteUnknownBlock` 两个 Vue 节点视图），**不是本轮引入的**。
+说明它是**既有**问题，不是本轮引入的。
+但追到根因后发现它**不是无害的噪声** —— 内嵌多维表格块当时根本没渲染出表格，
+已在本轮修掉（见第五节）。
 
 ## 七、击键延迟实测（顺带做的「丝滑」验证）
 
