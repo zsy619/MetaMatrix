@@ -93,6 +93,7 @@ import { createBlockTools } from './rte/toolbarGroups/blockTools'
 import { createPagePrintTools } from './rte/toolbarGroups/pagePrintTools'
 import { createImageTools } from './rte/toolbarGroups/imageTools'
 import { createImageAppearanceTools } from './rte/toolbarGroups/imageAppearanceTools'
+import { createLinkTools } from './rte/toolbarGroups/linkTools'
 import type { RteToolbarTool as ToolItem } from './rte/toolbarToolTypes'
 import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, LINE_HEIGHT_OPTIONS } from './rte/rteFontOptions'
 import { zoomToolTitle } from '../utils/rteToolbarOptimize'
@@ -6845,25 +6846,13 @@ const allTools = computed((): ToolItem[] => {
       setImageBorderStyle,
     }),
     { key: 'video', label: '视频', title: '插入本地或网络视频', icon: '▶', iconComp: ic('video'), run: insertVideo },
-    {
-      key: 'link',
-      label: '链接',
-      title: '插入或编辑链接 (Ctrl/⌘+K)',
-      icon: '🔗',
-      iconComp: ic('link'),
-      active: () => isActive('link'),
-      run: insertLink,
-    },
-    {
-      key: 'linkButton',
-      label: '按钮',
-      title: '插入打开链接的按钮',
-      icon: '钮',
-      iconComp: ic('linkButton'),
-      kind: 'linkButton',
-      active: () => linkButtonOpen.value || isActive('linkButton'),
-      run: () => { void insertLinkButton('blue') },
-    },
+    ...createLinkTools({
+      icon: ic,
+      isActive,
+      insertLink,
+      linkButtonOpen: () => linkButtonOpen.value,
+      insertLinkButton,
+    }),
     { key: 'formula', label: '公式', title: '插入数学公式', icon: 'Σ', iconComp: ic('formula'), run: insertFormula },
     // —— 图表：一级分类各一个下拉（基础 / 统计 / 关系 / 层级 / 地理 / 金融 / 坐标系 / 组件 / 3D·GL）——
     ...CHART_GROUPS.map((group) => ({
