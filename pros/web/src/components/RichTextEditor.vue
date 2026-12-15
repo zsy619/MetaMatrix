@@ -91,6 +91,7 @@ import { createAlignmentListTools } from './rte/toolbarGroups/alignmentListTools
 import { createAdvancedParagraphTools } from './rte/toolbarGroups/advancedParagraphTools'
 import { createBlockTools } from './rte/toolbarGroups/blockTools'
 import { createPagePrintTools } from './rte/toolbarGroups/pagePrintTools'
+import { createImageTools } from './rte/toolbarGroups/imageTools'
 import type { RteToolbarTool as ToolItem } from './rte/toolbarToolTypes'
 import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, LINE_HEIGHT_OPTIONS } from './rte/rteFontOptions'
 import { zoomToolTitle } from '../utils/rteToolbarOptimize'
@@ -6822,10 +6823,13 @@ const allTools = computed((): ToolItem[] => {
     }),
     { key: 'div-block', label: '', icon: '', kind: 'divider' },
     // —— 插入 ——
-    { key: 'image', label: '图片', title: '插入图片，也可直接粘贴', icon: '🖼', iconComp: ic('image'), run: insertImage },
-    { key: 'imageLayout', label: '排法', title: '图片居中、居左、居右或环绕', icon: '▢', iconComp: ic('image'), kind: 'imageLayout', active: () => isImageNodeSelected() },
-    { key: 'imageReplace', label: '换图', title: '替换选中图片，保留题注和裁剪', icon: '↻', iconComp: ic('image'), run: () => void replaceImageByUrl(), disabled: () => !isImageNodeSelected() },
-    { key: 'imageAlt', label: '替代文本', title: '给选中图片写替代文本', icon: 'Alt', iconComp: ic('image'), run: () => void promptImageAlt(), disabled: () => !isImageNodeSelected() },
+    ...createImageTools({
+      icon: ic,
+      insertImage,
+      isImageNodeSelected,
+      replaceImageByUrl,
+      promptImageAlt,
+    }),
     { key: 'spoiler', label: '揭晓', title: '把选中文字收成揭晓文字', icon: '眼', iconComp: ic('eye'), run: toggleSpoiler },
     { key: 'dropCap', label: '首字', title: '把段落第一个字放大下沉', icon: 'A', iconComp: ic('dropCap'), run: toggleDropCap },
     {
