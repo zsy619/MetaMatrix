@@ -81,6 +81,17 @@ import {
 import { type CalloutVariant } from '../extensions/callout'
 import { markdownInlineEnabled, setMarkdownInlineEnabled } from '../extensions/rteInlineMarkdown'
 import { useRteScrollMemory } from './rte/composables/useRteScrollMemory'
+import { useRecentFontSizes } from './rte/composables/useRecentFontSizes'
+import { useColorMenuState } from './rte/composables/useColorMenuState'
+import { createEditToolbarTools } from './rte/toolbarGroups/editTools'
+import { createTextFormatToolbarTools } from './rte/toolbarGroups/textFormatTools'
+import { createParagraphSpacingTools } from './rte/toolbarGroups/paragraphSpacingTools'
+import { createFontColorToolbarTools } from './rte/toolbarGroups/fontColorTools'
+import { createAlignmentListTools } from './rte/toolbarGroups/alignmentListTools'
+import { createAdvancedParagraphTools } from './rte/toolbarGroups/advancedParagraphTools'
+import type { RteToolbarTool as ToolItem } from './rte/toolbarToolTypes'
+import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, LINE_HEIGHT_OPTIONS } from './rte/rteFontOptions'
+import { zoomToolTitle } from '../utils/rteToolbarOptimize'
 import { MERMAID_TEMPLATES, mermaidTemplate } from '../extensions/mermaidFlow'
 import {
   BLOCK_MENU,
@@ -238,7 +249,6 @@ import {
   bumpToolbarUndoEpoch,
   COMPACT_PRIMARY_KEY_SET,
 } from '../utils/rteToolbarGroups'
-import { fontSizeCaption, pushRecentValue, recentOptions, zoomToolTitle } from '../utils/rteToolbarOptimize'
 import { useFindReplace } from './rte/composables/useFindReplace'
 import { useExport } from './rte/composables/useExport'
 import { useImport } from './rte/composables/useImport'
@@ -4717,68 +4727,6 @@ function toggleTableZebra() {
  * 字号对齐 Word：先中文字号，再磅值。
  * 五号=10.5 磅、小四=12 磅，和 Word 字号表一致。
  */
-const FONT_SIZE_OPTIONS: Array<{ label: string; value: string }> = [
-  { label: '默认', value: '' },
-  { label: '初号', value: '42pt' },
-  { label: '小初', value: '36pt' },
-  { label: '一号', value: '26pt' },
-  { label: '小一', value: '24pt' },
-  { label: '二号', value: '22pt' },
-  { label: '小二', value: '18pt' },
-  { label: '三号', value: '16pt' },
-  { label: '小三', value: '15pt' },
-  { label: '四号', value: '14pt' },
-  { label: '小四', value: '12pt' },
-  { label: '五号', value: '10.5pt' },
-  { label: '小五', value: '9pt' },
-  { label: '六号', value: '7.5pt' },
-  { label: '小六', value: '6.5pt' },
-  { label: '七号', value: '5.5pt' },
-  { label: '八号', value: '5pt' },
-  { label: '5', value: '5pt' },
-  { label: '5.5', value: '5.5pt' },
-  { label: '6.5', value: '6.5pt' },
-  { label: '7.5', value: '7.5pt' },
-  { label: '8', value: '8pt' },
-  { label: '9', value: '9pt' },
-  { label: '10', value: '10pt' },
-  { label: '10.5', value: '10.5pt' },
-  { label: '11', value: '11pt' },
-  { label: '12', value: '12pt' },
-  { label: '14', value: '14pt' },
-  { label: '16', value: '16pt' },
-  { label: '18', value: '18pt' },
-  { label: '20', value: '20pt' },
-  { label: '22', value: '22pt' },
-  { label: '24', value: '24pt' },
-  { label: '26', value: '26pt' },
-  { label: '28', value: '28pt' },
-  { label: '36', value: '36pt' },
-  { label: '48', value: '48pt' },
-  { label: '72', value: '72pt' },
-]
-const FONT_FAMILY_OPTIONS: Array<{ label: string; value: string }> = [
-  { label: '默认字体', value: '' },
-  { label: '系统默认', value: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' },
-  { label: '苹方 / 微软雅黑', value: '"PingFang SC", "Microsoft YaHei", sans-serif' },
-  { label: '宋体', value: '"Songti SC", SimSun, serif' },
-  { label: '黑体', value: '"Heiti SC", SimHei, sans-serif' },
-  { label: '楷体', value: '"Kaiti SC", KaiTi, serif' },
-  { label: '仿宋', value: '"STFangsong", FangSong, serif' },
-  { label: '等宽', value: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' },
-  { label: '衬线', value: 'Georgia, "Times New Roman", serif' },
-  { label: 'Arial', value: 'Arial, Helvetica, sans-serif' },
-]
-const LINE_HEIGHT_OPTIONS: Array<{ label: string; value: string }> = [
-  { label: '默认行高', value: '' },
-  { label: '单倍行距', value: '1' },
-  { label: '1.15 倍', value: '1.15' },
-  { label: '1.5 倍', value: '1.5' },
-  { label: '1.75 倍', value: '1.75' },
-  { label: '双倍行距', value: '2' },
-  { label: '2.5 倍', value: '2.5' },
-  { label: '三倍行距', value: '3' },
-]
 
 function currentFontSize(): string {
   const v = editor.value?.getAttributes('textStyle')?.fontSize
@@ -4792,31 +4740,13 @@ function currentLineHeight(): string {
   const v = editor.value?.getAttributes('textStyle')?.lineHeight
   return typeof v === 'string' ? v : ''
 }
-const RECENT_FONT_KEY = 'rte-recent-font-sizes'
-function readRecentFontSizes(): string[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(RECENT_FONT_KEY) || '[]')
-    return Array.isArray(raw) ? raw.filter((item) => typeof item === 'string').slice(0, 5) : []
-  } catch {
-    return []
-  }
-}
-const recentFontSizes = ref<string[]>(readRecentFontSizes())
-const fontSizeButtonLabel = computed(() => fontSizeCaption(currentFontSize(), FONT_SIZE_OPTIONS))
-const recentFontSizeOptions = computed(() => recentOptions(FONT_SIZE_OPTIONS, recentFontSizes.value))
+const { fontSizeButtonLabel, recentFontSizeOptions, rememberFontSize } = useRecentFontSizes(currentFontSize)
 const toolbarQuery = ref('')
 
 function applyFontSize(size: string) {
   // 复用选区格式封装：跨段落选区时选区内所有段落一起生效
   applyFontSizeToSelection(editor.value, size)
-  if (size.trim()) {
-    recentFontSizes.value = pushRecentValue(recentFontSizes.value, size.trim(), 5)
-    try {
-      localStorage.setItem(RECENT_FONT_KEY, JSON.stringify(recentFontSizes.value))
-    } catch {
-      /* 隐私模式 */
-    }
-  }
+  rememberFontSize(size)
   fontSizeOpen.value = false
   moreFontSizeOpen.value = false
   moreOpen.value = false
@@ -6231,10 +6161,18 @@ const moreOpen = ref(false)
  */
 const moreChartGroupKey = ref('')
 bindAskMore(askMoreCloser, moreOpen)
-const colorOpen = ref(false)
-const highlightOpen = ref(false)
-const moreColorOpen = ref(false)
-const moreHighlightOpen = ref(false)
+const {
+  colorOpen,
+  highlightOpen,
+  moreColorOpen,
+  moreHighlightOpen,
+  customColorOpen,
+  customColorHex,
+  customHighlightOpen,
+  customHighlightHex,
+  highlightHoverLabel,
+  colorHoverLabel,
+} = useColorMenuState()
 const alignOpen = ref(false)
 const fontSizeOpen = ref(false)
 const fontFamilyOpen = ref(false)
@@ -6365,14 +6303,6 @@ function onToolMenuLeave(event: MouseEvent, key: string, close: () => void) {
   }
   keepToolMenuLeave(event, key, close)
 }
-const customColorOpen = ref(false)
-const customColorHex = ref('#165dff')
-
-
-const customHighlightOpen = ref(false)
-const customHighlightHex = ref('#FFF3BF')
-const highlightHoverLabel = ref('')
-const colorHoverLabel = ref('')
 const rteAriaStatus = ref('')
 
 function announceRte(msg: string) {
@@ -6796,21 +6726,6 @@ function toggleToolbarRows() {
   toolbarRowsOpen.value = !toolbarRowsOpen.value
 }
 
-type ToolItem = {
-  disabled?: () => boolean
-  key: string
-  label: string
-  /** 悬停完整说明；缺省用 label */
-  title?: string
-  icon: string
-  iconComp?: Component
-  kind?: 'heading' | 'list' | 'more' | 'btn' | 'color' | 'highlight' | 'align' | 'fontSize' | 'fontFamily' | 'lineHeight' | 'import' | 'export' | 'table' | 'attach' | 'form' | 'template' | 'code' | 'divider' | 'emoji' | 'specialChars' | 'columns' | 'spacing' | 'wordStats' | 'callout' | 'shortcuts' | 'hr' | 'blockOps' | 'insertDate' | 'pasteFormat' | 'caseTransform' | 'zoom' | 'viewExtras' | 'paraStyle' | 'listStyle' | 'linkButton' | 'echarts' | 'echartsGroup' | 'imageLayout' | 'textTidy' | 'presetMenu' | 'paperGroup' | 'editorBorder'
-  currentPreset?: () => string
-  presetOptions?: { id: string; label: string }[]
-  applyPreset?: (id: string) => void
-  active?: () => boolean
-  run?: () => void
-}
 
 function toolIcon(key: string): Component | undefined {
   return toolbarIconMap[key]
@@ -6826,209 +6741,66 @@ const allTools = computed((): ToolItem[] => {
    * 目录已按产品要求移除，勿恢复。分组靠发丝竖线；换行靠 flex-wrap。
    */
   return [
-    // —— 编辑 ——
-    {
-      key: 'undo',
-      label: '撤销',
-      title: editor.value?.can().undo() ? '撤销 (Ctrl/⌘+Z)' : '没有可撤销的操作',
-      icon: '↶',
-      iconComp: ic('undo'),
-      run: undo,
-      disabled: () => !(editor.value?.can().undo() ?? false),
-    },
-    {
-      key: 'redo',
-      label: '重做',
-      title: editor.value?.can().redo() ? '重做 (Ctrl/⌘+Shift+Z)' : '没有可重做的操作',
-      icon: '↷',
-      iconComp: ic('redo'),
-      run: redo,
-      disabled: () => !(editor.value?.can().redo() ?? false),
-    },
-    {
-      key: 'clear',
-      label: '清除格式',
-      title: '清除选中文字的加粗、颜色等格式',
-      icon: '⌫',
-      iconComp: ic('clear'),
-      run: clearFormat,
-    },
-    {
-      key: 'find',
-      label: '查找',
-      title: findDialogOpen.value ? '查找与替换已打开 (Ctrl/⌘+F)' : '查找与替换 (Ctrl/⌘+F)',
-      icon: '🔍',
-      iconComp: ic('find'),
-      active: () => findDialogOpen.value,
-      run: openFindDialog,
-    },
-    {
-      key: 'formatPainter',
-      label: formatPainter.value?.sticky ? '连刷' : formatPainter.value ? '刷中' : '格式刷',
-      title: formatPainter.value?.sticky
-        ? '格式刷连续使用中，按 Esc 退出'
-        : formatPainter.value
-          ? '格式刷已启用，按 Esc 退出'
-          : '格式刷（单击一次，双击连续，Esc 退出）',
-      icon: '🖌',
-      iconComp: ic('formatPainter'),
-      active: () => formatPainterArmed.value,
-      run: toggleFormatPainter,
-    },
-    {
-      key: 'pastePlain',
-      label: '纯文本',
-      title: pastePlainTextMode.value ? '纯文本粘贴已开启，再点一次恢复' : '粘贴为纯文本，再点一次关闭',
-      icon: 'TXT',
-      iconComp: ic('pastePlain'),
-      active: () => pastePlainTextMode.value,
-      run: togglePastePlain,
-    },
-    { key: 'div-ops', label: '', icon: '', kind: 'divider' },
+    ...createEditToolbarTools({
+      icon: ic,
+      canUndo: () => editor.value?.can().undo() ?? false,
+      canRedo: () => editor.value?.can().redo() ?? false,
+      findOpen: () => findDialogOpen.value,
+      formatPainter: () => formatPainter.value,
+      formatPainterArmed: () => formatPainterArmed.value,
+      pastePlainTextMode: () => pastePlainTextMode.value,
+      undo,
+      redo,
+      clearFormat,
+      openFindDialog,
+      toggleFormatPainter,
+      togglePastePlain,
+    }),
     // —— 字体与颜色 / 段落与列表 ——
     { key: 'heading', label: '段落', title: '段落样式：正文、标题或引用', icon: 'H▾', iconComp: ic('heading'), kind: 'heading', active: () => isActive('heading') || isActive('blockquote') },
-    {
-      key: 'bold',
-      label: '加粗',
-      title: '加粗 (Ctrl/⌘+B)',
-      icon: 'B',
-      iconComp: ic('bold'),
-      active: () => isActive('bold'),
-      run: toggleBold,
-    },
-    {
-      key: 'italic',
-      label: '斜体',
-      title: '斜体 (Ctrl/⌘+I)',
-      icon: 'I',
-      iconComp: ic('italic'),
-      active: () => isActive('italic'),
-      run: toggleItalic,
-    },
-    {
-      key: 'underline',
-      label: '下划线',
-      title: '下划线 (Ctrl/⌘+U)',
-      icon: 'U',
-      iconComp: ic('underline'),
-      active: () => isActive('underline'),
-      run: toggleUnderline,
-    },
-    {
-      key: 'strike',
-      label: '删除线',
-      title: '删除线 (Ctrl/⌘+Shift+X)',
-      icon: 'S̶',
-      iconComp: ic('strike'),
-      active: () => isActive('strike'),
-      run: toggleStrike,
-    },
-    {
-      key: 'subscript',
-      label: '下标',
-      title: '下标 (Ctrl/⌘+,)',
-      icon: 'x₂',
-      iconComp: ic('subscript'),
-      active: () => isActive('subscript'),
-      run: toggleSubscript,
-    },
-    {
-      key: 'superscript',
-      label: '上标',
-      title: '上标 (Ctrl/⌘+.)',
-      icon: 'x²',
-      iconComp: ic('superscript'),
-      active: () => isActive('superscript'),
-      run: toggleSuperscript,
-    },
-    {
-      key: 'codeInline',
-      label: '行内代码',
-      title: '行内代码 (Ctrl/⌘+E)',
-      icon: '`',
-      iconComp: ic('codeInline'),
-      active: () => isActive('code'),
-      run: toggleCode,
-    },
-    {
-      key: 'highlight',
-      label: '高亮',
-      title: '高亮颜色，再点一次可取消',
-      icon: '🖍',
-      iconComp: ic('highlight'),
-      kind: 'highlight',
-      active: () => isActive('highlight'),
-    },
-    { key: 'color', label: '颜色', title: '设置文字颜色', icon: 'A', iconComp: ic('color'), kind: 'color' },
-    { key: 'fontSize', label: '字号', title: '设置字号，如小四、12 磅', icon: 'Aa', iconComp: ic('fontSize'), kind: 'fontSize', active: () => !!currentFontSize() },
-    { key: 'fontFamily', label: '字体', title: '设置字体，如宋体、黑体', icon: 'F', iconComp: ic('fontFamily'), kind: 'fontFamily', active: () => !!currentFontFamily() },
-    { key: 'lineHeight', label: '行距', title: '设置行距，如 1.5 倍', icon: '↕', iconComp: ic('lineHeight'), kind: 'lineHeight', active: () => !!currentLineHeight() },
-    { key: 'align', label: '对齐', title: '左对齐、居中、右对齐或两端对齐', icon: '≡', iconComp: ic('align'), kind: 'align' },
-    { key: 'list', label: '列表', title: '无序、有序或任务列表', icon: '☰▾', iconComp: ic('list'), kind: 'list' },
-    {
-      key: 'indent',
-      label: '缩进',
-      title: '把整段向右缩进',
-      icon: '→',
-      iconComp: ic('indent'),
-      run: indentBlock,
-    },
-    {
-      key: 'outdent',
-      label: '减缩进',
-      title: '把整段向左退回',
-      icon: '←',
-      iconComp: ic('outdent'),
-      run: outdentBlock,
-    },
-    {
-      key: 'firstIndent',
-      label: '首行',
-      title: currentTextIndent() ? '首行缩进已开启，再点一次取消' : '首行缩进 2 字',
-      icon: '⇨',
-      iconComp: ic('firstIndent'),
-      active: () => !!currentTextIndent(),
-      run: toggleFirstLineIndent,
-    },
-    { key: 'spacing', label: '段距', title: (currentLetterSpacing() || currentMarginTop() || currentMarginBottom()) ? '已设置段距或字间距' : '段前、段后和字间距', icon: '↕', iconComp: ic('spacing'), kind: 'spacing', active: () => !!(currentLetterSpacing() || currentMarginTop() || currentMarginBottom()) },
+    ...createTextFormatToolbarTools({
+      icon: ic,
+      isActive,
+      toggleBold,
+      toggleItalic,
+      toggleUnderline,
+      toggleStrike,
+      toggleSubscript,
+      toggleSuperscript,
+      toggleCode,
+    }),
+    ...createFontColorToolbarTools({
+      icon: ic,
+      isActive,
+      currentFontSize,
+      currentFontFamily,
+      currentLineHeight,
+    }),
+    ...createAlignmentListTools(ic),
+    ...createParagraphSpacingTools({
+      icon: ic,
+      indentBlock,
+      outdentBlock,
+      currentTextIndent,
+      toggleFirstLineIndent,
+      currentLetterSpacing,
+      currentMarginTop,
+      currentMarginBottom,
+    }),
     { key: 'div-text', label: '', icon: '', kind: 'divider' },
     // —— 高级（段落）——
-    {
-      key: 'textDir',
-      label: '方向',
-      title: '段落从左到右或从右到左',
-      icon: '向',
-      iconComp: ic('align'),
-      kind: 'presetMenu',
-      presetOptions: [
-        { id: 'ltr', label: '从左到右' },
-        { id: 'rtl', label: '从右到左' },
-        { id: '', label: '自动' },
-      ],
-      applyPreset: (id: string) => applyTextDir(id === 'rtl' ? 'rtl' : id === 'ltr' ? 'ltr' : ''),
-      currentPreset: () => currentTextDir(),
-    },
-    {
-      key: 'quoteStyle',
-      label: '引用样式',
-      title: '标准、强调或诗文引用',
-      icon: '引',
-      iconComp: ic('quote'),
-      kind: 'presetMenu',
-      presetOptions: QUOTE_STYLE_OPTIONS.map((opt) => ({ id: opt.value, label: opt.label })),
-      applyPreset: (id: string) => applyQuoteStyle(id === 'emphasis' || id === 'verse' ? id : 'default'),
-      currentPreset: () => (isActive('blockquote') ? currentQuoteStyle() : ''),
-    },
-    {
-      key: 'writingPaper',
-      label: '纸样',
-      title: '小红书、公众号、信纸、稿纸、田字格',
-      icon: '纸', iconComp: ic('paperSample'),
-      kind: 'paperGroup',
-      currentPreset: () => writingPaper.value,
-      presetOptions: WRITING_PAPERS.map((item) => ({ id: item.id, label: item.label })),
-      applyPreset: (id: string) => setWritingPaper(id),
-    },
+    ...createAdvancedParagraphTools({
+      icon: ic,
+      quoteStyleOptions: QUOTE_STYLE_OPTIONS,
+      writingPapers: WRITING_PAPERS,
+      applyTextDir,
+      currentTextDir,
+      isActive,
+      currentQuoteStyle,
+      applyQuoteStyle,
+      writingPaper: () => writingPaper.value,
+      setWritingPaper,
+    }),
     {
       key: 'quote',
       label: '引用',

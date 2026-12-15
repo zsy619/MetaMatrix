@@ -38,6 +38,7 @@ import { SuggestionMode } from '../../../extensions/suggestionMode'
 import { syncCaretWhenEndIsNoop } from '../../../utils/rteCaret'
 import { decidePasteFormat } from '../../../utils/rtePasteMarkdown'
 import { installTransactionFallback } from '../../../utils/rtePmSafe'
+import type { Transaction } from '@tiptap/pm/state'
 import { markPerfStage } from '../../../utils/rtePerfSession'
 import { MathInline, MathDisplay } from '../../../extensions/math'
 import { DateChip } from '../../../extensions/dateChip'
@@ -226,8 +227,8 @@ export function useRteExtensions(deps: {
   bumpSuggestions: LateFn
   reapplyTableFilter?: (
     ed: { state: { doc: unknown } },
-    transaction: { mapping: { map: (pos: number, assoc?: number) => number } },
-    appended?: ReadonlyArray<{ mapping: { map: (pos: number, assoc?: number) => number } }>,
+    transaction: Transaction,
+    appended?: readonly Transaction[],
   ) => void
   /** 打开或回填块 ID 后，只同步 lastEmitted 基线，不向父级 emit / 保存。 */
   syncLastEmittedHtml?: (ed: { getHTML: () => string }) => void
