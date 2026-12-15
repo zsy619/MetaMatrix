@@ -239,6 +239,8 @@ function reorderRows(body: HTMLElement, entry: TableEntry, sort: TableSortState)
 export function applyTableSortToDom(view: EditorView): void {
   const enhance = tableEnhanceKey.getState(view.state)
   if (!enhance) return
+  // 没开排序时不必把每张表都找出来。正文打字不会改变行序。
+  if (!Object.keys(enhance.sort).length) return
   collectTables(view.state.doc).forEach((entry) => {
     const sort = enhance.sort[entry.pos]
     if (!sort?.dir) return

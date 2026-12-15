@@ -99,6 +99,23 @@ describe('transactionTouchesLinkedSheet', () => {
     expect(touched).toBe(false)
     ed.off('transaction', onTransaction)
   })
+
+  it('内嵌表旁边的正文打字不算改了关联表', () => {
+    const ed = mount()
+    ed.commands.insertDatabaseBlock({ sheetNodeId: 'tree-1' })
+    ed.commands.insertContentAt(ed.state.doc.content.size, '<p>正文</p>')
+    let touched = false
+    ed.on('transaction', ({ transaction }) => {
+      if (transactionTouchesLinkedSheet(transaction as never)) touched = true
+    })
+    let pos = -1
+    ed.state.doc.descendants((node, at) => {
+      if (pos < 0 && node.isText && node.text === '正文') pos = at
+    })
+    ed.commands.insertContentAt(pos + 2, '字')
+    expect(touched).toBe(false)
+    expect(ed.getText()).toContain('正文字')
+  })
 })
 
 describe('createLiveLinkedDatabaseSync', () => {

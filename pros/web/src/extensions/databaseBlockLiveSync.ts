@@ -1,5 +1,7 @@
 import type { SheetData } from '../components/knowledge/sheetModel'
 import { DATABASE_BLOCK_NAME, payloadFromAttrs, sheetContentFingerprint } from './databaseBlockSheet'
+import { inlineEditHitsParent, transactionsAreInlineOnly } from './rteTypingFastPath'
+import type { Transaction } from '@tiptap/pm/state'
 import {
   applySafeLinkedDatabaseBlocks,
   probeLinkedDatabaseBlocks,
@@ -46,8 +48,13 @@ export function transactionTouchesLinkedSheet(tr: {
   docChanged?: boolean
   before?: unknown
   doc?: unknown
+  steps?: readonly unknown[]
 }): boolean {
   if (!tr.docChanged) return false
+  // 段落里打字不会改内嵌表的快照，不必为了对照把整篇走两遍。
+  if (tr.steps?.length && transactionsAreInlineOnly([tr as Transaction]) && !inlineEditHitsParent([tr as Transaction], [DATABASE_BLOCK_NAME])) {
+    return false
+  }
   const beforeDoc = asSnapshotDoc(tr.before)
   const afterDoc = asSnapshotDoc(tr.doc)
   if (!beforeDoc || !afterDoc) return false
