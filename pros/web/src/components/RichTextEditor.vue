@@ -89,6 +89,7 @@ import { createParagraphSpacingTools } from './rte/toolbarGroups/paragraphSpacin
 import { createFontColorToolbarTools } from './rte/toolbarGroups/fontColorTools'
 import { createAlignmentListTools } from './rte/toolbarGroups/alignmentListTools'
 import { createAdvancedParagraphTools } from './rte/toolbarGroups/advancedParagraphTools'
+import { createBlockTools } from './rte/toolbarGroups/blockTools'
 import type { RteToolbarTool as ToolItem } from './rte/toolbarToolTypes'
 import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, LINE_HEIGHT_OPTIONS } from './rte/rteFontOptions'
 import { zoomToolTitle } from '../utils/rteToolbarOptimize'
@@ -6801,51 +6802,12 @@ const allTools = computed((): ToolItem[] => {
       writingPaper: () => writingPaper.value,
       setWritingPaper,
     }),
-    {
-      key: 'quote',
-      label: '引用',
-      title: isActive('blockquote') ? '已在引用中，再点一次取消 (Ctrl/⌘+Shift+9)' : '引用 (Ctrl/⌘+Shift+9)',
-      icon: '❝',
-      iconComp: ic('quote'),
-      active: () => isActive('blockquote'),
-      run: toggleBlockquote,
-    },
-    {
-      key: 'callout',
-      label: '告示',
-      title: '插入提示、警告、成功或错误告示',
-      icon: '!',
-      iconComp: ic('callout'),
-      kind: 'callout',
-      active: () => isActive('callout'),
-    },
-    { key: 'hr', label: '分割线', title: '插入分割线，并可选择样式。也可输入 ---', icon: '┄', iconComp: ic('hr'), kind: 'hr' },
-    {
-      key: 'blockOps',
-      label: '块操作',
-      title: '全选、复制、上移或下移当前块',
-      icon: '▣',
-      iconComp: ic('more'),
-      kind: 'blockOps',
-    },
-    {
-      key: 'insertDate',
-      label: '日期',
-      title: '插入今天日期',
-      icon: '📅',
-      iconComp: ic('note'),
-      kind: 'insertDate',
-    },
-    {
-      key: 'code',
-      label: '代码块',
-      title: isActive('codeBlock') ? '光标在代码块里，再点一次取消' : '代码块 (Ctrl/⌘+Shift+E)',
-      icon: '</>',
-      iconComp: ic('code'),
-      kind: 'code',
-      active: () => isActive('codeBlock'),
-      run: toggleCodeBlock,
-    },
+    ...createBlockTools({
+      icon: ic,
+      isActive,
+      toggleBlockquote,
+      toggleCodeBlock,
+    }),
     { key: 'pageSetup', label: '页面', title: '纸张、页边距、页眉页脚', icon: '纸', iconComp: ic('pageBreak'), run: openPageSetup },
     { key: 'printPreview', label: '打印预览', title: '按当前纸张看打印效果', icon: '看', iconComp: ic('print'), run: () => void openPrintPreview() },
     { key: 'paperGuide', label: '参考线', title: paperGuide.value ? '纸张参考线已显示，再点一次关闭' : '在编辑区显示纸张边界', icon: '框', iconComp: ic('guide'), run: togglePaperGuide, active: () => paperGuide.value },
