@@ -90,6 +90,7 @@ import { createFontColorToolbarTools } from './rte/toolbarGroups/fontColorTools'
 import { createAlignmentListTools } from './rte/toolbarGroups/alignmentListTools'
 import { createAdvancedParagraphTools } from './rte/toolbarGroups/advancedParagraphTools'
 import { createBlockTools } from './rte/toolbarGroups/blockTools'
+import { createPagePrintTools } from './rte/toolbarGroups/pagePrintTools'
 import type { RteToolbarTool as ToolItem } from './rte/toolbarToolTypes'
 import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, LINE_HEIGHT_OPTIONS } from './rte/rteFontOptions'
 import { zoomToolTitle } from '../utils/rteToolbarOptimize'
@@ -6808,28 +6809,17 @@ const allTools = computed((): ToolItem[] => {
       toggleBlockquote,
       toggleCodeBlock,
     }),
-    { key: 'pageSetup', label: '页面', title: '纸张、页边距、页眉页脚', icon: '纸', iconComp: ic('pageBreak'), run: openPageSetup },
-    { key: 'printPreview', label: '打印预览', title: '按当前纸张看打印效果', icon: '看', iconComp: ic('print'), run: () => void openPrintPreview() },
-    { key: 'paperGuide', label: '参考线', title: paperGuide.value ? '纸张参考线已显示，再点一次关闭' : '在编辑区显示纸张边界', icon: '框', iconComp: ic('guide'), run: togglePaperGuide, active: () => paperGuide.value },
-    {
-      key: 'editorBorder',
-      label: '边框',
-      title: '设置纸张正文虚线框：线型、粗细和颜色。记在本机，所有编辑器共用',
-      icon: '框',
-      iconComp: ic('guide'),
-      kind: 'editorBorder',
-      active: () => editorBorderOpen.value,
-    },
-    { key: 'printUrls', label: '印出链接', title: printLinkUrls.value ? '打印时会印出网址，再点一次关闭' : '打印时在链接后面印出网址', icon: '链', iconComp: ic('printLink'), run: togglePrintLinkUrls, active: () => printLinkUrls.value },
-    {
-      key: 'pageBreak',
-      label: '分页符',
-      title: '插入分页符，打印和导出 PDF 时从这里换页',
-      icon: '=======',
-      iconComp: ic('pageBreak'),
-      run: insertPageBreak,
-    },
-    { key: 'columns', label: '分栏', title: '把内容分成 2 到 6 栏', icon: '▥', iconComp: ic('columns'), kind: 'columns' },
+    ...createPagePrintTools({
+      icon: ic,
+      openPageSetup,
+      openPrintPreview,
+      paperGuideVisible: () => paperGuide.value,
+      togglePaperGuide,
+      editorBorderOpen: () => editorBorderOpen.value,
+      printLinkUrls: () => printLinkUrls.value,
+      togglePrintLinkUrls,
+      insertPageBreak,
+    }),
     { key: 'div-block', label: '', icon: '', kind: 'divider' },
     // —— 插入 ——
     { key: 'image', label: '图片', title: '插入图片，也可直接粘贴', icon: '🖼', iconComp: ic('image'), run: insertImage },
