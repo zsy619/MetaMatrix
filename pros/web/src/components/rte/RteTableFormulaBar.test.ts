@@ -178,6 +178,31 @@ describe('RteTableFormulaBar', () => {
     wrapper.unmount()
   })
 
+  it('调试面板列出依赖单元格与当前值', async () => {
+    const ed = mountEditor()
+    const wrapper = mount(RteTableFormulaBar, { props: { editor: ed } })
+    focusCell(2, 1)
+    await flushPromises()
+
+    const input = wrapper.find('input.rte-formula-input')
+    await input.setValue('=SUM(B1:B2)')
+    await input.trigger('keydown.enter')
+    await flushPromises()
+
+    const debugBtn = wrapper.find('button.rte-formula-debug')
+    expect(debugBtn.exists()).toBe(true)
+    await debugBtn.trigger('click')
+    await flushPromises()
+
+    const panel = wrapper.find('.rte-formula-debug-panel')
+    expect(panel.exists()).toBe(true)
+    expect(panel.text()).toContain('B1:B2')
+    // 表格第 1 行是表头：B1 是「金额」，B2 是 10。
+    expect(panel.text()).toContain('金额')
+    expect(panel.text()).toContain('B2=10')
+    wrapper.unmount()
+  })
+
   it('普通文本回写后不再显示公式错误', async () => {
     const ed = mountEditor()
     const wrapper = mount(RteTableFormulaBar, { props: { editor: ed } })

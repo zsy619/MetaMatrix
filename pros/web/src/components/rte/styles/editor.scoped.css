@@ -2734,8 +2734,18 @@
   border-radius: 999px;
   background: var(--mm-surface, #fff);
   box-shadow: 0 8px 24px rgba(32, 33, 36, 0.16);
+  /* 窄屏工具栏拥挤的解法：横向可滚动，按钮不压缩。 */
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.rte-mobile-bar::-webkit-scrollbar {
+  display: none;
 }
 .rte-mobile-btn {
+  flex: 0 0 34px;
   width: 34px;
   height: 34px;
   border: none;

@@ -1108,6 +1108,28 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
         data-rte-own
         type="button"
         class="rte-mobile-btn"
+        aria-label="撤销"
+        title="撤销上一步"
+        @mousedown.prevent
+        @click="rte.undo"
+      >
+        ↶
+      </button>
+      <button
+        data-rte-own
+        type="button"
+        class="rte-mobile-btn"
+        aria-label="重做"
+        title="恢复被撤销的操作"
+        @mousedown.prevent
+        @click="rte.redo"
+      >
+        ↷
+      </button>
+      <button
+        data-rte-own
+        type="button"
+        class="rte-mobile-btn"
         :class="{ active: rte.isActive('bold') }"
         aria-label="加粗"
         title="把选中文字加粗"

@@ -18,6 +18,7 @@ import {
 } from '../../utils/rteTableFormulaOps'
 import { evaluateFormula, formulaReferences, isFormulaCell } from '../../utils/rteTableFormula'
 import { describeFormulaError } from '../../utils/rteFormulaErrorText'
+import { debugFormula } from '../../utils/rteFormulaDebug'
 import { tableNameMap } from '../../utils/rteTableNamedRange'
 import {
   applyFormulaFunction,
@@ -122,6 +123,27 @@ const result = computed(() => {
         hint: describeFormulaError(formula, evaluated.error)?.title ?? null,
         detail: describeFormulaError(formula, evaluated.error)?.detail ?? null,
       }
+})
+
+/** 调试面板开关。 */
+const debugOpen = ref(false)
+
+/** 调试报告：依赖、每个依赖的当前值、循环路径。 */
+const debugReport = computed(() => {
+  const loc = active.value
+  if (!loc) return null
+  const formula = cellFormulaText(loc.cell)
+  if (!isFormulaCell(formula)) return null
+  const ed = rawEditor.value
+  const scope = ed ? formulaScopeFor(ed.state.doc, loc.table) ?? undefined : undefined
+  return debugFormula(
+    formula,
+    tableGrid(loc.table),
+    loc.rowIndex,
+    loc.colIndex,
+    tableNameMap(loc.table),
+    scope,
+  )
 })
 
 /** 输入框里的草稿。 */
@@ -374,6 +396,17 @@ watch(barEl, (el) => {
     </span>
     <span v-else class="rte-formula-value" role="status">{{ result.value }}</span>
     <button
+      class="rte-formula-debug"
+      type="button"
+      title="查看这个公式引用了哪些单元格、各自当前值是多少"
+      aria-label="公式调试"
+      :class="{ 'is-open': debugOpen }"
+      @mousedown.prevent
+      @click="debugOpen = !debugOpen"
+    >
+      调试
+    </button>
+    <button
       class="rte-formula-apply"
       type="button"
       title="把公式写入这个单元格并重算"
@@ -383,6 +416,31 @@ watch(barEl, (el) => {
     >
       应用
     </button>
+    <div v-if="debugOpen && debugReport" class="rte-formula-debug-panel" role="group" aria-label="公式调试面板">
+      <div class="rte-formula-debug-row">
+        <span class="rte-formula-debug-key">结果</span>
+        <span class="rte-formula-debug-val">
+          {{ debugReport.ok ? debugReport.result : debugReport.error }}
+          <em v-if="!debugReport.ok && debugReport.errorText">（{{ debugReport.errorText }}）</em>
+        </span>
+      </div>
+      <div v-if="debugReport.cycle" class="rte-formula-debug-row">
+        <span class="rte-formula-debug-key">循环</span>
+        <span class="rte-formula-debug-val is-error">{{ debugReport.cycle.join(' → ') }}</span>
+      </div>
+      <div v-for="ref in debugReport.refs" :key="ref.ref" class="rte-formula-debug-row">
+        <span class="rte-formula-debug-key">{{ ref.ref }}</span>
+        <span class="rte-formula-debug-val">
+          <em v-for="cell in ref.cells" :key="cell.address" class="rte-formula-debug-cell">
+            {{ cell.address }}={{ cell.value }}<template v-if="cell.error">（{{ cell.error }}）</template>
+          </em>
+        </span>
+      </div>
+      <div v-if="!debugReport.refs.length" class="rte-formula-debug-row">
+        <span class="rte-formula-debug-key">依赖</span>
+        <span class="rte-formula-debug-val">没有引用任何单元格</span>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -457,6 +515,60 @@ watch(barEl, (el) => {
   white-space: nowrap;
 }
 
+.rte-formula-debug {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--rte-line, #e5e6eb);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--rte-ink, #1d2129);
+  font-size: 12px;
+  cursor: pointer;
+}
+.rte-formula-debug.is-open {
+  border-color: var(--rte-accent, #3390ec);
+  color: var(--rte-accent, #3390ec);
+}
+.rte-formula-debug-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 260px;
+  max-width: 420px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--rte-line, #e5e6eb);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rte-formula-debug-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12px;
+}
+.rte-formula-debug-key {
+  flex: 0 0 56px;
+  color: var(--rte-muted, #86909c);
+  font-variant-numeric: tabular-nums;
+}
+.rte-formula-debug-val {
+  flex: 1;
+  color: var(--rte-ink, #1d2129);
+  word-break: break-all;
+}
+.rte-formula-debug-val.is-error {
+  color: #d93025;
+}
+.rte-formula-debug-cell {
+  font-style: normal;
+  margin-right: 8px;
+  white-space: nowrap;
+}
 .rte-formula-error__hint {
   font-style: normal;
   opacity: 0.85;
