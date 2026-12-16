@@ -34,6 +34,12 @@ describe('detectOwnTitle', () => {
     expect(detectOwnTitle(root, '漫剧五维拆解')).toBe(false)
   })
 
+  it('模板在标题后加了后缀也算自带', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<h1>漫剧五维拆解 · MVP</h1>'
+    expect(detectOwnTitle(root, '漫剧五维拆解')).toBe(true)
+  })
+
   it('没有元素时不算自带', () => {
     expect(detectOwnTitle(document.createElement('div'), 'x')).toBe(false)
   })

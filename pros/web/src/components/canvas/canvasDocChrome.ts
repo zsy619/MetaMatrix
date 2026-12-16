@@ -38,7 +38,12 @@ export function readDocChrome(doc: unknown): CanvasDocChrome {
 export function detectOwnTitle(root: HTMLElement | null, title: string): boolean {
   if (!root || !title) return false
   const nodes = Array.from(root.querySelectorAll('h1, h2, [data-cv-title]'))
-  return nodes.some((node) => (node.textContent || '').trim() === title)
+  const target = title.trim()
+  return nodes.some((node) => {
+    const text = (node.textContent || '').trim()
+    // 完全一致，或模板在标题后面加了后缀（如「XX · MVP」）→ 都算自带标题。
+    return text === target || text.includes(target)
+  })
 }
 
 /**
