@@ -226,7 +226,7 @@ import {
   type PageSetupDraft,
   type PageSetupSnap,
 } from '../utils/rtePageSetupDraft'
-import { readRteViewPref, writeRteViewPref } from '../utils/rteViewPrefs'
+import { readRteViewPref, writeRteViewPref, RTE_VIEW_ZOOMS } from '../utils/rteViewPrefs'
 import {
   EDITOR_FRAME_COLORS,
   EDITOR_FRAME_STYLES,
@@ -270,6 +270,8 @@ import { useFloatMenus } from './rte/composables/useFloatMenus'
 import { useOverlayStack } from './rte/composables/useOverlayStack'
 import { useViewMode } from './rte/composables/useViewMode'
 import { useBlockHandle } from './rte/composables/useBlockHandle'
+import { useMobileGestures } from './rte/composables/useMobileGestures'
+import { useFormatPainter } from './rte/composables/useFormatPainter'
 import { useSelectionBubble } from './rte/composables/useSelectionBubble'
 import {
   applyFontFamilyToSelection,
@@ -830,26 +832,6 @@ watch(xrefQuery, () => {
 })
 const readTimeDialogOpen = ref(false)
 const imageCompressOnInsert = ref(true)
-/** 格式刷：复制选区 marks + 块级缩进/段距；sticky 可连续刷 */
-type FormatPainterBlock = {
-  indent?: number
-  marginTop?: string | null
-  marginBottom?: string | null
-  textIndent?: string | null
-  dir?: 'ltr' | 'rtl' | null
-  textAlign?: string | null
-  lineHeight?: string | null
-  headingLevel?: number | null
-  nodeType?: 'paragraph' | 'heading' | null
-}
-const formatPainter = ref<{
-  marks: Array<{ type: string; attrs: Record<string, unknown> }>
-  block: FormatPainterBlock | null
-  sticky: boolean
-} | null>(null)
-const formatPainterArmed = computed(() => !!formatPainter.value)
-let formatPainterSkipSelection = false
-let formatPainterClickTimer: ReturnType<typeof setTimeout> | null = null
 
 const emojiOpen = ref(false)
 const emojiTabId = ref(RTE_EMOJI_CATEGORIES[0]?.id ?? 'frequent')
@@ -1352,6 +1334,18 @@ const {
   author: rteAuthor,
 })
 
+// 格式刷：编辑器实例还没建好，先用函数包一层避开 TDZ。
+const {
+  formatPainter,
+  formatPainterArmed,
+  toggleFormatPainter,
+  onFormatPainterDblClick,
+  applyFormatPainterIfNeeded,
+  cancelFormatPainter,
+} = useFormatPainter({
+  getEditor: () => editor.value,
+})
+
 const editor = useRteExtensions({
   closeTableCtx,
   closeTableMenu,
@@ -1374,18 +1368,7 @@ const editor = useRteExtensions({
   undoPageSetup,
   redoPageSetup,
   applyFormatPainterIfNeeded,
-  cancelFormatPainter: () => {
-    const armed = !!formatPainter.value || !!formatPainterClickTimer
-    if (formatPainterClickTimer) {
-      clearTimeout(formatPainterClickTimer)
-      formatPainterClickTimer = null
-    }
-    if (formatPainter.value) {
-      formatPainter.value = null
-      ElMessage.info('已取消格式刷')
-    }
-    return armed
-  },
+  cancelFormatPainter,
   initialEditorContent,
   // 这两个现在是 useFormulaDialog 的 const 导出（不提升），依赖对象里要用闭包避免 TDZ。
   insertFormula: () => insertFormula(),
@@ -2079,179 +2062,6 @@ function clearFormat() {
   if (!clearEditorFormat(ed)) return
   announceRte('已清除格式')
   ElMessage.success('已清除所选格式')
-}
-
-function activateFormatPainter(sticky = false) {
-  const ed = editor.value
-  if (!ed) return
-  const { from, to, empty } = ed.state.selection
-  if (empty) {
-    ElMessage.warning('请先选中要复制格式的文字')
-    return
-  }
-  const marks: Array<{ type: string; attrs: Record<string, unknown> }> = []
-  ed.state.doc.nodesBetween(from, to, (node) => {
-    if (!node.isText) return
-    for (const m of node.marks) {
-      const key = m.type.name
-      if (!marks.some((x) => x.type === key && JSON.stringify(x.attrs) === JSON.stringify(m.attrs))) {
-        marks.push({ type: key, attrs: { ...m.attrs } })
-      }
-    }
-  })
-  // 也抓 textStyle 属性
-  const ts = ed.getAttributes('textStyle') || {}
-  if (Object.values(ts).some((v) => v != null && v !== '')) {
-    const idx = marks.findIndex((x) => x.type === 'textStyle')
-    if (idx >= 0) marks[idx] = { type: 'textStyle', attrs: { ...ts } }
-    else marks.push({ type: 'textStyle', attrs: { ...ts } })
-  }
-  // 块级：缩进 / 段距 / 首行缩进 / 方向 / 对齐 / 行高 / 标题级别（跨块刷）
-  let block: FormatPainterBlock | null = null
-  for (const type of ['paragraph', 'heading'] as const) {
-    if (!ed.isActive(type)) continue
-    const attrs = ed.getAttributes(type) || {}
-    const indent = Number(attrs.indent || 0)
-    const marginTop = (attrs.marginTop as string | null | undefined) ?? null
-    const marginBottom = (attrs.marginBottom as string | null | undefined) ?? null
-    const textIndent = (attrs.textIndent as string | null | undefined) ?? null
-    const dirRaw = attrs.dir
-    const dir =
-      dirRaw === 'rtl' || dirRaw === 'ltr' ? (dirRaw as 'ltr' | 'rtl') : null
-    const textAlign = (ed.getAttributes('paragraph')?.textAlign ||
-      ed.getAttributes('heading')?.textAlign ||
-      null) as string | null
-    // TextAlign 存在节点 attrs
-    const alignAttr =
-      (attrs.textAlign as string | null | undefined) ||
-      (ed.isActive({ textAlign: 'left' })
-        ? 'left'
-        : ed.isActive({ textAlign: 'center' })
-          ? 'center'
-          : ed.isActive({ textAlign: 'right' })
-            ? 'right'
-            : ed.isActive({ textAlign: 'justify' })
-              ? 'justify'
-              : null)
-    const lineHeight =
-      (typeof ed.getAttributes('textStyle')?.lineHeight === 'string'
-        ? (ed.getAttributes('textStyle').lineHeight as string)
-        : null) || null
-    const headingLevel =
-      type === 'heading' ? Number(attrs.level || 0) || null : null
-    if (
-      indent ||
-      marginTop ||
-      marginBottom ||
-      textIndent ||
-      dir ||
-      alignAttr ||
-      lineHeight ||
-      headingLevel
-    ) {
-      block = {
-        indent: indent || 0,
-        marginTop: marginTop || null,
-        marginBottom: marginBottom || null,
-        textIndent: textIndent || null,
-        dir,
-        textAlign: alignAttr || textAlign || null,
-        lineHeight,
-        headingLevel,
-        nodeType: type,
-      }
-    }
-    break
-  }
-  if (!marks.length && !block) {
-    ElMessage.warning('选区无明显格式可复制')
-    return
-  }
-  formatPainter.value = { marks, block, sticky }
-  formatPainterSkipSelection = true
-  ElMessage.success(sticky ? '格式刷已锁定（再点取消）' : '格式刷已启用：请选择目标文字')
-}
-
-function toggleFormatPainter() {
-  if (formatPainter.value) {
-    if (formatPainterClickTimer) {
-      clearTimeout(formatPainterClickTimer)
-      formatPainterClickTimer = null
-    }
-    formatPainter.value = null
-    ElMessage.info('已取消格式刷')
-    return
-  }
-  if (formatPainterClickTimer) {
-    clearTimeout(formatPainterClickTimer)
-    formatPainterClickTimer = null
-    activateFormatPainter(true)
-    return
-  }
-  formatPainterClickTimer = setTimeout(() => {
-    formatPainterClickTimer = null
-    activateFormatPainter(false)
-  }, 280)
-}
-
-function onFormatPainterDblClick() {
-  if (formatPainterClickTimer) {
-    clearTimeout(formatPainterClickTimer)
-    formatPainterClickTimer = null
-  }
-  if (formatPainter.value?.sticky) {
-    formatPainter.value = null
-    ElMessage.info('已取消格式刷')
-    return
-  }
-  activateFormatPainter(true)
-}
-
-function applyFormatPainterIfNeeded(ed: {
-  state: { selection: { empty: boolean; from: number; to: number } }
-  chain: () => any
-  isActive: (name: string | Record<string, unknown>) => boolean
-  getAttributes: (name: string) => Record<string, unknown>
-}) {
-  if (!formatPainter.value) return
-  if (formatPainterSkipSelection) {
-    formatPainterSkipSelection = false
-    return
-  }
-  if (ed.state.selection.empty) return
-  const marks = formatPainter.value.marks
-  const block = formatPainter.value.block
-  let c = ed.chain().focus()
-  for (const m of marks) {
-    c = c.setMark(m.type, m.attrs)
-  }
-  if (block?.lineHeight) {
-    c = c.setMark('textStyle', { lineHeight: block.lineHeight })
-  }
-  if (block?.textAlign) {
-    c = c.setTextAlign(block.textAlign)
-  }
-  // 跨块：对选区内每个 paragraph/heading 写入块属性
-  if (block) {
-    const patch: Record<string, unknown> = {}
-    if (typeof block.indent === 'number') patch.indent = block.indent
-    if ('marginTop' in block) patch.marginTop = block.marginTop
-    if ('marginBottom' in block) patch.marginBottom = block.marginBottom
-    if ('textIndent' in block) patch.textIndent = block.textIndent
-    if ('dir' in block) patch.dir = block.dir
-    if (Object.keys(patch).length) {
-      // updateAttributes 作用于选区内该类型全部节点 → 跨块刷段属性
-      c = c.updateAttributes('paragraph', patch)
-      c = c.updateAttributes('heading', patch)
-    }
-    if (block.nodeType === 'heading' && block.headingLevel && ed.isActive('heading')) {
-      c = c.setHeading({ level: block.headingLevel })
-    }
-  }
-  c.run()
-  if (!formatPainter.value.sticky) {
-    formatPainter.value = null
-  }
 }
 
 function indentBlock() {
@@ -4788,6 +4598,7 @@ function toggleBlockquote() {
 
 const {
   selectCurrentBlock,
+  selectBlockAt,
   duplicateCurrentBlock,
   moveCurrentBlock,
   blockHandle,
@@ -4825,6 +4636,20 @@ const {
     const { from, to } = ed.state.selection
     return selectionBubbleShouldShow({ editor: ed, from, to })
   },
+})
+
+// 窄屏手势：长按正文选中块并弹块操作面板，双指捏合缩放正文。
+useMobileGestures({
+  editor,
+  viewMode: () => viewMode,
+  rteRootEl,
+  getZoom: () => editorZoom.value,
+  setZoom: (zoom) => {
+    editorZoom.value = zoom
+  },
+  zoomPresets: RTE_VIEW_ZOOMS,
+  selectBlockAt,
+  openBlockMenu: () => openBlockMenuForSelection(),
 })
 
 // 键盘选区（Shift+方向键 / 双击选词）不会触发 mousemove，

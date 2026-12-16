@@ -53,6 +53,27 @@ function selectCurrentBlock() {
   }
 }
 
+/**
+ * 选中第 index 个顶层块。
+ *
+ * 移动端长按正文时要先选中块、再弹块操作面板，
+ * 这里把「按下标选中」单独暴露出去。
+ */
+function selectBlockAt(index: number): boolean {
+  const ed = deps.editor.value
+  if (!ed || ed.isDestroyed) return false
+  const doc = ed.state.doc
+  if (index < 0 || index >= doc.childCount) return false
+  let pos = 0
+  for (let i = 0; i < index; i += 1) pos += doc.child(i).nodeSize
+  try {
+    ed.view.dispatch(ed.state.tr.setSelection(NodeSelection.create(doc, pos)))
+  } catch {
+    return false
+  }
+  return true
+}
+
 function duplicateCurrentBlock() {
   const ed = deps.editor.value
   const range = getTopLevelBlockRange()
@@ -654,6 +675,7 @@ function onCanvasBlockDrop(event: DragEvent) {
   return {
     getTopLevelBlockRange,
     selectCurrentBlock,
+    selectBlockAt,
     duplicateCurrentBlock,
     moveCurrentBlock,
     moveTopLevelBlock,
