@@ -31,7 +31,9 @@ import {
   applyLayout,
   addChild,
   addSibling,
+  copySubtree,
   cyclePriority,
+  duplicateSubtree,
   downloadBlob,
   emptyMindmap,
   fromFreeMind,
@@ -41,9 +43,12 @@ import {
   indentNode,
   migrateMindmap,
   moveSibling,
+  navigateNode,
   outlineRows,
   outdentNode,
   parentMap,
+  pasteSubtree,
+  reparentNode,
   childrenMap,
   nodeNumbers,
   presentationOrder,
@@ -51,6 +56,7 @@ import {
   PRIORITY_LABELS,
   PRIORITY_MARKS,
   removeNode,
+  searchMindmapNodes,
   setCollapsed,
   setNote,
   subtreeIds,
@@ -58,7 +64,9 @@ import {
   toMarkdown,
   toOPML,
   toXMind,
+  type MindmapClipboard,
   type MindmapDoc,
+  type MindmapNode,
 } from './mindmapModel'
 import AppLoading from '../common/AppLoading.vue'
 
@@ -97,6 +105,12 @@ const shareVisible = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const undoStack = ref<string[]>([])
 const redoStack = ref<string[]>([])
+/** 节点剪贴板（导图内部剪贴板，跨文档粘贴不在范围内）。 */
+const clipboard = ref<MindmapClipboard | null>(null)
+/** 拖拽落点：悬停时高亮「将成为父节点」的那个节点。 */
+const dropTargetId = ref('')
+/** 搜索框（Cmd+F 聚焦）。 */
+const searchInputRef = ref<{ focus: () => void } | null>(null)
 /** 画布节点右键菜单。 */
 const menu = reactive({ visible: false, x: 0, y: 0, nodeId: '' })
 let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -121,13 +135,10 @@ const selectedNode = computed(() => nodeById.value.get(selectedId.value) ?? null
 const canUndo = computed(() => undoStack.value.length > 0)
 const canRedo = computed(() => redoStack.value.length > 0)
 const matchedIds = computed(() => {
-  const keyword = query.value.trim().toLowerCase()
+  const keyword = query.value.trim()
   if (!keyword) return null
-  return new Set(
-    doc.value.nodes
-      .filter((node) => node.title.toLowerCase().includes(keyword))
-      .map((node) => node.id),
-  )
+  // 标题与备注都参与匹配（与模型层 searchMindmapNodes 一致）。
+  return new Set(searchMindmapNodes(doc.value, keyword).map((node) => node.id))
 })
 /** 折叠节点的子树在图上不画。 */
 const hiddenIds = computed(() => {
@@ -538,6 +549,15 @@ function onCanvasPointerDown(event: PointerEvent) {
   }
 }
 
+/** 世界坐标下命中的节点（排除指定 id）。 */
+function nodeAtWorld(x: number, y: number, exclude: Set<string>): MindmapNode | null {
+  for (const node of doc.value.nodes) {
+    if (exclude.has(node.id)) continue
+    if (x >= node.x && x <= node.x + node.width && y >= node.y && y <= node.y + node.height) return node
+  }
+  return null
+}
+
 function onPointerMove(event: PointerEvent) {
   if (dragState.kind === 'pan') {
     offset.value = {
@@ -551,6 +571,13 @@ function onPointerMove(event: PointerEvent) {
     const dx = point.x - dragState.startX
     const dy = point.y - dragState.startY
     if (Math.abs(dx) > 1 || Math.abs(dy) > 1) dragState.moved = true
+    // 拖到别的节点上 = 换父节点（飞书脑图的手感）。
+    const exclude = new Set<string>()
+    for (const id of dragState.ids) {
+      for (const sub of subtreeIds(doc.value, id)) exclude.add(sub)
+    }
+    const hit = nodeAtWorld(point.x, point.y, exclude)
+    dropTargetId.value = hit && hit.id !== dragState.ids[0] ? hit.id : ''
     for (const id of dragState.ids) {
       const origin = dragState.origins[id]
       const node = nodeById.value.get(id)
@@ -563,7 +590,17 @@ function onPointerMove(event: PointerEvent) {
 
 function onPointerUp() {
   // 只是点选（没拖动）不该把导图标记成未保存。
-  if (dragState.kind === 'node' && dragState.moved) commit(false)
+  if (dragState.kind === 'node' && dragState.moved) {
+    const target = dropTargetId.value
+    const dragged = dragState.ids[0]
+    dropTargetId.value = ''
+    if (target && dragged && reparentNode(doc.value, dragged, target)) {
+      commit()
+      ElMessage.success('已调整层级')
+    } else {
+      commit(false)
+    }
+  }
   dragState = { kind: 'none', ids: [], startX: 0, startY: 0, origins: {}, originX: 0, originY: 0, moved: false }
 }
 
@@ -768,8 +805,12 @@ function onKeydown(event: KeyboardEvent) {
     return
   }
   const target = event.target as HTMLElement | null
+  // 事件挂在 window 上时 target 可能是 window/document（没有 closest），先判一下再问。
+  const inField =
+    typeof (target as unknown as { closest?: unknown })?.closest === 'function' &&
+    !!target!.closest('input, textarea, select, button, a, [contenteditable="true"], [role="button"]')
   // 工具按钮上保留浏览器自己的 Tab/Enter 导航，不在画布外抢快捷键。
-  if (target?.closest('input, textarea, select, button, a, [contenteditable="true"], [role="button"]')) {
+  if (inField) {
     if (event.key === 'Escape') editingId.value = ''
     return
   }
@@ -788,7 +829,79 @@ function onKeydown(event: KeyboardEvent) {
     redo()
     return
   }
+  // 搜索框聚焦：Cmd/Ctrl+F
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    searchInputRef.value?.focus()
+    return
+  }
+  // 缩放：Cmd/Ctrl+0 复位、Cmd/Ctrl+= 放大、Cmd/Ctrl+- 缩小
+  if (event.metaKey || event.ctrlKey) {
+    const key = event.key
+    if (key === '0') {
+      event.preventDefault()
+      setZoom(1)
+      return
+    }
+    if (key === '=' || key === '+') {
+      event.preventDefault()
+      zoomBy(0.1)
+      return
+    }
+    if (key === '-' || key === '_') {
+      event.preventDefault()
+      zoomBy(-0.1)
+      return
+    }
+    // 复制 / 粘贴 / 复制一份节点
+    if (key.toLowerCase() === 'c') {
+      const clip = copySubtree(doc.value, selectedId.value)
+      if (clip) {
+        clipboard.value = clip
+        ElMessage.success(`已复制「${nodeById.value.get(selectedId.value)?.title ?? ''}」及其子节点`)
+      }
+      event.preventDefault()
+      return
+    }
+    if (key.toLowerCase() === 'v') {
+      event.preventDefault()
+      const pasted = pasteSubtree(doc.value, clipboard.value, selectedId.value)
+      if (pasted) {
+        selectedId.value = pasted
+        commit()
+        ElMessage.success('已粘贴节点')
+      }
+      return
+    }
+    if (key.toLowerCase() === 'd') {
+      event.preventDefault()
+      const copyId = duplicateSubtree(doc.value, selectedId.value)
+      if (copyId) {
+        selectedId.value = copyId
+        commit()
+        ElMessage.success('已复制一份节点')
+      }
+      return
+    }
+  }
   if (!selectedId.value) return
+  // 方向键：← 父节点、→ 第一个子节点、↑↓ 同级
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    const dir =
+      event.key === 'ArrowLeft'
+        ? 'parent'
+        : event.key === 'ArrowRight'
+          ? 'firstChild'
+          : event.key === 'ArrowUp'
+            ? 'prevSibling'
+            : 'nextSibling'
+    const target = navigateNode(doc.value, selectedId.value, dir)
+    if (target) {
+      event.preventDefault()
+      select(target)
+    }
+    return
+  }
   if (event.key === 'Tab') {
     event.preventDefault()
     onChild(selectedId.value)
@@ -913,6 +1026,7 @@ function shortText(text: string, width: number): string {
 
       <div class="mm__tools">
         <el-input
+          ref="searchInputRef"
           v-model="query"
           size="small"
           clearable
@@ -1157,6 +1271,7 @@ function shortText(text: string, width: number): string {
                 'is-dim': isDim(node.id),
                 'is-match': isMatch(node.id),
                 'is-root': node.id === rootId,
+                'is-drop-target': node.id === dropTargetId,
               }"
               @pointerdown="onNodePointerDown($event, node.id)"
               @contextmenu.prevent="onNodeContextMenu($event, node.id)"
@@ -1845,6 +1960,12 @@ function shortText(text: string, width: number): string {
 }
 .mm__node.is-match .mm__node-bg {
   stroke-width: 2.4;
+}
+/* 拖拽落点：将成为父节点的节点。 */
+.mm__node.is-drop-target .mm__node-bg {
+  stroke: #f97316;
+  stroke-width: 2.6;
+  stroke-dasharray: 5 3;
 }
 .mm__node.is-dim {
   opacity: 0.18;

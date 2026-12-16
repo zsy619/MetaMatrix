@@ -3,18 +3,24 @@ import { describe, expect, it } from 'vitest'
 import {
   addChild,
   buildTree,
+  copySubtree,
   cyclePriority,
+  duplicateSubtree,
   fromFreeMind,
   fromMarkdown,
   fromOPML,
   indentNode,
   migrateMindmap,
   moveSibling,
+  navigateNode,
   nodeNumbers,
   outdentNode,
+  pasteSubtree,
   presentationOrder,
   presentationStep,
+  reparentNode,
   removeNode,
+  searchMindmapNodes,
   setNote,
   setPriority,
   toFreeMind,
@@ -156,5 +162,61 @@ describe('思维导图模型', () => {
     expect(presentationStep(doc, order[1], 'parent')).toBe(doc.nodes[0].id)
     expect(presentationStep(doc, doc.nodes[0].id, 'firstChild')).toBe(order[1])
     expect(presentationStep(doc, order[order.length - 1], 'next')).toBeNull()
+  })
+
+  it('方向键在父子与兄弟之间导航', () => {
+    const doc = sample()
+    const root = doc.nodes[0].id
+    const [a, b] = buildTree(doc)[0].children.map((c) => c.node.id)
+    const b1 = buildTree(doc)[0].children[1].children[0].node.id
+    expect(navigateNode(doc, a, 'parent')).toBe(root)
+    expect(navigateNode(doc, a, 'nextSibling')).toBe(b)
+    expect(navigateNode(doc, b, 'prevSibling')).toBe(a)
+    expect(navigateNode(doc, b, 'firstChild')).toBe(b1)
+    expect(navigateNode(doc, b1, 'parent')).toBe(b)
+    // 走到头就没有目标
+    expect(navigateNode(doc, a, 'prevSibling')).toBeNull()
+    expect(navigateNode(doc, b, 'nextSibling')).toBeNull()
+    expect(navigateNode(doc, root, 'parent')).toBeNull()
+  })
+
+  it('关键词能搜到标题与备注', () => {
+    const doc = sample()
+    setNote(doc, doc.nodes[1].id, '补充说明')
+    expect(searchMindmapNodes(doc, '甲').map((n) => n.id)).toContain(doc.nodes[1].id)
+    expect(searchMindmapNodes(doc, '补充').map((n) => n.id)).toContain(doc.nodes[1].id)
+    expect(searchMindmapNodes(doc, '')).toHaveLength(0)
+  })
+
+  it('复制子树后粘贴出来的是新 id，且挂到目标父节点下', () => {
+    const doc = sample()
+    const b = buildTree(doc)[0].children[1].node.id
+    const clip = copySubtree(doc, b)!
+    expect(clip.nodes).toHaveLength(2)
+    const pasted = pasteSubtree(doc, clip, doc.nodes[0].id)!
+    expect(pasted).not.toBe(b)
+    expect(doc.nodes.length).toBe(6)
+    const kids = doc.edges.filter((e) => e.source === doc.nodes[0].id).map((e) => e.target)
+    expect(kids).toContain(pasted)
+  })
+
+  it('复制节点会在同级多出一份', () => {
+    const doc = sample()
+    const a = buildTree(doc)[0].children[0].node.id
+    const copyId = duplicateSubtree(doc, a)!
+    expect(copyId).not.toBe(a)
+    expect(doc.nodes.length).toBe(5)
+  })
+
+  it('换父节点不会成环', () => {
+    const doc = sample()
+    const a = buildTree(doc)[0].children[0].node.id
+    const b = buildTree(doc)[0].children[1].node.id
+    const b1 = buildTree(doc)[0].children[1].children[0].node.id
+    // 挂到自己的子孙下会成环，必须拒绝
+    expect(reparentNode(doc, b, b1)).toBe(false)
+    expect(reparentNode(doc, a, a)).toBe(false)
+    // 挂到别的分支下是允许的
+    expect(reparentNode(doc, b1, a)).toBe(true)
   })
 })

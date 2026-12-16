@@ -341,6 +341,133 @@ export function subtreeIds(doc: MindmapDoc, id: string): string[] {
   return out
 }
 
+// ---------------- 键盘导航 / 剪贴板 ----------------
+
+/** 方向键导航的方向。 */
+export type MindmapNavDir = 'parent' | 'firstChild' | 'prevSibling' | 'nextSibling'
+
+/**
+ * 方向键在节点之间跳转。
+ *
+ * - `parent`：← 回到父节点；
+ * - `firstChild`：→ 进入第一个子节点（没有子节点则原地不动）；
+ * - `prevSibling` / `nextSibling`：↑ / ↓ 在同级之间走。
+ *
+ * 找不到目标返回 null（调用方保持原选中）。
+ */
+export function navigateNode(
+  doc: MindmapDoc,
+  currentId: string,
+  dir: MindmapNavDir,
+): string | null {
+  if (!doc.nodes.some((n) => n.id === currentId)) return null
+  const kids = childrenMap(doc)
+  const parents = parentMap(doc)
+  if (dir === 'parent') {
+    const parent = parents.get(currentId)
+    return parent ?? null
+  }
+  if (dir === 'firstChild') {
+    const child = kids.get(currentId)?.[0]
+    return child ?? null
+  }
+  const parent = parents.get(currentId)
+  if (!parent) return null
+  const siblings = kids.get(parent) ?? []
+  const index = siblings.indexOf(currentId)
+  if (index < 0) return null
+  if (dir === 'prevSibling') return index > 0 ? siblings[index - 1]! : null
+  return index < siblings.length - 1 ? siblings[index + 1]! : null
+}
+
+/** 关键词搜索节点（标题 + 备注）。空关键词返回空数组。 */
+export function searchMindmapNodes(doc: MindmapDoc, keyword: string): MindmapNode[] {
+  const text = (keyword || '').trim().toLowerCase()
+  if (!text) return []
+  return doc.nodes.filter((node) => {
+    const title = (node.title || '').toLowerCase()
+    const note = (node.note || '').toLowerCase()
+    return title.includes(text) || note.includes(text)
+  })
+}
+
+/** 剪贴板内容：一棵子树的节点与内部连线。 */
+export type MindmapClipboard = {
+  nodes: MindmapNode[]
+  edges: GraphEdge[]
+}
+
+/** 复制子树（不含自己与父节点之间的连线）。 */
+export function copySubtree(doc: MindmapDoc, id: string): MindmapClipboard | null {
+  if (!doc.nodes.some((n) => n.id === id)) return null
+  const ids = new Set(subtreeIds(doc, id))
+  return {
+    nodes: doc.nodes.filter((node) => ids.has(node.id)).map((node) => ({ ...node })),
+    edges: doc.edges
+      .filter((edge) => ids.has(edge.source) && ids.has(edge.target))
+      .map((edge) => ({ ...edge })),
+  }
+}
+
+/**
+ * 粘贴子树到指定父节点下。
+ *
+ * 粘贴出来的节点会拿到新的 id（避免和原文撞 id），
+ * 顺序追加到父节点子列表末尾。
+ */
+export function pasteSubtree(
+  doc: MindmapDoc,
+  clipboard: MindmapClipboard | null,
+  parentId: string,
+): string | null {
+  if (!clipboard || !clipboard.nodes.length) return null
+  if (!doc.nodes.some((n) => n.id === parentId)) return null
+  const idMap = new Map<string, string>()
+  for (const node of clipboard.nodes) idMap.set(node.id, uid('mn'))
+  const rootId = clipboard.nodes[0]?.id
+  const newRootId = rootId ? idMap.get(rootId)! : null
+  if (!newRootId) return null
+  for (const node of clipboard.nodes) {
+    const nextId = idMap.get(node.id)!
+    doc.nodes.push({ ...node, id: nextId })
+  }
+  for (const edge of clipboard.edges) {
+    const source = idMap.get(edge.source)
+    const target = idMap.get(edge.target)
+    if (!source || !target) continue
+    doc.edges.push({ ...edge, id: uid('e'), source, target })
+  }
+  doc.edges.push(createEdge(parentId, newRootId))
+  return newRootId
+}
+
+/** 复制一份子树并挂到原节点的父节点下（飞书/脑图的「复制节点」）。 */
+export function duplicateSubtree(doc: MindmapDoc, id: string): string | null {
+  const clipboard = copySubtree(doc, id)
+  if (!clipboard) return null
+  const parent = parentMap(doc).get(id)
+  if (!parent) {
+    // 根节点没有父节点：复制成根的子节点。
+    return pasteSubtree(doc, clipboard, id)
+  }
+  return pasteSubtree(doc, clipboard, parent)
+}
+
+/**
+ * 换父节点（拖拽到另一个节点上）。
+ *
+ * 不允许挂到自己的子孙下（会成环），也不允许挂到自己身上。
+ */
+export function reparentNode(doc: MindmapDoc, id: string, newParentId: string): boolean {
+  if (id === newParentId) return false
+  if (!doc.nodes.some((n) => n.id === id)) return false
+  if (!doc.nodes.some((n) => n.id === newParentId)) return false
+  if (isAncestor(doc, id, newParentId)) return false
+  doc.edges = doc.edges.filter((edge) => edge.target !== id)
+  doc.edges.push(createEdge(newParentId, id))
+  return true
+}
+
 // ---------------- 导出 / 导入 ----------------
 
 function escapeXml(text: string): string {
