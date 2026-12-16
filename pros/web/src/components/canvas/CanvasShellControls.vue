@@ -125,7 +125,8 @@ async function doExport(format: 'png' | 'svg') {
 .csc {
   position: absolute;
   right: 16px;
-  bottom: 16px;
+  /* 抬高一点：多数模板底部自带一条参数栏，避免压住它的控件。 */
+  bottom: 68px;
   z-index: 20;
   display: flex;
   align-items: center;
