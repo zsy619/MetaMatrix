@@ -2,6 +2,7 @@ import { Node, mergeAttributes } from '@tiptap/core'
 import { fetchDocumentTextSnapshot } from '../api/documents'
 import { checkReferencePermission } from '../api/referencePermission'
 import { syncBlockAttrs, syncBlockSummary, type SyncBlockSource } from '../utils/rteCrossDoc'
+import { createSyncBlockAutoRefreshPlugin } from './syncBlockAutoRefresh'
 import {
   normalizeSyncBlockStatus,
   refreshSyncBlock,
@@ -88,6 +89,11 @@ export const SyncBlock = Node.create({
 
   parseHTML() {
     return [{ tag: 'div[data-sync-document]' }]
+  },
+
+  addProseMirrorPlugins() {
+    // 后台线路：打开文档后按间隔自动刷新过期的同步块。
+    return [createSyncBlockAutoRefreshPlugin()]
   },
 
   renderHTML({ HTMLAttributes }) {
