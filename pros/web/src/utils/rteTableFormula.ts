@@ -340,7 +340,7 @@ type Node =
   | { k: 'err'; code: FormulaErrorCode }
   | { k: 'str'; v: string }
   | { k: 'ref'; addr: CellAddress }
-  | { k: 'range'; from: CellAddress; to: CellAddress }
+  | { k: 'range'; from: CellAddress; to: CellAddress; table?: number }
   | { k: 'above' }
   | { k: 'left' }
   | { k: 'unary'; op: string; arg: Node }
@@ -354,11 +354,11 @@ const FUNC_NAMES = new Set(['SUM', 'AVERAGE', 'COUNT', 'MAX', 'MIN', 'IF', 'ROUN
 class Parser {
   tokens: LexToken[]
   pos = 0
-  /** 命名区域：名字 → 区域（1 基，含首尾）。 */
-  names: ReadonlyMap<string, { from: CellAddress; to: CellAddress }>
-  constructor(tokens: LexToken[], names?: ReadonlyMap<string, { from: CellAddress; to: CellAddress }>) {
+  /** 命名区域解析：名字 → 区域（1 基，含首尾）。跨表时带 table。 */
+  resolveName: (name: string) => FormulaNamedRange | undefined
+  constructor(tokens: LexToken[], resolveName: (name: string) => FormulaNamedRange | undefined) {
     this.tokens = tokens
-    this.names = names ?? new Map()
+    this.resolveName = resolveName
   }
   peek(): LexToken | undefined {
     return this.tokens[this.pos]
@@ -469,8 +469,13 @@ class Parser {
       const addr = parseCellAddress(t.v)
       if (addr) return { k: 'ref', addr }
       // 不是单元格地址 → 当作命名区域查一次。
-      const named = this.names.get(t.v) ?? this.names.get(upper)
-      if (named) return { k: 'range', from: named.from, to: named.to }
+      const named = this.resolveName(t.v) ?? this.resolveName(upper)
+      if (named) {
+        const node: Node = { k: 'range', from: named.from, to: named.to }
+        // 命名区域挂在别的表上 → 求值时换那张表的网格。
+        if (named.table != null) node.table = named.table
+        return node
+      }
       throw new FormulaError('#NAME?')
     }
     throw new FormulaError('#VALUE!')
@@ -479,11 +484,11 @@ class Parser {
 
 function parseFormula(
   body: string,
-  names?: ReadonlyMap<string, { from: CellAddress; to: CellAddress }>,
+  resolveName: (name: string) => FormulaNamedRange | undefined,
 ): Node {
   const tokens = lex(body)
   if (!tokens.length) throw new FormulaError('#VALUE!')
-  const parser = new Parser(tokens, names)
+  const parser = new Parser(tokens, resolveName)
   const node = parser.parseCompare()
   if (parser.pos !== parser.tokens.length) throw new FormulaError('#VALUE!')
   return node
@@ -497,8 +502,51 @@ type Ctx = {
   grid: readonly (readonly string[])[]
   /** 正在求值的公式单元格（1 基），用于循环引用检测。 */
   visiting: Set<string>
-  /** 命名区域（1 基，含首尾）。 */
-  names: ReadonlyMap<string, { from: CellAddress; to: CellAddress }>
+  /** 当前表的命名区域（1 基，含首尾）。 */
+  names: FormulaNamedRanges
+  /**
+   * 文档里所有表的作用域（按表格顺序）。
+   *
+   * 命名区域可以定义在别的表上（`namedRange.table`），
+   * 求值时要换那张表的网格与命名区域。
+   *
+   * 缺省（单表求值）→ 没有跨表能力，跨表命名区域按 #REF! 处理。
+   */
+  scopes?: readonly FormulaTableScope[]
+  /** 当前求值的表在 scopes 里的序号。 */
+  scopeIndex: number
+}
+
+/**
+ * 切换到另一张表的求值上下文。
+ *
+ * 跨表命名区域指向别的表时，单元格地址要按那张表的网格解释，
+ * 那张表里的公式也要按那张表的命名区域求值。
+ *
+ * 找不到那张表（表被删了 / 没提供 scopes）→ null，调用方报 #REF!。
+ */
+function scopeCtxFor(ctx: Ctx, table: number | undefined): Ctx | null {
+  if (table == null || table === ctx.scopeIndex) return ctx
+  const scope = ctx.scopes?.find((item) => item.index === table)
+  if (!scope) return null
+  return { ...ctx, grid: scope.grid, names: scope.names, scopeIndex: scope.index }
+}
+
+/**
+ * 名字 → 命名区域。
+ *
+ * 先查当前表；当前表没有再查别的表（跨表引用），并记住它属于哪张表。
+ */
+function resolveNamedRange(ctx: Ctx, name: string): FormulaNamedRange | undefined {
+  const own = ctx.names.get(name)
+  if (own) return own
+  for (const scope of ctx.scopes ?? []) {
+    if (scope.index === ctx.scopeIndex) continue
+    const hit = scope.names.get(name)
+    // 命名区域自己写了所属表就按它来；没写才落在「它被搜到的那张表」上。
+    if (hit) return { ...hit, table: hit.table ?? scope.index }
+  }
+  return undefined
 }
 
 type CellValue =
@@ -508,8 +556,11 @@ type CellValue =
   | { kind: 'text' }
   | { kind: 'err'; error: FormulaErrorCode }
 
-function visitKey(row: number, col: number): string {
-  return `${row}:${col}`
+/** 节点展开出的单元格（连同它所属那张表的求值上下文）。 */
+type NodeCells = { ctx: Ctx; cells: CellAddress[] }
+
+function visitKey(ctx: Ctx, row: number, col: number): string {
+  return `${ctx.scopeIndex}:${row}:${col}`
 }
 
 function cellTextAt(ctx: Ctx, addr: CellAddress): string | null {
@@ -527,7 +578,7 @@ function resolveCell(ctx: Ctx, addr: CellAddress): CellValue {
   const trimmed = text.trim()
   if (!trimmed) return { kind: 'blank' }
   if (isFormulaCell(trimmed)) {
-    const key = visitKey(addr.row, addr.col)
+    const key = visitKey(ctx, addr.row, addr.col)
     if (ctx.visiting.has(key)) return { kind: 'err', error: '#REF!' }
     ctx.visiting.add(key)
     try {
@@ -577,12 +628,16 @@ function isError(v: EvalValue): v is EvalError {
   return typeof v === 'object'
 }
 
-/** 节点对应的单元格集合（用于聚合函数）。 */
-function cellsOf(node: Node, at: CellAddress): CellAddress[] | null {
-  if (node.k === 'ref') return [node.addr]
-  if (node.k === 'range') return expandRange(node.from, node.to)
-  if (node.k === 'above') return expandRelative('above', at)
-  if (node.k === 'left') return expandRelative('left', at)
+/** 节点对应的单元格集合（用于聚合函数）。跨表区域会带上那张表的上下文。 */
+function cellsOf(node: Node, at: CellAddress, ctx: Ctx): NodeCells | null {
+  if (node.k === 'ref') return { ctx, cells: [node.addr] }
+  if (node.k === 'range') {
+    const scoped = scopeCtxFor(ctx, node.table)
+    if (!scoped) return null
+    return { ctx: scoped, cells: expandRange(node.from, node.to) }
+  }
+  if (node.k === 'above') return { ctx, cells: expandRelative('above', at) }
+  if (node.k === 'left') return { ctx, cells: expandRelative('left', at) }
   return null
 }
 
@@ -843,23 +898,25 @@ function cellProbe(ctx: Ctx, addr: CellAddress): { text: string; num: number | n
 
 function evalConditional(name: 'SUMIF' | 'COUNTIF' | 'AVERAGEIF', args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
   if (args.length < 2 || args.length > (name === 'COUNTIF' ? 2 : 3)) return { error: '#VALUE!' }
-  const testCells = cellsOf(args[0]!, at)
-  if (!testCells) return { error: '#VALUE!' }
+  const testScope = cellsOf(args[0]!, at, ctx)
+  if (!testScope) return { error: '#VALUE!' }
+  const testCells = testScope.cells
   const crit = buildCriterion(args[1]!, ctx, at)
   if (typeof crit === 'object') return crit
-  const sumCells = args[2] ? cellsOf(args[2], at) : testCells
-  if (!sumCells) return { error: '#VALUE!' }
+  const sumScope = args[2] ? cellsOf(args[2], at, ctx) : testScope
+  if (!sumScope) return { error: '#VALUE!' }
+  const sumCells = sumScope.cells
   let sum = 0
   let count = 0
   for (let i = 0; i < testCells.length; i += 1) {
-    const probe = cellProbe(ctx, testCells[i]!)
+    const probe = cellProbe(testScope.ctx, testCells[i]!)
     if (probe.err) return { error: probe.err }
     if (!crit(probe.text, probe.num)) continue
     count += 1
     if (name === 'COUNTIF') continue
     const target = sumCells[i]
     if (!target) continue
-    const value = cellProbe(ctx, target)
+    const value = cellProbe(sumScope.ctx, target)
     if (value.err) return { error: value.err }
     if (value.num != null) sum += value.num
     else count -= 1
@@ -874,6 +931,8 @@ function evalVlookup(args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
   if (args.length < 3 || args.length > 4) return { error: '#VALUE!' }
   const range = args[1]!
   if (range.k !== 'range') return { error: '#VALUE!' }
+  const scope = scopeCtxFor(ctx, range.table)
+  if (!scope) return { error: '#REF!' }
   const colIndex = evalNode(args[2]!, ctx, at)
   if (isError(colIndex)) return colIndex
   const width = Math.abs(range.to.col - range.from.col) + 1
@@ -902,7 +961,7 @@ function evalVlookup(args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
   let foundRow = -1
   let bestApprox = -Infinity
   for (let r = rowFrom; r <= rowTo; r += 1) {
-    const probe = cellProbe(ctx, { col: colFrom, row: r })
+    const probe = cellProbe(scope, { col: colFrom, row: r })
     if (probe.err) return { error: probe.err }
     if (matcher(probe.text, probe.num)) {
       foundRow = r
@@ -914,7 +973,7 @@ function evalVlookup(args: Node[], ctx: Ctx, at: CellAddress): EvalValue {
     }
   }
   if (foundRow < 0) return { error: '#REF!' }
-  const hit = resolveCell(ctx, { col: colFrom + idx - 1, row: foundRow })
+  const hit = resolveCell(scope, { col: colFrom + idx - 1, row: foundRow })
   if (hit.kind === 'err') return { error: hit.error }
   if (hit.kind === 'num') return hit.v
   if (hit.kind === 'blank') return 0
@@ -1338,12 +1397,12 @@ function evalCall(name: string, args: Node[], ctx: Ctx, at: CellAddress): EvalVa
   const values: number[] = []
   let filled = 0
   for (const arg of args) {
-    const cells = cellsOf(arg, at)
-    if (cells) {
+    const scope = cellsOf(arg, at, ctx)
+    if (scope) {
       let sawCell = false
       let sawMissing = false
-      for (const addr of cells) {
-        const cell = resolveCell(ctx, addr)
+      for (const addr of scope.cells) {
+        const cell = resolveCell(scope.ctx, addr)
         if (cell.kind === 'missing') {
           sawMissing = true
           continue
@@ -1439,11 +1498,13 @@ function evalNode(node: Node, ctx: Ctx, at: CellAddress): EvalValue {
     case 'range':
     case 'above':
     case 'left': {
-      const cells = cellsOf(node, at)!
+      const scope = cellsOf(node, at, ctx)
+      if (!scope) return { error: '#REF!' }
+      const cells = scope.cells
       if (!cells.length) return { error: '#REF!' }
       // 区域/相对区域出现在标量位置时，只在恰好指向一格时取值
       if (cells.length > 1) return { error: '#VALUE!' }
-      const cell = resolveCell(ctx, cells[0]!)
+      const cell = resolveCell(scope.ctx, cells[0]!)
       if (cell.kind === 'err') return cell
       if (cell.kind === 'missing') return { error: '#REF!' }
       if (cell.kind === 'blank') return 0
@@ -1459,7 +1520,7 @@ function evalNode(node: Node, ctx: Ctx, at: CellAddress): EvalValue {
 function evalFormulaText(body: string, ctx: Ctx, at: CellAddress): EvalValue {
   const text = normalizeFormulaPunctuation(String(body ?? '')).trim().replace(/\$/g, '')
   if (!text) throw new FormulaError('#VALUE!')
-  const node = parseFormula(text, ctx.names)
+  const node = parseFormula(text, (name) => resolveNamedRange(ctx, name))
   return evalNode(node, ctx, at)
 }
 
@@ -1472,8 +1533,68 @@ export type FormulaEvalResult =
   | { ok: true; value: string; error: null }
   | { ok: false; value: null; error: FormulaErrorCode }
 
-/** 命名区域（1 基，含首尾）。名字 → 区域。 */
-export type FormulaNamedRanges = ReadonlyMap<string, { from: CellAddress; to: CellAddress }>
+/**
+ * 命名区域（1 基，含首尾）。
+ *
+ * `table` 是这张区域所在表在文档中的序号（0 基）。
+ * 缺省表示「当前表」。
+ */
+export type FormulaNamedRange = { from: CellAddress; to: CellAddress; table?: number }
+
+/** 命名区域表：名字 → 区域。 */
+export type FormulaNamedRanges = ReadonlyMap<string, FormulaNamedRange>
+
+/**
+ * 一张表在公式求值时需要的全部信息。
+ *
+ * 跨表引用（命名区域挂在别的表上）时，求值要换一张表的网格与命名区域，
+ * 所以这里把两者打包在一起。
+ */
+export type FormulaTableScope = {
+  /** 表在文档中的序号（0 基）。用于区分循环引用。 */
+  index: number
+  /** 表的二维文本。 */
+  grid: readonly (readonly string[])[]
+  /** 这张表自己的命名区域。 */
+  names: FormulaNamedRanges
+}
+
+/**
+ * 求值上下文：文档里所有表 + 当前表的位置。
+ *
+ * 有它才能跨表引用：命名区域定义在别的表上时，
+ * 要按那张表的网格解释单元格地址。
+ */
+export type FormulaEvalScope = {
+  /** 文档里所有表（按文档顺序）。 */
+  scopes: readonly FormulaTableScope[]
+  /** 当前求值的表在 scopes 里的下标。 */
+  index: number
+}
+
+/** 求值上下文 → 引擎内部用的 ctx。 */
+function makeCtx(
+  grid: readonly (readonly string[])[],
+  names: FormulaNamedRanges | undefined,
+  scope: FormulaEvalScope | undefined,
+): Ctx {
+  if (!scope) {
+    return { grid, visiting: new Set(), names: names ?? new Map(), scopeIndex: 0 }
+  }
+  const current = scope.scopes[scope.index]
+  // 当前表的网格以调用方给的为准（可能刚被编辑过），
+  // 别的表仍用 scopes 里的快照。
+  const scopes = scope.scopes.map((item, index) =>
+    index === scope.index ? { ...item, grid } : item,
+  )
+  return {
+    grid,
+    visiting: new Set(),
+    names: current?.names ?? names ?? new Map(),
+    scopes,
+    scopeIndex: scope.index,
+  }
+}
 
 /**
  * 求值一个公式单元格。formula 是单元格文本（可以带前导 =）。
@@ -1485,10 +1606,11 @@ export function evaluateFormula(
   row = 0,
   col = 0,
   names?: FormulaNamedRanges,
+  scope?: FormulaEvalScope,
 ): FormulaEvalResult {
   const raw = String(formula ?? '').trim()
   if (!raw.startsWith('=')) return { ok: false, value: null, error: '#VALUE!' }
-  const ctx: Ctx = { grid, visiting: new Set(), names: names ?? new Map() }
+  const ctx = makeCtx(grid, names, scope)
   try {
     const value = evalFormulaText(raw.slice(1), ctx, { row: row + 1, col: col + 1 })
     if (isError(value)) return { ok: false, value: null, error: value.error }
@@ -1509,8 +1631,9 @@ export function evaluateCellFormula(
   row = 0,
   col = 0,
   names?: FormulaNamedRanges,
+  scope?: FormulaEvalScope,
 ): string | null {
-  const result = evaluateFormula(formula, grid, row, col, names)
+  const result = evaluateFormula(formula, grid, row, col, names, scope)
   return result.ok ? result.value : null
 }
 
@@ -1533,6 +1656,7 @@ export type FormulaCellOutcome = {
 export function evaluateTableFormulas(
   grid: readonly (readonly string[])[],
   names?: FormulaNamedRanges,
+  scope?: FormulaEvalScope,
 ): {
   grid: string[][]
   cells: FormulaCellOutcome[]
@@ -1544,7 +1668,7 @@ export function evaluateTableFormulas(
     for (let c = 0; c < source[r]!.length; c += 1) {
       const text = source[r]![c]!
       if (!isFormulaCell(text)) continue
-      const result = evaluateFormula(text, source, r, c, names)
+      const result = evaluateFormula(text, source, r, c, names, scope)
       const value = result.ok ? result.value : result.error
       out[r]![c] = value
       cells.push({ row: r, col: c, formula: text, result: value, error: result.error })
@@ -1559,6 +1683,7 @@ export function evaluateTableFormulas(
 export function recalculateTable(
   grid: readonly (readonly string[])[],
   names?: FormulaNamedRanges,
+  scope?: FormulaEvalScope,
 ): string[][] {
   const source = (grid || []).map((row) => (row || []).map((cell) => String(cell ?? '')))
   const out = source.map((row) => [...row])
@@ -1566,7 +1691,7 @@ export function recalculateTable(
     for (let c = 0; c < source[r]!.length; c += 1) {
       const text = source[r]![c]!
       if (!isFormulaCell(text)) continue
-      const result = evaluateFormula(text, source, r, c, names)
+      const result = evaluateFormula(text, source, r, c, names, scope)
       out[r]![c] = result.ok ? result.value : ''
     }
   }

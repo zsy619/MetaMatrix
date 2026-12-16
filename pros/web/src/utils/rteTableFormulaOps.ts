@@ -15,8 +15,11 @@ import {
   isFormulaCell,
   remapFormulaByAxis,
   type FormulaErrorCode,
+  type FormulaEvalScope,
+  type FormulaTableScope,
 } from './rteTableFormula'
 import { tableNameMap } from './rteTableNamedRange'
+import { collectTables } from './rteTableCore'
 
 /** 自动重算事务的标记，避免写回结果后再触发一轮。 */
 export const TABLE_FORMULA_RECALC = 'tableFormulaRecalc'
@@ -234,6 +237,40 @@ export function tableGrid(table: PmNode): string[][] {
   return tableTextGrid(table, (cell) => cellFormulaText(cell) || cellDisplayText(cell))
 }
 
+/**
+ * 文档里所有表的作用域（按文档顺序）。
+ *
+ * 公式求值要跨表时（命名区域定义在别的表上），
+ * 得能按表切换网格与命名区域，所以这里把整篇文档的表都收进来。
+ */
+export function buildFormulaScope(doc: PmNode): {
+  scopes: FormulaTableScope[]
+  indexOf: (table: PmNode) => number
+} {
+  const entries = collectTables(doc)
+  const scopes = entries.map((entry, index) => ({
+    index,
+    grid: tableGrid(entry.table),
+    names: tableNameMap(entry.table),
+  }))
+  return {
+    scopes,
+    indexOf: (table: PmNode) => entries.findIndex((entry) => entry.table === table),
+  }
+}
+
+/**
+ * 某张表的求值上下文（文档里所有表 + 这张表的位置）。
+ *
+ * 表不在文档里（节点已被替换）→ null，调用方退回单表求值。
+ */
+export function formulaScopeFor(doc: PmNode, table: PmNode): FormulaEvalScope | null {
+  const built = buildFormulaScope(doc)
+  const index = built.indexOf(table)
+  if (index < 0) return null
+  return { scopes: built.scopes, index }
+}
+
 export type TableFormulaUpdate = {
   rowIndex: number
   childIndex: number
@@ -242,9 +279,13 @@ export type TableFormulaUpdate = {
   next: string
 }
 
-/** 按视觉列重算。合并单元格占掉的列也算进地址，公式不会读到旁边那一格。 */
-export function tableFormulaUpdates(table: PmNode): TableFormulaUpdate[] {
-  const { grid } = evaluateTableFormulas(tableGrid(table), tableNameMap(table))
+/**
+ * 按视觉列重算。合并单元格占掉的列也算进地址，公式不会读到旁边那一格。
+ *
+ * scope 是文档里所有表的作用域：公式跨表引用命名区域时要靠它换网格。
+ */
+export function tableFormulaUpdates(table: PmNode, scope?: FormulaEvalScope): TableFormulaUpdate[] {
+  const { grid } = evaluateTableFormulas(tableGrid(table), tableNameMap(table), scope)
   const updates: TableFormulaUpdate[] = []
   table.forEach((row, _rowOffset, rowIndex) => {
     if (row.type.name !== 'tableRow') return
@@ -289,11 +330,12 @@ export function applyCellInput(editor: Editor, loc: TableCellLocation, input: st
   if (!grid[loc.rowIndex]) return { ok: false, display: '', error: '#REF!' }
   grid[loc.rowIndex]![loc.colIndex] = trimmed
   const names = tableNameMap(loc.table)
-  const { grid: computed } = evaluateTableFormulas(grid, names)
+  const scope = formulaScopeFor(editor.state.doc, loc.table) ?? undefined
+  const { grid: computed } = evaluateTableFormulas(grid, names, scope)
 
   const target = computed[loc.rowIndex]?.[loc.colIndex] ?? trimmed
   const error = isFormula
-    ? evaluateFormula(trimmed, grid, loc.rowIndex, loc.colIndex, names).error
+    ? evaluateFormula(trimmed, grid, loc.rowIndex, loc.colIndex, names, scope).error
     : null
 
   // 逐格算出新的显示文本与公式原文。
@@ -388,10 +430,15 @@ export function formulaRecalcTransaction(
   edited: readonly { from: number; to: number }[],
 ): Transaction | null {
   const updates: Array<{ cellPos: number; cell: PmNode; text: string; formula: string | null }> = []
+  // 跨表引用：命名区域可以定义在别的表上，求值时要能按表切换网格。
+  const scopeInfo = buildFormulaScope(state.doc)
   state.doc.descendants((node, pos) => {
     if (node.type.name !== 'table') return
     const grid = tableGrid(node)
-    const { grid: computed } = evaluateTableFormulas(grid, tableNameMap(node))
+    const index = scopeInfo.indexOf(node)
+    const scope: FormulaEvalScope | undefined =
+      index < 0 ? undefined : { scopes: scopeInfo.scopes, index }
+    const { grid: computed } = evaluateTableFormulas(grid, tableNameMap(node), scope)
     let rowIndex = 0
     node.forEach((rowNode, rowOffset) => {
       const rowPos = pos + 1 + rowOffset

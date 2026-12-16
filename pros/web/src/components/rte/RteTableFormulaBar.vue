@@ -12,6 +12,7 @@ import {
   cellDisplayText,
   cellFormulaText,
   findSelectedCell,
+  formulaScopeFor,
   tableGrid,
   type TableCellLocation,
 } from '../../utils/rteTableFormulaOps'
@@ -99,7 +100,16 @@ const result = computed(() => {
   const formula = cellFormulaText(loc.cell)
   if (!isFormulaCell(formula)) return { value: cellDisplayText(loc.cell), error: null }
   const grid = tableGrid(loc.table)
-  const evaluated = evaluateFormula(formula, grid, loc.rowIndex, loc.colIndex, tableNameMap(loc.table))
+  const ed = rawEditor.value
+  const scope = ed ? formulaScopeFor(ed.state.doc, loc.table) ?? undefined : undefined
+  const evaluated = evaluateFormula(
+    formula,
+    grid,
+    loc.rowIndex,
+    loc.colIndex,
+    tableNameMap(loc.table),
+    scope,
+  )
   return evaluated.ok
     ? { value: evaluated.value, error: null }
     : { value: '', error: evaluated.error }

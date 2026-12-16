@@ -126,14 +126,21 @@ export function namedRangeToAddress(
 /** 命名区域列表 → 公式引擎的名字表。区域写坏的名字直接跳过。 */
 export function buildNameMap(
   ranges: TableNamedRange[] | undefined,
-): Map<string, { from: { col: number; row: number }; to: { col: number; row: number } }> {
-  const map = new Map<string, { from: { col: number; row: number }; to: { col: number; row: number } }>()
+): Map<
+  string,
+  { from: { col: number; row: number }; to: { col: number; row: number }; table?: number }
+> {
+  const map = new Map<
+    string,
+    { from: { col: number; row: number }; to: { col: number; row: number }; table?: number }
+  >()
   ;(ranges ?? []).forEach((range) => {
     const name = normalizeRangeName(range.name)
     if (!name || !isValidRangeName(name)) return
     const addr = namedRangeToAddress(range)
     if (!addr) return
-    map.set(name, addr)
+    // 显式指定所属表的命名区域要带上 table，求值时才知道该按哪张表的网格解释地址。
+    map.set(name, range.table != null ? { ...addr, table: range.table } : addr)
   })
   return map
 }

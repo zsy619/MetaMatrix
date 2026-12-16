@@ -16,7 +16,7 @@ import {
   upsertTableSumRow,
   currentTableColIndex,
 } from '../../rteWave20'
-import { tableFormulaUpdates } from '../../../utils/rteTableFormulaOps'
+import { formulaScopeFor, tableFormulaUpdates } from '../../../utils/rteTableFormulaOps'
 import { maskShouldDismiss } from '../../../utils/rteDialogMask'
 import { duplicateTableRow, equalizeTableColumns } from '../../../utils/rteTableLayout'
 import type { Transaction } from '@tiptap/pm/state'
@@ -622,7 +622,9 @@ function calcTableFormulas() {
     return
   }
   const table = found.node
-  const updates = tableFormulaUpdates(table).filter((item) => item.next !== item.display)
+  // 跨表命名区域要按整篇文档的表作用域求值。
+  const scope = formulaScopeFor(ed.state.doc, table) ?? undefined
+  const updates = tableFormulaUpdates(table, scope).filter((item) => item.next !== item.display)
   if (!updates.length) {
     ElMessage.info('表里没有需要计算的公式')
     closeAllTableUi()
