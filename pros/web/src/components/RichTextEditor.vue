@@ -7677,6 +7677,8 @@ provideRteBindings({
   toggleCode,
   toggleTaskList,
   toggleUnderline,
+  undo,
+  redo,
   toggleWordCountDock,
   toolIcon,
   toolbarDragSource,
