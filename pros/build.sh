@@ -21,7 +21,7 @@
 #   PLATFORMS="linux/amd64 linux/arm64"   覆盖默认编译平台列表
 #   TYPECHECK=1                           web 构建前执行 vue-tsc 类型检查
 #   WEB_API_BASE="https://..."             web 构建时注入的 API 基地址
-#                                         默认 https://metamatrix.api.yy24365.com
+#                                         默认 https://metamatrix.api.yy24365.online
 #
 # 产物结构：
 #   output/api/<os>-<arch>/metamatrix-api[.exe]   api 可执行文件
@@ -52,7 +52,7 @@ DEFAULT_PLATFORMS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
 #   字面量，产物里不存在「运行时再读环境变量」的可能，只能在构建时注入。
 # 为什么默认值是线上域名：
 #   构建产物是给生产环境用的；本地开发用 vite dev server 走 /api 代理，不经过这里。
-WEB_API_BASE="${WEB_API_BASE:-https://metamatrix.api.yy24365.com}"
+WEB_API_BASE="${WEB_API_BASE:-https://metamatrix.api.yy24365.online}"
 # 去掉末尾斜杠：源码用 `${BASE}${path}` 直接拼接（path 以 / 开头），
 # 若保留斜杠会拼出 https://host//auth/login 这类双斜杠路径，部分网关会返回 404。
 WEB_API_BASE="${WEB_API_BASE%/}"

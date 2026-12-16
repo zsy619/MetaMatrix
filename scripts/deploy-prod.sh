@@ -15,9 +15,10 @@
 #
 # 域名约定（2026-12-06 起）：Web 与 API 同域
 #   站点（Web + /api 反代）：https://metamatrix.api.yy24365.online
+#   域名口径：只用 yy24365.online，.com 已下线（不再维护证书与站点块）。
 #   前端产物以 VITE_API_BASE=/api 构建，因此 API 的实际基址是 <站点>/api
 #   旧域名保留为兼容别名，可用 DEPLOY_SITE_HOSTS 覆盖：
-#     DEPLOY_SITE_HOSTS="metamatrix.api.yy24365.online metamatrix.yy24365.online metamatrix.yy24365.com"
+#     DEPLOY_SITE_HOSTS="metamatrix.api.yy24365.online metamatrix.yy24365.online"
 #
 # 为什么验证放在服务器内：
 #   公网 443 曾被云侧入方向规则阻断（TCP 可连、TLS 握手读 0 字节），
@@ -33,7 +34,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/output"
 HOST="${DEPLOY_HOST:-root@101.132.237.173}"
 # 站点域名列表：第一个是主域，其余是兼容别名。至少要有一个域名通过校验。
-SITE_HOSTS="${DEPLOY_SITE_HOSTS:-metamatrix.api.yy24365.online metamatrix.yy24365.online metamatrix.yy24365.com}"
+SITE_HOSTS="${DEPLOY_SITE_HOSTS:-metamatrix.api.yy24365.online metamatrix.yy24365.online}"
 # DEPLOY_SSH_OPTS 允许额外传 ssh 选项，例如走本地代理：
 #   DEPLOY_SSH_OPTS="-o ProxyCommand=nc -x 127.0.0.1:7897 -X connect %h %p"
 # 用数组承接，避免含空格的选项被拆散。

@@ -16,19 +16,34 @@
 
 不触碰服务器上的数据库与数据文件。
 
+## 〇·域名口径（2026-12-16 起，只认 .online）
+
+**唯一生产域名：`yy24365.online`。`.com` 已下线，不再维护。**
+
+- 保留站点：`https://metamatrix.yy24365.online`（Web 入口 + `/api` 同域反代）、
+  `https://metamatrix.api.yy24365.online`（同域 API）。
+- 已下线：`metamatrix.yy24365.com`、`metamatrix.api.yy24365.com`
+  （Caddy 站点块已删除，备份 `Caddyfile.bak.20260716-domain`；
+  部署脚本 `DEPLOY_SITE_HOSTS` 默认值已移除 `.com`；
+  `scripts/ensure-metamatrix-caddy.sh` 只校验两个 `.online` 站点；
+  后端 `.env` 的 `CORS_ORIGINS` 已去掉 `.com`）。
+- 前端默认 API 基址：`pros/build.sh` 的 `WEB_API_BASE` 改为
+  `https://metamatrix.api.yy24365.online`；生产实际仍走同域 `/api`（`VITE_API_BASE=/api`）。
+- 后续新增站点、证书、监控、第三方回调一律只加 `.online`。
+
 ## 一·补、域名与拓扑（2026-12-06 20:06 起）
 
 - **Web 与 API 同域**：主域 `https://metamatrix.api.yy24365.online`，
   站点根路径给前端 SPA，`/api/*` 剥掉前缀后反代到 `127.0.0.1:3000`。
   前端产物以 `VITE_API_BASE=/api` 构建（`scripts/build-release.sh` 已固定），
   因此 **API 的实际基址是 `<站点>/api`**，不再需要跨域，也不再依赖独立的 API 域。
-- 兼容别名（同一条 Caddy 站点块）：`metamatrix.yy24365.online`、`metamatrix.yy24365.com`。
-- 旧 API 域 `metamatrix.api.yy24365.com` 保留为纯反代（根路径即 API），
-  供老 bundle 与第三方嵌入继续调用。
+- 兼容别名（同一条 Caddy 站点块）：`metamatrix.yy24365.online`。
+  `.com` 两个域名已于 2026-12-16 下线（见「〇·域名口径」）。
 - Caddy 站点块（`/home/cms/cmd/caddy/Caddyfile`，改动前已备份 `Caddyfile.bak.<时间戳>`）：
 
   ```caddy
-  https://metamatrix.api.yy24365.online, https://metamatrix.yy24365.online, https://metamatrix.yy24365.com {
+  # 当前形态（2026-12-16 起，只保留 .online 两个站点）
+  https://metamatrix.api.yy24365.online {
   	encode zstd gzip
   	root * /home/metamatrix/web
 
@@ -42,14 +57,23 @@
   	}
   }
 
-  https://metamatrix.api.yy24365.com {
+  https://metamatrix.yy24365.online {
   	encode zstd gzip
-  	reverse_proxy http://[::1]:3000
+  	root * /home/metamatrix/web
+
+  	handle_path /api/* {
+  		reverse_proxy 127.0.0.1:3000
+  	}
+
+  	handle {
+  		try_files {path} /index.html
+  		file_server
+  	}
   }
   ```
 
 - 部署脚本域名可通过 `DEPLOY_SITE_HOSTS` 覆盖，默认
-  `metamatrix.api.yy24365.online metamatrix.yy24365.online metamatrix.yy24365.com`。
+  `metamatrix.api.yy24365.online metamatrix.yy24365.online`（只保留 `.online`）。
 - **证书已就绪**：`metamatrix.api.yy24365.online` 与 `metamatrix.yy24365.online` 的
   Let's Encrypt 正式证书已在 `2026-12-06 19:09` 签发（有效期至 `2027-03-06`，
   存于 `/root/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/`）。
@@ -123,8 +147,8 @@ gh secret set PROD_SSH_KNOWN_HOSTS --repo zsy619/MetaMatrix
 1. 推 `main` 后到 Actions → `deploy-prod` → `Run workflow`（手动触发，不自动发布）；
 2. 工作流 `environment: production`，可在仓库设置里加审批人；
 3. 成功后核对：
-   - `curl -fsS https://metamatrix.api.yy24365.com/health` 返回 200；
-   - `curl -fsS https://metamatrix.yy24365.com/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js'` 的文件名与构建产物一致。
+   - `curl -fsS https://metamatrix.api.yy24365.online/api/health` 返回 200；
+   - `curl -fsS https://metamatrix.yy24365.online/ | grep -o 'assets/index-[A-Za-z0-9_-]*\.js'` 的文件名与构建产物一致。
 
 ## 五、风险
 
@@ -138,13 +162,13 @@ gh secret set PROD_SSH_KNOWN_HOSTS --repo zsy619/MetaMatrix
 Caddy 配置在服务器 `/home/cms/cmd/caddy/Caddyfile`（`admin off`，改完需 `killall caddy` +
 `nohup ./caddy run` 重启；改动前务必备份 Caddyfile）。
 
-四个站点现在都是「Web + API 同域」，前端产物以 `VITE_API_BASE=/api` 构建，
+两个站点现在都是「Web + API 同域」，前端产物以 `VITE_API_BASE=/api` 构建，
 因此 Caddy 只需把 `/api/*` 剥掉前缀后反代到后端（后端路由本身不带 `/api` 前缀）：
 
 - `https://metamatrix.api.yy24365.online`（**主域：用户指定的 Web 入口**）
 - `https://metamatrix.yy24365.online`
-- `https://metamatrix.api.yy24365.com`
-- `https://metamatrix.yy24365.com`
+
+`.com` 两个站点已下线（2026-12-16），Caddyfile 中对应站点块已删除。
 
 每个站点的写法（其余为 SPA 静态托管）：
 
@@ -165,8 +189,7 @@ https://metamatrix.api.yy24365.online {
 验证（**在服务器内直连**，公网 443 可能被云侧入方向规则阻断，本机 curl 会误报）：
 
 ```bash
-for h in metamatrix.api.yy24365.online metamatrix.yy24365.online \
-         metamatrix.api.yy24365.com metamatrix.yy24365.com; do
+for h in metamatrix.api.yy24365.online metamatrix.yy24365.online; do
   echo "$h web=$(curl -s -o /dev/null -w '%{http_code}' --resolve $h:443:127.0.0.1 https://$h/)" \
        "api=$(curl -s -o /dev/null -w '%{http_code}' --resolve $h:443:127.0.0.1 https://$h/api/health)"
 done

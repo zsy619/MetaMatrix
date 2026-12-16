@@ -5,13 +5,15 @@
 # - 生产 Caddy 配置在服务器 /home/cms/cmd/caddy/Caddyfile（`admin off`，改完需重启 Caddy）；
 # - 前端产物以 VITE_API_BASE=/api 构建，因此四个站点都必须「静态前端 + /api/* 剥前缀反代后端」，
 #   否则 /api/* 会被 SPA 回退成 index.html（前端拿到 HTML 当 JSON，登录验证码等接口直接报「服务端异常」）；
+# - 域名只保留 yy24365.online 两个站点；.com 站点块由运维手工下线。
 # - 后端路由本身不带 /api 前缀（例：GET /auth/captcha）。
 #
 # 用法（服务器上执行）：
 #   bash ensure-metamatrix-caddy.sh            # 检查 + 修复 + validate + 重启 + 验证
 #   bash ensure-metamatrix-caddy.sh --check    # 只检查，不改
 #
-# 退出码：0 = 四个站点均已同域且 /api 返回 JSON；非 0 = 仍有问题（详见输出）。
+# 退出码：0 = 两个站点均已同域且 /api 返回 JSON；非 0 = 仍有问题（详见输出）。
+# 域名口径：只用 yy24365.online；.com 已下线，脚本不再维护其站点块。
 
 set -euo pipefail
 
@@ -21,8 +23,6 @@ CADDY_BIN="$CADDY_DIR/caddy"
 HOSTS=(
   metamatrix.api.yy24365.online
   metamatrix.yy24365.online
-  metamatrix.api.yy24365.com
-  metamatrix.yy24365.com
 )
 
 check_only=0
@@ -43,8 +43,6 @@ path, check_only = sys.argv[1], sys.argv[2] == "1"
 hosts = [
     "metamatrix.api.yy24365.online",
     "metamatrix.yy24365.online",
-    "metamatrix.api.yy24365.com",
-    "metamatrix.yy24365.com",
 ]
 
 source = open(path, encoding="utf-8").read()

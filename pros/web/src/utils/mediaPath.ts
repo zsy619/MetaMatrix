@@ -7,7 +7,7 @@
  *
  * 为什么必须带 API 基址（而不是写死 /api）：
  *   - 开发：VITE_API_BASE 未设置 → 用 /api，vite dev server 把 /api 代理到 API（同源）
- *   - 生产：VITE_API_BASE = https://metamatrix.api.yy24365.com，站点与 API **不同源**。
+ *   - 生产：VITE_API_BASE = https://metamatrix.api.yy24365.online，站点与 API **不同源**。
  *     此时若仍取相对地址 /media/xxx，请求会打到站点域名，被 SPA 的 index.html 吞掉，
  *     表现为「上传接口 201 成功，但图片一直裂开 / 取图 404」。
  *   这里与 src/api/mediaUpload.ts 使用同一份基址，保证「上传」与「取图」走同一个域。
