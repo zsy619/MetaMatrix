@@ -9,7 +9,8 @@
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ElMessage } from 'element-plus'
-import { Aim, Download, Minus, Plus } from '@element-plus/icons-vue'
+import { Aim, Download, Minus, Plus, Setting } from '@element-plus/icons-vue'
+import CanvasAppearancePanel from './CanvasAppearancePanel.vue'
 import { useUiStore } from '../../stores/ui'
 import { exportCanvas, fitScale, measureContent } from './canvasShell'
 
@@ -25,6 +26,8 @@ const props = defineProps<{
 const ui = useUiStore()
 const { zoom } = storeToRefs(ui)
 const exporting = ref(false)
+/** 外观面板（底色 / 强调色 / 字号 / 间距）开关。 */
+const appearanceOpen = ref(false)
 
 const percent = computed(() => Math.round(zoom.value * 100))
 
@@ -95,6 +98,15 @@ async function doExport(format: 'png' | 'svg') {
     <button type="button" class="csc__btn" title="适应视图" aria-label="适应视图" @click="fit">
       <el-icon><Aim /></el-icon>
     </button>
+    <button
+      type="button"
+      class="csc__btn"
+      title="画布外观"
+      aria-label="画布外观"
+      @click="appearanceOpen = !appearanceOpen"
+    >
+      <el-icon><Setting /></el-icon>
+    </button>
     <template v-if="!props.readonly">
       <i class="csc__sep" />
       <button
@@ -119,6 +131,7 @@ async function doExport(format: 'png' | 'svg') {
       </button>
     </template>
   </div>
+  <CanvasAppearancePanel :visible="appearanceOpen" @close="appearanceOpen = false" />
 </template>
 
 <style scoped>

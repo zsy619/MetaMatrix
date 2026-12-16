@@ -5,12 +5,15 @@
  * 派发逻辑已经搬到 `canvasRegistry.ts`（80 多个模板的注册表），
  * 这里只负责：缩放、数据源、空态。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDocumentStore } from '../../stores/document'
 import { useUiStore } from '../../stores/ui'
 import { pickCanvasTemplate } from './canvasRegistry'
 import CanvasShellControls from './CanvasShellControls.vue'
+import CanvasDocChrome from './CanvasDocChrome.vue'
+import { canvasChromeStyle } from './canvasChrome'
+import { detectOwnFooter, detectOwnTitle, readDocChrome } from './canvasDocChrome'
 
 const props = defineProps<{ readonly?: boolean }>()
 
@@ -21,6 +24,32 @@ const { zoom } = storeToRefs(ui)
 
 /** 画布容器：外壳控制簇靠它量尺寸、导出内容。 */
 const viewportEl = ref<HTMLElement | null>(null)
+/** 文档内容容器：用来判断模板是否自带标题 / 页脚。 */
+const docEl = ref<HTMLElement | null>(null)
+/** 模板自己画了标题 / 页脚 → 外壳不重复画。 */
+const hasOwnTitle = ref(false)
+const hasOwnFooter = ref(false)
+
+/** 外壳统一取值（标题 / 副标题 / 页脚）。 */
+const chrome = computed(() => readDocChrome(current_data.value))
+/** 外壳令牌：底色 / 强调色 / 字号档 / 间距档。 */
+const chromeStyle = computed(() => canvasChromeStyle(current_data.value?.theme))
+
+/** 模板渲染完再判断有没有自带标题（要等 DOM 出来）。 */
+async function syncOwnChrome() {
+  await nextTick()
+  const root = docEl.value
+  hasOwnTitle.value = detectOwnTitle(root, chrome.value.title)
+  hasOwnFooter.value = detectOwnFooter(root, chrome.value.footer)
+}
+
+watch(
+  () => current_data.value,
+  () => {
+    void syncOwnChrome()
+  },
+  { immediate: true },
+)
 
 /** 编辑区里输入时不抢快捷键。 */
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -66,11 +95,24 @@ const activeTemplate = computed(() =>
         data-export-root
         :style="{ transform: `scale(${zoom})` }"
       >
-        <component
-          :is="activeTemplate.component"
-          v-if="activeTemplate"
-          :doc="activeTemplate.doc"
-        />
+        <div ref="docEl" class="cv-doc" :style="chromeStyle">
+          <CanvasDocChrome
+            :doc="current_data"
+            :has-own-title="hasOwnTitle"
+            :has-own-footer="hasOwnFooter"
+          />
+          <component
+            :is="activeTemplate.component"
+            v-if="activeTemplate"
+            :doc="activeTemplate.doc"
+          />
+          <CanvasDocChrome
+            mode="footer"
+            :doc="current_data"
+            :has-own-title="hasOwnTitle"
+            :has-own-footer="hasOwnFooter"
+          />
+        </div>
       </div>
       <CanvasShellControls
         v-if="current_data"
@@ -129,6 +171,13 @@ const activeTemplate = computed(() =>
     0 18px 42px rgba(62, 48, 28, 0.14);
   transform-origin: center center;
   background: var(--cv-page, #f4f0e8);
+}
+
+.cv-doc {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  box-sizing: border-box;
 }
 
 .empty {

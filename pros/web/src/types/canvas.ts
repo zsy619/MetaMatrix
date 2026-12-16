@@ -20,6 +20,8 @@ export interface ThemeBackground {
   color: string
 }
 
+export type CanvasDensity = 'compact' | 'cozy' | 'roomy'
+
 export interface CanvasTheme {
   background: ThemeBackground
   /**
@@ -31,6 +33,14 @@ export interface CanvasTheme {
   frame?: string
   /** Inset divider between cells. Optional. Falls back to a warm hairline. */
   hairline?: string
+  /** 纸张底色：用户明确指定的页面底色，优先于 page 且不受历史浅色回落影响。 */
+  paper?: string
+  /** 强调色：标题、选中态、强调线。缺省跟随系统蓝。 */
+  accent?: string
+  /** 字号档：0.9 / 1 / 1.1 / 1.2，缺省 1。 */
+  fontScale?: number
+  /** 间距档：compact / cozy / roomy，缺省 cozy。 */
+  density?: CanvasDensity
 }
 
 export interface AxisX {

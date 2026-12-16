@@ -1,4 +1,4 @@
-import type { CanvasTheme } from '../../types/canvas'
+import type { CanvasDensity, CanvasTheme } from '../../types/canvas'
 import { toneAt, type TableTone } from './fiveStepPalette'
 
 /**
@@ -13,6 +13,7 @@ export const CANVAS_CHROME = {
   ink: '#3c4043',
   inkStrong: '#202124',
   muted: '#5f6368',
+  accent: '#3390ec',
   select: 'rgba(22, 40, 64, 0.9)',
   selectSoft: 'rgba(22, 40, 64, 0.42)',
   focus: '#163044',
@@ -54,6 +55,9 @@ export function isLegacyPageColor(color: string | undefined | null): boolean {
 }
 
 export function canvasPageColor(theme?: Partial<CanvasTheme> | null): string {
+  // 用户在「画布外观」里明确选的底色优先，连历史浅色回落也不走。
+  const paper = trimmed(theme?.paper)
+  if (paper) return paper
   const page = trimmed(theme?.page)
   if (page && !LEGACY_PAGE.has(page.toLowerCase())) return page
   const raw = trimmed(theme?.background?.color)
@@ -80,7 +84,34 @@ export function normalizeCanvasTheme(
     page,
     frame,
     hairline,
+    paper: trimmed(theme?.paper),
+    accent: trimmed(theme?.accent) || CANVAS_CHROME.accent,
+    fontScale: canvasFontScale(theme?.fontScale),
+    density: canvasDensity(theme?.density),
   }
+}
+
+/** 字号档：只认 0.9 / 1 / 1.1 / 1.2，其余回落 1。 */
+export function canvasFontScale(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(num)) return 1
+  const snapped = [0.9, 1, 1.1, 1.2].reduce((best, item) =>
+    Math.abs(item - num) < Math.abs(best - num) ? item : best,
+  )
+  return snapped
+}
+
+/** 间距档：compact / cozy / roomy，其余回落 cozy。 */
+export function canvasDensity(value: unknown): CanvasDensity {
+  const raw = String(value ?? '').trim()
+  return raw === 'compact' || raw === 'roomy' ? raw : 'cozy'
+}
+
+/** 间距档 → 基础间距（px）。 */
+export const CANVAS_DENSITY_GAP: Record<CanvasDensity, number> = {
+  compact: 10,
+  cozy: 16,
+  roomy: 24,
 }
 
 /** CSS variables plus the page wash. Missing theme fields fall back in CSS and here. */
@@ -91,10 +122,16 @@ export function canvasChromeStyle(
   const page = normalized.page || CANVAS_CHROME.page
   const frame = normalized.frame || CANVAS_CHROME.frame
   const hairline = normalized.hairline || CANVAS_CHROME.hairline
+  const accent = trimmed(theme?.accent) || CANVAS_CHROME.accent
+  const fontScale = canvasFontScale(theme?.fontScale)
+  const density = canvasDensity(theme?.density)
   return {
     '--cv-page': page,
     '--cv-frame': frame,
     '--cv-hairline': hairline,
+    '--cv-accent': accent,
+    '--cv-font-scale': String(fontScale),
+    '--cv-gap': `${CANVAS_DENSITY_GAP[density]}px`,
     '--cv-ink': CANVAS_CHROME.ink,
     '--cv-ink-strong': CANVAS_CHROME.inkStrong,
     '--cv-muted': CANVAS_CHROME.muted,

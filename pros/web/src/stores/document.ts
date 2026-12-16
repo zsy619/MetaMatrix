@@ -35,6 +35,7 @@ import { NODE_GRAPH_TYPE } from '../types/nodeGraph'
 import type {
   BlockCanvasDocumentJSON,
   CanvasDocumentJSON,
+  CanvasTheme,
   DualTriangleBlockId,
   DualTriangleDocumentJSON,
   QuadrantDocumentJSON,
@@ -3206,6 +3207,24 @@ export const useDocumentStore = defineStore('document', () => {
     return true
   }
 
+  /**
+   * 画布外观（页面底色 / 强调色 / 字号档 / 间距档）。
+   * 走 mutateCanvas：改完即置 dirty，保存管线照旧落库。
+   */
+  function setCanvasTheme(patch: Partial<CanvasTheme>): boolean {
+    return mutateCanvas((doc) => {
+      const theme = { ...(doc.theme || {}) } as CanvasTheme
+      if (patch.page !== undefined) theme.paper = patch.page
+      if (patch.paper !== undefined) theme.paper = patch.paper
+      if (patch.frame !== undefined) theme.frame = patch.frame
+      if (patch.hairline !== undefined) theme.hairline = patch.hairline
+      if (patch.accent !== undefined) theme.accent = patch.accent
+      if (patch.fontScale !== undefined) theme.fontScale = patch.fontScale
+      if (patch.density !== undefined) theme.density = patch.density
+      doc.theme = theme
+    })
+  }
+
   function setCurrentData(data: CanvasDocumentJSON) {
     current_data.value = normalizeLoadedDoc(data)
     // 与 markDirty 的其他入口保持一致：外部整篇替换也必须使旧保存快照失效。
@@ -5129,6 +5148,7 @@ export const useDocumentStore = defineStore('document', () => {
     exportJson,
     markDirty,
     mutateCanvas,
+    setCanvasTheme,
     setCurrentData,
     addItem,
     updateItem,

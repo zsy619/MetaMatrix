@@ -2,7 +2,7 @@
 /** 画布模板注册表：派发顺序、类型判定、空态。 */
 import { describe, expect, it } from 'vitest'
 import { CANVAS_TEMPLATE_ENTRIES, pickCanvasTemplate } from './canvasRegistry'
-import { cloneTemplate } from '../../stores/document'
+import { TEMPLATES, cloneTemplate } from '../../stores/document'
 
 describe('画布模板注册表', () => {
   it('注册表覆盖了全部模板，且 key 不重复', () => {
@@ -35,6 +35,18 @@ describe('画布模板注册表', () => {
     expect(b).not.toBeNull()
     expect(a!.key).not.toBe(b!.key)
     expect(a!.component).not.toBe(b!.component)
+  })
+
+  it('每一个模板 id 都能派发到组件（模板全覆盖守门）', () => {
+    const ids = Object.keys(TEMPLATES)
+    expect(ids.length).toBeGreaterThanOrEqual(40)
+    const missed: string[] = []
+    for (const id of ids) {
+      const doc = cloneTemplate(id as never)
+      const picked = pickCanvasTemplate(doc, id)
+      if (!picked) missed.push(id)
+    }
+    expect(missed).toEqual([])
   })
 
   it('空文档与未知类型返回 null（渲染空态）', () => {
