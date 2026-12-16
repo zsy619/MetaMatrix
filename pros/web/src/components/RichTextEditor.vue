@@ -28,7 +28,6 @@ import {
   type FormNodeName,
 } from '../extensions/forms'
 import { toolbarIconMap, chartGroupIcon, IconTableRows, IconTableCols } from './rteToolbarIcons'
-import { NARROW_LAYOUT_MEDIA_QUERY, resolveToolbarLayout } from '../utils/rteNarrowLayout'
 import 'highlight.js/styles/github.css'
 import {
   RTE_DOC_TEMPLATES,
@@ -94,6 +93,11 @@ import { createPagePrintTools } from './rte/toolbarGroups/pagePrintTools'
 import { createImageTools } from './rte/toolbarGroups/imageTools'
 import { createImageAppearanceTools } from './rte/toolbarGroups/imageAppearanceTools'
 import { createLinkTools } from './rte/toolbarGroups/linkTools'
+import { createTableTools } from './rte/toolbarGroups/tableTools'
+import { createReviewViewTools } from './rte/toolbarGroups/reviewViewTools'
+import { createMiscTools } from './rte/toolbarGroups/miscTools'
+import { createTextTidyTools } from './rte/toolbarGroups/textTidyTools'
+import { createWritingReviewTools } from './rte/toolbarGroups/writingReviewTools'
 import type { RteToolbarTool as ToolItem } from './rte/toolbarToolTypes'
 import { FONT_FAMILY_OPTIONS, FONT_SIZE_OPTIONS, LINE_HEIGHT_OPTIONS } from './rte/rteFontOptions'
 import { zoomToolTitle } from '../utils/rteToolbarOptimize'
@@ -249,6 +253,7 @@ import { DOMParser as ProseMirrorDOMParser } from '@tiptap/pm/model'
 import { clearEditorFormat } from '../utils/rteClearFormat'
 import { maskShouldDismiss } from '../utils/rteDialogMask'
 import { useToolbarGroups } from './rte/composables/useToolbarGroups'
+import { useToolbarLayout } from './rte/composables/useToolbarLayout'
 import {
   buildToolbarGroups,
   bumpToolbarUndoEpoch,
@@ -6067,18 +6072,10 @@ onMounted(() => {
     editor.value?.commands.captureRevisionBaseline()
   })
   document.addEventListener('pointerdown', onDocPointerDownOutlineMenu, true)
-  // 窄屏判定：工具栏在窄视口自动切紧凑态（主栏 +「更多」），避免横向撑破视口。
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    narrowMediaQuery = window.matchMedia(NARROW_LAYOUT_MEDIA_QUERY)
-    narrowViewport.value = narrowMediaQuery.matches
-    narrowMediaQuery.addEventListener('change', onNarrowMediaChange)
-  }
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocPointerDownOutlineMenu, true)
-  narrowMediaQuery?.removeEventListener('change', onNarrowMediaChange)
-  narrowMediaQuery = null
 })
 
 watch(spellcheckEnabled, () => syncSpellcheckToDom())
@@ -6676,60 +6673,14 @@ moreOpen.value = false
  */
 const PRIMARY_KEYS = COMPACT_PRIMARY_KEY_SET
 
-/**
- * 窄屏（≤900px）时工具栏自动切紧凑态：
- * 最大化工具栏 11 个分组在窄视口会横向撑破视口（整页出现横向滚动条），
- * 窄屏改用飞书式主栏 +「更多」，其余工具收进「更多」下拉。
- * 阈值与 CSS 断点见 utils/rteNarrowLayout.ts。
- */
-const narrowViewport = ref(false)
-let narrowMediaQuery: MediaQueryList | null = null
-function onNarrowMediaChange(event: MediaQueryListEvent) {
-  narrowViewport.value = event.matches
-}
-
-/**
- * 工具栏样式：tg = Telegram 式紧凑图标条，ribbon = 完整功能区。
- * 持久化在 localStorage，供用户自己选择（工具栏右侧可一键切换）。
- */
-const TOOLBAR_STYLE_KEY = 'rte.toolbar.style'
-/** 默认保持既有功能区工具栏；用户主动切到 Telegram 风格后写入 localStorage。 */
-const tgStyle = ref(false)
-try {
-  const saved = localStorage.getItem(TOOLBAR_STYLE_KEY)
-  if (saved === 'ribbon' || saved === 'tg') tgStyle.value = saved === 'tg'
-} catch {
-  /* 读不到偏好就用默认的 Telegram 风格 */
-}
-function setToolbarStyle(style: 'tg' | 'ribbon') {
-  tgStyle.value = style === 'tg'
-  try {
-    localStorage.setItem(TOOLBAR_STYLE_KEY, style)
-  } catch {
-    /* 偏好写不进去也不影响使用 */
-  }
-}
-function toggleTgStyle() {
-  setToolbarStyle(tgStyle.value ? 'ribbon' : 'tg')
-}
-
-/**
- * 实际生效的工具栏形态：窄屏一律紧凑（compact），其余跟随 expanded。
- * Telegram 风格只改「呈现」（图标化 + 分组分隔线），不改变功能区 / 紧凑主栏的布局：
- * 最大化时仍是 Ribbon 功能区菜单，只是按钮换成 Telegram 式纯图标。
- */
-const effectiveExpanded = computed(
-  () => resolveToolbarLayout(props.expanded, narrowViewport.value) === 'expanded',
-)
-
-/** 最大化时工具栏默认展开。收起后只留第一行，再次进入最大化会重新展开。 */
-const toolbarRowsOpen = ref(effectiveExpanded.value)
-watch(effectiveExpanded, (open) => {
-  if (open) toolbarRowsOpen.value = true
-})
-function toggleToolbarRows() {
-  toolbarRowsOpen.value = !toolbarRowsOpen.value
-}
+const {
+  effectiveExpanded,
+  toolbarRowsOpen,
+  toggleToolbarRows,
+  tgStyle,
+  setToolbarStyle,
+  toggleTgStyle,
+} = useToolbarLayout({ expanded: () => props.expanded })
 
 
 function toolIcon(key: string): Component | undefined {
@@ -6905,550 +6856,109 @@ const allTools = computed((): ToolItem[] => {
     { key: 'specialChars', label: '符号', title: '插入特殊符号，如箭头、希腊字母', icon: 'Ω', iconComp: ic('specialChars'), kind: 'specialChars' },
     { key: 'div-insert', label: '', icon: '', kind: 'divider' },
     // —— 其他 ——
-    {
-      key: 'print',
-      label: '打印',
-      title: '打开打印预览',
-      icon: '🖨',
-      iconComp: ic('print'),
-      run: openPrintPreview,
-    },
-    {
-      key: 'bookmark',
-      label: '书签',
-      title: '打开书签列表，也可新建书签',
-      icon: '⚓',
-      iconComp: ic('link'),
-      active: () => isActive('bookmark') || bookmarkPanelOpen.value,
-      run: toggleBookmarkPanel,
-    },
-    {
-      key: 'spellcheck',
-      label: '拼写',
-      title: spellcheckEnabled.value ? '拼写检查已开启，再点一次关闭' : '拼写检查（用浏览器词典）',
-      icon: 'Abc',
-      iconComp: ic('note'),
-      active: () => spellcheckEnabled.value,
-      run: toggleSpellcheck,
-    },
-    {
-      key: 'pasteFormat',
-      label: pasteFormatMode.value === 'plain' ? '粘贴·纯文本' : pasteFormatMode.value === 'markdown' ? '粘贴·MD' : '粘贴·保留',
-      title: '再点一次，在保留格式、纯文本和 Markdown 之间切换；选「粘贴·MD」后，之后每次粘贴都会按 Markdown 解析',
-      icon: '📋',
-      iconComp: ic('import'),
-      active: () => pasteFormatMode.value !== 'keep',
-      run: cyclePasteFormatMode,
-    },
-    {
-      key: 'pasteMarkdown',
-      label: '粘贴·MD源',
-      title: '读取剪贴板文本，按 Markdown 解析后插入光标处（快捷键 ⌘/Ctrl + ⇧ + M）',
-      icon: 'Md',
-      iconComp: ic('markdown'),
-      run: pasteAsMarkdownNow,
-    },
-    {
-      key: 'markdownInline',
-      label: markdownInlineEnabled.value ? 'MD语法·开' : 'MD语法·关',
-      title: '输入 **粗体**、*斜体*、[文字](地址)、==高亮== 时直接转成富文本；再点一次关闭',
-      icon: 'Md', iconComp: ic('markdown'),
-      active: () => markdownInlineEnabled.value,
-      run: toggleMarkdownInline,
-    },
+    ...createMiscTools({
+      icon: ic,
+      isBookmarkActive: () => isActive('bookmark'),
+      bookmarkPanelOpen: () => bookmarkPanelOpen.value,
+      spellcheckEnabled: () => spellcheckEnabled.value,
+      pasteFormatMode: () => pasteFormatMode.value,
+      markdownInlineEnabled: () => markdownInlineEnabled.value,
+      openPrintPreview,
+      toggleBookmarkPanel,
+      toggleSpellcheck,
+      cyclePasteFormatMode,
+      pasteAsMarkdownNow,
+      toggleMarkdownInline,
+    }),
     { key: 'div-wave20a', label: '', icon: '', kind: 'divider' },
     // —— 书写 / 结构 / 审阅 / 视图（Wave20）——
-    {
-      key: 'caseTransform',
-      label: '大小写',
-      title: '大小写、整理、揭晓、首字下沉',
-      icon: 'Aa',
-      iconComp: ic('fontSize'),
-      kind: 'caseTransform',
-    },
-    {
-      key: 'emphasisDot',
-      label: '着重号',
-      title: '给选中的汉字加着重号',
-      icon: '••',
-      iconComp: ic('highlight'),
-      active: () => isActive('emphasisDot'),
-      run: toggleEmphasisDot,
-    },
-    {
-      key: 'copyMd',
-      label: 'Markdown',
-      title: '把正文复制成 Markdown',
-      icon: 'MD',
-      iconComp: ic('exportText'),
-      run: copyAsMarkdown,
-    },
-    {
-      key: 'cjkTip',
-      label: '禁则',
-      title: '中文标点不要出现在行首或行尾',
-      icon: '禁',
-      iconComp: ic('note'),
-      run: showCjkTypographyTip,
-    },
-    {
-      key: 'toggleBlock',
-      label: '折叠',
-      title: '插入折叠块',
-      icon: '▸',
-      iconComp: ic('outline'),
-      run: insertToggleBlock,
-    },
-    {
-      key: 'audio',
-      label: '音频',
-      title: '插入可播放的音频',
-      icon: '♪',
-      iconComp: ic('audio'),
-      run: insertAudio,
-    },
-    {
-      key: 'linkCard',
-      label: '网页卡',
-      title: '把链接做成一张卡片',
-      icon: '⧉',
-      iconComp: ic('link'),
-      run: insertLinkCardBlock,
-    },
-    {
-      key: 'footnote',
-      label: '脚注',
-      title: '插入脚注，或打开脚注列表',
-      icon: '[n]',
-      iconComp: ic('note'),
-      active: () => footnotePanelOpen.value,
-      run: insertFootnoteAtCursor,
-    },
-    {
-      key: 'footnoteList',
-      label: '脚注区',
-      title: '在文末列出全部脚注',
-      icon: '脚',
-      iconComp: ic('outline'),
-      run: openFootnotePanel,
-    },
-    {
-      key: 'captionNum',
-      label: '题注号',
-      title: '给图和表的题注重新编号',
-      icon: '№',
-      iconComp: ic('note'),
-      run: doRenumberCaptions,
-    },
-    {
-      key: 'qrcode',
-      label: '二维码',
-      title: '插入二维码，可改内容和样式',
-      icon: '▦',
-      iconComp: ic('qrcode'),
-      run: insertQrCode,
-    },
-    {
-      key: 'speak',
-      label: '朗读',
-      title: '朗读选区（无选区则读全文开头）',
-      icon: '🔊',
-      iconComp: ic('note'),
-      run: speakSelection,
-    },
-    {
-      key: 'speakStop',
-      label: '停止',
-      title: '停止朗读',
-      icon: '⏹',
-      iconComp: ic('clear'),
-      run: stopSpeaking,
-    },
-    {
-      key: 'sensitive',
-      label: '敏感词',
-      title: sensitiveOn.value ? '敏感词检查已开启，再点一次关闭' : '检查敏感词和错别字',
-      icon: '⚠',
-      iconComp: ic('highlight'),
-      active: () => sensitiveOn.value,
-      run: toggleSensitiveCheck,
-    },
-    {
-      key: 'revision',
-      label: '修订',
-      title: revisionOn.value ? '修订标记已开启，再点一次关闭' : '标出相对基线的改动',
-      icon: '✎+',
-      iconComp: ic('highlight'),
-      active: () => revisionOn.value,
-      run: toggleRevisionHighlight,
-    },
-    {
-      key: 'revisionBase',
-      label: '基线',
-      title: '把当前内容记为修订起点',
-      icon: '⚓',
-      iconComp: ic('note'),
-      run: resetRevisionBaseline,
-    },
-    {
-      key: 'suggest',
-      label: '建议',
-      title: suggesting.value ? '建议模式已开启，再点一次关闭' : '把插入和删除记成修订',
-      icon: '改',
-      iconComp: ic('highlight'),
-      active: () => suggesting.value,
-      run: toggleSuggesting,
-    },
-    {
-      key: 'suggestAccept',
-      label: '接受',
-      title: '接受全部修订',
-      icon: '✓',
-      iconComp: ic('note'),
-      disabled: () => suggestionRanges.value.length === 0,
-      run: acceptAllSuggestions,
-    },
-    {
-      key: 'suggestReject',
-      label: '拒绝',
-      title: '拒绝全部修订',
-      icon: '✕',
-      iconComp: ic('clear'),
-      disabled: () => suggestionRanges.value.length === 0,
-      run: rejectAllSuggestions,
-    },
-    {
-      key: 'zoom',
-      label: '缩放',
-      title: zoomToolTitle(editorZoom.value),
-      icon: '🔍',
-      iconComp: ic('wordStats'),
-      kind: 'zoom',
-      active: () => editorZoom.value !== 1,
-    },
-    {
-      key: 'viewExtras',
-      label: '视图',
-      title: '专注、暗色和纸张参考线',
-      icon: '👁',
-      iconComp: ic('outline'),
-      kind: 'viewExtras',
-      active: () => focusMode.value || darkEditor.value || paperGuide.value,
-    },
-    { key: 'div-wave21', label: '', icon: '', kind: 'divider' },
-    {
-      key: 'headingAutoNum',
-      label: '标题号',
-      title: headingAutoNumber.value ? '标题编号已开启，再点一次关闭' : '标题自动编号 1 / 1.1 / 1.1.1',
-      icon: '1.',
-      iconComp: ic('list'),
-      active: () => headingAutoNumber.value,
-      run: toggleHeadingAutoNumber,
-    },
-    {
-      key: 'paraStyle',
-      label: '段样式',
-      title: '套用导语、摘要等段落样式',
-      icon: '¶',
-      iconComp: ic('fontSize'),
-      kind: 'paraStyle',
-      active: () => paraStyleOpen.value,
-    },
-    {
-      key: 'listStyle',
-      label: '编号样式',
-      title: '选择数字、字母或罗马数字，并可设置起始号',
-      icon: 'a.',
-      iconComp: ic('list'),
-      kind: 'listStyle',
-      active: () => listStyleOpen.value,
-    },
-    {
-      key: 'ruby',
-      label: '注音',
-      title: '手动填写注音，或按选中汉字自动加拼音',
-      icon: 'あ',
-      iconComp: ic('fontSize'),
-      kind: 'presetMenu',
-      active: () => isActive('ruby'),
-      presetOptions: [
-        { id: 'manual', label: '手动填写' },
-        { id: 'auto', label: '自动注音' },
-      ],
-      applyPreset: (id: string) => {
-        if (id === 'auto') insertAutoRuby()
-        else void insertRubyAnnotation()
-      },
-    },
-    {
-      key: 'timeline',
-      label: '时间线',
-      title: '按时间顺序插入一条时间线',
-      icon: '⏱',
-      iconComp: ic('note'),
-      run: insertTimelineBlock,
-    },
-    {
-      key: 'timelineAdd',
-      label: '加节点',
-      title: '在光标所在节点下方添加一个节点',
-      icon: '＋',
-      iconComp: ic('list'),
-      run: addTimelineNode,
-    },
-    {
-      key: 'timelineDelete',
-      label: '删节点',
-      title: '删除当前时间线里光标所在的节点',
-      icon: '✕',
-      iconComp: ic('clear'),
-      run: deleteTimelineNode,
-    },
-    {
-      key: 'statusChip',
-      label: '徽章',
-      title: '插入状态徽章',
-      icon: '●',
-      iconComp: ic('highlight'),
-      run: () => { void insertStatusChipBlock() },
-    },
-    {
-      key: 'progressBar',
-      label: '进度条',
-      title: '插入一条进度条',
-      icon: '▮',
-      iconComp: ic('wordStats'),
-      run: () => { void insertProgressBarBlock() },
-    },
-    {
-      key: 'tabsBlock',
-      label: '标签页',
-      title: '插入多页标签，每页一段内容',
-      icon: '⧉',
-      iconComp: ic('columns'),
-      run: () => { void insertTabsBlockAtCursor() },
-    },
-    {
-      key: 'mermaid',
-      label: '流程图',
-      title: '插入横向、纵向或判断流程图',
-      icon: '⌥',
-      iconComp: ic('code'),
-      kind: 'presetMenu',
-      presetOptions: MERMAID_TEMPLATES.map((item) => ({ id: item.id, label: item.label })),
-      applyPreset: (id: string) => insertMermaidAtCursor(id),
-    },
-    {
-      key: 'diagramBlock',
-      label: '图',
-      title: '嵌入 draw.io，或放一组可定位的图形',
-      icon: '◻',
-      iconComp: ic('code'),
-      run: () => { void insertDiagramAtCursor() },
-    },
-    {
-      key: 'queryBlock',
-      label: '查询',
-      title: '按标题列出知识库页面',
-      icon: '⌕',
-      iconComp: ic('find'),
-      run: () => { void insertQueryAtCursor() },
-    },
-    {
-      key: 'xref',
-      label: '交叉引用',
-      title: '引用文中的标题、图或表',
-      icon: '※',
-      iconComp: ic('link'),
-      run: openXrefDialog,
-    },
-    {
-      key: 'mentionBtn',
-      label: '@提及',
-      title: '在正文里 @ 一个人',
-      icon: '@',
-      iconComp: ic('note'),
-      run: insertMentionFromToolbar,
-    },
-    {
-      key: 'crossDoc',
-      label: '跨文档',
-      title: '从其它文档插入一块同步内容',
-      icon: '⇄',
-      iconComp: ic('link'),
-      run: openCrossDoc,
-    },
-    {
-      key: 'mentionPerm',
-      label: '@权限',
-      title: '设置本文可以 @ 哪些人',
-      icon: '@',
-      iconComp: ic('note'),
-      run: openMentionPermission,
-    },
-    {
-      key: 'tableCsv',
-      label: '导出表',
-      title: '把当前表格复制成 CSV',
-      icon: 'CSV',
-      iconComp: ic('table'),
-      run: () => { void copyCurrentTable('csv') },
-    },
-    { key: 'textTidy', label: '整理', title: '半角、全角、空格和按行整理', icon: '理', iconComp: ic('tidy'), kind: 'textTidy' },
-    { key: 'tidyHalf', label: '半角', title: '把全角字母数字转成半角', icon: '半', iconComp: ic('halfWidth'), run: () => runTextMenu('half') },
-    { key: 'tidyFull', label: '全角', title: '把半角字母数字转成全角', icon: '全', iconComp: ic('fullWidth'), run: () => runTextMenu('full') },
-    { key: 'tidyPangu', label: '中英空格', title: '汉字和英文数字之间补空格', icon: '空', iconComp: ic('cjkSpace'), run: () => runTextMenu('pangu') },
-    { key: 'tidySqueeze', label: '收空格', title: '连续空格收成一个', icon: '挤', iconComp: ic('squeezeSpace'), run: () => runTextMenu('squeeze') },
-    { key: 'tableZebra', label: '斑马纹', title: editor.value?.getAttributes('table')?.zebra === true ? '斑马纹已开启，再点一次关闭' : '隔行底色只用于显示', icon: '斑马', iconComp: ic('zebra'), run: toggleTableZebra, active: () => editor.value?.getAttributes('table')?.zebra === true, disabled: () => !isInTable() },
-    { key: 'tableEqual', label: '均分列', title: '把当前表格的列宽均分，一步撤销', icon: '均', iconComp: ic('equalColumns'), run: () => runTableOpFromToolbar('equal-cols'), disabled: () => !isInTable() },
-    { key: 'tableFormula', label: '求和', title: '在当前格对上方的数字求和', icon: 'Σ', iconComp: ic('sigma'), run: () => runTableOpFromToolbar('cell-formula'), disabled: () => !isInTable() },
-    { key: 'tableSort', label: '升序', title: '按当前列从小到大排序', icon: '序', iconComp: ic('sortAsc'), run: () => runTableOpFromToolbar('sort-asc'), disabled: () => !isInTable() },
-    {
-      key: 'tableStruct',
-      label: '行列',
-      title: '插入行、删除行、合并、拆分、表头和降序',
-      icon: '表',
-      iconComp: ic('table'),
-      kind: 'presetMenu',
-      presetOptions: [
-        { id: 'row-after', label: '向下插入行' },
-        { id: 'del-row', label: '删除行' },
-        { id: 'merge', label: '合并单元格' },
-        { id: 'split', label: '拆分单元格' },
-        { id: 'header', label: '切换表头行' },
-        { id: 'sort-desc', label: '按列降序' },
-      ],
-      applyPreset: (id: string) => runTableOpFromToolbar(id),
-      disabled: () => !isInTable(),
-    },
-    { key: 'tableSticky', label: '冻结表头', title: tableHeaderSticky.value ? '表头冻结已开启，再点一次关闭' : '滚动时表头保持可见', icon: '表头', iconComp: ic('freezeHeader'), run: toggleTableHeaderStickyBar, active: () => tableHeaderSticky.value },
-    { key: 'tableColSticky', label: '冻结首列', title: tableColSticky.value ? '首列冻结已开启，再点一次关闭' : '横向滚动时首列保持可见', icon: '首列', iconComp: ic('freezeColumn'), run: toggleTableColStickyBar, active: () => tableColSticky.value },
-    {
-      key: 'tableFilter',
-      label: '筛选',
-      title: '按文字隐藏不匹配的表格行',
-      icon: '▽',
-      iconComp: ic('table'),
-      run: () => { void promptTableRowFilter() },
-    },
-    {
-      key: 'deepOptimize',
-      label: '一键整理',
-      title: '一键整理标题、空段、空格、标点、间距和题注，并列出仍要处理的项',
-      icon: '✦',
-      iconComp: ic('deepOptimize'),
-      run: runDeepOptimize,
-    },
-    {
-      key: 'glossaryLink',
-      label: '术语链接',
-      title: '把定义列表里的术语，在后文第一次出现时加上链接',
-      icon: '术',
-      iconComp: ic('link'),
-      run: applyGlossaryLinks,
-    },
-    {
-      key: 'headingCheck',
-      label: '标题检查',
-      title: '检查标题是否跳级或为空',
-      icon: 'H✓',
-      iconComp: ic('outline'),
-      run: runHeadingHierarchyCheck,
-    },
-    {
-      key: 'linkCheck',
-      label: '链接检查',
-      title: '检查打不开或空着的链接',
-      icon: '🔗✓',
-      iconComp: ic('link'),
-      run: runDeadLinkCheck,
-    },
-    {
-      key: 'watermark',
-      label: '水印',
-      title: watermark.value.enabled ? '水印已开启，点此修改' : '给文档加水印',
-      icon: '印',
-      iconComp: ic('note'),
-      active: () => watermark.value.enabled,
-      run: () => openGovern('watermark'),
-    },
-    {
-      key: 'outbound',
-      label: '外链',
-      title: '设置打开外链前是否先确认',
-      icon: '外',
-      iconComp: ic('link'),
-      run: () => openGovern('outbound'),
-    },
-    {
-      key: 'audit',
-      label: '审计',
-      title: '查看这篇文档的操作记录',
-      icon: '录',
-      iconComp: ic('wordStats'),
-      run: () => openGovern('audit'),
-    },
-    {
-      key: 'inlineAi',
-      label: '改写',
-      title: '用选区和上文改写，不调用外部模型',
-      icon: 'AI',
-      iconComp: ic('highlight'),
-      run: () => openGovern('ai'),
-    },
-    {
-      key: 'readTime',
-      label: '阅读时长',
-      title: '阅读时长估算',
-      icon: '⌛',
-      iconComp: ic('wordStats'),
-      run: openReadTimeDialog,
-    },
-    {
-      key: 'immersive',
-      label: '全屏',
-      title: immersiveFullscreen.value ? '已是全屏，按 Esc 退出' : '全屏编辑，按 Esc 退出',
-      icon: '⛶',
-      iconComp: ic('outline'),
-      active: () => immersiveFullscreen.value,
-      run: toggleImmersiveFullscreen,
-    },
-    {
-      key: 'snippets',
-      label: '片段',
-      title: '插入保存过的文字片段',
-      icon: '✂',
-      iconComp: ic('note'),
-      run: openSnippetDialog,
-    },
-    {
-      key: 'wordStats',
-      label: '字数',
-      title: wordStatsOpen.value ? '字数统计已打开' : '查看字数和阅读时长',
-      icon: '∑',
-      iconComp: ic('wordStats'),
-      kind: 'wordStats',
-      active: () => wordStatsOpen.value,
-    },
-    {
-      key: 'outline',
-      label: '大纲',
-      title: outlineOpen.value ? '大纲已打开，再点一次收起' : '按标题浏览文档',
-      icon: '☰',
-      iconComp: ic('outline'),
-      active: () => outlineOpen.value,
-      run: toggleOutlinePanel,
-    },
-    {
-      key: 'shortcuts',
-      label: '快捷键',
-      title: '查看全部快捷键',
-      icon: '⌨',
-      iconComp: ic('shortcuts'),
-      kind: 'shortcuts',
-      active: () => shortcutsOpen.value,
-      run: toggleShortcutsPanel,
-    },
+    ...createWritingReviewTools({
+      icon: ic,
+      isActive,
+      footnotePanelOpen: () => footnotePanelOpen.value,
+      sensitiveOn: () => sensitiveOn.value,
+      revisionOn: () => revisionOn.value,
+      suggesting: () => suggesting.value,
+      suggestionCount: () => suggestionRanges.value.length,
+      editorZoom: () => editorZoom.value,
+      zoomTitle: () => zoomToolTitle(editorZoom.value),
+      focusMode: () => focusMode.value,
+      darkEditor: () => darkEditor.value,
+      paperGuide: () => paperGuide.value,
+      headingAutoNumber: () => headingAutoNumber.value,
+      paraStyleOpen: () => paraStyleOpen.value,
+      listStyleOpen: () => listStyleOpen.value,
+      toggleEmphasisDot,
+      copyAsMarkdown,
+      showCjkTypographyTip,
+      insertToggleBlock,
+      insertAudio,
+      insertLinkCardBlock,
+      insertFootnoteAtCursor,
+      openFootnotePanel,
+      doRenumberCaptions,
+      insertQrCode,
+      speakSelection,
+      stopSpeaking,
+      toggleSensitiveCheck,
+      toggleRevisionHighlight,
+      resetRevisionBaseline,
+      toggleSuggesting,
+      acceptAllSuggestions,
+      rejectAllSuggestions,
+      toggleHeadingAutoNumber,
+      insertAutoRuby,
+      insertRubyAnnotation,
+      insertTimelineBlock,
+      addTimelineNode,
+      deleteTimelineNode,
+      insertStatusChipBlock,
+      insertProgressBarBlock,
+      insertTabsBlockAtCursor,
+      mermaidTemplates: MERMAID_TEMPLATES,
+      insertMermaidAtCursor,
+      insertDiagramAtCursor,
+      insertQueryAtCursor,
+      openXrefDialog,
+      insertMentionFromToolbar,
+      openCrossDoc,
+      openMentionPermission,
+    }),
+    ...createTextTidyTools({
+      icon: ic,
+      runTextMenu,
+    }),
+    ...createTableTools({
+      icon: ic,
+      tableZebraOn: () => editor.value?.getAttributes('table')?.zebra === true,
+      inTable: () => isInTable(),
+      tableHeaderSticky: () => tableHeaderSticky.value,
+      tableColSticky: () => tableColSticky.value,
+      copyCurrentTable,
+      toggleTableZebra,
+      runTableOp: (op) => runTableOpFromToolbar(op),
+      toggleTableHeaderSticky: toggleTableHeaderStickyBar,
+      toggleTableColSticky: toggleTableColStickyBar,
+      promptTableRowFilter,
+    }),
+    ...createReviewViewTools({
+      icon: ic,
+      watermarkOn: () => watermark.value.enabled,
+      wordStatsOpen: () => wordStatsOpen.value,
+      outlineOpen: () => outlineOpen.value,
+      shortcutsOpen: () => shortcutsOpen.value,
+      immersiveFullscreen: () => immersiveFullscreen.value,
+      runDeepOptimize,
+      applyGlossaryLinks,
+      runHeadingHierarchyCheck,
+      runDeadLinkCheck,
+      openGovern,
+      openReadTimeDialog,
+      toggleImmersiveFullscreen,
+      openSnippetDialog,
+      toggleOutlinePanel,
+      toggleShortcutsPanel,
+    }),
     { key: 'import', label: '导入', title: '导入 Markdown 或文档', icon: '⇪▾', iconComp: ic('import'), kind: 'import', run: onImport },
     { key: 'export', label: '导出', title: '导出 HTML、文本、图片、PDF 或 Word', icon: '⇩▾', iconComp: ic('export'), kind: 'export', run: onExportMenu },
     // 草稿备份：按产品要求先隐藏入口（保留 onDraftBackup 逻辑）
