@@ -26,7 +26,7 @@ watch(() => [props.templateId, props.data], apply, { immediate: true })
 
 <template>
   <div class="shared-canvas">
-    <CanvasViewport />
+    <CanvasViewport readonly />
   </div>
 </template>
 

@@ -5,16 +5,50 @@
  * 派发逻辑已经搬到 `canvasRegistry.ts`（80 多个模板的注册表），
  * 这里只负责：缩放、数据源、空态。
  */
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDocumentStore } from '../../stores/document'
 import { useUiStore } from '../../stores/ui'
 import { pickCanvasTemplate } from './canvasRegistry'
+import CanvasShellControls from './CanvasShellControls.vue'
+
+const props = defineProps<{ readonly?: boolean }>()
 
 const documentStore = useDocumentStore()
 const ui = useUiStore()
-const { current_data, activeTemplateId } = storeToRefs(documentStore)
+const { current_data, activeTemplateId, doc_title } = storeToRefs(documentStore)
 const { zoom } = storeToRefs(ui)
+
+/** 画布容器：外壳控制簇靠它量尺寸、导出内容。 */
+const viewportEl = ref<HTMLElement | null>(null)
+
+/** 编辑区里输入时不抢快捷键。 */
+function isTypingTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable === true
+}
+
+/** Cmd/Ctrl + 0 / = / - ：缩放快捷键，和飞书一致。 */
+function onKeydown(event: KeyboardEvent) {
+  if (!(event.metaKey || event.ctrlKey)) return
+  if (isTypingTarget(event.target)) return
+  const key = event.key
+  if (key === '0' || key === ')') {
+    event.preventDefault()
+    ui.setZoom(1)
+  } else if (key === '=' || key === '+') {
+    event.preventDefault()
+    ui.zoomIn()
+  } else if (key === '-' || key === '_') {
+    event.preventDefault()
+    ui.zoomOut()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 /** 当前生效的模板（第一个命中的）。 */
 const activeTemplate = computed(() =>
@@ -27,6 +61,7 @@ const activeTemplate = computed(() =>
     <div class="canvas-stage">
       <div
         v-if="current_data"
+        ref="viewportEl"
         class="canvas-viewport"
         data-export-root
         :style="{ transform: `scale(${zoom})` }"
@@ -37,6 +72,12 @@ const activeTemplate = computed(() =>
           :doc="activeTemplate.doc"
         />
       </div>
+      <CanvasShellControls
+        v-if="current_data"
+        :target="() => viewportEl"
+        :filename="doc_title"
+        :readonly="props.readonly"
+      />
       <div v-else class="empty" role="status">
         <p class="empty-title">画布还没有打开</p>
         <p class="empty-hint">选择一份工作表后，内容会显示在这里。</p>
@@ -62,6 +103,7 @@ const activeTemplate = computed(() =>
 }
 
 .canvas-stage {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
