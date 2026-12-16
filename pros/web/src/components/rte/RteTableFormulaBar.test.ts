@@ -149,7 +149,9 @@ describe('RteTableFormulaBar', () => {
     await input.trigger('keydown.enter')
     await flushPromises()
 
-    expect(wrapper.find('.rte-formula-error').text()).toBe('#REF!')
+    expect(wrapper.find('.rte-formula-error').text()).toContain('#REF!')
+    // 机器码后面跟一句人话，用户不用猜。
+    expect(wrapper.find('.rte-formula-error').text()).toContain('引用无效')
     expect(ed.getHTML()).toContain('#REF!')
     wrapper.unmount()
   })
@@ -164,12 +166,14 @@ describe('RteTableFormulaBar', () => {
     await input.setValue('=NOTAFUNC(B2)')
     await input.trigger('keydown.enter')
     await flushPromises()
-    expect(wrapper.find('.rte-formula-error').text()).toBe('#NAME?')
+    expect(wrapper.find('.rte-formula-error').text()).toContain('#NAME?')
+    expect(wrapper.find('.rte-formula-error').text()).toContain('函数名不认识')
 
     await input.setValue('=SQRT(-1)')
     await input.trigger('keydown.enter')
     await flushPromises()
-    expect(wrapper.find('.rte-formula-error').text()).toBe('#VALUE!')
+    expect(wrapper.find('.rte-formula-error').text()).toContain('#VALUE!')
+    expect(wrapper.find('.rte-formula-error').text()).toContain('公式无法计算')
     expect(ed.getHTML()).toContain('#VALUE!')
     wrapper.unmount()
   })

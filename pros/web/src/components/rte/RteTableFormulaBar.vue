@@ -17,6 +17,7 @@ import {
   type TableCellLocation,
 } from '../../utils/rteTableFormulaOps'
 import { evaluateFormula, formulaReferences, isFormulaCell } from '../../utils/rteTableFormula'
+import { describeFormulaError } from '../../utils/rteFormulaErrorText'
 import { tableNameMap } from '../../utils/rteTableNamedRange'
 import {
   applyFormulaFunction,
@@ -96,9 +97,11 @@ const source = computed(() => {
 /** 公式栏里的计算结果（错误时是错误码）。 */
 const result = computed(() => {
   const loc = active.value
-  if (!loc) return { value: '', error: null as string | null }
+  if (!loc) return { value: '', error: null as string | null, hint: null, detail: null }
   const formula = cellFormulaText(loc.cell)
-  if (!isFormulaCell(formula)) return { value: cellDisplayText(loc.cell), error: null }
+  if (!isFormulaCell(formula)) {
+    return { value: cellDisplayText(loc.cell), error: null, hint: null, detail: null }
+  }
   const grid = tableGrid(loc.table)
   const ed = rawEditor.value
   const scope = ed ? formulaScopeFor(ed.state.doc, loc.table) ?? undefined : undefined
@@ -111,8 +114,14 @@ const result = computed(() => {
     scope,
   )
   return evaluated.ok
-    ? { value: evaluated.value, error: null }
-    : { value: '', error: evaluated.error }
+    ? { value: evaluated.value, error: null, hint: null }
+    : {
+        value: '',
+        error: evaluated.error,
+        // 机器码看不懂：补一句人话 + 可疑位置。
+        hint: describeFormulaError(formula, evaluated.error)?.title ?? null,
+        detail: describeFormulaError(formula, evaluated.error)?.detail ?? null,
+      }
 })
 
 /** 输入框里的草稿。 */
@@ -355,7 +364,14 @@ watch(barEl, (el) => {
       </div>
     </span>
     <span v-if="refsText" class="rte-formula-refs">{{ refsText }}</span>
-    <span v-if="result.error" class="rte-formula-error" role="status">{{ result.error }}</span>
+    <span
+      v-if="result.error"
+      class="rte-formula-error"
+      role="status"
+      :title="result.detail || result.hint || result.error"
+    >
+      {{ result.error }}<em v-if="result.hint" class="rte-formula-error__hint">（{{ result.hint }}）</em>
+    </span>
     <span v-else class="rte-formula-value" role="status">{{ result.value }}</span>
     <button
       class="rte-formula-apply"
@@ -441,6 +457,10 @@ watch(barEl, (el) => {
   white-space: nowrap;
 }
 
+.rte-formula-error__hint {
+  font-style: normal;
+  opacity: 0.85;
+}
 .rte-formula-error {
   color: var(--tg-red, #e53935);
   font-weight: 600;

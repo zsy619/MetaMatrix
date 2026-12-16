@@ -8,9 +8,15 @@
  * 本模块不直接持有编辑器实例。
  */
 import { ref, type Ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { Editor } from '@tiptap/core'
 import { cascadeHeadingAt, moveHeadingAt } from '../../../utils/rteHeadingSection'
+import {
+  applyHeadingLevelFixes,
+  describeHeadingJumps,
+  detectHeadingLevelJumps,
+  planHeadingLevelFix,
+} from '../../../utils/rteHeadingOutline'
 
 /** 大纲里的一项（与 `useDocChrome` 的 `OutlineHeading` 同构）。 */
 export type OutlineHeadingItem = {
@@ -114,6 +120,34 @@ export function useOutlineMenu(deps: {
     }
   }
 
+  /**
+   * 检查标题层级是否连续（H1 → H3 这类跳级）。
+   * 有跳级就问用户要不要一键修正。
+   */
+  async function outlineMenuCheckLevels() {
+    const items = deps.outlineHeadings.value
+    closeOutlineMenu()
+    const jumps = detectHeadingLevelJumps(items)
+    if (!jumps.length) {
+      ElMessage.success('标题层级连续，没有跳级')
+      return
+    }
+    try {
+      await ElMessageBox.confirm(
+        `发现 ${jumps.length} 处标题跳级：\n${describeHeadingJumps(jumps)}\n\n是否一键修正为连续层级？`,
+        '标题层级检查',
+        { confirmButtonText: '一键修正', cancelButtonText: '先不改', type: 'warning' },
+      )
+    } catch {
+      return
+    }
+    const ed = deps.editor.value
+    if (!ed) return
+    const applied = applyHeadingLevelFixes(ed, planHeadingLevelFix(jumps), items)
+    if (applied) ElMessage.success(`已修正 ${applied} 处标题层级`)
+    else ElMessage.warning('没有可修正的标题')
+  }
+
   return {
     outlineMenuOpen,
     outlineMenuIndex,
@@ -126,5 +160,6 @@ export function useOutlineMenu(deps: {
     outlineMenuCascade,
     outlineMenuCopyTitle,
     outlineMenuCopyLink,
+    outlineMenuCheckLevels,
   }
 }

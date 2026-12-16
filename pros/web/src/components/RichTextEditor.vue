@@ -2178,6 +2178,7 @@ const {
   outlineMenuCascade,
   outlineMenuCopyTitle,
   outlineMenuCopyLink,
+  outlineMenuCheckLevels,
 } = useOutlineMenu({
   editor,
   outlineHeadings,
@@ -7435,6 +7436,7 @@ provideRteBindings({
   outlineMenuCascade,
   outlineMenuCopyTitle,
   outlineMenuCopyLink,
+  outlineMenuCheckLevels,
   mentionEmptyHint,
   mentionIndex,
   mentionItems,

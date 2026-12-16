@@ -1090,6 +1090,15 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
         <button data-rte-own type="button" role="menuitem" title="这一节和下属标题都降低一级" @click="rte.outlineMenuCascade(1)">整节降一级</button>
         <button data-rte-own type="button" role="menuitem" title="把这一节的标题复制到剪贴板" @click="rte.outlineMenuCopyTitle()">复制标题</button>
         <button data-rte-own type="button" role="menuitem" title="复制可以跳到这一节的链接" @click="rte.outlineMenuCopyLink()">复制标题链接</button>
+        <button
+          data-rte-own
+          type="button"
+          role="menuitem"
+          title="检查标题有没有跳级（H1 直接到 H3 这类），可一键修正"
+          @click="rte.outlineMenuCheckLevels()"
+        >
+          检查标题层级
+        </button>
       </div>
     </Teleport>
 
