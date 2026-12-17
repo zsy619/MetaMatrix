@@ -658,6 +658,22 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
     finishToolbarPointer(event.clientX, event.clientY)
   }
 
+  function onWindowToolbarPointerCancel() {
+    // 指针被系统取消时不按取消事件的坐标落点，恢复拖动前的分组顺序。
+    if (!toolbarPointerId) return
+    const origin = toolbarDragOrigin
+    clearDragChrome()
+    toolbarPointerId = ''
+    toolbarDragSource.value = ''
+    toolbarDropIndex.value = null
+    toolbarDragOrigin = null
+    toolbarRowsOpened = false
+    toolbarGestureX = 0
+    toolbarGestureY = 0
+    if (origin && !toolbarOrdersEqual(origin, toolbarOrder.value)) writeToolbarOrderSilent([...origin])
+    toolbarLiveApplied = false
+  }
+
   function onToolbarHandlePointerDown(id: string, event: PointerEvent) {
     if (deps.viewMode() !== 'edit' || event.button !== 0) return
     toolbarPointerId = id
@@ -786,6 +802,7 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
   onMounted(() => {
     window.addEventListener('pointermove', onWindowToolbarPointerMove)
     window.addEventListener('pointerup', onWindowToolbarPointerUp)
+    window.addEventListener('pointercancel', onWindowToolbarPointerCancel)
     window.addEventListener('dragover', onWindowToolbarDragOver)
     window.addEventListener('drop', onWindowToolbarDrop)
     window.addEventListener('keydown', onWindowToolbarUndo, true)
@@ -794,6 +811,7 @@ export function useToolbarGroups<T extends ToolLike>(deps: {
     clearDragChrome()
     window.removeEventListener('pointermove', onWindowToolbarPointerMove)
     window.removeEventListener('pointerup', onWindowToolbarPointerUp)
+    window.removeEventListener('pointercancel', onWindowToolbarPointerCancel)
     window.removeEventListener('dragover', onWindowToolbarDragOver)
     window.removeEventListener('drop', onWindowToolbarDrop)
     window.removeEventListener('keydown', onWindowToolbarUndo, true)

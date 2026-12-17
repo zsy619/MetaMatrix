@@ -1,3 +1,4 @@
+import { scrollWithinContainer } from '../../../utils/rteScrollWithin'
 import { nextTick } from 'vue'
 import { shortcutBlockedByIme } from '../../../utils/rteIme'
 import { isLinkCardRetrying, linkCardPosFromDom, refreshLinkCard } from '../../../extensions/linkCard'
@@ -76,6 +77,8 @@ import { pasteIntoCodeBlock } from '../../../utils/rteCodePaste'
 import {
   htmlHasTable,
   looksLikeTsvTable,
+  looksLikeCsvTable,
+  csvToTableHtml,
   pasteTsvIntoTable,
   togglePreviewMode,
   tsvToTableHtml,
@@ -600,6 +603,18 @@ const editor = useEditor({
     // 光标离视口边缘还有大约四行时就开始滚，避免贴边才猛地跳一下。
     scrollThreshold: 96,
     scrollMargin: 128,
+    // scrollIntoView 会连带滚动外层页面。块移动、插图后的定位只滚正文自己的容器。
+    handleScrollToSelection(view) {
+      try {
+        const pos = view.state.selection.from
+        const dom = view.domAtPos(pos).node
+        const el = dom instanceof HTMLElement ? dom : dom.parentElement
+        scrollWithinContainer(el, 'nearest', 'auto', 96)
+      } catch {
+        /* 位置失效时保持当前滚动 */
+      }
+      return true
+    },
     attributes: {
       class: 'rte-prose',
       spellcheck: 'false', // 运行时由 syncSpellcheckToDom 同步
@@ -687,6 +702,18 @@ const editor = useEditor({
         const ed = editor.value
         if (!ed) return true
         ed.chain().focus().insertContent(tsvToTableHtml(plain)).run()
+        return true
+      }
+      if (
+        plain &&
+        pasteFormatMode.value === 'keep' &&
+        looksLikeCsvTable(plain) &&
+        !htmlHasTable(html)
+      ) {
+        event.preventDefault()
+        const ed = editor.value
+        if (!ed) return true
+        ed.chain().focus().insertContent(csvToTableHtml(plain)).run()
         return true
       }
       /*

@@ -5,6 +5,8 @@ import {
   filterLabeledTargets,
   htmlHasTable,
   looksLikeTsvTable,
+  looksLikeCsvTable,
+  csvToTableHtml,
   mentionEmptyHint,
   nextIndentLevel,
   shortcutSearchText,
@@ -217,3 +219,9 @@ assert.equal(filterLabeledTargets(targets, '图').length, 1)
 assert.equal(filterLabeledTargets(targets, '').length, 3)
 
 console.log('feishu round7 guards ok')
+
+assert.equal(looksLikeCsvTable('姓名,部门\n张三,研发\n李四,"销售, 华东"'), true)
+assert.equal(csvToTableHtml('姓名,部门\n张三,"销售, 华东"').includes('销售, 华东'), true)
+assert.equal(looksLikeCsvTable('你好, 世界。\n这是另一句'), false)
+assert.equal(looksLikeCsvTable('a\tb\nc\td'), false)
+console.log('csv paste table guards ok')

@@ -76,6 +76,68 @@ export function htmlHasTable(html: string): boolean {
 }
 
 /** 至少两行、且至少两行含制表符；Markdown 管道表不走这条路径。 */
+
+/** 解析逗号分隔文本。引号里的逗号不算分列。 */
+export function parseCsvRows(plain: string): string[][] {
+  const text = (plain || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"'
+          i += 1
+        } else quoted = false
+      } else cell += ch
+      continue
+    }
+    if (ch === '"') {
+      quoted = true
+      continue
+    }
+    if (ch === ',') {
+      row.push(cell)
+      cell = ''
+      continue
+    }
+    if (ch === '\n') {
+      row.push(cell)
+      rows.push(row)
+      row = []
+      cell = ''
+      continue
+    }
+    cell += ch
+  }
+  if (cell.length || row.length) {
+    row.push(cell)
+    rows.push(row)
+  }
+  return rows.filter((cells) => cells.some((value) => value.trim().length > 0))
+}
+
+/** 至少两行、每行列数相同且不少于两列，才当作 CSV 表格。普通句子里的逗号通常对不齐。 */
+export function looksLikeCsvTable(plain: string): boolean {
+  const text = (plain || '').trim()
+  if (!text || text.includes('\t')) return false
+  if (!text.includes(',')) return false
+  const rows = parseCsvRows(text)
+  if (rows.length < 2) return false
+  const width = rows[0]?.length ?? 0
+  if (width < 2) return false
+  return rows.every((cells) => cells.length === width)
+}
+
+export function csvToTableHtml(plain: string): string {
+  const rows = parseCsvRows(plain)
+  const tsv = rows.map((cells) => cells.map((cell) => cell.replace(/\t/g, ' ')).join('\t')).join('\n')
+  return tsvToTableHtml(tsv)
+}
+
 export function looksLikeTsvTable(plain: string): boolean {
   const text = (plain || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
   if (!text) return false
