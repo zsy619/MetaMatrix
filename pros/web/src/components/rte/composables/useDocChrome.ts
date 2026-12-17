@@ -12,6 +12,8 @@ import {
   type PanelRevision,
 } from '../../../utils/rteRevisions'
 import { jumpToPos } from '../../rteWave20'
+import { scrollWithinContainer } from '../../../utils/rteScrollWithin'
+import { useDocLayerIndex } from './useDocLayerIndex'
 
 /** 大纲、批注、本地会话快照。模板绑定名与原先一致。 */
 export function useDocChrome(deps: {
@@ -56,6 +58,8 @@ function closeOutlinePanel() {
 type OutlineHeading = { id: string; level: number; text: string; pos: number; empty?: boolean }
 
 const outlineHeadings = ref<OutlineHeading[]>([])
+/** 分层索引（长文）：标题 / 批注 / 块锚点一次遍历产出，带缓存。 */
+const layers = useDocLayerIndex(deps.editor)
 const noteRows = ref<NoteRow[]>([])
 const notesOpen = ref(false)
 const historyOpen = ref(false)
@@ -94,34 +98,10 @@ function refreshDocChrome() {
     noteRows.value = []
     return
   }
-  const headings: OutlineHeading[] = []
-  const notes: NoteRow[] = []
-  ed.state.doc.descendants((node, pos) => {
-    if (node.type.name === 'heading') {
-      const level = Number(node.attrs.level) || 1
-      const raw = node.textContent.trim()
-      headings.push({
-        id: String(node.attrs.id || `h-${pos}`),
-        level,
-        text: raw || `（空标题 ${level}）`,
-        pos,
-        empty: !raw,
-      })
-    }
-    if (!node.isText) return
-    for (const mark of node.marks) {
-      if (mark.type.name !== 'annotation') continue
-      notes.push({
-        from: pos,
-        to: pos + node.nodeSize,
-        text: node.text || '',
-        note: String(mark.attrs.note || ''),
-        type: String(mark.attrs.type || '新注释'),
-      })
-    }
-  })
-  outlineHeadings.value = headings
-  noteRows.value = notes
+  // 长文分层索引：一次遍历产出标题 / 批注 / 块锚点，正文没变就复用旧索引。
+  layers.rebuild()
+  outlineHeadings.value = layers.index.value.headings as OutlineHeading[]
+  noteRows.value = layers.index.value.notes as NoteRow[]
   // 间隔判断用本地时间（只是单调计时），写进版本记录的时间戳用服务端口径：
   // 这份列表会随文档同步给所有协作者，本机时钟偏移会污染别人的版本顺序。
   const now = Date.now()
@@ -276,7 +256,7 @@ function jumpToOutlineHeading(item: OutlineHeading) {
   // 滚动到可见
   try {
     const dom = ed.view.nodeDOM(item.pos) as HTMLElement | null
-    dom?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    scrollWithinContainer(dom, 'start', 'smooth')
     if (dom) {
       dom.classList.add('rte-outline-flash')
       window.setTimeout(() => dom.classList.remove('rte-outline-flash'), 800)
