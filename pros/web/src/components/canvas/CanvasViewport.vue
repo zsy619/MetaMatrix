@@ -12,14 +12,17 @@ import { useUiStore } from '../../stores/ui'
 import { pickCanvasTemplate } from './canvasRegistry'
 import CanvasShellControls from './CanvasShellControls.vue'
 import CanvasDocChrome from './CanvasDocChrome.vue'
+import CanvasPresenceCursors from './CanvasPresenceCursors.vue'
+import { useCanvasPresence } from './useCanvasPresence'
 import { canvasChromeStyle } from './canvasChrome'
 import { detectOwnFooter, detectOwnTitle, readDocChrome } from './canvasDocChrome'
+import { assignCanvasBlockIds } from './canvasPresence'
 
 const props = defineProps<{ readonly?: boolean }>()
 
 const documentStore = useDocumentStore()
 const ui = useUiStore()
-const { current_data, activeTemplateId, doc_title } = storeToRefs(documentStore)
+const { current_data, activeTemplateId, doc_title, document_id } = storeToRefs(documentStore)
 const { zoom } = storeToRefs(ui)
 
 /** 画布容器：外壳控制簇靠它量尺寸、导出内容。 */
@@ -35,12 +38,21 @@ const chrome = computed(() => readDocChrome(current_data.value))
 /** 外壳令牌：底色 / 强调色 / 字号档 / 间距档。 */
 const chromeStyle = computed(() => canvasChromeStyle(current_data.value?.theme))
 
+/** 协同 presence：他人光标 + 块占用提示（连不上也不影响画布）。 */
+const presence = useCanvasPresence({
+  documentId: () => document_id.value,
+  zoom: () => zoom.value,
+  root: () => viewportEl.value,
+})
+
 /** 模板渲染完再判断有没有自带标题（要等 DOM 出来）。 */
 async function syncOwnChrome() {
   await nextTick()
   const root = docEl.value
   hasOwnTitle.value = detectOwnTitle(root, chrome.value.title)
   hasOwnFooter.value = detectOwnFooter(root, chrome.value.footer)
+  // 给模板内容打上块 id，别人才能看到「这一块正在被编辑」。
+  assignCanvasBlockIds(root)
 }
 
 watch(
@@ -94,6 +106,7 @@ const activeTemplate = computed(() =>
         class="canvas-viewport"
         data-export-root
         :style="{ transform: `scale(${zoom})` }"
+        @pointermove="presence.trackPointer"
       >
         <div ref="docEl" class="cv-doc" :style="chromeStyle">
           <CanvasDocChrome
@@ -111,6 +124,11 @@ const activeTemplate = computed(() =>
             :doc="current_data"
             :has-own-title="hasOwnTitle"
             :has-own-footer="hasOwnFooter"
+          />
+          <CanvasPresenceCursors
+            :peers="presence.peers.value"
+            :root="viewportEl"
+            :zoom="zoom"
           />
         </div>
       </div>
