@@ -5,6 +5,9 @@ import {
   buildTree,
   copySubtree,
   cyclePriority,
+  emptyMindmap,
+  normalizeMindmapLink,
+  setLink,
   duplicateSubtree,
   fromFreeMind,
   fromMarkdown,
@@ -16,6 +19,8 @@ import {
   nodeNumbers,
   outdentNode,
   pasteSubtree,
+  pasteMarkdownAsChildren,
+  subtreeToMarkdown,
   presentationOrder,
   presentationStep,
   reparentNode,
@@ -27,6 +32,7 @@ import {
   toMarkdown,
   toOPML,
   toXMindContent,
+  replaceMindmapText,
   type MindmapDoc,
 } from './mindmapModel'
 
@@ -218,5 +224,147 @@ describe('思维导图模型', () => {
     expect(reparentNode(doc, a, a)).toBe(false)
     // 挂到别的分支下是允许的
     expect(reparentNode(doc, b1, a)).toBe(true)
+  })
+})
+
+describe('节点链接', () => {
+  it('补全裸域名，拒绝脚本协议', () => {
+    expect(normalizeMindmapLink('example.com/a')).toBe('https://example.com/a')
+    expect(normalizeMindmapLink('https://example.com')).toBe('https://example.com')
+    expect(normalizeMindmapLink('mailto:a@example.com')).toBe('mailto:a@example.com')
+    expect(normalizeMindmapLink('javascript:alert(1)')).toBe('')
+  })
+
+  it('保存可用链接，清空时删除字段', () => {
+    const doc = emptyMindmap()
+    const id = doc.nodes[0]!.id
+    expect(setLink(doc, id, 'example.com')).toBe(true)
+    expect(doc.nodes[0]!.link).toBe('https://example.com')
+    expect(setLink(doc, id, 'javascript:alert(1)')).toBe(false)
+    expect(doc.nodes[0]!.link).toBe('https://example.com')
+    expect(setLink(doc, id, '')).toBe(true)
+    expect(doc.nodes[0]!.link).toBeUndefined()
+  })
+
+  it('导出导入保留节点链接', () => {
+    const doc = sample()
+    const root = doc.nodes[0]!
+    const child = buildTree(doc)[0].children[0].node
+    root.link = 'https://example.com/root'
+    child.link = 'https://example.com/child'
+    const md = fromMarkdown(toMarkdown(doc))
+    expect(md.nodes[0]!.link).toBe('https://example.com/root')
+    expect(md.nodes.find((node) => node.title === '甲')!.link).toBe('https://example.com/child')
+    const fm = fromFreeMind(toFreeMind(doc))
+    expect(fm.nodes[0]!.link).toBe('https://example.com/root')
+    expect(fm.nodes.find((node) => node.title === '甲')!.link).toBe('https://example.com/child')
+    const opml = fromOPML(toOPML(doc))
+    expect(opml.nodes[0]!.link).toBe('https://example.com/root')
+    expect(opml.nodes.find((node) => node.title === '甲')!.link).toBe('https://example.com/child')
+    const content = toXMindContent(doc) as Array<{ rootTopic: { href?: string; children?: { attached: Array<{ title: string; href?: string }> } } }>
+    expect(content[0]!.rootTopic.href).toBe('https://example.com/root')
+    expect(content[0]!.rootTopic.children!.attached.find((item) => item.title === '甲')!.href).toBe('https://example.com/child')
+  })
+
+  it('导出导入保留备注和优先级', () => {
+    const doc = sample()
+    const root = doc.nodes[0]!
+    const child = buildTree(doc)[0].children[0].node
+    root.note = '根备注'
+    root.priority = 3
+    child.note = '子备注 <&>'
+    child.priority = 1
+    const md = fromMarkdown(toMarkdown(doc))
+    expect(md.nodes[0]!.note).toBe('根备注')
+    expect(md.nodes[0]!.priority).toBe(3)
+    expect(md.nodes.find((node) => node.title === '甲')!.note).toBe('子备注 <&>')
+    expect(md.nodes.find((node) => node.title === '甲')!.priority).toBe(1)
+    const fm = fromFreeMind(toFreeMind(doc))
+    expect(fm.nodes[0]!.note).toBe('根备注')
+    expect(fm.nodes.find((node) => node.title === '甲')!.note).toBe('子备注 <&>')
+    expect(fm.nodes.find((node) => node.title === '甲')!.priority).toBe(1)
+    const opml = fromOPML(toOPML(doc))
+    expect(opml.nodes[0]!.note).toBe('根备注')
+    expect(opml.nodes.find((node) => node.title === '甲')!.note).toBe('子备注 <&>')
+    expect(opml.nodes[0]!.priority).toBe(3)
+    const content = toXMindContent(doc) as Array<{ rootTopic: { notes?: { plain?: { content?: string } }; markers?: Array<{ markerId?: string }>; children?: { attached: Array<{ title: string; notes?: { plain?: { content?: string } }; markers?: Array<{ markerId?: string }> }> } } }>
+    expect(content[0]!.rootTopic.notes?.plain?.content).toBe('根备注')
+    expect(content[0]!.rootTopic.markers?.[0]?.markerId).toBe('priority-3')
+    const exported = content[0]!.rootTopic.children!.attached.find((item) => item.title === '甲')
+    expect(exported?.notes?.plain?.content).toBe('子备注 <&>')
+    expect(exported?.markers?.[0]?.markerId).toBe('priority-1')
+  })
+
+  it('导出导入保留折叠状态', () => {
+    const doc = sample()
+    const child = buildTree(doc)[0].children[1].node
+    child.collapsed = true
+    const md = fromMarkdown(toMarkdown(doc))
+    expect(md.nodes.find((node) => node.title === '乙')!.collapsed).toBe(true)
+    expect(md.nodes.find((node) => node.title === '乙一')).toBeTruthy()
+    const fm = fromFreeMind(toFreeMind(doc))
+    expect(fm.nodes.find((node) => node.title === '乙')!.collapsed).toBe(true)
+    expect(fm.nodes.find((node) => node.title === '乙一')).toBeTruthy()
+    const opml = fromOPML(toOPML(doc))
+    expect(opml.nodes.find((node) => node.title === '乙')!.collapsed).toBe(true)
+    const content = toXMindContent(doc) as Array<{ rootTopic: { children?: { attached: Array<{ title: string; branch?: string }> } } }>
+    expect(content[0]!.rootTopic.children!.attached.find((item) => item.title === '乙')!.branch).toBe('folded')
+  })
+
+  it('导出导入保留节点颜色', () => {
+    const doc = sample()
+    const child = buildTree(doc)[0].children[0].node
+    child.color = '#1677ff'
+    const md = fromMarkdown(toMarkdown(doc))
+    expect(md.nodes.find((node) => node.title === '甲')!.color).toBe('#1677ff')
+    const fm = fromFreeMind(toFreeMind(doc))
+    expect(fm.nodes.find((node) => node.title === '甲')!.color).toBe('#1677ff')
+    const opml = fromOPML(toOPML(doc))
+    expect(opml.nodes.find((node) => node.title === '甲')!.color).toBe('#1677ff')
+    const content = toXMindContent(doc) as Array<{ rootTopic: { children?: { attached: Array<{ title: string; mmColor?: string }> } } }>
+    expect(content[0]!.rootTopic.children!.attached.find((item) => item.title === '甲')!.mmColor).toBe('#1677ff')
+  })
+})
+
+describe('导图替换', () => {
+  it('替换标题和备注，并可只改一个节点', () => {
+    const doc = sample()
+    const child = buildTree(doc)[0].children[0].node
+    child.note = '甲的备注'
+    expect(replaceMindmapText(doc, '甲', '丙', child.id)).toBe(1)
+    expect(child.title).toBe('丙')
+    expect(child.note).toBe('丙的备注')
+    const other = buildTree(doc)[0].children[1].node
+    other.title = '甲二'
+    expect(replaceMindmapText(doc, '甲', '丁')).toBe(1)
+    expect(other.title).toBe('丁二')
+    expect(child.title).toBe('丙')
+  })
+})
+
+describe('导图系统剪贴板大纲', () => {
+  it('子树写出 Markdown，粘贴后保留标题、备注和子节点', () => {
+    const doc = sample()
+    const child = buildTree(doc)[0].children[0].node
+    child.note = '甲的备注'
+    const text = subtreeToMarkdown(doc, child.id)
+    expect(text.startsWith('- 甲')).toBe(true)
+    const target = buildTree(doc)[0].children[1].node
+    const before = doc.nodes.length
+    const created = pasteMarkdownAsChildren(doc, target.id, text)
+    expect(created).toHaveLength(1)
+    expect(doc.nodes.length).toBeGreaterThan(before)
+    const pasted = doc.nodes.find((node) => node.id === created[0])!
+    expect(pasted.title).toBe('甲')
+    expect(pasted.note).toBe('甲的备注')
+  })
+
+  it('多行普通文字会分别粘成子节点', () => {
+    const doc = sample()
+    const root = doc.nodes[0]!
+    const created = pasteMarkdownAsChildren(doc, root.id, '外部一\n外部二')
+    expect(created).toHaveLength(2)
+    expect(doc.nodes.some((node) => node.title === '外部一')).toBe(true)
+    expect(doc.nodes.some((node) => node.title === '外部二')).toBe(true)
   })
 })

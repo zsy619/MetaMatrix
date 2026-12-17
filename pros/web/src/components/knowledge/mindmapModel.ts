@@ -33,6 +33,8 @@ export type MindmapNode = GraphNode & {
   priority?: MindmapPriority
   /** 节点备注，画布与演示模式里展示。 */
   note?: string
+  /** 节点链接。只接受 http、https 和 mailto。 */
+  link?: string
 }
 
 export type MindmapDoc = {
@@ -172,7 +174,7 @@ export function removeNode(doc: MindmapDoc, id: string): void {
   doc.edges = doc.edges.filter((edge) => !drop.has(edge.source) && !drop.has(edge.target))
 }
 
-/** 升级：变成前一个兄弟的最后��孩子。 */
+/** 降级：变成前一个兄弟的孩子。 */
 export function indentNode(doc: MindmapDoc, id: string): boolean {
   const parents = parentMap(doc)
   const parentId = parents.get(id)
@@ -186,7 +188,7 @@ export function indentNode(doc: MindmapDoc, id: string): boolean {
   return true
 }
 
-/** 降级：变成父节点的下一个兄弟。 */
+/** 升级：变成父节点的兄弟。 */
 export function outdentNode(doc: MindmapDoc, id: string): boolean {
   const parents = parentMap(doc)
   const parentId = parents.get(id)
@@ -259,6 +261,29 @@ export function cyclePriority(doc: MindmapDoc, id: string): MindmapPriority {
   const node = doc.nodes.find((n) => n.id === id)
   if (!node) return 0
   return setPriority(doc, id, ((node.priority ?? 0) + 1) % 4)
+}
+
+/** 只保留能安全打开的链接。空串表示清除。 */
+export function normalizeMindmapLink(raw: string): string {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  if (/^(https?:|mailto:)/i.test(text)) return text
+  if (/^[\w.-]+\.[a-z]{2,}([/:?#].*)?$/i.test(text)) return `https://${text}`
+  return ''
+}
+
+/** 写节点链接（空串或不受支持的协议表示清除）。返回是否写入了可用链接。 */
+export function setLink(doc: MindmapDoc, id: string, link: string): boolean {
+  const node = doc.nodes.find((n) => n.id === id)
+  if (!node) return false
+  const clean = normalizeMindmapLink(link)
+  if (!String(link || '').trim()) {
+    delete node.link
+    return true
+  }
+  if (!clean) return false
+  node.link = clean
+  return true
 }
 
 /** 写节点备注（空串表示清除）。 */
@@ -391,6 +416,30 @@ export function searchMindmapNodes(doc: MindmapDoc, keyword: string): MindmapNod
   })
 }
 
+/** 在标题和备注里替换关键字，大小写不敏感。onlyId 有值时只改这一个节点。返回改动的节点数。 */
+export function replaceMindmapText(doc: MindmapDoc, keyword: string, replacement: string, onlyId?: string): number {
+  const text = (keyword || '').trim()
+  if (!text) return 0
+  const pattern = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+  let changed = 0
+  for (const node of doc.nodes) {
+    if (onlyId && node.id !== onlyId) continue
+    const title = node.title || ''
+    const note = node.note || ''
+    const nextTitle = title.replace(pattern, replacement)
+    pattern.lastIndex = 0
+    const nextNote = note.replace(pattern, replacement)
+    pattern.lastIndex = 0
+    if (nextTitle === title && nextNote === note) continue
+    node.title = nextTitle
+    if (nextNote) node.note = nextNote
+    else if (note) delete node.note
+    if (node.id === doc.nodes[0]?.id) doc.title = nextTitle
+    changed += 1
+  }
+  return changed
+}
+
 /** 剪贴板内容：一棵子树的节点与内部连线。 */
 export type MindmapClipboard = {
   nodes: MindmapNode[]
@@ -441,6 +490,46 @@ export function pasteSubtree(
   return newRootId
 }
 
+/** 把一棵子树写成 Markdown 大纲，供系统剪贴板带到别处。折叠的子节点也会写出。 */
+export function subtreeToMarkdown(doc: MindmapDoc, id: string): string {
+  const lines: string[] = []
+  const walk = (nodeId: string, depth: number) => {
+    const node = doc.nodes.find((item) => item.id === nodeId)
+    if (!node) return
+    const title = node.link ? `[${node.title}](${node.link})` : node.title
+    lines.push(`${'  '.repeat(depth)}- ${title}${markdownMeta(node)}`)
+    const kids = childrenMap(doc).get(nodeId) ?? []
+    kids.forEach((childId) => walk(childId, depth + 1))
+  }
+  if (!doc.nodes.some((node) => node.id === id)) return ''
+  walk(id, 0)
+  return lines.join('\n')
+}
+
+/**
+ * 把 Markdown 大纲粘贴为指定节点的子节点。
+ * 返回新挂上的顶层节点 id；文字里没有可用条目时返回空数组。
+ */
+export function pasteMarkdownAsChildren(doc: MindmapDoc, parentId: string, text: string): string[] {
+  if (!doc.nodes.some((node) => node.id === parentId)) return []
+  const trimmed = text.replace(/\r\n/g, '\n').trim()
+  if (!trimmed) return []
+  const imported = fromMarkdown(trimmed, '__paste_root__')
+  const first = trimmed.split('\n').find((line) => line.trim()) ?? ''
+  const rootIsHeading = /^#{1,6}\s+/.test(first.trim())
+  const importedRoot = imported.nodes[0]
+  if (!importedRoot) return []
+  const kids = childrenMap(imported)
+  const topIds = rootIsHeading ? [importedRoot.id] : (kids.get(importedRoot.id) ?? [])
+  const created: string[] = []
+  for (const topId of topIds) {
+    const clip = copySubtree(imported, topId)
+    const pasted = pasteSubtree(doc, clip, parentId)
+    if (pasted) created.push(pasted)
+  }
+  return created
+}
+
 /** 复制一份子树并挂到原节点的父节点下（飞书/脑图的「复制节点」）。 */
 export function duplicateSubtree(doc: MindmapDoc, id: string): string | null {
   const clipboard = copySubtree(doc, id)
@@ -470,6 +559,107 @@ export function reparentNode(doc: MindmapDoc, id: string, newParentId: string): 
 
 // ---------------- 导出 / 导入 ----------------
 
+function applyImportedLink(node: MindmapNode, raw: string | null | undefined) {
+  const link = normalizeMindmapLink(raw || '')
+  if (link) node.link = link
+}
+
+function applyImportedNote(node: MindmapNode, raw: string | null | undefined) {
+  const note = (raw || '').trim()
+  if (note) node.note = note
+}
+
+function applyImportedPriority(node: MindmapNode, raw: string | null | undefined) {
+  const value = Number(raw)
+  if (value === 1 || value === 2 || value === 3) node.priority = value
+}
+
+function freeMindNoteXml(node: MindmapNode): string {
+  if (!node.note) return ''
+  return `<richcontent TYPE="NOTE"><html><head></head><body><p>${escapeXml(node.note)}</p></body></html></richcontent>`
+}
+
+function freeMindPriorityAttr(node: MindmapNode): string {
+  return node.priority ? ` PRIORITY="${node.priority}"` : ''
+}
+
+function freeMindFoldedAttr(node: MindmapNode): string {
+  return node.collapsed ? ' FOLDED="true"' : ''
+}
+
+function applyImportedCollapsed(node: MindmapNode, raw: string | null | undefined) {
+  const value = (raw || '').trim().toLowerCase()
+  if (value === 'true' || value === 'folded' || value === '1') node.collapsed = true
+}
+
+function normalizeMindmapColor(raw: string | null | undefined): string {
+  const value = (raw || '').trim()
+  return /^#[0-9a-fA-F]{3,8}$/.test(value) ? value : ''
+}
+
+function applyImportedColor(node: MindmapNode, raw: string | null | undefined) {
+  const color = normalizeMindmapColor(raw)
+  if (color) node.color = color
+}
+
+function colorAttr(node: MindmapNode, name: string): string {
+  const color = normalizeMindmapColor(node.color)
+  return color ? ` ${name}="${color}"` : ''
+}
+
+function readFreeMindNote(el: Element): string {
+  for (const child of Array.from(el.children)) {
+    if (child.tagName.toLowerCase() !== 'richcontent') continue
+    if ((child.getAttribute('TYPE') || '').toUpperCase() !== 'NOTE') continue
+    return (child.textContent || '').trim()
+  }
+  return ''
+}
+
+function splitMarkdownMeta(label: string): { text: string; note: string; priority: string; folded: boolean; color: string } {
+  let text = label
+  let note = ''
+  let priority = ''
+  let folded = false
+  let color = '' 
+  text = text.replace(/\s*<!--mm-note:([^>]*)-->/g, (_all, encoded: string) => {
+    try { note = decodeURIComponent(encoded) } catch { note = encoded }
+    return ''
+  })
+  text = text.replace(/\s*<!--mm-priority:([123])-->/g, (_all, value: string) => {
+    priority = value
+    return ''
+  })
+  text = text.replace(/\s*<!--mm-folded-->/g, () => {
+    folded = true
+    return ''
+  })
+  text = text.replace(/\s*<!--mm-color:(#[0-9a-fA-F]{3,8})-->/g, (_all, value: string) => {
+    color = value
+    return ''
+  })
+  return { text: text.trim(), note, priority, folded, color }
+}
+
+function markdownMeta(node: MindmapNode): string {
+  let extra = ''
+  if (node.note) extra += ` <!--mm-note:${encodeURIComponent(node.note)}-->`
+  if (node.priority) extra += ` <!--mm-priority:${node.priority}-->`
+  if (node.collapsed) extra += ' <!--mm-folded-->'
+  const color = normalizeMindmapColor(node.color)
+  if (color) extra += ` <!--mm-color:${color}-->`
+  return extra
+}
+
+function splitMarkdownLink(label: string): { title: string; link: string } {
+  const match = /^\[([\s\S]*)\]\(([^)\s]+)\)$/.exec(label.trim())
+  if (!match) return { title: label, link: '' }
+  const link = normalizeMindmapLink(match[2] || '')
+  if (!link) return { title: label, link: '' }
+  return { title: (match[1] || '').trim(), link }
+}
+
+
 function escapeXml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -479,10 +669,14 @@ function escapeXml(text: string): string {
 }
 
 export function toMarkdown(doc: MindmapDoc): string {
-  const lines: string[] = [`# ${doc.title}`]
+  const root = doc.nodes[0]
+  const rootLink = root?.link
+  const rootTitle = rootLink ? `# [${doc.title}](${rootLink})` : `# ${doc.title}`
+  const lines: string[] = [rootTitle + (root ? markdownMeta(root) : '')]
   const walk = (item: MindmapTreeNode) => {
     item.children.forEach((child) => {
-      lines.push(`${'  '.repeat(child.depth)}- ${child.node.title}`)
+      const title = child.node.link ? `[${child.node.title}](${child.node.link})` : child.node.title
+      lines.push(`${'  '.repeat(child.depth)}- ${title}${markdownMeta(child.node)}`)
       walk(child)
     })
   }
@@ -491,7 +685,7 @@ export function toMarkdown(doc: MindmapDoc): string {
 }
 
 export function fromMarkdown(text: string, title?: string): MindmapDoc {
-  type Item = { indent: number; text: string; heading: boolean }
+  type Item = { indent: number; text: string; heading: boolean; link?: string; note?: string; priority?: string; folded?: boolean; color?: string }
   const items: Item[] = []
   for (const raw of text.split(/\r?\n/)) {
     if (!raw.trim()) continue
@@ -500,7 +694,9 @@ export function fromMarkdown(text: string, title?: string): MindmapDoc {
     const heading = line.match(/^#{1,6}\s+(.*)$/)
     const bullet = line.match(/^[-*+]\s+(.*)$/)
     const label = heading ? heading[1] : bullet ? bullet[1] : line
-    items.push({ indent, text: label.trim(), heading: !!heading })
+    const meta = splitMarkdownMeta(label.trim())
+    const parsed = splitMarkdownLink(meta.text)
+    items.push({ indent, text: parsed.title, heading: !!heading, link: parsed.link, note: meta.note, priority: meta.priority, folded: meta.folded, color: meta.color })
   }
   const doc: MindmapDoc = { title: title || '中心主题', nodes: [], edges: [] }
   if (!items.length) {
@@ -510,12 +706,24 @@ export function fromMarkdown(text: string, title?: string): MindmapDoc {
   // 第一行是标题时它就是根；否则用传入标题做根，所有条目挂��去。
   const rootIsHeading = items[0].heading
   const root = createNode(rootIsHeading ? items[0].text : title || items[0].text)
+  if (rootIsHeading && items[0].link) root.link = items[0].link
+  if (rootIsHeading) {
+    applyImportedNote(root, items[0].note)
+    applyImportedPriority(root, items[0].priority)
+    if (items[0].folded) root.collapsed = true
+    applyImportedColor(root, items[0].color)
+  }
   doc.title = root.title
   doc.nodes.push(root)
   const stack: Array<{ indent: number; id: string }> = []
   items.forEach((item, index) => {
     if (index === 0 && rootIsHeading) return
     const node = createNode(item.text)
+    if (item.link) node.link = item.link
+    applyImportedNote(node, item.note)
+    applyImportedPriority(node, item.priority)
+    if (item.folded) node.collapsed = true
+    applyImportedColor(node, item.color)
     doc.nodes.push(node)
     while (stack.length && stack[stack.length - 1].indent >= item.indent) stack.pop()
     const parentId = stack.length ? stack[stack.length - 1].id : root.id
@@ -530,13 +738,13 @@ export function toFreeMind(doc: MindmapDoc): string {
     const children = item.children
       .map(
         (child) =>
-          `<node TEXT="${escapeXml(child.node.title)}">${child.children.length ? build(child) : ''}</node>`,
+          `<node TEXT="${escapeXml(child.node.title)}"${child.node.link ? ` LINK="${escapeXml(child.node.link)}"` : ''}${freeMindPriorityAttr(child.node)}${freeMindFoldedAttr(child.node)}${colorAttr(child.node, 'BACKGROUND_COLOR')}>${freeMindNoteXml(child.node)}${child.children.length ? build(child) : ''}</node>`,
       )
       .join('')
     return children
   }
   const root = buildTree(doc)[0]
-  const body = root ? `<node TEXT="${escapeXml(root.node.title)}">${build(root)}</node>` : ''
+  const body = root ? `<node TEXT="${escapeXml(root.node.title)}"${root.node.link ? ` LINK="${escapeXml(root.node.link)}"` : ''}${freeMindPriorityAttr(root.node)}${freeMindFoldedAttr(root.node)}${colorAttr(root.node, 'BACKGROUND_COLOR')}>${freeMindNoteXml(root.node)}${build(root)}</node>` : ''
   return `<?xml version="1.0" encoding="UTF-8"?><map version="1.0.1">${body}</map>`
 }
 
@@ -551,6 +759,11 @@ export function fromFreeMind(xml: string): MindmapDoc {
   const read = (el: Element): string => {
     const text = el.getAttribute('TEXT') ?? el.textContent ?? ''
     const node = createNode(text.trim())
+    applyImportedLink(node, el.getAttribute('LINK'))
+    applyImportedNote(node, readFreeMindNote(el))
+    applyImportedPriority(node, el.getAttribute('PRIORITY'))
+    applyImportedCollapsed(node, el.getAttribute('FOLDED'))
+    applyImportedColor(node, el.getAttribute('BACKGROUND_COLOR'))
     doc.nodes.push(node)
     for (const child of Array.from(el.children)) {
       if (child.tagName.toLowerCase() !== 'node') continue
@@ -567,12 +780,12 @@ export function fromFreeMind(xml: string): MindmapDoc {
 export function toOPML(doc: MindmapDoc): string {
   const build = (item: MindmapTreeNode): string => {
     const children = item.children
-      .map((child) => `<outline text="${escapeXml(child.node.title)}">${build(child)}</outline>`)
+      .map((child) => `<outline text="${escapeXml(child.node.title)}"${child.node.link ? ` url="${escapeXml(child.node.link)}"` : ''}${child.node.note ? ` _note="${escapeXml(child.node.note)}"` : ''}${child.node.priority ? ` _priority="${child.node.priority}"` : ''}${child.node.collapsed ? ' _folded="true"' : ''}${colorAttr(child.node, '_color')}>${build(child)}</outline>`)
       .join('')
     return children
   }
   const root = buildTree(doc)[0]
-  const body = root ? `<outline text="${escapeXml(root.node.title)}">${build(root)}</outline>` : ''
+  const body = root ? `<outline text="${escapeXml(root.node.title)}"${root.node.link ? ` url="${escapeXml(root.node.link)}"` : ''}${root.node.note ? ` _note="${escapeXml(root.node.note)}"` : ''}${root.node.priority ? ` _priority="${root.node.priority}"` : ''}${root.node.collapsed ? ' _folded="true"' : ''}${colorAttr(root.node, '_color')}>${build(root)}</outline>` : ''
   return `<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>${escapeXml(doc.title)}</title></head><body>${body}</body></opml>`
 }
 
@@ -587,6 +800,11 @@ export function fromOPML(xml: string): MindmapDoc {
   }
   const read = (el: Element): string => {
     const node = createNode(el.getAttribute('text') ?? '')
+    applyImportedLink(node, el.getAttribute('url'))
+    applyImportedNote(node, el.getAttribute('_note'))
+    applyImportedPriority(node, el.getAttribute('_priority'))
+    applyImportedCollapsed(node, el.getAttribute('_folded'))
+    applyImportedColor(node, el.getAttribute('_color'))
     doc.nodes.push(node)
     for (const child of Array.from(el.children)) {
       if (child.tagName.toLowerCase() !== 'outline') continue
@@ -607,6 +825,11 @@ function xmindTopic(item: MindmapTreeNode, counter: { value: number }): unknown 
     id: `t${counter.value}`,
     title: item.node.title,
   }
+  if (item.node.link) topic.href = item.node.link
+  if (item.node.note) topic.notes = { plain: { content: item.node.note } }
+  if (item.node.priority) topic.markers = [{ markerId: `priority-${item.node.priority}` }]
+  if (item.node.collapsed) topic.branch = 'folded'
+  if (normalizeMindmapColor(item.node.color)) topic.mmColor = normalizeMindmapColor(item.node.color)
   if (item.children.length) {
     topic.children = { attached: item.children.map((child) => xmindTopic(child, counter)) }
   }
@@ -652,6 +875,14 @@ export async function fromXMind(file: File): Promise<MindmapDoc> {
       const doc: MindmapDoc = { title: (sheet as { title?: string })?.title ?? '中心主题', nodes: [], edges: [] }
       const read = (topic: Record<string, unknown>): string => {
         const node = createNode(String(topic.title ?? ''))
+        applyImportedLink(node, typeof topic.href === 'string' ? topic.href : '')
+        const notes = topic.notes as { plain?: { content?: unknown } } | undefined
+        applyImportedNote(node, typeof notes?.plain?.content === 'string' ? notes.plain.content : '')
+        const markers = Array.isArray(topic.markers) ? topic.markers as Array<{ markerId?: unknown }> : []
+        const marker = markers.map((item) => String(item?.markerId || '')).find((id) => /^priority-[123]$/.test(id))
+        if (marker) applyImportedPriority(node, marker.slice(-1))
+        applyImportedCollapsed(node, typeof topic.branch === 'string' ? topic.branch : '')
+        applyImportedColor(node, typeof topic.mmColor === 'string' ? topic.mmColor : '')
         doc.nodes.push(node)
         const attached = (topic.children as { attached?: unknown[] })?.attached ?? []
         for (const child of attached) {

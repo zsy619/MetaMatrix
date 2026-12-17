@@ -48,6 +48,8 @@ import {
   outdentNode,
   parentMap,
   pasteSubtree,
+  pasteMarkdownAsChildren,
+  subtreeToMarkdown,
   reparentNode,
   childrenMap,
   nodeNumbers,
@@ -57,8 +59,10 @@ import {
   PRIORITY_MARKS,
   removeNode,
   searchMindmapNodes,
+  replaceMindmapText,
   setCollapsed,
   setNote,
+  setLink,
   subtreeIds,
   toFreeMind,
   toMarkdown,
@@ -107,10 +111,58 @@ const undoStack = ref<string[]>([])
 const redoStack = ref<string[]>([])
 /** 节点剪贴板（导图内部剪贴板，跨文档粘贴不在范围内）。 */
 const clipboard = ref<MindmapClipboard | null>(null)
+/** 最近一次写入系统剪贴板的大纲文本。和读回的文字一致时，仍用内部剪贴板，避免丢掉 Markdown 没记下的属性。 */
+let lastCopiedMarkdown = ''
+
+function writeSystemClipboard(text: string) {
+  lastCopiedMarkdown = text
+  if (!text || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return
+  void navigator.clipboard.writeText(text).catch(() => {})
+}
+
+async function readSystemClipboard(): Promise<string> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) return ''
+  try {
+    return await navigator.clipboard.readText()
+  } catch {
+    return ''
+  }
+}
+
+function rememberCopiedNode(id: string) {
+  const clip = copySubtree(doc.value, id)
+  if (!clip) return null
+  clipboard.value = clip
+  writeSystemClipboard(subtreeToMarkdown(doc.value, id))
+  return clip
+}
+
+async function pasteIntoNode(id: string) {
+  const external = (await readSystemClipboard()).trim()
+  let pastedIds: string[] = []
+  if (external && external !== lastCopiedMarkdown.trim()) {
+    pastedIds = pasteMarkdownAsChildren(doc.value, id, external)
+  }
+  if (!pastedIds.length) {
+    const pasted = pasteSubtree(doc.value, clipboard.value, id)
+    if (pasted) pastedIds = [pasted]
+  }
+  if (!pastedIds.length) {
+    ElMessage.info('剪贴板里没有可粘贴的节点')
+    return
+  }
+  const last = pastedIds[pastedIds.length - 1]!
+  revealAncestors(last)
+  selectedId.value = last
+  commit()
+  ElMessage.success(pastedIds.length > 1 ? `已粘贴 ${pastedIds.length} 个节点` : '已粘贴节点')
+}
 /** 拖拽落点：悬停时高亮「将成为父节点」的那个节点。 */
 const dropTargetId = ref('')
 /** 搜索框（Cmd+F 聚焦）。 */
 const searchInputRef = ref<{ focus: () => void } | null>(null)
+const replaceText = ref('')
+const replaceOpen = ref(false)
 /** 画布节点右键菜单。 */
 const menu = reactive({ visible: false, x: 0, y: 0, nodeId: '' })
 let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -188,8 +240,30 @@ function redo() {
   restoreFrom(next)
 }
 
+const LAYOUT_STORE_PREFIX = 'metamatrix:mindmap-layout:'
+
+function readStoredLayout(nodeId: string): LayoutMode | null {
+  try {
+    const raw = localStorage.getItem(LAYOUT_STORE_PREFIX + nodeId)
+    return LAYOUTS.some((item) => item.mode === raw) ? (raw as LayoutMode) : null
+  } catch {
+    return null
+  }
+}
+
+function onLayoutChange() {
+  try {
+    localStorage.setItem(LAYOUT_STORE_PREFIX + props.nodeId, layoutMode.value)
+  } catch {
+    /* 存不下时这一次排列仍然生效 */
+  }
+  relayout()
+  commit()
+}
+
 async function load() {
   loading.value = true
+  layoutMode.value = readStoredLayout(props.nodeId) ?? 'mindmap'
   try {
     const res = await getNodeData(props.projectId, props.nodeId)
     doc.value = migrateMindmap(res.data)
@@ -249,10 +323,48 @@ function commit(relayoutAfter = true) {
 
 function select(id: string) {
   selectedId.value = id
+  ensureNodeVisible(id)
+}
+
+/** 方向键选到视口外的节点时，只把画布平移到能看见它，已经在画面里的节点不动。 */
+function ensureNodeVisible(id: string) {
+  const node = nodeById.value.get(id)
+  const el = canvasEl.value
+  if (!node || !el) return
+  const pad = 24
+  const left = offset.value.x + node.x * zoom.value
+  const top = offset.value.y + node.y * zoom.value
+  const right = left + node.width * zoom.value
+  const bottom = top + node.height * zoom.value
+  let dx = 0
+  let dy = 0
+  if (left < pad) dx = pad - left
+  else if (right > el.clientWidth - pad) dx = el.clientWidth - pad - right
+  if (top < pad) dy = pad - top
+  else if (bottom > el.clientHeight - pad) dy = el.clientHeight - pad - bottom
+  if (dx || dy) offset.value = { x: offset.value.x + dx, y: offset.value.y + dy }
 }
 
 function startEdit(id: string) {
+  // 折叠的祖先会让大纲里没有这一行，编辑框出不来。先展开再进入编辑。
+  revealAncestors(id)
+  editCancelled = false
   editingId.value = id
+}
+
+let editCancelled = false
+
+function cancelEdit() {
+  editCancelled = true
+  editingId.value = ''
+}
+
+function onEditBlur(id: string, value: string) {
+  if (editCancelled) {
+    editCancelled = false
+    return
+  }
+  finishEdit(id, value)
 }
 
 function finishEdit(id: string, value: string) {
@@ -269,7 +381,11 @@ function finishEdit(id: string, value: string) {
 function onChild(parentId: string) {
   const id = addChild(doc.value, parentId)
   if (!id) return
+  const parent = nodeById.value.get(parentId)
+  if (parent?.collapsed) parent.collapsed = false
+  revealAncestors(id)
   selectedId.value = id
+  editCancelled = false
   editingId.value = id
   commit()
 }
@@ -277,7 +393,9 @@ function onChild(parentId: string) {
 function onSibling(id: string) {
   const next = addSibling(doc.value, id)
   if (!next) return
+  revealAncestors(next)
   selectedId.value = next
+  editCancelled = false
   editingId.value = next
   commit()
 }
@@ -296,8 +414,11 @@ function onRemove(id: string) {
     customClass: 'rte-confirm-danger',
   })
     .then(() => {
+      // 删掉当前节点后选中它的父节点，不要一下子跳回中心主题。
+      const parentId = parents.value.get(id) ?? ''
+      const removingSelected = selectedId.value === id || subtreeIds(doc.value, id).includes(selectedId.value)
       removeNode(doc.value, id)
-      if (selectedId.value === id) selectedId.value = doc.value.nodes[0]?.id ?? ''
+      if (removingSelected) selectedId.value = parentId || doc.value.nodes[0]?.id || ''
       commit()
     })
     .catch(() => undefined)
@@ -313,11 +434,38 @@ function onNodeContextMenu(event: MouseEvent, id: string) {
   menu.x = Math.min(event.clientX - rect.left, Math.max(8, rect.width - 176))
   menu.y = Math.min(event.clientY - rect.top, Math.max(8, rect.height - 240))
   menu.visible = true
+  // 菜单项比预留的 240px 高，靠近底边时按实际高度再夹一次，避免最后几项被裁掉。
+  void nextTick(() => {
+    const box = menuEl.value
+    const host = canvasEl.value
+    if (!box || !host) return
+    const maxX = Math.max(8, host.clientWidth - box.offsetWidth - 8)
+    const maxY = Math.max(8, host.clientHeight - box.offsetHeight - 8)
+    menu.x = Math.min(Math.max(8, menu.x), maxX)
+    menu.y = Math.min(Math.max(8, menu.y), maxY)
+  })
 }
 
 function closeMenu() {
   menu.visible = false
   menu.nodeId = ''
+}
+
+
+/** 剪切：先放进剪贴板，再移除节点，可用撤销找回。中心主题不能剪切。 */
+function cutNode(id: string) {
+  if (!id || id === rootId.value) {
+    ElMessage.warning('中心主题不能剪切')
+    return
+  }
+  const clip = rememberCopiedNode(id)
+  if (!clip) return
+  const parentId = parents.value.get(id) ?? ''
+  const removingSelected = selectedId.value === id || subtreeIds(doc.value, id).includes(selectedId.value)
+  removeNode(doc.value, id)
+  if (removingSelected) selectedId.value = parentId || rootId.value
+  commit()
+  ElMessage.success('已剪切节点，可粘贴到其它节点下')
 }
 
 function menuAction(action: string) {
@@ -329,16 +477,41 @@ function menuAction(action: string) {
   else if (action === 'sibling') onSibling(id)
   else if (action === 'indent') onIndent(id)
   else if (action === 'outdent') onOutdent(id)
+  else if (action === 'up') onMove(id, -1)
+  else if (action === 'down') onMove(id, 1)
   else if (action === 'collapse') onToggleCollapse(id)
   else if (action === 'color') setColor(id, '')
   else if (action === 'priority') togglePriority(id)
   else if (action === 'note') void editNote(id)
+  else if (action === 'link') void editLink(id)
+  else if (action === 'openLink') openNodeLink(id)
+  else if (action === 'copy') {
+    const clip = rememberCopiedNode(id)
+    if (clip) {
+      ElMessage.success(`已复制「${nodeById.value.get(id)?.title ?? ''}」及其子节点`)
+    }
+  } else if (action === 'duplicate') {
+    const copyId = duplicateSubtree(doc.value, id)
+    if (copyId) {
+      revealAncestors(copyId)
+      selectedId.value = copyId
+      commit()
+      ElMessage.success('已复制一份节点')
+    }
+  } else if (action === 'cut') {
+    cutNode(id)
+  } else if (action === 'paste') {
+    void pasteIntoNode(id)
+  }
   else if (action === 'present') startPresent(id)
   else if (action === 'delete') onRemove(id)
 }
 
 function onIndent(id: string) {
-  if (indentNode(doc.value, id)) commit()
+  if (!indentNode(doc.value, id)) return
+  // 降级后如果新的父节点是折叠的，节点会从图上消失。先展开再提交。
+  revealAncestors(id)
+  commit()
 }
 
 function onOutdent(id: string) {
@@ -412,11 +585,85 @@ function centerOn(id: string) {
   }
 }
 
-function focusFirstMatch() {
-  const first = visibleNodes.value.find((node) => matchedIds.value?.has(node.id))
-  if (!first) return
-  selectedId.value = first.id
-  centerOn(first.id)
+function revealAncestors(id: string) {
+  let parentId = parents.value.get(id)
+  let opened = false
+  while (parentId) {
+    const parent = nodeById.value.get(parentId)
+    if (parent?.collapsed) {
+      parent.collapsed = false
+      opened = true
+    }
+    parentId = parents.value.get(parentId)
+  }
+  if (opened) relayout()
+}
+
+function focusFirstMatch(event?: KeyboardEvent) {
+  // 折叠起来的子孙也算搜索结果；跳过去之前先展开祖先，否则图上看不见。
+  const matches = doc.value.nodes.filter((node) => matchedIds.value?.has(node.id))
+  if (!matches.length) return
+  const rank = new Map<string, number>()
+  const walk = (id: string) => {
+    rank.set(id, rank.size)
+    for (const child of childMap.value.get(id) ?? []) walk(child)
+  }
+  if (rootId.value) walk(rootId.value)
+  matches.sort((a, b) => (rank.get(a.id) ?? 9999) - (rank.get(b.id) ?? 9999))
+  const current = matches.findIndex((node) => node.id === selectedId.value)
+  const step = event?.shiftKey ? -1 : 1
+  const next = current < 0 ? (step > 0 ? 0 : matches.length - 1) : (current + step + matches.length) % matches.length
+  const target = matches[next]
+  revealAncestors(target.id)
+  selectedId.value = target.id
+  centerOn(target.id)
+}
+
+function replaceCurrentMatch() {
+  const keyword = query.value.trim()
+  if (!keyword) return
+  const rank = new Map<string, number>()
+  const walk = (id: string) => {
+    rank.set(id, rank.size)
+    for (const child of childMap.value.get(id) ?? []) walk(child)
+  }
+  if (rootId.value) walk(rootId.value)
+  const matches = doc.value.nodes
+    .filter((node) => matchedIds.value?.has(node.id))
+    .sort((a, b) => (rank.get(a.id) ?? 9999) - (rank.get(b.id) ?? 9999))
+  if (!matches.length) {
+    ElMessage.info('没有可替换的节点')
+    return
+  }
+  const target = matches.find((node) => node.id === selectedId.value) ?? matches[0]
+  const changed = replaceMindmapText(doc.value, keyword, replaceText.value, target.id)
+  if (!changed) {
+    ElMessage.info('这个节点没有可替换的文字')
+    return
+  }
+  commit()
+  const remaining = doc.value.nodes
+    .filter((node) => matchedIds.value?.has(node.id) && node.id !== target.id)
+    .sort((a, b) => (rank.get(a.id) ?? 9999) - (rank.get(b.id) ?? 9999))
+  const targetRank = rank.get(target.id) ?? -1
+  const next = remaining.find((node) => (rank.get(node.id) ?? 9999) > targetRank) ?? remaining[0]
+  if (next) {
+    revealAncestors(next.id)
+    select(next.id)
+  }
+  ElMessage.success('已替换当前节点')
+}
+
+function replaceAllMatches() {
+  const keyword = query.value.trim()
+  if (!keyword) return
+  const changed = replaceMindmapText(doc.value, keyword, replaceText.value)
+  if (!changed) {
+    ElMessage.info('没有可替换的节点')
+    return
+  }
+  commit()
+  ElMessage.success(`已替换 ${changed} 个节点`)
 }
 
 function collapseAll() {
@@ -438,6 +685,12 @@ function onRowCommand(id: string, command: string) {
   else if (command === 'collapse') onToggleCollapse(id)
   else if (command === 'priority') togglePriority(id)
   else if (command === 'note') void editNote(id)
+  else if (command === 'link') void editLink(id)
+  else if (command === 'openLink') openNodeLink(id)
+  else if (command === 'copy' || command === 'duplicate' || command === 'paste' || command === 'cut') {
+    menu.nodeId = id
+    menuAction(command)
+  }
   else if (command === 'present') startPresent(id)
   else if (command === 'delete') onRemove(id)
 }
@@ -470,6 +723,34 @@ async function editNote(id: string) {
   } catch {
     // 取消备注编辑，保留原值。
   }
+}
+
+/** 编辑节点链接。留空则清除。 */
+async function editLink(id: string) {
+  const node = nodeById.value.get(id)
+  if (!node) return
+  try {
+    const { value } = await ElMessageBox.prompt('填写 http、https 或邮箱链接。留空则清除。', '节点链接', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: node.link ?? '',
+      inputPlaceholder: 'https://',
+    })
+    const raw = value ?? ''
+    if (!setLink(doc.value, id, raw)) {
+      ElMessage.warning('只支持 http、https 或 mailto 链接')
+      return
+    }
+    commit(false)
+  } catch {
+    // 取消链接编辑，保留原值。
+  }
+}
+
+function openNodeLink(id: string) {
+  const link = nodeById.value.get(id)?.link
+  if (!link) return
+  window.open(link, '_blank', 'noopener,noreferrer')
 }
 
 const presentOrder = computed(() => presentationOrder(doc.value))
@@ -518,6 +799,8 @@ function worldPoint(event: PointerEvent) {
 
 function onNodePointerDown(event: PointerEvent, id: string) {
   event.stopPropagation()
+  trackPointerDown(event)
+  if (pinch) return
   select(id)
   const point = worldPoint(event)
   const origins: Record<string, { x: number; y: number }> = {}
@@ -536,6 +819,8 @@ function onNodePointerDown(event: PointerEvent, id: string) {
 }
 
 function onCanvasPointerDown(event: PointerEvent) {
+  trackPointerDown(event)
+  if (pinch) return
   closeMenu()
   dragState = {
     kind: 'pan',
@@ -547,6 +832,8 @@ function onCanvasPointerDown(event: PointerEvent) {
     originY: offset.value.y,
     moved: false,
   }
+  // 平移时抓住指针，拖出画布后仍能继续移动，松手也还能收到。
+  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
 }
 
 /** 世界坐标下命中的节点（排除指定 id）。 */
@@ -558,7 +845,100 @@ function nodeAtWorld(x: number, y: number, exclude: Set<string>): MindmapNode | 
   return null
 }
 
+const activePointers = new Map<number, { x: number; y: number }>()
+let pinch: { distance: number; zoom: number; midX: number; midY: number } | null = null
+
+function pinchDistance() {
+  const pts = [...activePointers.values()]
+  if (pts.length < 2) return 0
+  return Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y)
+}
+
+function pinchMid() {
+  const pts = [...activePointers.values()]
+  return { x: (pts[0]!.x + pts[1]!.x) / 2, y: (pts[0]!.y + pts[1]!.y) / 2 }
+}
+
+function trackPointerDown(event: PointerEvent) {
+  activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  if (activePointers.size === 2) {
+    // 第二根手指落下：结束单指拖动，改为双指缩放。
+    if (dragState.kind === 'node' && dragState.moved) relayout()
+    dragState = { kind: 'none', ids: [], startX: 0, startY: 0, origins: {}, originX: 0, originY: 0, moved: false }
+    dropTargetId.value = ''
+    const mid = pinchMid()
+    pinch = { distance: pinchDistance() || 1, zoom: zoom.value, midX: mid.x, midY: mid.y }
+  }
+}
+
+
+let nodeDragEdgeTimer = 0
+let nodeDragEdgeEvent: PointerEvent | null = null
+
+function stopNodeDragEdgePan() {
+  if (nodeDragEdgeTimer) window.clearInterval(nodeDragEdgeTimer)
+  nodeDragEdgeTimer = 0
+  nodeDragEdgeEvent = null
+}
+
+function panCanvasAtDragEdge(event: PointerEvent) {
+  const el = canvasEl.value
+  if (!el || dragState.kind !== 'node' || !dragState.moved) return false
+  const rect = el.getBoundingClientRect()
+  const edge = 36
+  let dx = 0
+  let dy = 0
+  if (event.clientX < rect.left + edge) dx = 14
+  else if (event.clientX > rect.right - edge) dx = -14
+  if (event.clientY < rect.top + edge) dy = 14
+  else if (event.clientY > rect.bottom - edge) dy = -14
+  if (!dx && !dy) return false
+  offset.value = { x: offset.value.x + dx, y: offset.value.y + dy }
+  return true
+}
+
+function armNodeDragEdgePan(event: PointerEvent) {
+  nodeDragEdgeEvent = event
+  if (nodeDragEdgeTimer) return
+  nodeDragEdgeTimer = window.setInterval(() => {
+    const latest = nodeDragEdgeEvent
+    if (!latest || dragState.kind !== 'node') {
+      stopNodeDragEdgePan()
+      return
+    }
+    if (!panCanvasAtDragEdge(latest)) return
+    const point = worldPoint(latest)
+    const dx = point.x - dragState.startX
+    const dy = point.y - dragState.startY
+    for (const id of dragState.ids) {
+      const origin = dragState.origins[id]
+      const node = nodeById.value.get(id)
+      if (!origin || !node) continue
+      node.x = origin.x + dx
+      node.y = origin.y + dy
+    }
+  }, 50)
+}
+
 function onPointerMove(event: PointerEvent) {
+  if (activePointers.has(event.pointerId)) {
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+  }
+  if (pinch && activePointers.size >= 2) {
+    const el = canvasEl.value
+    if (!el) return
+    const distance = pinchDistance()
+    const next = Math.min(2.5, Math.max(0.25, pinch.zoom * (distance / pinch.distance)))
+    const rect = el.getBoundingClientRect()
+    const mid = pinchMid()
+    const cx = mid.x - rect.left
+    const cy = mid.y - rect.top
+    const ratio = next / zoom.value
+    offset.value = { x: cx - (cx - offset.value.x) * ratio, y: cy - (cy - offset.value.y) * ratio }
+    zoom.value = next
+    pinch = { distance: distance || 1, zoom: next, midX: mid.x, midY: mid.y }
+    return
+  }
   if (dragState.kind === 'pan') {
     offset.value = {
       x: dragState.originX + (event.clientX - dragState.startX),
@@ -567,6 +947,8 @@ function onPointerMove(event: PointerEvent) {
     return
   }
   if (dragState.kind === 'node') {
+    panCanvasAtDragEdge(event)
+    armNodeDragEdgePan(event)
     const point = worldPoint(event)
     const dx = point.x - dragState.startX
     const dy = point.y - dragState.startY
@@ -588,16 +970,105 @@ function onPointerMove(event: PointerEvent) {
   }
 }
 
-function onPointerUp() {
+const outlineDragId = ref('')
+const outlineDropId = ref('')
+const outlineDropPlace = ref<'before' | 'after' | 'child'>('child')
+let outlineDragStartY = 0
+let outlineDragMoved = false
+
+function onOutlineRowPointerDown(event: PointerEvent, id: string) {
+  if (event.pointerType !== 'mouse' || event.button !== 0 || editingId.value === id) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest?.('button, input, .el-dropdown')) return
+  outlineDragId.value = id
+  outlineDropId.value = ''
+  outlineDragStartY = event.clientY
+  outlineDragMoved = false
+  const row = event.currentTarget
+  if (row instanceof HTMLElement) {
+    try { row.setPointerCapture(event.pointerId) } catch { /* 合成指针没有有效 id */ }
+  }
+}
+
+function onOutlineRowPointerMove(event: PointerEvent) {
+  if (!outlineDragId.value) return
+  if (!outlineDragMoved && Math.abs(event.clientY - outlineDragStartY) < 6) return
+  outlineDragMoved = true
+  const under = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null
+  const row = under?.closest?.('[data-mm-row]') as HTMLElement | null
+  const hit = row?.getAttribute('data-mm-row') || ''
+  outlineDropId.value = hit && hit !== outlineDragId.value ? hit : ''
+  if (row && outlineDropId.value) {
+    const rect = row.getBoundingClientRect()
+    const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5
+    outlineDropPlace.value = ratio < 0.28 ? 'before' : ratio > 0.72 ? 'after' : 'child'
+  }
+}
+
+function finishOutlineDrag(commitDrop: boolean) {
+  const dragged = outlineDragId.value
+  const target = outlineDropId.value
+  const moved = outlineDragMoved
+  const place = outlineDropPlace.value
+  outlineDragId.value = ''
+  outlineDropId.value = ''
+  outlineDragMoved = false
+  outlineDropPlace.value = 'child'
+  if (!commitDrop || !moved || !dragged || !target) return
+  const changed = place === 'child'
+    ? reparentNode(doc.value, dragged, target)
+    : placeOutlineBeside(dragged, target, place)
+  if (changed) {
+    revealAncestors(dragged)
+    selectedId.value = dragged
+    commit()
+    ElMessage.success(place === 'child' ? '已调整层级' : '已调整顺序')
+  }
+}
+
+/** 大纲拖到某一行的上沿或下沿时，放到它前面或后面，而不是变成它的子节点。 */
+function placeOutlineBeside(dragged: string, target: string, place: 'before' | 'after') {
+  const parentId = parents.value.get(target)
+  if (!parentId) return false
+  if (!reparentNode(doc.value, dragged, parentId) && parents.value.get(dragged) !== parentId) return false
+  const siblings = () => doc.value.edges.filter((edge) => edge.source === parentId).map((edge) => edge.target)
+  let guard = 0
+  while (guard < 80) {
+    guard += 1
+    const order = siblings()
+    const from = order.indexOf(dragged)
+    const at = order.indexOf(target)
+    if (from < 0 || at < 0) return false
+    const want = place === 'before' ? at - (from < at ? 1 : 0) : at + (from > at ? 1 : 0)
+    if (from === want) return true
+    if (!moveSibling(doc.value, dragged, from < want ? 1 : -1)) return false
+  }
+  return false
+}
+
+function onPointerLeave(event: PointerEvent) {
+  // 指针仍按着时离开画布，不算松手。否则拖到边缘会被提前结束，节点停在半路。
+  if (event.buttons !== 0) return
+  onPointerUp()
+}
+
+function onPointerUp(event?: PointerEvent) {
+  stopNodeDragEdgePan()
+  if (event) activePointers.delete(event.pointerId)
+  if (activePointers.size < 2) pinch = null
+  if (pinch) return
   // 只是点选（没拖动）不该把导图标记成未保存。
   if (dragState.kind === 'node' && dragState.moved) {
     const target = dropTargetId.value
     const dragged = dragState.ids[0]
     dropTargetId.value = ''
     if (target && dragged && reparentNode(doc.value, dragged, target)) {
+      revealAncestors(dragged)
       commit()
       ElMessage.success('已调整层级')
     } else {
+      // 没落到别的节点上时，拖动只是临时位移。重新排版，避免节点停在布局之外。
+      relayout()
       commit(false)
     }
   }
@@ -607,25 +1078,42 @@ function onPointerUp() {
 function onWheel(event: WheelEvent) {
   const el = canvasEl.value
   if (!el) return
+  // 右键菜单自己滚动时，不要把滚轮拿去平移画布。
+  const target = event.target as HTMLElement | null
+  if (target?.closest?.('.mm__menu')) return
   event.preventDefault()
-  const rect = el.getBoundingClientRect()
-  const cx = event.clientX - rect.left
-  const cy = event.clientY - rect.top
-  const next = Math.min(2.5, Math.max(0.25, zoom.value * (event.deltaY > 0 ? 0.9 : 1.1)))
-  const ratio = next / zoom.value
-  offset.value = { x: cx - (cx - offset.value.x) * ratio, y: cy - (cy - offset.value.y) * ratio }
-  zoom.value = next
+  // 触控板捏合在浏览器里会带上 ctrlKey。按住 Cmd/Ctrl 的滚轮也缩放。
+  // 普通滚轮和双指滑动改为平移，避免页面跟着滚，也更接近飞书画布的手感。
+  if (event.ctrlKey || event.metaKey) {
+    const rect = el.getBoundingClientRect()
+    const cx = event.clientX - rect.left
+    const cy = event.clientY - rect.top
+    // 按滚轮幅度连续缩放，触控板小步不会一下子跳一档。
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1
+    const delta = Math.max(-120, Math.min(120, event.deltaY * unit))
+    const next = Math.min(2.5, Math.max(0.25, zoom.value * Math.exp(-delta * 0.0015)))
+    const ratio = next / zoom.value
+    offset.value = { x: cx - (cx - offset.value.x) * ratio, y: cy - (cy - offset.value.y) * ratio }
+    zoom.value = next
+    return
+  }
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1
+  offset.value = {
+    x: offset.value.x - event.deltaX * unit,
+    y: offset.value.y - event.deltaY * unit,
+  }
 }
 
 function fitView() {
   const el = canvasEl.value
-  if (!el || !doc.value.nodes.length) return
+  if (!el || !visibleNodes.value.length) return
   const rect = el.getBoundingClientRect()
   const pad = 56
-  const minX = Math.min(...doc.value.nodes.map((n) => n.x)) - pad
-  const minY = Math.min(...doc.value.nodes.map((n) => n.y)) - pad
-  const maxX = Math.max(...doc.value.nodes.map((n) => n.x + n.width)) + pad
-  const maxY = Math.max(...doc.value.nodes.map((n) => n.y + n.height)) + pad
+  const nodes = visibleNodes.value
+  const minX = Math.min(...nodes.map((n) => n.x)) - pad
+  const minY = Math.min(...nodes.map((n) => n.y)) - pad
+  const maxX = Math.max(...nodes.map((n) => n.x + n.width)) + pad
+  const maxY = Math.max(...nodes.map((n) => n.y + n.height + (n.note ? 18 : 0))) + pad
   const scale = Math.min(
     1.8,
     Math.max(0.25, Math.min(rect.width / (maxX - minX || 1), rect.height / (maxY - minY || 1))),
@@ -667,16 +1155,17 @@ function setZoom(target: number) {
 /** 导出画布为图片：SVG 直接序列化，PNG 用 canvas 栅格化。 */
 async function exportImage(kind: 'svg' | 'png') {
   const svg = canvasEl.value?.querySelector<SVGSVGElement>('.mm__svg')
-  if (!svg || !doc.value.nodes.length) {
+  if (!svg || !visibleNodes.value.length) {
     ElMessage.warning('没有可导出的内容')
     return
   }
-  const nodes = doc.value.nodes
+  // 折叠起来的子孙不画，导出范围也不把它们算进去，否则图边会留出空白。
+  const nodes = visibleNodes.value
   const pad = 24
   const minX = Math.min(...nodes.map((n) => n.x)) - pad
   const minY = Math.min(...nodes.map((n) => n.y)) - pad
   const maxX = Math.max(...nodes.map((n) => n.x + n.width)) + pad
-  const maxY = Math.max(...nodes.map((n) => n.y + n.height)) + pad
+  const maxY = Math.max(...nodes.map((n) => n.y + n.height + (n.note ? 18 : 0))) + pad
   const width = Math.ceil(maxX - minX)
   const height = Math.ceil(maxY - minY)
 
@@ -796,6 +1285,11 @@ function onKeydown(event: KeyboardEvent) {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       presentGo('parent')
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      const order = presentOrder.value
+      const target = event.key === 'Home' ? order[0] : order[order.length - 1]
+      if (target) presentId.value = target
     }
     return
   }
@@ -811,7 +1305,14 @@ function onKeydown(event: KeyboardEvent) {
     !!target!.closest('input, textarea, select, button, a, [contenteditable="true"], [role="button"]')
   // 工具按钮上保留浏览器自己的 Tab/Enter 导航，不在画布外抢快捷键。
   if (inField) {
-    if (event.key === 'Escape') editingId.value = ''
+    if (event.key === 'Escape') {
+      editingId.value = ''
+      // 搜索框里按 Esc 清掉关键字，匹配高亮一起消失，焦点回到画布。
+      if (target?.closest?.('.mm__search') && query.value) {
+        query.value = ''
+        target.blur?.()
+      }
+    }
     return
   }
   if (event.key === 'Escape') {
@@ -854,10 +1355,14 @@ function onKeydown(event: KeyboardEvent) {
       return
     }
     // 复制 / 粘贴 / 复制一份节点
+    if (key.toLowerCase() === 'x') {
+      event.preventDefault()
+      cutNode(selectedId.value)
+      return
+    }
     if (key.toLowerCase() === 'c') {
-      const clip = copySubtree(doc.value, selectedId.value)
+      const clip = rememberCopiedNode(selectedId.value)
       if (clip) {
-        clipboard.value = clip
         ElMessage.success(`已复制「${nodeById.value.get(selectedId.value)?.title ?? ''}」及其子节点`)
       }
       event.preventDefault()
@@ -865,18 +1370,14 @@ function onKeydown(event: KeyboardEvent) {
     }
     if (key.toLowerCase() === 'v') {
       event.preventDefault()
-      const pasted = pasteSubtree(doc.value, clipboard.value, selectedId.value)
-      if (pasted) {
-        selectedId.value = pasted
-        commit()
-        ElMessage.success('已粘贴节点')
-      }
+      void pasteIntoNode(selectedId.value)
       return
     }
     if (key.toLowerCase() === 'd') {
       event.preventDefault()
       const copyId = duplicateSubtree(doc.value, selectedId.value)
       if (copyId) {
+        revealAncestors(copyId)
         selectedId.value = copyId
         commit()
         ElMessage.success('已复制一份节点')
@@ -885,6 +1386,27 @@ function onKeydown(event: KeyboardEvent) {
     }
   }
   if (!selectedId.value) return
+  // Home 回到中心主题，End 选到当前可见顺序里的最后一个节点。
+  if (event.key === 'Home' || event.key === 'End') {
+    event.preventDefault()
+    if (event.key === 'Home') {
+      if (rootId.value) select(rootId.value)
+      return
+    }
+    const last = rows.value[rows.value.length - 1]
+    if (last) select(last.node.id)
+    return
+  }
+  // Alt+方向键调整层级与顺序：← 升级、→ 降级、↑ 上移、↓ 下移。
+  // 不带 Alt 的方向键保持原来的选中移动。
+  if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    event.preventDefault()
+    if (event.key === 'ArrowLeft') onOutdent(selectedId.value)
+    else if (event.key === 'ArrowRight') onIndent(selectedId.value)
+    else if (event.key === 'ArrowUp') onMove(selectedId.value, -1)
+    else onMove(selectedId.value, 1)
+    return
+  }
   // 方向键：← 父节点、→ 第一个子节点、↑↓ 同级
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     const dir =
@@ -895,16 +1417,29 @@ function onKeydown(event: KeyboardEvent) {
           : event.key === 'ArrowUp'
             ? 'prevSibling'
             : 'nextSibling'
+    // 折叠节点按 → 先展开，避免选中一个图上看不见的子节点。
+    if (dir === 'firstChild') {
+      const current = nodeById.value.get(selectedId.value)
+      if (current?.collapsed && (childMap.value.get(current.id)?.length ?? 0) > 0) {
+        event.preventDefault()
+        setCollapsed(doc.value, current.id, false)
+        commit(true)
+        return
+      }
+    }
     const target = navigateNode(doc.value, selectedId.value, dir)
     if (target) {
       event.preventDefault()
+      revealAncestors(target)
       select(target)
     }
     return
   }
   if (event.key === 'Tab') {
     event.preventDefault()
-    onChild(selectedId.value)
+    // Shift+Tab 升级，和飞书大纲/脑图一致；单独按 Tab 仍是新建子节点。
+    if (event.shiftKey) onOutdent(selectedId.value)
+    else onChild(selectedId.value)
   } else if (event.key === 'Enter') {
     event.preventDefault()
     onSibling(selectedId.value)
@@ -918,23 +1453,57 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 const canvasEl = ref<HTMLElement | null>(null)
+const menuEl = ref<HTMLElement | null>(null)
 
-watch(() => props.nodeId, () => void load())
+watch(() => props.nodeId, (next, prev) => {
+  // 切换导图前先把上一篇还没落盘的改动存回它自己的节点，避免 1.2 秒内的修改被清掉。
+  if (prev && prev !== next && dirty.value) {
+    const pending = JSON.parse(JSON.stringify(doc.value)) as MindmapDoc
+    const stamp = savedStamp.value
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    dirty.value = false
+    void saveNodeData(props.projectId, prev, 'mindmap', pending, stamp).catch(() => {
+      ElMessage.error('保存导图失败')
+    })
+  }
+  void load()
+})
 // 图谱里选中节点后，大纲同步滚动到对应行（双向联动的另一半）。
 watch(selectedId, (id) => {
   if (!id) return
   nextTick(() => {
     const row = document.querySelector<HTMLElement>(`[data-mm-row="${id}"]`)
-    row?.scrollIntoView({ block: 'nearest' })
+    const list = row?.closest('.mm__list') as HTMLElement | null
+    // 只滚动左侧大纲，避免 scrollIntoView 把整页或画布一起带走。
+    if (!row || !list) return
+    const listRect = list.getBoundingClientRect()
+    const rowRect = row.getBoundingClientRect()
+    if (rowRect.top < listRect.top) list.scrollTop -= listRect.top - rowRect.top
+    else if (rowRect.bottom > listRect.bottom) list.scrollTop += rowRect.bottom - listRect.bottom
   })
 })
 onMounted(() => {
   void load()
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerUp)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
-  if (saveTimer) clearTimeout(saveTimer)
+  window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerUp)
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  if (dirty.value) {
+    const pending = JSON.parse(JSON.stringify(doc.value)) as MindmapDoc
+    void saveNodeData(props.projectId, props.nodeId, 'mindmap', pending, savedStamp.value).catch(() => undefined)
+    dirty.value = false
+  }
 })
 
 /** 边：按父子相对方向选择横向或纵向锚点，环形/鱼骨布局也不会画出穿节点的直线。 */
@@ -1031,11 +1600,25 @@ function shortText(text: string, width: number): string {
           size="small"
           clearable
           :prefix-icon="Search"
-          placeholder="搜索节点"
+          placeholder="搜索节点，回车下一个"
           class="mm__search"
           @keyup.enter="focusFirstMatch"
         />
-        <el-select v-model="layoutMode" size="small" class="mm__layout" @change="relayout(); commit()">
+        <span v-if="query.trim()" class="mm__search-count">{{ matchedIds?.size ?? 0 }} 个匹配</span>
+        <button type="button" class="mm__tool mm__replace-toggle" title="替换节点标题和备注里的文字" @click="replaceOpen = !replaceOpen">替换</button>
+        <template v-if="replaceOpen">
+          <el-input
+            v-model="replaceText"
+            size="small"
+            clearable
+            placeholder="替换为"
+            class="mm__replace"
+            @keyup.enter="replaceCurrentMatch"
+          />
+          <button type="button" class="mm__tool mm__replace-action" title="替换当前选中的匹配节点" @click="replaceCurrentMatch">替换当前</button>
+          <button type="button" class="mm__tool mm__replace-action" title="替换全部匹配节点的标题和备注" @click="replaceAllMatches">全部替换</button>
+        </template>
+        <el-select v-model="layoutMode" size="small" class="mm__layout" @change="onLayoutChange">
           <el-option v-for="l in LAYOUTS" :key="l.mode" :label="l.label" :value="l.mode" />
         </el-select>
         <div class="mm__history">
@@ -1122,9 +1705,16 @@ function shortText(text: string, width: number): string {
               'is-selected': row.node.id === selectedId,
               'is-dim': isDim(row.node.id),
               'is-match': isMatch(row.node.id),
+              'is-drop': row.node.id === outlineDropId && outlineDropPlace === 'child',
+              'is-drop-before': row.node.id === outlineDropId && outlineDropPlace === 'before',
+              'is-drop-after': row.node.id === outlineDropId && outlineDropPlace === 'after',
             }"
             :style="{ paddingLeft: `${8 + row.depth * 16}px` }"
             @click="select(row.node.id)"
+            @pointerdown="onOutlineRowPointerDown($event, row.node.id)"
+            @pointermove="onOutlineRowPointerMove"
+            @pointerup="finishOutlineDrag(true)"
+            @pointercancel="finishOutlineDrag(false)"
           >
             <button
               v-if="row.children.length"
@@ -1144,8 +1734,8 @@ function shortText(text: string, width: number): string {
               autofocus
               @click.stop
               @keydown.enter.prevent="finishEdit(row.node.id, ($event.target as HTMLInputElement).value)"
-              @keydown.esc.prevent="editingId = ''"
-              @blur="finishEdit(row.node.id, ($event.target as HTMLInputElement).value)"
+              @keydown.esc.prevent="cancelEdit"
+              @blur="onEditBlur(row.node.id, ($event.target as HTMLInputElement).value)"
             />
             <span
               v-else
@@ -1158,6 +1748,7 @@ function shortText(text: string, width: number): string {
               :title="PRIORITY_LABELS[row.node.priority]"
             >{{ PRIORITY_MARKS[row.node.priority] }}</span>
             <span v-if="row.node.note" class="mm__row-note" title="有备注">备注</span>
+            <button v-if="row.node.link" type="button" class="mm__row-note" title="打开链接" @click.stop="openNodeLink(row.node.id)">链接</button>
             <span class="mm__ops">
               <button type="button" class="mm__op" title="添加子节点" @click.stop="onChild(row.node.id)">＋子</button>
               <button type="button" class="mm__op" title="添加同级节点" @click.stop="onSibling(row.node.id)">＋同</button>
@@ -1221,6 +1812,14 @@ function shortText(text: string, width: number): string {
                     <el-dropdown-item command="note">
                       {{ row.node.note ? '编辑备注' : '添加备注' }}
                     </el-dropdown-item>
+                    <el-dropdown-item command="link">
+                      {{ row.node.link ? '编辑链接' : '添加链接' }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="row.node.link" command="openLink">打开链接</el-dropdown-item>
+                    <el-dropdown-item command="cut">剪切节点</el-dropdown-item>
+                    <el-dropdown-item command="copy">复制节点</el-dropdown-item>
+                    <el-dropdown-item command="duplicate">复制一份</el-dropdown-item>
+                    <el-dropdown-item command="paste">粘贴为子节点</el-dropdown-item>
                     <el-dropdown-item command="present">从此节点演示</el-dropdown-item>
                     <el-dropdown-item command="delete" divided>删除节点</el-dropdown-item>
                   </el-dropdown-menu>
@@ -1238,7 +1837,7 @@ function shortText(text: string, width: number): string {
         @pointerdown="onCanvasPointerDown"
         @pointermove="onPointerMove"
         @pointerup="onPointerUp"
-        @pointerleave="onPointerUp"
+        @pointerleave="onPointerLeave"
         @wheel="onWheel"
       >
         <svg class="mm__svg" width="100%" height="100%">
@@ -1336,6 +1935,17 @@ function shortText(text: string, width: number): string {
                 :fill="nodeTextColor(node.id)"
               >{{ PRIORITY_MARKS[node.priority] }}</text>
               <text
+                v-if="node.link"
+                class="mm__node-link"
+                :x="node.x + node.width - 10"
+                :y="node.y + 14"
+                text-anchor="end"
+                font-size="11"
+                fill="#3370ff"
+                @pointerdown.stop
+                @click.stop="openNodeLink(node.id)"
+              >↗<title>{{ node.link }}</title></text>
+              <text
                 v-if="node.note"
                 class="mm__node-note"
                 :x="node.x + 14"
@@ -1400,6 +2010,7 @@ function shortText(text: string, width: number): string {
         <!-- 节点右键菜单 -->
         <div
           v-if="menu.visible"
+          ref="menuEl"
           class="mm__menu"
           :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
           @pointerdown.stop
@@ -1409,8 +2020,10 @@ function shortText(text: string, width: number): string {
           <button type="button" @click="menuAction('child')">添加子节点</button>
           <button type="button" @click="menuAction('sibling')">添加同级节点</button>
           <i class="mm__menu-sep" />
-          <button type="button" @click="menuAction('indent')">升级</button>
-          <button type="button" @click="menuAction('outdent')">降级</button>
+          <button type="button" @click="menuAction('outdent')">升级</button>
+          <button type="button" @click="menuAction('indent')">降级</button>
+          <button type="button" @click="menuAction('up')">上移</button>
+          <button type="button" @click="menuAction('down')">下移</button>
           <button type="button" @click="menuAction('collapse')">
             {{ nodeById.get(menu.nodeId)?.collapsed ? '展开子节点' : '收起子节点' }}
           </button>
@@ -1428,13 +2041,22 @@ function shortText(text: string, width: number): string {
           <button type="button" @click="menuAction('note')">
             {{ nodeById.get(menu.nodeId)?.note ? '编辑备注' : '添加备注' }}
           </button>
+          <button type="button" @click="menuAction('link')">
+            {{ nodeById.get(menu.nodeId)?.link ? '编辑链接' : '添加链接' }}
+          </button>
+          <button v-if="nodeById.get(menu.nodeId)?.link" type="button" @click="menuAction('openLink')">打开链接</button>
+          <i class="mm__menu-sep" />
+          <button type="button" @click="menuAction('cut')">剪切节点</button>
+          <button type="button" @click="menuAction('copy')">复制节点</button>
+          <button type="button" @click="menuAction('duplicate')">复制一份</button>
+          <button type="button" @click="menuAction('paste')">粘贴为子节点</button>
           <button type="button" @click="menuAction('present')">从此节点演示</button>
           <i class="mm__menu-sep" />
           <button type="button" class="is-danger" @click="menuAction('delete')">删除节点</button>
         </div>
         <div class="mm__shortcuts">
           <span v-if="selectedNode" class="mm__current">当前：{{ selectedNode.title }}</span>
-          <span>Tab 子级 · Enter 同级 · Del 删除 · 双击重命名</span>
+          <span>Tab 子级 · Shift+Tab 升级 · Enter 同级 · Del 删除 · 双击重命名 · ⌘/Ctrl+X 剪切 · Alt+← 升级 · Alt+→ 降级 · Alt+↑↓ 移动 · Home 回中心 · End 到末尾</span>
         </div>
         <div v-if="loading" class="mm__empty"><AppLoading /></div>
         <div v-else-if="!rows.length" class="mm__empty">还没有内容，先在左侧添加节点。</div>
@@ -1474,6 +2096,7 @@ function shortText(text: string, width: number): string {
             {{ presentNode.title }}
           </h2>
           <p v-if="presentNode.note" class="mm__present-note">{{ presentNode.note }}</p>
+          <button v-if="presentNode.link" type="button" class="mm__present-link" :title="presentNode.link" @click="openNodeLink(presentNode.id)">打开链接</button>
           <ul v-if="presentChildren.length" class="mm__present-kids">
             <li v-for="kid in presentChildren" :key="kid.id">
               <button type="button" @click="presentId = kid.id">
@@ -1490,7 +2113,7 @@ function shortText(text: string, width: number): string {
           <button type="button" class="mm__present-nav" title="上一个 (←)" @click="presentGo('prev')">‹</button>
           <span class="mm__present-count">{{ presentIndex + 1 }} / {{ presentOrder.length }}</span>
           <button type="button" class="mm__present-nav" title="下一个 (→)" @click="presentGo('next')">›</button>
-          <span class="mm__present-hint">← → 翻页 · ↑ 父节点 · ↓ 子节点 · Esc 退出</span>
+          <span class="mm__present-hint">← → 翻页 · ↑ 父节点 · ↓ 子节点 · Home 第一步 · End 最后一步 · Esc 退出</span>
         </footer>
       </div>
     </div>
@@ -1769,6 +2392,17 @@ function shortText(text: string, width: number): string {
 }
 .mm__row.is-match {
   background: rgba(37, 99, 235, 0.1);
+}
+.mm__row.is-drop-before {
+  box-shadow: inset 0 2px 0 #ff7a00;
+}
+.mm__row.is-drop-after {
+  box-shadow: inset 0 -2px 0 #ff7a00;
+}
+.mm__row.is-drop {
+  outline: 1px solid #f97316;
+  outline-offset: -1px;
+  background: #fff7ed;
 }
 .mm__row.is-dim {
   opacity: 0.34;
@@ -2050,6 +2684,8 @@ function shortText(text: string, width: number): string {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.7));
   border-radius: 11px;
   background: var(--glass-bg-strong, rgba(255, 255, 255, 0.82));
@@ -2204,6 +2840,17 @@ function shortText(text: string, width: number): string {
   color: #e0a32e;
   margin-right: 6px;
 }
+.mm__present-link {
+  margin-top: 8px;
+  border: none;
+  background: transparent;
+  color: #3370ff;
+  cursor: pointer;
+  font-size: 14px;
+}
+.mm__node-link {
+  cursor: pointer;
+}
 .mm__present-note {
   margin: 14px 0 0;
   padding: 10px 14px;
@@ -2279,5 +2926,38 @@ function shortText(text: string, width: number): string {
   margin-left: auto;
   font-size: 11.5px;
   color: var(--mm-muted, #86909c);
+}
+
+@media (max-width: 720px) {
+  .mm__outline {
+    width: min(42vw, 220px);
+  }
+  .mm__shortcuts {
+    display: none;
+  }
+  .mm__bar {
+    flex-wrap: wrap;
+  }
+}
+.mm__search-count {
+  font-size: 12px;
+  color: var(--mm-muted, #86909c);
+  white-space: nowrap;
+}
+.mm__replace {
+  width: 120px;
+  flex: none;
+}
+.mm__replace-toggle,
+.mm__replace-action {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mm__replace-toggle:hover,
+.mm__replace-action:hover {
+  background: rgba(37, 99, 235, 0.08);
 }
 </style>
