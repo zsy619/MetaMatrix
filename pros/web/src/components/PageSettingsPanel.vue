@@ -22,6 +22,7 @@ import {
   exportDocument,
 } from '../api/documents'
 import { downloadText, parseCanvasImport } from '../utils/canvasTransfer'
+import CanvasAppearanceControls from './canvas/CanvasAppearanceControls.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -57,6 +58,7 @@ const storedLoading = ref(false)
 /** Accordion section keys — defaults + localStorage persistence */
 type SectionKey =
   | 'document'
+  | 'appearance'
   | 'files'
   | 'stored'
   | 'ai'
@@ -67,6 +69,7 @@ const SECTION_STORAGE_KEY = 'metamatrix:pageSettings:sections'
 
 const DEFAULT_OPEN: Record<SectionKey, boolean> = {
   document: true,
+  appearance: true,
   files: true,
   stored: false,
   ai: false,
@@ -795,6 +798,30 @@ function goGuide() {
           >
             克隆画布
           </el-button>
+        </div>
+      </section>
+
+      <!-- 画布外观（底色 / 强调色 / 字号 / 间距） -->
+      <section class="acc-section" :class="{ 'is-open': sectionOpen.appearance }">
+        <button
+          type="button"
+          class="acc-header"
+          :aria-expanded="sectionOpen.appearance"
+          @click="toggleSection('appearance')"
+        >
+          <span class="acc-chevron" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14">
+              <path
+                fill="currentColor"
+                d="M6.22 3.22a.75.75 0 0 1 1.06 0l4 4a.75.75 0 0 1 0 1.06l-4 4a.75.75 0 1 1-1.06-1.06L9.44 8 6.22 4.78a.75.75 0 0 1 0-1.06z"
+              />
+            </svg>
+          </span>
+          <span class="acc-title">画布外观</span>
+          <span class="acc-meta-badge">全部模板</span>
+        </button>
+        <div v-show="sectionOpen.appearance" class="acc-body">
+          <CanvasAppearanceControls />
         </div>
       </section>
 

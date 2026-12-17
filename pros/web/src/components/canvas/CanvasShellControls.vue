@@ -9,8 +9,7 @@
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ElMessage } from 'element-plus'
-import { Aim, Download, Minus, Plus, Setting } from '@element-plus/icons-vue'
-import CanvasAppearancePanel from './CanvasAppearancePanel.vue'
+import { Aim, Download, Minus, Plus } from '@element-plus/icons-vue'
 import { useUiStore } from '../../stores/ui'
 import { exportCanvas, fitScale, measureContent } from './canvasShell'
 
@@ -26,8 +25,6 @@ const props = defineProps<{
 const ui = useUiStore()
 const { zoom } = storeToRefs(ui)
 const exporting = ref(false)
-/** 外观面板（底色 / 强调色 / 字号 / 间距）开关。 */
-const appearanceOpen = ref(false)
 
 const percent = computed(() => Math.round(zoom.value * 100))
 
@@ -98,15 +95,7 @@ async function doExport(format: 'png' | 'svg') {
     <button type="button" class="csc__btn" title="适应视图" aria-label="适应视图" @click="fit">
       <el-icon><Aim /></el-icon>
     </button>
-    <button
-      type="button"
-      class="csc__btn"
-      title="画布外观"
-      aria-label="画布外观"
-      @click="appearanceOpen = !appearanceOpen"
-    >
-      <el-icon><Setting /></el-icon>
-    </button>
+    <!-- 画布外观（底色 / 强调色 / 字号 / 间距）已并入右侧「页面设置」面板，这里不再重复一个悬浮面板。 -->
     <template v-if="!props.readonly">
       <i class="csc__sep" />
       <button
@@ -131,7 +120,6 @@ async function doExport(format: 'png' | 'svg') {
       </button>
     </template>
   </div>
-  <CanvasAppearancePanel :visible="appearanceOpen" @close="appearanceOpen = false" />
 </template>
 
 <style scoped>
@@ -205,6 +193,16 @@ async function doExport(format: 'png' | 'svg') {
   width: 1px;
   height: 16px;
   background: var(--glass-ring, rgba(15, 23, 42, 0.12));
+}
+@media (max-width: 640px) {
+  .csc {
+    right: 8px;
+    left: 8px;
+    bottom: 76px;
+    max-width: calc(100% - 16px);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .csc,
