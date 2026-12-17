@@ -988,6 +988,8 @@
 }
 .rte-block-handle[draggable='true'] {
   cursor: grab;
+  /* 触摸拖动手柄时不要让页面跟着滚，否则落点线会抖。 */
+  touch-action: none;
 }
 
 /* 「+」是左侧唯一的入口，做得更像飞书：细线条、悬停时浮起、焦点有环。 */
@@ -4639,7 +4641,9 @@
   flex: 1 1 auto;
 }
 .rte-outline-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   width: 100%;
   border: none;
   background: transparent;
@@ -4652,6 +4656,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1.4;
+}
+.rte-outline-fold {
+  flex: none;
+  width: 14px;
+  color: #8f959e;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}
+.rte-outline-fold.is-placeholder {
+  display: inline-block;
+}
+.rte-outline-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .rte-outline-item:hover {
   background: #e8f3ff;
@@ -5778,4 +5798,15 @@ textarea.rte-md-import-source:focus {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
+}
+
+.rte-outline-expand {
+  margin-left: auto;
+  margin-right: 8px;
+  border: none;
+  background: transparent;
+  color: #3370ff;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
 }

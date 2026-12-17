@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { EditorContent } from '@tiptap/vue-3'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import FormPropertyInspector from '../FormPropertyInspector.vue'
@@ -13,6 +13,7 @@ import RteTableFormulaBar from './RteTableFormulaBar.vue'
 import RteTableEnhanceBar from './RteTableEnhanceBar.vue'
 import RteWordStatsPanel from './RteWordStatsPanel.vue'
 import { RTE_BINDINGS } from './bindings'
+import { outlineAncestorIndexes } from '../../utils/rteOutline'
 import { blockHandleTitle, cropTitle, emptyGuideTitle, imagePlaceTitle, imageWidthTitle, toolbarMenuItemTitle, wordStatTitle } from '../../utils/rteToolbarOptimize'
 import { buildWordStatsPanelData } from '../../utils/rteWordStats'
 import {
@@ -30,6 +31,137 @@ const rte = inject(RTE_BINDINGS)!
 if (!rte) throw new Error('RteDocumentBody 必须放在 RichTextEditor 里')
 const vRteFloat = rte.vRteFloat
 useParentScopeStamp()
+
+/** 大纲折叠只藏侧栏下级标题，不改正文。 */
+const collapsedOutlineKeys = ref<string[]>([])
+
+type OutlineRow = { id?: string; level: number; text: string }
+
+function outlineKey(h: OutlineRow, index: number) {
+  return h.id || `${h.level}:${h.text}:${index}`
+}
+
+function outlineChildren(headings: OutlineRow[], index: number) {
+  const next = headings[index + 1]
+  const current = headings[index]
+  return !!current && !!next && next.level > current.level
+}
+
+const visibleOutlineIndexes = computed(() => {
+  const headings = (rte.outlineHeadings || []) as OutlineRow[]
+  const collapsed = new Set(collapsedOutlineKeys.value)
+  const visible: number[] = []
+  const stack: Array<{ level: number; collapsed: boolean }> = []
+  headings.forEach((heading, index) => {
+    while (stack.length && stack[stack.length - 1]!.level >= heading.level) stack.pop()
+    if (!stack.some((item) => item.collapsed)) visible.push(index)
+    stack.push({ level: heading.level, collapsed: collapsed.has(outlineKey(heading, index)) })
+  })
+  return visible
+})
+
+function outlineCollapsed(index: number) {
+  const headings = (rte.outlineHeadings || []) as OutlineRow[]
+  const heading = headings[index]
+  return !!heading && collapsedOutlineKeys.value.includes(outlineKey(heading, index))
+}
+
+watch(() => rte.activeOutlineIndex, (index) => {
+  if (typeof index !== 'number' || index < 0 || visibleOutlineIndexes.value.includes(index)) return
+  const headings = (rte.outlineHeadings || []) as OutlineRow[]
+  const drop = new Set(outlineAncestorIndexes(headings, index).map((ancestor) => outlineKey(headings[ancestor]!, ancestor)))
+  if (!drop.size) return
+  collapsedOutlineKeys.value = collapsedOutlineKeys.value.filter((key) => !drop.has(key))
+})
+
+function toggleOutlineCollapse(index: number) {
+  const headings = (rte.outlineHeadings || []) as OutlineRow[]
+  const heading = headings[index]
+  if (!heading || !outlineChildren(headings, index)) return
+  const key = outlineKey(heading, index)
+  collapsedOutlineKeys.value = collapsedOutlineKeys.value.includes(key)
+    ? collapsedOutlineKeys.value.filter((item) => item !== key)
+    : [...collapsedOutlineKeys.value, key]
+}
+
+/** 触摸或手写笔拖块手柄：手机不会走 HTML5 拖放，改用指针事件复用原来的落点与移动。 */
+let touchBlockFrom = -1
+let touchBlockGap = -1
+let touchBlockMoved = false
+let suppressTouchBlockClick = false
+let touchBlockStartY = 0
+let touchNestedEl: HTMLElement | null = null
+
+function canvasOf(target: EventTarget | null): HTMLElement | null {
+  const el = target instanceof HTMLElement ? target : null
+  return el?.closest('.rte-canvas') as HTMLElement | null
+}
+
+function onBlockHandlePointerDown(event: PointerEvent) {
+  if (event.pointerType === 'mouse' || event.button !== 0) return
+  if (rte.viewMode !== 'edit') return
+  touchBlockFrom = rte.blockHandle.index
+  touchNestedEl = typeof rte.nestedHandleTarget === 'function' ? rte.nestedHandleTarget() : null
+  touchBlockGap = -1
+  touchBlockMoved = false
+  touchBlockStartY = event.clientY
+  const handle = event.currentTarget
+  if (handle instanceof HTMLElement) {
+    try { handle.setPointerCapture(event.pointerId) } catch { /* 合成指针没有有效 id */ }
+  }
+}
+
+function onBlockHandlePointerMove(event: PointerEvent) {
+  if (touchBlockFrom < 0 || event.pointerType === 'mouse') return
+  if (!touchBlockMoved && Math.abs(event.clientY - touchBlockStartY) < 8) return
+  touchBlockMoved = true
+  event.preventDefault()
+  const canvas = canvasOf(event.currentTarget)
+  if (!canvas || typeof rte.blockGapAt !== 'function') return
+  if (typeof rte.autoScrollBlockDrag === 'function') rte.autoScrollBlockDrag(canvas, event.clientY)
+  const metrics = rte.blockGapAt(canvas, event.clientY)
+  touchBlockGap = metrics.gap
+  const nestedLine = touchNestedEl && typeof rte.nestedListGapLine === 'function'
+    ? rte.nestedListGapLine(touchNestedEl, canvas, event.clientY)
+    : null
+  rte.blockDropLine = nestedLine ?? metrics.line
+}
+
+function finishTouchBlockDrag(event: PointerEvent, commit: boolean) {
+  if (touchBlockFrom < 0 || event.pointerType === 'mouse') return
+  const from = touchBlockFrom
+  const gap = touchBlockGap
+  const moved = touchBlockMoved
+  suppressTouchBlockClick = moved
+  touchBlockFrom = -1
+  touchBlockGap = -1
+  touchBlockMoved = false
+  rte.blockDropLine = null
+  if (!commit || !moved || gap < 0) return
+  const nested = touchNestedEl
+  touchNestedEl = null
+  if (nested && typeof rte.moveNestedListItem === 'function' && rte.moveNestedListItem(nested, event.clientY)) {
+    rte.blockHandle = { ...rte.blockHandle, visible: false, index: -1 }
+    return
+  }
+  if (typeof rte.moveTopLevelBlock === 'function') rte.moveTopLevelBlock(from, gap)
+  rte.blockHandle = { ...rte.blockHandle, visible: false, index: -1 }
+}
+
+function onBlockHandlePointerUp(event: PointerEvent) {
+  finishTouchBlockDrag(event, true)
+}
+
+function onBlockHandlePointerCancel(event: PointerEvent) {
+  finishTouchBlockDrag(event, false)
+}
+
+function onBlockHandleClickCapture(event: MouseEvent) {
+  if (!suppressTouchBlockClick) return
+  suppressTouchBlockClick = false
+  event.preventDefault()
+  event.stopPropagation()
+}
 
 /** 字数面板数据（与工具栏下拉面板共用同一口径）。 */
 const wordStatsPanelProps = computed(() => buildWordStatsPanelData(rte))
@@ -527,6 +659,11 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
             @click.stop="rte.onBlockAddClick()"
             @dragstart="rte.onBlockDragStart"
             @dragend="rte.onBlockDragEnd"
+            @pointerdown="onBlockHandlePointerDown"
+            @pointermove="onBlockHandlePointerMove"
+            @pointerup="onBlockHandlePointerUp"
+            @pointercancel="onBlockHandlePointerCancel"
+            @click.capture="onBlockHandleClickCapture"
           >
             <svg data-rte-own viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
               <path data-rte-own d="M8 3.4v9.2M3.4 8h9.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
@@ -583,6 +720,7 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
 
           <!-- 块操作区：转换与块管理，跟插入区同属一个面板。 -->
           <div data-rte-own class="rte-block-menu-section">块操作</div>
+          <button data-rte-own type="button" class="rte-block-menu-item" role="menuitem" title="在这一块上方插入一个空段落，并打开斜杠菜单" @click="rte.insertAboveHoveredBlock"><RteMenuGlyph id="insertBelow" label="在上方插入" /><span data-rte-own>在上方插入</span></button>
           <button data-rte-own type="button" class="rte-block-menu-item" role="menuitem" :title="blockHandleTitle('insert')" @click="rte.insertBelowHoveredBlock"><RteMenuGlyph id="insertBelow" label="在下方插入" /><span data-rte-own>在下方插入</span></button>
           <div data-rte-own class="rte-block-menu-sublabel">转换为</div>
           <button data-rte-own
@@ -596,6 +734,8 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
             @click="runBlockTurn(item)"
           ><RteMenuGlyph :id="item.id" :label="item.label" /><span data-rte-own>{{ item.label }}</span></button>
           <button data-rte-own type="button" class="rte-block-menu-item" role="menuitem" :title="blockHandleTitle('copy')" @click="rte.copyHoveredBlock"><RteMenuGlyph id="copyBlock" label="复制块" /><span data-rte-own>复制块</span></button>
+          <button data-rte-own type="button" class="rte-block-menu-item" role="menuitem" title="复制指向这一块的链接" @click="rte.copyHoveredBlockLink"><RteMenuGlyph label="复制块链接" /><span data-rte-own>复制块链接</span></button>
+          <button data-rte-own type="button" class="rte-block-menu-item" role="menuitem" title="剪切这一块，之后可以粘贴到别处" @click="rte.cutHoveredBlock"><RteMenuGlyph label="剪切" /><span data-rte-own>剪切</span></button>
           <button data-rte-own type="button" class="rte-block-menu-item" role="menuitem" :title="blockHandleTitle('up')" @click="rte.moveHoveredBlock(-1)"><RteMenuGlyph id="moveUp" label="上移" /><span data-rte-own>上移</span></button>
           <button data-rte-own type="button" class="rte-block-menu-item" role="menuitem" :title="blockHandleTitle('down')" @click="rte.moveHoveredBlock(1)"><RteMenuGlyph id="moveDown" label="下移" /><span data-rte-own>下移</span></button>
           <button data-rte-own type="button" role="menuitem" class="rte-block-menu-item is-danger" :title="blockHandleTitle('delete')" @click="rte.deleteHoveredBlock"><RteMenuGlyph id="deleteBlock" label="删除" /><span data-rte-own>删除</span></button>
@@ -771,6 +911,13 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
         <div data-rte-own class="rte-outline-head">
           <span data-rte-own class="rte-outline-title">大纲</span>
           <button data-rte-own
+            v-if="collapsedOutlineKeys.length"
+            type="button"
+            class="rte-outline-expand"
+            title="展开全部标题"
+            @click="collapsedOutlineKeys = []"
+          >展开全部</button>
+          <button data-rte-own
             type="button"
             class="rte-outline-close"
             title="收起大纲侧栏"
@@ -785,18 +932,27 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
         </div>
         <nav data-rte-own v-else class="rte-outline-list">
           <button data-rte-own
-            v-for="(h, hidx) in rte.outlineHeadings"
-            :key="h.id"
+            v-for="hidx in visibleOutlineIndexes"
+            :key="rte.outlineHeadings[hidx].id"
             type="button"
             class="rte-outline-item"
-            :class="{ 'is-current': rte.activeOutlineIndex === rte.outlineHeadings.indexOf(h), 'is-empty': h.empty }"
-            :data-level="h.level"
-            :title="h.text + '（右键更多操作）'"
-            :aria-current="rte.activeOutlineIndex === rte.outlineHeadings.indexOf(h) ? 'location' : undefined"
-            @click="rte.jumpToOutlineHeading(h)"
+            :class="{ 'is-current': rte.activeOutlineIndex === hidx, 'is-empty': rte.outlineHeadings[hidx].empty }"
+            :data-level="rte.outlineHeadings[hidx].level"
+            :title="rte.outlineHeadings[hidx].text + '（右键更多操作）'"
+            :aria-current="rte.activeOutlineIndex === hidx ? 'location' : undefined"
+            @click="rte.jumpToOutlineHeading(rte.outlineHeadings[hidx])"
             @contextmenu.prevent="rte.openOutlineMenu(hidx, $event)"
           >
-            {{ h.text }}
+            <span data-rte-own
+              v-if="outlineChildren(rte.outlineHeadings, hidx)"
+              class="rte-outline-fold"
+              role="button"
+              :aria-expanded="!outlineCollapsed(hidx)"
+              :title="outlineCollapsed(hidx) ? '展开下级标题' : '折叠下级标题'"
+              @click.stop="toggleOutlineCollapse(hidx)"
+            >{{ outlineCollapsed(hidx) ? '▸' : '▾' }}</span>
+            <span data-rte-own v-else class="rte-outline-fold is-placeholder" aria-hidden="true"></span>
+            <span data-rte-own class="rte-outline-text">{{ rte.outlineHeadings[hidx].text }}</span>
           </button>
         </nav>
       </aside>
@@ -812,7 +968,7 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
           v-if="rte.showPublishActions"
           type="button"
           class="rte-bottom-link"
-          title="打开发布选项。这项还在准备中"
+          title="设置这篇文档的可见范围"
           @click="rte.onPublishSettings"
         >
           发布设置 ▾

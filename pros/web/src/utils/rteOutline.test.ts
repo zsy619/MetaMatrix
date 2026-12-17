@@ -5,6 +5,9 @@ import StarterKit from '@tiptap/starter-kit'
 import { BlockIdentity } from '../extensions/blockIdentity'
 import {
   activeOutlineIndex,
+  outlineHasChildren,
+  outlineAncestorIndexes,
+  visibleOutlineIndexes,
   findOutlineElement,
   outlineFromHTML,
   outlineFromPmDoc,
@@ -123,3 +126,32 @@ describe('activeOutlineIndex', () => {
     expect(activeOutlineIndex([5, 30], 40)).toBe(1)
   })
 })
+
+describe('大纲折叠', () => {
+  const headings = [{ level: 1 }, { level: 2 }, { level: 3 }, { level: 2 }, { level: 1 }]
+  const keyOf = (index: number) => String(index)
+
+  it('没有折叠时全部可见', () => {
+    expect(visibleOutlineIndexes(headings, new Set(), keyOf)).toEqual([0, 1, 2, 3, 4])
+  })
+
+  it('折叠一级标题会藏起它下面更深的标题，同级之后的标题仍显示', () => {
+    expect(visibleOutlineIndexes(headings, new Set(['0']), keyOf)).toEqual([0, 4])
+  })
+
+  it('只折叠二级标题时，更深的三级隐藏，后面的二级仍显示', () => {
+    expect(visibleOutlineIndexes(headings, new Set(['1']), keyOf)).toEqual([0, 1, 3, 4])
+  })
+
+  it('只有后面还有更深标题时才算有下级', () => {
+    expect(outlineHasChildren(headings, 0)).toBe(true)
+    expect(outlineHasChildren(headings, 2)).toBe(false)
+    expect(outlineHasChildren(headings, 4)).toBe(false)
+  })
+
+  it('祖先是前面层级更浅的标题', () => {
+    expect(outlineAncestorIndexes(headings, 2)).toEqual([1, 0])
+    expect(outlineAncestorIndexes(headings, 4)).toEqual([])
+  })
+})
+

@@ -1,3 +1,4 @@
+import { scrollWithinContainer } from './rteScrollWithin'
 import type { Editor } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { BLOCK_IDENTITY_ATTR } from '../extensions/blockIdentity'
@@ -155,5 +156,48 @@ export function selectOutlineHeading(editor: Editor, heading: OutlineHeading): b
     })
   }
   if (found == null) return false
-  return editor.chain().focus().setTextSelection(found + 1).scrollIntoView().run()
+  const ok = editor.chain().focus().setTextSelection(found + 1).run()
+  const dom = editor.view.nodeDOM(found)
+  const el = dom instanceof HTMLElement ? dom : dom instanceof Node ? dom.parentElement : null
+  scrollWithinContainer(el, 'start', 'smooth')
+  return ok
+}
+
+/** 大纲折叠只影响侧栏显示，不改正文。 */
+export function outlineHasChildren(headings: Array<{ level: number }>, index: number): boolean {
+  const current = headings[index]
+  const next = headings[index + 1]
+  return !!current && !!next && next.level > current.level
+}
+
+/** 返回当前仍可见的大纲下标。被折叠标题的下级（含更深层级）不出现。 */
+export function visibleOutlineIndexes(
+  headings: Array<{ level: number }>,
+  collapsed: ReadonlySet<string>,
+  keyOf: (index: number) => string,
+): number[] {
+  const visible: number[] = []
+  const stack: Array<{ level: number; collapsed: boolean }> = []
+  headings.forEach((heading, index) => {
+    while (stack.length && stack[stack.length - 1]!.level >= heading.level) stack.pop()
+    if (!stack.some((item) => item.collapsed)) visible.push(index)
+    stack.push({ level: heading.level, collapsed: collapsed.has(keyOf(index)) })
+  })
+  return visible
+}
+
+/** 某个大纲标题的祖先下标，从近到远。用于当前章节被折叠时展开祖先。 */
+export function outlineAncestorIndexes(headings: Array<{ level: number }>, index: number): number[] {
+  const current = headings[index]
+  if (!current) return []
+  const ancestors: number[] = []
+  let level = current.level
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const heading = headings[i]!
+    if (heading.level < level) {
+      ancestors.push(i)
+      level = heading.level
+    }
+  }
+  return ancestors
 }

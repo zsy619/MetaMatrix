@@ -12,6 +12,7 @@ import {
   type PanelRevision,
 } from '../../../utils/rteRevisions'
 import { jumpToPos } from '../../rteWave20'
+import { scrollWithinContainer } from '../../../utils/rteScrollWithin'
 import { useDocLayerIndex } from './useDocLayerIndex'
 
 /** 大纲、批注、本地会话快照。模板绑定名与原先一致。 */
@@ -255,7 +256,7 @@ function jumpToOutlineHeading(item: OutlineHeading) {
   // 滚动到可见
   try {
     const dom = ed.view.nodeDOM(item.pos) as HTMLElement | null
-    dom?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    scrollWithinContainer(dom, 'start', 'smooth')
     if (dom) {
       dom.classList.add('rte-outline-flash')
       window.setTimeout(() => dom.classList.remove('rte-outline-flash'), 800)
