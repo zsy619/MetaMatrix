@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { scrollWithinContainer } from '../../utils/rteScrollWithin'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -504,7 +505,7 @@ function focusQueryBlock() {
       }
     }
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      scrollWithinContainer(el, 'center', 'smooth')
       el.classList.add('is-ask-focus')
       window.setTimeout(() => el.classList.remove('is-ask-focus'), 2400)
       return
@@ -722,6 +723,8 @@ async function load() {
     await nextTick()
     markPerfStage('firstPaint')
     void probeLinkedSheets()
+    // 首次打开带 block / quote 的链接时，参数 watch 不会触发，这里补一次定位。
+    if (focusRange.value || focusBlockId.value || focusQuote.value) focusQueryBlock()
   }
 }
 

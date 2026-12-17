@@ -1,3 +1,4 @@
+import { scrollWithinContainer } from './rteScrollWithin'
 export type HighlightPart = { text: string; hit: boolean }
 
 /** Split a snippet that uses «» markers from the search API. */
@@ -43,7 +44,7 @@ export function focusSearchMatch(root: ParentNode | null, query: string, panelId
 
 function mark(el: HTMLElement) {
   el.classList.add('mm-search-hit')
-  el.scrollIntoView({ block: 'center', inline: 'nearest' })
+  scrollWithinContainer(el, 'center')
   window.setTimeout(() => el.classList.remove('mm-search-hit'), 2400)
 }
 

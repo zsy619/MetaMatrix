@@ -152,12 +152,38 @@ function chartGroupHint(key: string): string {
   return chartGroupById.get(chartGroupIdOfTool(key))?.group.hint || ''
 }
 
+
+/** 只滚动工具栏自己的横向或纵向容器，避免 scrollIntoView 把正文或整页一起带走。 */
+function scrollToolbarItemIntoView(el: Element | null | undefined) {
+  if (!(el instanceof HTMLElement)) return
+  let parent = el.parentElement
+  while (parent) {
+    const style = getComputedStyle(parent)
+    const canX = /(auto|scroll)/.test(style.overflowX) && parent.scrollWidth > parent.clientWidth + 1
+    const canY = /(auto|scroll)/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight + 1
+    if (canX || canY) {
+      const pr = parent.getBoundingClientRect()
+      const er = el.getBoundingClientRect()
+      if (canX) {
+        if (er.left < pr.left) parent.scrollLeft -= pr.left - er.left
+        else if (er.right > pr.right) parent.scrollLeft += er.right - pr.right
+      }
+      if (canY) {
+        if (er.top < pr.top) parent.scrollTop -= pr.top - er.top
+        else if (er.bottom > pr.bottom) parent.scrollTop += er.bottom - pr.bottom
+      }
+      return
+    }
+    parent = parent.parentElement
+  }
+}
+
 function onRibbonTab(id: string, event: MouseEvent) {
   clearToolbarQuery()
   rteBindings.setRibbonTab(id)
   const toolbar = (event.currentTarget as HTMLElement | null)?.closest('.rte-toolbar')
-  toolbar?.querySelector(`[data-ribbon-tab="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  toolbar?.querySelector(`[data-group-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  scrollToolbarItemIntoView(toolbar?.querySelector(`[data-ribbon-tab="${id}"]`))
+  scrollToolbarItemIntoView(toolbar?.querySelector(`[data-group-id="${id}"]`))
 }
 
 function onRibbonTabsKeydown(event: KeyboardEvent) {
@@ -194,7 +220,7 @@ function onRibbonTabsKeydown(event: KeyboardEvent) {
   const tabs = (event.currentTarget as HTMLElement | null)?.querySelector(`[data-ribbon-tab="${next}"]`)
   if (tabs instanceof HTMLElement) {
     tabs.focus()
-    tabs.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    scrollToolbarItemIntoView(tabs)
   }
 }
 
@@ -376,7 +402,7 @@ function onMatchedToolKeydown(event: KeyboardEvent) {
 }
 onMounted(() => {
   const tab = document.querySelector(`[data-ribbon-tab="${rteBindings.ribbonTab}"]`)
-  tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  scrollToolbarItemIntoView(tab)
   try {
     const saved = sessionStorage.getItem(LAST_TOOLBAR_QUERY_KEY)
     if (saved) lastToolbarQuery.value = clampToolbarQuery(saved)
@@ -403,7 +429,7 @@ watch(() => rteBindings.moreOpen, (open) => {
 })
 watch(() => rteBindings.toolbarQuery, () => {
   requestAnimationFrame(() => {
-    document.querySelector('[data-search-best]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    scrollToolbarItemIntoView(document.querySelector('[data-search-best]'))
   })
 })
 

@@ -121,7 +121,14 @@ const mentionUi: RteMentionUiHandlers = {
       if (mentionNext != null) mentionIndex.value = mentionNext
       nextTick(() => {
         const active = mentionMenuEl.value?.querySelector?.('.rte-mention-item.is-active') as HTMLElement | null
-        active?.scrollIntoView?.({ block: 'nearest' })
+        // 只滚动提及列表自身，避免 scrollIntoView 把正文或外层容器一起带走。
+        const list = active?.closest('.rte-mention-list') as HTMLElement | null
+        if (active && list) {
+          const listRect = list.getBoundingClientRect()
+          const itemRect = active.getBoundingClientRect()
+          if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top
+          else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom
+        }
       })
       return true
     }

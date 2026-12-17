@@ -13,6 +13,7 @@
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { canvasChromeStyle } from './canvasChrome'
+import { scrollWithinContainer } from '../../utils/rteScrollWithin'
 import type {
   AbcModelDocumentJSON,
   AbcModelBlockId,
@@ -284,11 +285,12 @@ const builderEl = ref<HTMLElement | null>(null)
 const classicEl = ref<HTMLElement | null>(null)
 
 function focusBuilder() {
-  builderEl.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  // 只滚动画布自己的容器，避免 scrollIntoView 把外层页面一起带走。
+  scrollWithinContainer(builderEl.value, 'center', 'smooth')
 }
 
 function focusClassic() {
-  classicEl.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  scrollWithinContainer(classicEl.value, 'center', 'smooth')
 }
 </script>
 

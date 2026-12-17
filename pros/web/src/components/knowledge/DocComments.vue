@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { scrollWithinContainer } from '../../utils/rteScrollWithin'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as knowledgeApi from '../../api/knowledge'
@@ -73,7 +74,7 @@ async function scrollToFocus() {
   const id = props.focusId
   if (!id) return
   await nextTick()
-  document.getElementById(`kb-comment-${id}`)?.scrollIntoView({ block: 'center' })
+  scrollWithinContainer(document.getElementById(`kb-comment-${id}`), 'center')
 }
 
 async function loadUsers() {

@@ -9,6 +9,7 @@ import {
   type TemplateId,
 } from '../stores/document'
 import { useUiStore } from '../stores/ui'
+import { scrollWithinContainer } from '../utils/rteScrollWithin'
 import { useAuthStore } from '../stores/auth'
 import { NODE_GRAPH_TYPE } from '../types/nodeGraph'
 import CanvasViewport from '../components/canvas/CanvasViewport.vue'
@@ -168,9 +169,19 @@ watch(
 async function revealSearchMatch() {
   const q = typeof route.query.q === 'string' ? route.query.q : ''
   const panel = typeof route.query.panel === 'string' ? route.query.panel : ''
-  if (!q && !panel) return
+  const block = typeof route.query.block === 'string' ? route.query.block.trim() : ''
+  if (!q && !panel && !block) return
   await nextTick()
   window.setTimeout(() => {
+    if (block) {
+      const el = document.querySelector(`[data-block-id="${CSS.escape(block)}"]`)
+      if (el instanceof HTMLElement) {
+        scrollWithinContainer(el, 'center', 'smooth')
+        el.classList.add('mm-search-hit')
+        window.setTimeout(() => el.classList.remove('mm-search-hit'), 2400)
+        return
+      }
+    }
     focusSearchMatch(document.querySelector('.main'), q, panel)
   }, 80)
 }

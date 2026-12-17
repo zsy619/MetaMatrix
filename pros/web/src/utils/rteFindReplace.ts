@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core'
 import type { Mark, Node as PmNode } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
 import { TextSelection } from '@tiptap/pm/state'
+import { scrollWithinContainer } from './rteScrollWithin'
 
 export type RteFindMatch = { from: number; to: number; groups?: string[] }
 
@@ -223,13 +224,34 @@ export function pickNextMatchIndex(
   return matches.length - 1
 }
 
+
+/** 查找框还开着、焦点也在框里时，不要把焦点抢回正文，否则下一键会打进文档。 */
+function focusEditorUnlessFindDialog(view: Editor['view']) {
+  const active = typeof document === 'undefined' ? null : document.activeElement
+  if (active instanceof HTMLElement && active.closest('.rte-find-dialog')) return
+  view.focus()
+}
+
+
+/** 只把查找命中滚进正文自己的滚动容器，避免带动外层页面。 */
+function scrollFindPosIntoView(view: Editor['view'], pos: number) {
+  try {
+    const dom = view.domAtPos(pos).node
+    const el = dom instanceof HTMLElement ? dom : dom.parentElement
+    scrollWithinContainer(el, 'center', 'smooth')
+  } catch {
+    /* 位置失效时不滚动 */
+  }
+}
+
 export function selectFindMatch(editor: Editor, match: RteFindMatch): boolean {
   const { state, view } = editor
   const $from = state.doc.resolve(match.from)
   const $to = state.doc.resolve(match.to)
-  const tr = state.tr.setSelection(TextSelection.between($from, $to)).scrollIntoView()
+  const tr = state.tr.setSelection(TextSelection.between($from, $to))
   view.dispatch(tr)
-  view.focus()
+  scrollFindPosIntoView(view, match.from)
+  focusEditorUnlessFindDialog(view)
   return true
 }
 
@@ -264,8 +286,9 @@ export function replaceFindMatch(
 ): boolean {
   const { state, view } = editor
   const tr = replaceKeepingMarks(state.tr, match.from, match.to, replacement, match.groups)
-  view.dispatch(tr.scrollIntoView())
-  view.focus()
+  view.dispatch(tr)
+  scrollFindPosIntoView(view, match.from)
+  focusEditorUnlessFindDialog(view)
   return true
 }
 
@@ -283,7 +306,9 @@ export function replaceAllFindMatches(
     if (!m) continue
     tr = replaceKeepingMarks(tr, m.from, m.to, replacement, m.groups)
   }
-  view.dispatch(tr.scrollIntoView())
-  view.focus()
+  view.dispatch(tr)
+  const first = matches[0]
+  if (first) scrollFindPosIntoView(view, Math.min(first.from, tr.doc.content.size))
+  focusEditorUnlessFindDialog(view)
   return matches.length
 }

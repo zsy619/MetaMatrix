@@ -13,6 +13,7 @@ import {
   type CommentThreadsByPanelId,
 } from '../../../utils/rteCommentThreads'
 import { decodeCommentRel, encodeCommentRel } from '../../../utils/rteCommentMapping'
+import { scrollWithinContainer } from '../../../utils/rteScrollWithin'
 
 export type CommentDraft = {
   from: number
@@ -227,7 +228,7 @@ export function useCommentThreads(deps: {
     try {
       const dom = ed.view.domAtPos(target).node
       const el = dom instanceof HTMLElement ? dom : dom.parentElement
-      el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+      scrollWithinContainer(el, 'center', 'smooth')
     } catch {
       /* 位置失效时只移动光标 */
     }

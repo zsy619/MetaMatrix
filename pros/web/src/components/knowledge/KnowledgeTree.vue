@@ -550,7 +550,15 @@ function revealInTree(nodeId: string) {
   persistCollapsedState()
   selectedTreeId.value = nodeId
   void applyExpandedState().then(() => {
-    document.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)?.scrollIntoView({ block: 'nearest' })
+    const row = document.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)
+    const list = row?.closest('.el-tree') as HTMLElement | null
+    // 只滚动目录树自身，避免 scrollIntoView 把整页带走。
+    if (row && list) {
+      const listRect = list.getBoundingClientRect()
+      const rowRect = row.getBoundingClientRect()
+      if (rowRect.top < listRect.top) list.scrollTop -= listRect.top - rowRect.top
+      else if (rowRect.bottom > listRect.bottom) list.scrollTop += rowRect.bottom - listRect.bottom
+    }
   })
 }
 

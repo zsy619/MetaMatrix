@@ -35,6 +35,8 @@ export function useMobileGestures(deps: {
   selectBlockAt: (index: number) => boolean
   /** 打开块操作面板。 */
   openBlockMenu: () => void
+  /** 长按点在列表项上时，把手柄贴到这一项。 */
+  attachNestedHandleAtPoint?: (index: number, x: number, y: number) => void
 }) {
   let longPressTimer: ReturnType<typeof setTimeout> | null = null
   let pressStart: TouchPoint | null = null
@@ -68,6 +70,7 @@ export function useMobileGestures(deps: {
     if (index < 0) return
     if (!deps.selectBlockAt(index)) return
     deps.openBlockMenu()
+    deps.attachNestedHandleAtPoint?.(index, point.x, point.y)
   }
 
   function onTouchStart(event: TouchEvent) {

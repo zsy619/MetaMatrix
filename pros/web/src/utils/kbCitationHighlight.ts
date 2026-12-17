@@ -1,3 +1,4 @@
+import { scrollWithinContainer } from './rteScrollWithin'
 // 条 062：引用高亮精确到字符区间。
 //
 // ── 问题 ──────────────────────────────────────────────────────────
@@ -148,9 +149,9 @@ export function highlightCitationRange(range: Range | null): boolean {
     if (visible) {
       const scroller = el?.closest('.doc-body, .ProseMirror, .editor-content') ?? null
       void scroller
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      scrollWithinContainer(el, 'center', 'smooth')
     } else {
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      scrollWithinContainer(el, 'center', 'smooth')
     }
   } catch {
     /* 忽略滚动失败 */
