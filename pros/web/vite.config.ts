@@ -127,6 +127,9 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
+        // 协同通道走 WebSocket（/documents/:id/collab）。不打开 ws 转发的话，
+        // 开发态的连接会「握手成功但一帧都收不到」，协同与画布 presence 全部失灵。
+        ws: true,
       },
     },
   },
@@ -138,6 +141,9 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
+        // 协同通道走 WebSocket（/documents/:id/collab）。不打开 ws 转发的话，
+        // 开发态的连接会「握手成功但一帧都收不到」，协同与画布 presence 全部失灵。
+        ws: true,
       },
     },
   },
