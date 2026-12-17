@@ -612,6 +612,7 @@ const directoryError = computed(() => directoryPeople.directoryError.value)
 const mentionPermOpen = ref(false)
 const mentionPermDepartments = ref<string[]>([])
 const mentionPermRoles = ref<string[]>([])
+const mentionPermUsers = ref<string[]>([])
 
 /** 通讯录里出现过的部门 / 角色，作为勾选清单。 */
 const directoryDepartments = computed(() => {
@@ -635,6 +636,7 @@ function openMentionPermission() {
   const perm = mentionPermission.value
   mentionPermDepartments.value = [...(perm?.allowedDepartments || [])]
   mentionPermRoles.value = [...(perm?.allowedRoles || [])]
+  mentionPermUsers.value = [...(perm?.allowedUserIds || [])]
   mentionPermOpen.value = true
   void directoryPeople.loadDirectoryUsers()
 }
@@ -654,11 +656,15 @@ function saveMentionPermission() {
   }
   const departments = mentionPermDepartments.value.filter(Boolean)
   const roles = mentionPermRoles.value.filter(Boolean)
+  const users = mentionPermUsers.value.filter(Boolean)
+  const denied = mentionPermission.value?.deniedUserIds
   const permission: DirectoryPermission | null =
-    departments.length || roles.length
+    departments.length || roles.length || users.length || (denied && denied.length)
       ? {
           allowedDepartments: departments.length ? departments : undefined,
           allowedRoles: roles.length ? roles : undefined,
+          allowedUserIds: users.length ? users : undefined,
+          deniedUserIds: denied && denied.length ? [...denied] : undefined,
         }
       : null
   documentStore.setPanelMentionPermission(panelId, permission)
@@ -669,6 +675,7 @@ function saveMentionPermission() {
 function resetMentionPermission() {
   mentionPermDepartments.value = []
   mentionPermRoles.value = []
+  mentionPermUsers.value = []
 }
 
 /** 粘贴为纯文本（工具栏开关；影响后续粘贴） */
@@ -2186,9 +2193,19 @@ const {
   buildHeadingLink: (item) => {
     const docId = document_id.value || ''
     const panel = props.panelId || ''
-    return `#/canvas/${encodeURIComponent(docId)}${
-      panel ? `?panel=${encodeURIComponent(panel)}` : ''
-    }#${encodeURIComponent(item.text)}`
+    const params = new URLSearchParams()
+    if (panel) params.set('panel', panel)
+    const ed = editor.value
+    const node = ed && typeof item?.pos === 'number' ? ed.state.doc.nodeAt(item.pos) : null
+    const blockId = node && typeof node.attrs?.dataBlockId === 'string' ? node.attrs.dataBlockId.trim() : ''
+    if (blockId) params.set('block', blockId)
+    const query = params.toString()
+    const knowledgeProject = (props.knowledgeProjectId || '').trim()
+    const knowledgeDoc = (props.documentId || '').trim()
+    const path = knowledgeProject && knowledgeDoc
+      ? `/projects/${encodeURIComponent(knowledgeProject)}/knowledge/docs/${encodeURIComponent(knowledgeDoc)}${query ? `?${query}` : ''}`
+      : `/canvas/${encodeURIComponent(docId)}${query ? `?${query}` : ''}`
+    return typeof window === 'undefined' ? path : `${window.location.origin}${path}`
   },
 })
 
@@ -4600,8 +4617,15 @@ function toggleBlockquote() {
 const {
   selectCurrentBlock,
   selectBlockAt,
+  attachNestedHandleAtPoint,
   duplicateCurrentBlock,
   moveCurrentBlock,
+  moveTopLevelBlock,
+  moveNestedListItem,
+  nestedHandleTarget,
+  autoScrollBlockDrag,
+  nestedListGapLine,
+  blockGapAt,
   blockHandle,
   blockDropLine,
   blockMenuOpen,
@@ -4617,9 +4641,12 @@ const {
   onBlockMenuKeydown,
   turnHoveredBlock,
   copyHoveredBlock,
+  copyHoveredBlockLink,
+  cutHoveredBlock,
   deleteHoveredBlock,
   moveHoveredBlock,
   insertBelowHoveredBlock,
+  insertAboveHoveredBlock,
   prepareInsertBelowHoveredBlock,
   onBlockAddClick,
   onBlockDragStart,
@@ -4651,6 +4678,7 @@ useMobileGestures({
   zoomPresets: RTE_VIEW_ZOOMS,
   selectBlockAt,
   openBlockMenu: () => openBlockMenuForSelection(),
+  attachNestedHandleAtPoint,
 })
 
 // 键盘选区（Shift+方向键 / 双击选词）不会触发 mousemove，
@@ -4848,6 +4876,11 @@ const {
   searchCrossDoc,
   jumpToCrossDoc,
   insertSyncBlock,
+  crossDocBlockDocId,
+  crossDocBlocks,
+  crossDocBlocksBusy,
+  loadCrossDocBlocks,
+  insertSyncBlockFromBlock,
   syncBlockPreview,
 } = useCrossDoc({
   editor: () => editor,
@@ -7045,6 +7078,12 @@ provideRteBindings({
   attachSelectedIds,
   attachSidebarKey,
   blockDropLine,
+  moveTopLevelBlock,
+  moveNestedListItem,
+  nestedHandleTarget,
+  autoScrollBlockDrag,
+  nestedListGapLine,
+  blockGapAt,
   blockHandle,
   blockMenuOpen,
   blockOpsOpen,
@@ -7063,6 +7102,11 @@ provideRteBindings({
   searchCrossDoc,
   jumpToCrossDoc,
   insertSyncBlock,
+  crossDocBlockDocId,
+  crossDocBlocks,
+  crossDocBlocksBusy,
+  loadCrossDocBlocks,
+  insertSyncBlockFromBlock,
   syncBlockPreview,
   bubbleRewrite,
   copySelectedText,
@@ -7177,7 +7221,10 @@ provideRteBindings({
   copyAsFeishuHtml,
   copyCurrentLinkUrl,
   copyHoveredBlock,
+  copyHoveredBlockLink,
+  cutHoveredBlock,
   insertBelowHoveredBlock,
+  insertAboveHoveredBlock,
   onBlockAddClick,
   currentCodeLanguage,
   currentCodeFilename,
@@ -7446,10 +7493,12 @@ provideRteBindings({
   mentionPermDepartments,
   mentionPermOpen,
   mentionPermRoles,
+  mentionPermUsers,
   mentionPermission,
   mentionQuery,
   mentionSectionLabel,
   directoryDepartments,
+  directoryUsers: directoryPeople.directoryUsers,
   directoryError,
   directoryLoading,
   directoryRoles,

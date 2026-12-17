@@ -51,4 +51,21 @@ describe('useDirectoryPeople', () => {
     expect(people.directoryError.value).toBe('')
     expect(people.mentionPeople).toBeTypeOf('function')
   })
+
+  it('第一页满 200 人时继续取下一页', async () => {
+    const first = Array.from({ length: 200 }, (_, i) => ({ id: `u-${i}`, name: `用户${i}` }))
+    listDirectoryUsers.mockReset()
+    listDirectoryUsers
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce([{ id: 'u-200', name: '第 201 人' }])
+
+    const people = useDirectoryPeople({
+      editor: () => shallowRef(undefined),
+      permission: () => null,
+    })
+    const users = await people.loadDirectoryUsers()
+    expect(users).toHaveLength(201)
+    expect(users[200]?.id).toBe('u-200')
+    expect(listDirectoryUsers).toHaveBeenNthCalledWith(2, { limit: 200, offset: 200 })
+  })
 })

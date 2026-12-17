@@ -15,6 +15,26 @@ import type { RteMentionItem } from '../../rteMentionItems'
  * - 权限：文档侧的 DirectoryPermission 决定谁能被提到。权限钩子由宿主传入。
  * - 缓存在本组合式内，避免每次打开 @ 菜单都打一次接口。
  */
+
+/** 通讯录每页上限 200。按偏移继续取，直到不足一页，避免超过 200 人时后面的人 @ 不到。 */
+async function loadAllDirectoryUsers(): Promise<DirectoryUser[]> {
+  const pageSize = 200
+  const maxPages = 20
+  const all: DirectoryUser[] = []
+  const seen = new Set<string>()
+  for (let page = 0; page < maxPages; page += 1) {
+    const batch = await listDirectoryUsers({ limit: pageSize, offset: page * pageSize })
+    for (const user of batch) {
+      const id = String(user.id || '')
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      all.push(user)
+    }
+    if (batch.length < pageSize) break
+  }
+  return all
+}
+
 export function useDirectoryPeople(deps: {
   editor: () => ShallowRef<Editor | undefined>
   permission: () => DirectoryPermission | null | undefined
@@ -30,7 +50,7 @@ export function useDirectoryPeople(deps: {
     if (pending) return pending
     directoryLoading.value = true
     directoryError.value = ''
-    pending = listDirectoryUsers({ limit: 60 })
+    pending = loadAllDirectoryUsers()
       .then((users) => {
         directoryUsers.value = users
         directoryLoaded.value = true
