@@ -9,7 +9,7 @@
  * 那种情况留给用户点「重试」。
  */
 import { Plugin, PluginKey } from '@tiptap/pm/state'
-import { fetchDocumentTextSnapshot } from '../api/documents'
+import { fetchDocumentTextSnapshot, getDocumentBlock } from '../api/documents'
 import { refreshSyncBlock } from '../utils/rteSyncBlock'
 import {
   SYNC_AUTO_REFRESH_INTERVAL_MS,
@@ -40,9 +40,15 @@ export function createSyncBlockAutoRefreshPlugin(options?: {
             const documentId = String(node.attrs.documentId || '')
             if (!documentId) continue
             const panelId = String(node.attrs.panelId || '') || undefined
+            const blockId = String(node.attrs.blockId || '') || undefined
             const result = await refreshSyncBlock({
               documentId,
               panelId,
+              blockId,
+              blockFetcher: async (sourceId, sourceBlockId) => {
+                const row = await getDocumentBlock(sourceId, sourceBlockId)
+                return { text: row.contentText || '' }
+              },
               fetcher: fetchDocumentTextSnapshot,
             })
             if (view.isDestroyed) return
@@ -72,11 +78,17 @@ export function createSyncBlockAutoRefreshPlugin(options?: {
       const initial = setTimeout(() => {
         void run()
       }, options?.initialDelayMs ?? 2000)
+      // 从别的标签页或窗口回到本文时，立刻检查过期同步块，不必再等下一轮间隔。
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') void run()
+      }
+      document.addEventListener('visibilitychange', onVisible)
 
       return {
         destroy() {
           clearInterval(timer)
           clearTimeout(initial)
+          document.removeEventListener('visibilitychange', onVisible)
         },
       }
     },

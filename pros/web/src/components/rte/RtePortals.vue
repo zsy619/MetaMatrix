@@ -415,6 +415,36 @@ const echartsDialogTemplates = computed(() => {
               >
                 插入同步块
               </button>
+              <button
+                data-rte-own
+                type="button"
+                class="rte-bubble-btn"
+                :disabled="rte.crossDocBlocksBusy"
+                :title="'列出「' + hit.title + '」里的块，只同步其中一块'"
+                @click="rte.loadCrossDocBlocks(hit)"
+              >
+                选择来源块
+              </button>
+              <div
+                data-rte-own
+                v-if="rte.crossDocBlockDocId === hit.documentId"
+                class="rte-crossdoc-blocks"
+              >
+                <p data-rte-own v-if="rte.crossDocBlocksBusy" class="rte-modal-desc">正在读取来源块…</p>
+                <p data-rte-own v-else-if="!rte.crossDocBlocks.length" class="rte-modal-desc">这篇来源还没有可单独同步的块</p>
+                <button
+                  data-rte-own
+                  v-for="block in rte.crossDocBlocks"
+                  :key="block.id"
+                  type="button"
+                  class="rte-crossdoc-link"
+                  :disabled="rte.crossDocSyncing"
+                  :title="'只同步这一块'"
+                  @click="rte.insertSyncBlockFromBlock(hit, block.id)"
+                >
+                  {{ block.contentText ? rte.syncBlockPreview(block.contentText) : block.blockType }}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -460,6 +490,22 @@ const echartsDialogTemplates = computed(() => {
                   @change="rte.toggleMentionPermValue(rte.mentionPermDepartments, dept)"
                 />
                 <span data-rte-own>{{ dept }}</span>
+              </label>
+            </div>
+            <div data-rte-own class="rte-mention-perm-section">
+              <div data-rte-own class="rte-mention-perm-label">可提及成员</div>
+              <p data-rte-own v-if="!rte.directoryUsers.length" class="rte-modal-desc">
+                {{ rte.directoryLoading ? '正在读取通讯录…' : '通讯录里还没有成员' }}
+              </p>
+              <label data-rte-own v-for="user in rte.directoryUsers" :key="'perm-user-' + user.id" class="rte-mention-perm-item">
+                <input
+                  data-rte-own
+                  type="checkbox"
+                  :checked="rte.mentionPermUsers.includes(user.id)"
+                  :title="'勾上后，@ 只出现「' + user.name + '」。和部门、角色同时勾时都要符合'"
+                  @change="rte.toggleMentionPermValue(rte.mentionPermUsers, user.id)"
+                />
+                <span data-rte-own>{{ user.name }}</span>
               </label>
             </div>
             <div data-rte-own class="rte-mention-perm-section">
@@ -1052,7 +1098,7 @@ const echartsDialogTemplates = computed(() => {
                 maxlength="200"
                 title="输入要找的文字，按 Enter 跳到下一处"
                 @input="rte.onFindQueryInput"
-                @keydown.enter.prevent="rte.findGo(1)"
+                @keydown.enter.prevent="rte.findGo($event.shiftKey ? -1 : 1)"
               />
             </label>
             <label data-rte-own class="rte-find-field">

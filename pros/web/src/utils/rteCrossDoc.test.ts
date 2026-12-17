@@ -55,10 +55,10 @@ assert.equal(hits.length, 3)
 assert.equal(normalizeCrossDocHits(hits, 2).length, 2)
 
 // 跳转链接
-assert.equal(crossDocJumpHref({ documentId: 'd1', title: '甲' }), '#/canvas/d1')
+assert.equal(crossDocJumpHref({ documentId: 'd1', title: '甲' }), '/canvas/d1')
 assert.equal(
   crossDocJumpHref({ documentId: 'd1', title: '甲', panelId: 'p1' }),
-  '#/canvas/d1?panel=p1',
+  '/canvas/d1?panel=p1',
 )
 
 console.log('rteCrossDoc ok')

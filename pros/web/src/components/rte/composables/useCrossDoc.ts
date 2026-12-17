@@ -1,14 +1,14 @@
 import { ref, type ShallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { Editor } from '@tiptap/core'
-import { fetchDocumentTextSnapshot, searchDocuments } from '../../../api/documents'
+import { fetchDocumentTextSnapshot, getDocument, getDocumentBlock, listDocumentBlocks, searchDocuments } from '../../../api/documents'
 import {
   crossDocJumpHref,
   normalizeCrossDocHits,
   syncBlockSummary,
   type CrossDocHit,
 } from '../../../utils/rteCrossDoc'
-import { formatSyncTime } from '../../../utils/rteSyncBlock'
+import { documentSourceHref, formatSyncTime } from '../../../utils/rteSyncBlock'
 
 /**
  * 跨文档：搜索跳转 + 同步块。
@@ -27,6 +27,9 @@ export function useCrossDoc(deps: {
   const crossDocBusy = ref(false)
   const crossDocError = ref('')
   const crossDocSyncing = ref(false)
+  const crossDocBlockDocId = ref('')
+  const crossDocBlocks = ref<Array<{ id: string; blockType: string; contentText?: string }>>([])
+  const crossDocBlocksBusy = ref(false)
 
   function openCrossDoc() {
     crossDocOpen.value = true
@@ -72,9 +75,20 @@ export function useCrossDoc(deps: {
 
   /** 跳到来源文档。 */
   function jumpToCrossDoc(hit: CrossDocHit) {
-    const href = crossDocJumpHref(hit)
-    window.location.hash = href.replace(/^#/, '')
+    const fallback = crossDocJumpHref(hit)
     deps.announce('跳转到：' + (hit.title || '文档'))
+    void getDocument(hit.documentId)
+      .then((doc) => {
+        window.location.assign(documentSourceHref({
+          documentId: hit.documentId,
+          panelId: hit.panelId,
+          canvasType: doc.canvasType,
+          projectId: doc.projectId,
+        }))
+      })
+      .catch(() => {
+        window.location.assign(fallback)
+      })
   }
 
   /** 取来源文档的面板正文快照。 */
@@ -118,6 +132,61 @@ export function useCrossDoc(deps: {
     }
   }
 
+  async function loadCrossDocBlocks(hit: CrossDocHit) {
+    crossDocBlockDocId.value = hit.documentId
+    crossDocBlocks.value = []
+    crossDocBlocksBusy.value = true
+    crossDocError.value = ''
+    try {
+      const rows = await listDocumentBlocks(hit.documentId)
+      if (crossDocBlockDocId.value !== hit.documentId) return
+      crossDocBlocks.value = (rows || []).filter((row) => row && row.id)
+    } catch (err) {
+      crossDocError.value = err instanceof Error ? err.message : '来源块读取失败'
+    } finally {
+      crossDocBlocksBusy.value = false
+    }
+  }
+
+  async function insertSyncBlockFromBlock(hit: CrossDocHit, blockId: string) {
+    const ed = deps.editor().value
+    if (!ed || !blockId) return
+    crossDocSyncing.value = true
+    try {
+      const row = await getDocumentBlock(hit.documentId, blockId)
+      const text = String(row.contentText || '').trim()
+      if (!text) {
+        crossDocError.value = '这个来源块没有可同步的正文。'
+        return
+      }
+      ed.chain()
+        .focus()
+        .insertContent({
+          type: 'syncBlock',
+          attrs: {
+            documentId: hit.documentId,
+            documentTitle: hit.title || '',
+            panelId: hit.panelId || '',
+            blockId,
+            text,
+            syncedAt: formatSyncTime(),
+            status: 'synced',
+            errorMessage: '',
+          },
+        })
+        .run()
+      crossDocOpen.value = false
+      crossDocBlockDocId.value = ''
+      crossDocBlocks.value = []
+      deps.announce('已插入来源块的同步块')
+      ElMessage.success('已插入来源块的同步块')
+    } catch (err) {
+      crossDocError.value = err instanceof Error ? err.message : '来源块同步失败'
+    } finally {
+      crossDocSyncing.value = false
+    }
+  }
+
   /** 同步块摘要，用于列表展示。 */
   function syncBlockPreview(text: string) {
     return syncBlockSummary(text, 80)
@@ -136,5 +205,10 @@ export function useCrossDoc(deps: {
     jumpToCrossDoc,
     insertSyncBlock,
     syncBlockPreview,
+    crossDocBlockDocId,
+    crossDocBlocks,
+    crossDocBlocksBusy,
+    loadCrossDocBlocks,
+    insertSyncBlockFromBlock,
   }
 }

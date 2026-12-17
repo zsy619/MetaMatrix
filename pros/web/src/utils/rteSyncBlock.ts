@@ -177,16 +177,22 @@ export function formatSyncTime(now: Date = new Date()): string {
 export async function refreshSyncBlock(params: {
   documentId: string
   panelId?: string
+  /** 有来源块时只同步这一块，没有时仍按面板或整篇快照。 */
+  blockId?: string
+  blockFetcher?: (documentId: string, blockId: string) => Promise<{ text: string }>
   fetcher: SyncBlockFetcher
   now?: Date
 }): Promise<SyncBlockRefreshResult> {
   const { documentId, panelId, fetcher } = params
   const id = (documentId || '').trim()
+  const blockId = (params.blockId || '').trim()
   if (!id) {
     return { ok: false, status: 'error', message: '同步块缺少来源文档，无法刷新。' }
   }
   try {
-    const snapshot = await fetcher(id, panelId)
+    const snapshot = blockId && params.blockFetcher
+      ? await params.blockFetcher(id, blockId)
+      : await fetcher(id, panelId)
     const text = String(snapshot?.text ?? '').trim()
     if (!text) {
       return { ok: false, status: 'error', message: '来源文档没有可同步的正文内容。' }
@@ -195,7 +201,7 @@ export async function refreshSyncBlock(params: {
       ok: true,
       status: 'synced',
       text,
-      panelId: snapshot?.panelId || panelId || undefined,
+      panelId: (snapshot && "panelId" in snapshot && typeof snapshot.panelId === "string" ? snapshot.panelId : undefined) || panelId || undefined,
       syncedAt: formatSyncTime(params.now),
     }
   } catch (error) {
@@ -214,16 +220,40 @@ export function syncBlockSyncedLabel(syncedAt: string | undefined, status?: Sync
   return `上次成功 ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-/** 来源文档的站内跳转链接（hash 路由）。 */
+/** 来源文档的站内跳转链接。前端路由是 history 模式，不能写成 #/。 */
 export function syncBlockSourceHref(source: {
   documentId: string
   panelId?: string
+  blockId?: string
 }): string {
   const id = encodeURIComponent(source.documentId || '')
-  if (source.panelId) {
-    return `#/canvas/${id}?panel=${encodeURIComponent(source.panelId)}`
+  const params: string[] = []
+  if (source.panelId) params.push(`panel=${encodeURIComponent(source.panelId)}`)
+  if (source.blockId) params.push(`block=${encodeURIComponent(source.blockId)}`)
+  if (params.length) return `/canvas/${id}?${params.join('&')}`
+  return `/canvas/${id}`
+}
+
+/**
+ * 来源跳转。只有确认是知识库文档（canvasType 为 doc）且带有项目编号时，
+ * 才指向知识库文档页；否则保持画布地址，避免把画布误送到知识库路由。
+ */
+export function documentSourceHref(source: {
+  documentId: string
+  panelId?: string
+  blockId?: string
+  canvasType?: string
+  projectId?: string | null
+}): string {
+  const projectId = (source.projectId || '').trim()
+  if (source.canvasType === 'doc' && projectId && source.documentId) {
+    const params: string[] = []
+    if (source.panelId) params.push(`panel=${encodeURIComponent(source.panelId)}`)
+    if (source.blockId) params.push(`block=${encodeURIComponent(source.blockId)}`)
+    const path = `/projects/${encodeURIComponent(projectId)}/knowledge/docs/${encodeURIComponent(source.documentId)}`
+    return params.length ? `${path}?${params.join('&')}` : path
   }
-  return `#/canvas/${id}`
+  return syncBlockSourceHref(source)
 }
 
 /** 构建同步块界面时需要的入参。 */
@@ -232,6 +262,7 @@ export type SyncBlockRenderOptions = {
   documentId: string
   documentTitle?: string
   panelId?: string
+  blockId?: string
   text?: string
   syncedAt?: string
   /** 失效原因文案 */
@@ -260,7 +291,7 @@ export function renderSyncBlockInto(el: HTMLElement, opts: SyncBlockRenderOption
    */
   const hidden = opts.status === 'forbidden'
   const snapshot = hidden ? '' : String(opts.text || '')
-  const href = syncBlockSourceHref({ documentId: opts.documentId, panelId: opts.panelId })
+  const href = syncBlockSourceHref({ documentId: opts.documentId, panelId: opts.panelId, blockId: opts.blockId })
 
   el.className = `rte-sync-block is-${opts.status}`
   el.setAttribute('data-sync-status', opts.status)

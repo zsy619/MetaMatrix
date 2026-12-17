@@ -11,6 +11,7 @@ import {
   syncBlockSyncedLabel,
   syncBlockFailureState,
   syncBlockSourceHref,
+  documentSourceHref,
   syncBlockView,
 } from './rteSyncBlock'
 
@@ -212,8 +213,30 @@ describe('同步块渲染', () => {
 
   it('来源链接带面板参数', () => {
     expect(syncBlockSourceHref({ documentId: 'doc 1', panelId: 'panel 1' })).toBe(
-      '#/canvas/doc%201?panel=panel%201',
+      '/canvas/doc%201?panel=panel%201',
     )
-    expect(syncBlockSourceHref({ documentId: 'doc-1' })).toBe('#/canvas/doc-1')
+    expect(syncBlockSourceHref({ documentId: 'doc-1' })).toBe('/canvas/doc-1')
+    expect(syncBlockSourceHref({ documentId: 'doc-1', blockId: 'block 1' })).toBe(
+      '/canvas/doc-1?block=block%201',
+    )
+    expect(syncBlockSourceHref({ documentId: 'doc-1', panelId: 'p1', blockId: 'b1' })).toBe(
+      '/canvas/doc-1?panel=p1&block=b1',
+    )
+  })
+})
+
+describe('来源链接按文档类型区分', () => {
+  it('知识库文档且有项目编号时指向知识库路由，并保留块参数', () => {
+    expect(documentSourceHref({
+      documentId: 'doc-1',
+      canvasType: 'doc',
+      projectId: 'proj-1',
+      blockId: 'b1',
+    })).toBe('/projects/proj-1/knowledge/docs/doc-1?block=b1')
+  })
+
+  it('画布或缺少项目编号时仍指向画布地址', () => {
+    expect(documentSourceHref({ documentId: 'doc-1', canvasType: 'mind', projectId: 'proj-1' })).toBe('/canvas/doc-1')
+    expect(documentSourceHref({ documentId: 'doc-1', canvasType: 'doc' })).toBe('/canvas/doc-1')
   })
 })

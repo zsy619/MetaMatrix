@@ -1,5 +1,5 @@
 import { Node, mergeAttributes } from '@tiptap/core'
-import { fetchDocumentTextSnapshot } from '../api/documents'
+import { fetchDocumentTextSnapshot, getDocument, getDocumentBlock } from '../api/documents'
 import { checkReferencePermission } from '../api/referencePermission'
 import { syncBlockAttrs, syncBlockSummary, type SyncBlockSource } from '../utils/rteCrossDoc'
 import { createSyncBlockAutoRefreshPlugin } from './syncBlockAutoRefresh'
@@ -8,6 +8,7 @@ import {
   refreshSyncBlock,
   renderSyncBlockInto,
   syncBlockSourceHref,
+  documentSourceHref,
   syncBlockSyncedLabel,
   syncBlockView,
 } from '../utils/rteSyncBlock'
@@ -115,6 +116,7 @@ export const SyncBlock = Node.create({
     const href = syncBlockSourceHref({
       documentId: source.documentId,
       panelId: source.panelId,
+      blockId: source.blockId,
     })
     const data = syncBlockAttrs(source)
     const body = snapshot || '还没有同步内容'
@@ -170,6 +172,7 @@ export const SyncBlock = Node.create({
           documentId: String(source.documentId || ''),
           documentTitle: String(source.documentTitle || ''),
           panelId: String(source.panelId || ''),
+          blockId: String(source.blockId || ''),
           text: String(source.text || ''),
           syncedAt: String(source.syncedAt || ''),
           status: String(source.status || 'synced'),
@@ -193,6 +196,11 @@ export const SyncBlock = Node.create({
         const result = await refreshSyncBlock({
           documentId: attrs.documentId,
           panelId: attrs.panelId,
+          blockId: attrs.blockId,
+          blockFetcher: async (documentId, blockId) => {
+            const row = await getDocumentBlock(documentId, blockId)
+            return { text: row.contentText || '' }
+          },
           fetcher: fetchDocumentTextSnapshot,
         })
         if (result.ok) {
@@ -237,6 +245,43 @@ export const SyncBlock = Node.create({
         editor.view.dispatch(editor.state.tr.delete(pos, pos + target.nodeSize))
       }
 
+      const sourceHrefCache = new Map<string, Promise<string>>()
+      const resolveSourceHref = (attrs: Record<string, string>) => {
+        const key = `${attrs.documentId}|${attrs.panelId}|${attrs.blockId}`
+        const cached = sourceHrefCache.get(key)
+        if (cached) return cached
+        const source = {
+          documentId: attrs.documentId || '',
+          panelId: attrs.panelId || undefined,
+          blockId: attrs.blockId || undefined,
+        }
+        const fallback = syncBlockSourceHref(source)
+        const pending = getDocument(source.documentId)
+          .then((doc) => documentSourceHref({
+            ...source,
+            canvasType: doc.canvasType,
+            projectId: doc.projectId,
+          }))
+          .catch(() => fallback)
+        sourceHrefCache.set(key, pending)
+        return pending
+      }
+
+      const bindSourceLink = (attrs: Record<string, string>) => {
+        const link = dom.querySelector('a.rte-sync-block-link') as HTMLAnchorElement | null
+        if (!link || !attrs.documentId) return
+        void resolveSourceHref(attrs).then((href) => {
+          if (link.isConnected) link.setAttribute('href', href)
+        })
+        link.addEventListener('click', (event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          void resolveSourceHref(attrs).then((href) => {
+            window.location.assign(href)
+          })
+        })
+      }
+
       const paint = () => {
         const attrs = readAttrs()
         renderSyncBlockInto(dom, {
@@ -245,6 +290,7 @@ export const SyncBlock = Node.create({
           documentId: attrs.documentId,
           documentTitle: attrs.documentTitle,
           panelId: attrs.panelId,
+          blockId: attrs.blockId,
           text: attrs.text,
           syncedAt: attrs.syncedAt,
           message: attrs.errorMessage,
@@ -254,6 +300,7 @@ export const SyncBlock = Node.create({
           onUnlink: handleUnlink,
           onRemove: handleRemove,
         })
+        bindSourceLink(attrs)
       }
 
       /**

@@ -101,11 +101,11 @@ export function normalizeCrossDocHits(
   return out
 }
 
-/** 生成站内跳转链接。前端路由是 hash 模式。 */
+/** 生成站内跳转链接。前端路由是 history 模式，不能写成 #/。 */
 export function crossDocJumpHref(hit: CrossDocHit): string {
   const id = encodeURIComponent(hit.documentId)
   if (hit.panelId) {
-    return `#/canvas/${id}?panel=${encodeURIComponent(hit.panelId)}`
+    return `/canvas/${id}?panel=${encodeURIComponent(hit.panelId)}`
   }
-  return `#/canvas/${id}`
+  return `/canvas/${id}`
 }

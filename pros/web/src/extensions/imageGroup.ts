@@ -334,15 +334,22 @@ function paintCollageDividers(
         row.style.gridTemplateRows = rows
         handle.dataset.next = next.join(':')
       }
-      const up = () => {
+      const up = (ev?: PointerEvent) => {
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
+        window.removeEventListener('pointercancel', up)
         delete dom.dataset.ratioDrag
+        if (ev?.type === 'pointercancel') {
+          delete handle.dataset.next
+          layoutImageGroupChrome(view)
+          return
+        }
         const next = (handle.dataset.next || '').split(':').map(Number)
         if (next.length === 3 && next.every((n) => n > 0)) setGroupRatios(view, groupPos, next)
       }
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
+      window.addEventListener('pointercancel', up)
     })
     dividers.appendChild(handle)
   }
@@ -550,9 +557,14 @@ export function layoutImageGroupChrome(view: EditorView) {
         const up = (ev: PointerEvent) => {
           window.removeEventListener('pointermove', move)
           window.removeEventListener('pointerup', up)
+          window.removeEventListener('pointercancel', up)
           tip.remove()
           handle.classList.remove('is-active')
           delete dom.dataset.ratioDrag
+          if (ev.type === 'pointercancel') {
+            layoutImageGroupChrome(view)
+            return
+          }
           if (!moved || ev.detail >= 2) return
           const share = pairWidth ? (ev.clientX - pairLeft) / pairWidth : 0.5
           const next = resizeVisiblePair(natural, leftIndex, rightIndex, share)
@@ -562,6 +574,7 @@ export function layoutImageGroupChrome(view: EditorView) {
         }
         window.addEventListener('pointermove', move)
         window.addEventListener('pointerup', up)
+        window.addEventListener('pointercancel', up)
       })
       handle.addEventListener('dblclick', (event) => {
         event.preventDefault()
@@ -866,7 +879,12 @@ export const ImageGroup = Node.create({
         const up = (ev: PointerEvent) => {
           window.removeEventListener('pointermove', move)
           window.removeEventListener('pointerup', up)
+          window.removeEventListener('pointercancel', up)
           delete dom.dataset.ratioDrag
+          if (ev.type === 'pointercancel') {
+            layoutImageGroupChrome(editor.view)
+            return
+          }
           const now = editor.state.doc.nodeAt(pos)
           if (!now) return
           editor.view.dispatch(
@@ -875,6 +893,7 @@ export const ImageGroup = Node.create({
         }
         window.addEventListener('pointermove', move)
         window.addEventListener('pointerup', up)
+        window.addEventListener('pointercancel', up)
       })
 
       for (const layout of ['row', '12', '21', 'rows'] as const) {
