@@ -1,0 +1,233 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-17T01:02:01.694Z",
+    "source": "kb_documents.content_text",
+    "projectId": "",
+    "k": 5,
+    "thresholds": {
+      "hitRate": 0.8,
+      "mrr": 0.55,
+      "precision": 0.4,
+      "degradedRate": 0.2
+    },
+    "note": "title 型：唯一标题当查询；body 型：正文真实片段。命中即引擎能在前 k 条找回该文档。"
+  },
+  "cases": [
+    {
+      "id": "title-001",
+      "type": "title",
+      "query": "260506：挚托国际教育SEO优化",
+      "expected": [
+        {
+          "nodeId": "c5724b79-b1c2-4adf-bb85-a213ae1f20d5",
+          "documentId": "68e1abb5-313b-4d47-980b-5f8a4cdb25ca",
+          "title": "260506：挚托国际教育SEO优化"
+        }
+      ]
+    },
+    {
+      "id": "title-002",
+      "type": "title",
+      "query": "客户跟进",
+      "expected": [
+        {
+          "nodeId": "727947c9-2ab5-4f55-a034-8de63836193c",
+          "documentId": "b8df40fb-5fbc-4fb6-999f-993eace53d8e",
+          "title": "客户跟进"
+        }
+      ]
+    },
+    {
+      "id": "title-003",
+      "type": "title",
+      "query": "Base 内嵌演示文档",
+      "expected": [
+        {
+          "nodeId": "41f44f15-2b0d-437c-8c60-22b658e57661",
+          "documentId": "fe6f0afb-df3f-4da0-ad9a-dd9052a71361",
+          "title": "Base 内嵌演示文档"
+        }
+      ]
+    },
+    {
+      "id": "title-004",
+      "type": "title",
+      "query": "API 接口设计",
+      "expected": [
+        {
+          "nodeId": "fef6c6e1-3b29-44a3-8796-24811bde3f69",
+          "documentId": "a285ebd5-22e5-47a0-bc5a-02412b1138be",
+          "title": "API 接口设计"
+        }
+      ]
+    },
+    {
+      "id": "title-005",
+      "type": "title",
+      "query": "懒加载验证A",
+      "expected": [
+        {
+          "nodeId": "9fb6c692-b132-4f0e-8417-ad15367f5fd7",
+          "documentId": "6a70175b-5ce5-434b-868b-5f673e9d631b",
+          "title": "懒加载验证A"
+        }
+      ]
+    },
+    {
+      "id": "title-006",
+      "type": "title",
+      "query": "营销方案",
+      "expected": [
+        {
+          "nodeId": "05f69eef-74d5-4e8c-88cb-26fbda340b37",
+          "documentId": "c18992af-d88e-4444-a610-c43191b85044",
+          "title": "营销方案"
+        }
+      ]
+    },
+    {
+      "id": "title-007",
+      "type": "title",
+      "query": "Agent 搭建：从重复工作到可交付的 AI 员工",
+      "expected": [
+        {
+          "nodeId": "e8b8a15c-c2e3-4833-a051-3a06545ee122",
+          "documentId": "fd45014a-2b71-4a91-abf5-0c234ac8e572",
+          "title": "Agent 搭建：从重复工作到可交付的 AI 员工.pdf"
+        }
+      ]
+    },
+    {
+      "id": "title-008",
+      "type": "title",
+      "query": "竞品分析",
+      "expected": [
+        {
+          "nodeId": "f0b34c1c-6b6c-4e60-b20b-47d49c474d98",
+          "documentId": "9a151136-408d-4d35-9bf0-2c1517791556",
+          "title": "竞品分析"
+        }
+      ]
+    },
+    {
+      "id": "title-009",
+      "type": "title",
+      "query": "sfz2.jpg",
+      "expected": [
+        {
+          "nodeId": "4d9fd88e-93e4-42d6-8d9d-868584ee0c8b",
+          "documentId": "9fe07ce2-eae4-4ab4-853a-0299cac5cb08",
+          "title": "sfz2.jpg"
+        }
+      ]
+    },
+    {
+      "id": "title-010",
+      "type": "title",
+      "query": "里程碑验收",
+      "expected": [
+        {
+          "nodeId": "02f7195f-7cfc-484e-9b24-9402d7243243",
+          "documentId": "39380923-50ef-4b5b-9b05-de15829b1049",
+          "title": "里程碑验收"
+        }
+      ]
+    },
+    {
+      "id": "title-011",
+      "type": "title",
+      "query": "读书笔记",
+      "expected": [
+        {
+          "nodeId": "64f5c4cc-8003-40fc-baf4-83e10d7c4cfb",
+          "documentId": "61c1e4e3-0ff4-466c-8b3d-a2841a538e7d",
+          "title": "读书笔记"
+        }
+      ]
+    },
+    {
+      "id": "title-012",
+      "type": "title",
+      "query": "随手记录",
+      "expected": [
+        {
+          "nodeId": "2b88497a-efca-42e2-9f80-6e515758fe5c",
+          "documentId": "c53d659a-9c53-49ae-aa21-ef96cd8435ec",
+          "title": "随手记录"
+        }
+      ]
+    },
+    {
+      "id": "body-013",
+      "type": "body",
+      "query": "痛点 竞品与异议 下一步",
+      "expected": [
+        {
+          "nodeId": "727947c9-2ab5-4f55-a034-8de63836193c",
+          "documentId": "b8df40fb-5fbc-4fb6-999f-993eace53d8e",
+          "title": "客户跟进"
+        }
+      ]
+    },
+    {
+      "id": "body-014",
+      "type": "body",
+      "query": "销目标 目标人群 核心卖",
+      "expected": [
+        {
+          "nodeId": "05f69eef-74d5-4e8c-88cb-26fbda340b37",
+          "documentId": "c18992af-d88e-4444-a610-c43191b85044",
+          "title": "营销方案"
+        }
+      ]
+    },
+    {
+      "id": "body-015",
+      "type": "body",
+      "query": "复工作到可交付的 AI",
+      "expected": [
+        {
+          "nodeId": "e8b8a15c-c2e3-4833-a051-3a06545ee122",
+          "documentId": "fd45014a-2b71-4a91-abf5-0c234ac8e572",
+          "title": "Agent 搭建：从重复工作到可交付的 AI 员工.pdf"
+        }
+      ]
+    },
+    {
+      "id": "body-016",
+      "type": "body",
+      "query": "对比维度 差异点 可借",
+      "expected": [
+        {
+          "nodeId": "f0b34c1c-6b6c-4e60-b20b-47d49c474d98",
+          "documentId": "9a151136-408d-4d35-9bf0-2c1517791556",
+          "title": "竞品分析"
+        }
+      ]
+    },
+    {
+      "id": "body-017",
+      "type": "body",
+      "query": "收 验收范围 验收标准",
+      "expected": [
+        {
+          "nodeId": "02f7195f-7cfc-484e-9b24-9402d7243243",
+          "documentId": "39380923-50ef-4b5b-9b05-de15829b1049",
+          "title": "里程碑验收"
+        }
+      ]
+    },
+    {
+      "id": "body-018",
+      "type": "body",
+      "query": "名与作者 核心观点 金句",
+      "expected": [
+        {
+          "nodeId": "64f5c4cc-8003-40fc-baf4-83e10d7c4cfb",
+          "documentId": "61c1e4e3-0ff4-466c-8b3d-a2841a538e7d",
+          "title": "读书笔记"
+        }
+      ]
+    }
+  ]
+}

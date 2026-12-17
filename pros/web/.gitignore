@@ -50,3 +50,6 @@ coverage
 *.njsproj
 *.sln
 *.sw?
+
+# 检索评测采集产物（环境相关，不进仓库）
+scripts/rag-eval/results.json
