@@ -194,16 +194,6 @@ async function doExport(format: 'png' | 'svg') {
   height: 16px;
   background: var(--glass-ring, rgba(15, 23, 42, 0.12));
 }
-@media (max-width: 640px) {
-  .csc {
-    right: 8px;
-    left: 8px;
-    bottom: 76px;
-    max-width: calc(100% - 16px);
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .csc,
   .csc__btn,
