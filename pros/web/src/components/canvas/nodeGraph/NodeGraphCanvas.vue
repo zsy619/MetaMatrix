@@ -247,6 +247,7 @@ function onBackgroundPointerDown(event: PointerEvent) {
     }
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
     event.preventDefault()
     return
   }
@@ -262,6 +263,7 @@ function onBackgroundPointerDown(event: PointerEvent) {
     }
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
     event.preventDefault()
     return
   }
@@ -276,6 +278,7 @@ function onBackgroundPointerDown(event: PointerEvent) {
   }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
 }
 
 function startPinch() {
@@ -330,6 +333,7 @@ function onNodeDragStart(event: PointerEvent, node: GraphNode) {
   }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
 }
 
 // ---------- 节点缩放 ----------
@@ -349,6 +353,7 @@ function onNodeResizeStart(event: PointerEvent, node: GraphNode) {
   }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
   event.preventDefault()
 }
 
@@ -360,6 +365,7 @@ function onReconnectStart(id: string, which: 'source' | 'target', event: Pointer
   drag.value = { kind: 'reconnect', edgeId: id, which, x: world.x, y: world.y, moved: false }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
   event.preventDefault()
 }
 
@@ -383,6 +389,7 @@ function onConnectStart(event: PointerEvent, node: GraphNode) {
   }
   window.addEventListener('pointermove', onPointerMove)
   window.addEventListener('pointerup', onPointerUp)
+  window.addEventListener('pointercancel', onPointerCancel)
   event.preventDefault()
 }
 
@@ -494,7 +501,19 @@ function onPointerMove(event: PointerEvent) {
   }
 }
 
+function onPointerCancel(event: PointerEvent) {
+  // 系统取消指针时只结束拖动态，不把取消当成松手去连线、框选或清空选择。
+  if (event.pointerType === 'touch') touchPoints.delete(event.pointerId)
+  if (touchPoints.size < 2) pinch = null
+  drag.value = { kind: 'none' }
+  guideLines.value = []
+  window.removeEventListener('pointermove', onPointerMove)
+  window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerCancel)
+}
+
 function onPointerUp(event: PointerEvent) {
+  window.removeEventListener('pointercancel', onPointerCancel)
   if (event.pointerType === 'touch') {
     touchPoints.delete(event.pointerId)
     if (touchPoints.size < 2) pinch = null
@@ -1418,6 +1437,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointermove', onPointerActivity)
   window.removeEventListener('pointermove', onPointerMove)
   window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerCancel)
   presence?.destroy()
   presence = null
   sizeObserver?.disconnect()

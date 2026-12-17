@@ -157,6 +157,7 @@ function startSplit(event: PointerEvent) {
   const up = (ev: PointerEvent) => {
     handle.removeEventListener('pointermove', move)
     handle.removeEventListener('pointerup', up)
+    handle.removeEventListener('pointercancel', up)
     document.body.style.cursor = previousCursor
     document.body.style.userSelect = previousSelect
     try {
@@ -167,6 +168,7 @@ function startSplit(event: PointerEvent) {
   }
   handle.addEventListener('pointermove', move)
   handle.addEventListener('pointerup', up)
+  handle.addEventListener('pointercancel', up)
   resizeGrid(event.clientX)
 }
 
@@ -564,6 +566,7 @@ function startDrag(event: PointerEvent, task: GanttTask, mode: 'move' | 'resize'
   const up = () => {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointercancel', cancel)
     const patch = preview.value
     preview.value = {}
     const moved = Object.values(patch).some((item, index) => item.start !== snapshot[index]?.start || item.end !== snapshot[index]?.end)
@@ -573,8 +576,16 @@ function startDrag(event: PointerEvent, task: GanttTask, mode: 'move' | 'resize'
       doc.tasks = normalizeOutline(doc.tasks.map((item) => (patch[item.id] ? { ...item, ...patch[item.id] } : item)))
     })
   }
+  const cancel = () => {
+    // 取消时丢掉预览，不把半截拖动写进任务。
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointercancel', cancel)
+    preview.value = {}
+  }
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)
+  window.addEventListener('pointercancel', cancel)
 }
 </script>
 

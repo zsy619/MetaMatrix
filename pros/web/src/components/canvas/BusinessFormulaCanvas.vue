@@ -267,6 +267,15 @@ function onWheel(e: WheelEvent) {
   e.preventDefault()
   const svg = svgRef.value
   if (!svg) return
+  // 触控板双指滑动平移；Ctrl/⌘ + 滚动，以及鼠标滚轮，仍是缩放。和节点图画布一致。
+  const trackpadPan = e.deltaMode === 0 && (e.deltaX !== 0 || e.shiftKey) && !e.ctrlKey && !e.metaKey
+  if (trackpadPan) {
+    translate.value = {
+      x: translate.value.x - e.deltaX,
+      y: translate.value.y - e.deltaY,
+    }
+    return
+  }
   const delta = e.deltaY > 0 ? 0.9 : 1.1
   const newScale = Math.min(Math.max(scale.value * delta, 0.2), 3)
   const rect = svg.getBoundingClientRect()
