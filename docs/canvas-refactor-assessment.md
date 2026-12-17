@@ -89,4 +89,5 @@
 - 导出 PNG 走 `html2canvas`：对 `background-clip: text`、部分 CSS 滤镜、ECharts 动画态还原有限；
   矢量模板优先用「导出 SVG」。
 - 外壳控制簇目前只在画布右下角，窄屏下与底部工具栏可能挤，需要真机复核。
-- 画布协同、模板属性面板（P3/P4）未做。
+- 画布协同（P5）未做。模板标题外壳和外观面板（P3/P4）已经落地，见上文阶段表。
+- `DecisionTriangleCanvas.vue` 和 `templates/decision-triangle-v1.json` 还在仓库里，但模板没有被 `document.ts` 导入，注册表也没有派发它。新建模板列表里看不到它。本轮不把它接进去，避免开放一个原先没有入口的画布。
