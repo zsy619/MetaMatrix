@@ -126,6 +126,78 @@ function moveCurrentBlock(dir: -1 | 1) {
   ed.view.focus()
 }
 
+
+/** 列表项拖到同一列表的另一项前后时，只移动这一项，不搬走整个列表。 */
+
+/** 拖列表项时，落点线画在同一列表的两项之间，而不是整个列表前后。 */
+function nestedListGapLine(source: HTMLElement, canvas: HTMLElement, clientY: number): number | null {
+  if (source.tagName !== 'LI') return null
+  const list = source.parentElement
+  if (!list || !/^(UL|OL)$/.test(list.tagName)) return null
+  const listRect = list.getBoundingClientRect()
+  if (clientY < listRect.top - 4 || clientY > listRect.bottom + 4) return null
+  const items = Array.from(list.children).filter((el): el is HTMLElement => el instanceof HTMLElement && el.tagName === 'LI')
+  if (items.length < 2) return null
+  let gap = items.length
+  for (let i = 0; i < items.length; i += 1) {
+    const rect = items[i]!.getBoundingClientRect()
+    if (clientY < rect.top + rect.height / 2) {
+      gap = i
+      break
+    }
+  }
+  const canvasRect = canvas.getBoundingClientRect()
+  const edge = gap >= items.length
+    ? items[items.length - 1]!.getBoundingClientRect().bottom
+    : items[gap]!.getBoundingClientRect().top
+  return edge - canvasRect.top + canvas.scrollTop
+}
+
+function moveNestedListItem(source: HTMLElement, clientY: number): boolean {
+  if (source.tagName !== 'LI') return false
+  const list = source.parentElement
+  if (!list || !/^(UL|OL)$/.test(list.tagName)) return false
+  const ed = deps.editor.value
+  if (!ed) return false
+  const listRect = list.getBoundingClientRect()
+  if (clientY < listRect.top - 4 || clientY > listRect.bottom + 4) return false
+  const items = Array.from(list.children).filter((el): el is HTMLElement => el instanceof HTMLElement && el.tagName === 'LI')
+  const from = items.indexOf(source)
+  if (from < 0 || items.length < 2) return false
+  let gap = items.length
+  for (let i = 0; i < items.length; i += 1) {
+    const rect = items[i]!.getBoundingClientRect()
+    if (clientY < rect.top + rect.height / 2) {
+      gap = i
+      break
+    }
+  }
+  if (gap === from || gap === from + 1) return true
+  const view = ed.view
+  let sourcePos = -1
+  try {
+    sourcePos = view.posAtDOM(source, 0) - 1
+  } catch {
+    return false
+  }
+  const sourceNode = view.state.doc.nodeAt(sourcePos)
+  if (!sourceNode || (sourceNode.type.name !== 'listItem' && sourceNode.type.name !== 'taskItem')) return false
+  const positions = items.map((item) => {
+    try {
+      return view.posAtDOM(item, 0) - 1
+    } catch {
+      return -1
+    }
+  })
+  if (positions.some((pos) => pos < 0)) return false
+  const insertPos = gap >= items.length ? positions[items.length - 1]! + (view.state.doc.nodeAt(positions[items.length - 1]!)?.nodeSize ?? 0) : positions[gap]!
+  let tr = view.state.tr.delete(sourcePos, sourcePos + sourceNode.nodeSize)
+  const mapped = tr.mapping.map(insertPos)
+  tr = tr.insert(mapped, sourceNode)
+  view.dispatch(tr)
+  return true
+}
+
 function moveTopLevelBlock(from: number, toGap: number) {
   const ed = deps.editor.value
   if (!ed) return
@@ -162,6 +234,8 @@ function moveTopLevelBlock(from: number, toGap: number) {
  */
 const blockHandle = ref({ visible: false, top: 0, left: 0, index: -1, depth: 0, targetId: '' })
 const blockDropLine = ref<number | null>(null)
+let nestedHoverEl: HTMLElement | null = null
+let nestedDragEl: HTMLElement | null = null
 let blockDragFrom = -1
 let blockDropGap = 0
 const blockDragRaf = createRafScheduler()
@@ -267,7 +341,7 @@ function pickNestedBlockTarget(
   topBlock: HTMLElement,
   x: number,
   y: number,
-): { id: string; rect: DOMRect } | null {
+): { id: string; rect: DOMRect; el: HTMLElement } | null {
   // 候选 = 列表项 + 带身份 id 的块。
   //
   // 为什么不能只靠 `[data-block-id]`：listItem 不在 blockIdentity 的
@@ -303,7 +377,7 @@ function pickNestedBlockTarget(
   if (!el) return null
   const rect = rects.get(el)
   if (!rect) return null
-  return { id: el.getAttribute('data-block-id') || '', rect }
+  return { id: el.getAttribute('data-block-id') || '', rect, el }
 }
 
 function onCanvasBlockHover(event: MouseEvent) {
@@ -329,6 +403,7 @@ function onCanvasBlockHover(event: MouseEvent) {
     // 顶层块命中后，再看指针是不是落在某个**内层**块（列表项 / 引用内段落）上：
     // 是的话手柄贴内层，避免「列表项内抓父块」。
     const nested = pickNestedBlockTarget(blocks[picked.index]!, event.clientX, event.clientY)
+    nestedHoverEl = nested?.el ?? null
     const targetRect = nested?.rect ?? rect
     blockHandle.value = {
       visible: true,
@@ -426,6 +501,28 @@ function toggleBlockMenu() {
   blockMenuOpen.value = blockMenuIndex.value >= 0
   blockMenuPinned.value = blockMenuOpen.value
   if (blockMenuOpen.value) focusBlockMenuSoon()
+}
+
+
+/** 长按落在列表项上时，把手柄贴到这一项，触摸拖动才能只移动这一项。 */
+function attachNestedHandleAtPoint(index: number, x: number, y: number) {
+  const canvas = deps.rteRootEl.value?.querySelector('.rte-canvas') as HTMLElement | null
+  if (!canvas) return
+  const top = topLevelBlockElements(canvas)[index]
+  if (!top) return
+  const nested = pickNestedBlockTarget(top, x, y)
+  nestedHoverEl = nested?.el ?? null
+  if (!nested) return
+  const canvasRect = canvas.getBoundingClientRect()
+  blockHandle.value = {
+    ...blockHandle.value,
+    visible: true,
+    top: nested.rect.top - canvasRect.top + canvas.scrollTop,
+    left: handleLeftFor(canvas, nested.rect),
+    index,
+    depth: 1,
+    targetId: nested.id,
+  }
 }
 
 function placeBlockToolsAtIndex(index: number) {
@@ -547,6 +644,62 @@ function copyHoveredBlock() {
   blockMenuOpen.value = false
 }
 
+
+/** 复制指向当前块的链接。优先用手柄贴着的内层块身份。 */
+async function copyHoveredBlockLink() {
+  const canvas = deps.rteRootEl.value?.querySelector('.rte-canvas') as HTMLElement | null
+  const index = blockMenuIndex.value
+  const top = canvas ? topLevelBlockElements(canvas)[index] : null
+  const nestedId = blockHandle.value.depth > 0 ? blockHandle.value.targetId : ''
+  const blockId = nestedId || top?.getAttribute('data-block-id') || ''
+  blockMenuOpen.value = false
+  if (!blockId) {
+    ElMessage.warning('这一块还没有可复制的链接')
+    return
+  }
+  const url = new URL(window.location.href)
+  url.searchParams.set('block', blockId)
+  try {
+    await navigator.clipboard.writeText(url.toString())
+    ElMessage.success('已复制块链接')
+  } catch {
+    ElMessage.error('复制块链接失败')
+  }
+}
+
+
+/** 剪切当前块：先把这一块的 HTML 和文字放进剪贴板，成功后再删除。 */
+async function cutHoveredBlock() {
+  const ed = deps.editor.value
+  const index = blockMenuIndex.value
+  const canvas = deps.rteRootEl.value?.querySelector('.rte-canvas') as HTMLElement | null
+  const el = canvas ? topLevelBlockElements(canvas)[index] : null
+  blockMenuOpen.value = false
+  if (!ed || !el || index < 0 || index >= ed.state.doc.childCount) {
+    ElMessage.warning('无法剪切当前块')
+    return
+  }
+  const html = el.outerHTML
+  const text = el.innerText || el.textContent || ''
+  try {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+        }),
+      ])
+    } else {
+      await navigator.clipboard.writeText(text)
+    }
+  } catch {
+    ElMessage.error('剪切失败，这一块没有删除')
+    return
+  }
+  deleteHoveredBlock()
+  ElMessage.success('已剪切当前块')
+}
+
 function deleteHoveredBlock() {
   const ed = deps.editor.value
   const index = blockMenuIndex.value
@@ -604,6 +757,27 @@ function insertBelowHoveredBlock() {
   insertParagraphBelowHoveredBlock('/')
 }
 
+/** 在目标顶层块前插入一个空段落，并写入 / 唤起斜杠菜单。 */
+function insertAboveHoveredBlock() {
+  const ed = deps.editor.value
+  const index = blockMenuIndex.value
+  if (!ed || index < 0 || index >= ed.state.doc.childCount) return false
+  const paragraph = ed.schema.nodes.paragraph
+  if (!paragraph) return false
+  let pos = 0
+  ed.state.doc.forEach((_node, offset, i) => {
+    if (i === index) pos = offset
+  })
+  const block = paragraph.create(null, ed.schema.text('/'))
+  let tr = ed.state.tr.insert(pos, block)
+  const cursor = pos + block.nodeSize - 1
+  tr = tr.setSelection(TextSelection.near(tr.doc.resolve(cursor)))
+  ed.view.dispatch(tr.scrollIntoView())
+  ed.commands.focus()
+  blockMenuOpen.value = false
+  return true
+}
+
 /** 「+」面板直接插入前准备干净的新段落，不写斜杠触发符。 */
 function prepareInsertBelowHoveredBlock(): boolean {
   return insertParagraphBelowHoveredBlock()
@@ -618,6 +792,7 @@ function onBlockAddClick() {
 function onBlockDragStart(event: DragEvent) {
   gripDragged = true
   blockDragFrom = blockHandle.value.index
+  nestedDragEl = blockHandle.value.depth > 0 ? nestedHoverEl : null
   // 拖拽排序时收起面板，别让它跟着手柄留在原地。
   blockMenuOpen.value = false
   blockMenuPinned.value = false
@@ -626,6 +801,7 @@ function onBlockDragStart(event: DragEvent) {
 }
 
 function onBlockDragEnd() {
+  stopBlockDragAutoScroll()
   blockDragRaf.cancel()
   pendingDragOver = null
   blockDragFrom = -1
@@ -635,13 +811,59 @@ function onBlockDragEnd() {
   }, 50)
 }
 
+
+/** 拖块靠近正文滚动区上下边缘时自动滚动，长文档不必先松手再滚。 */
+let blockDragScrollTimer = 0
+let blockDragScrollCanvas: HTMLElement | null = null
+let blockDragScrollY = 0
+
+function stopBlockDragAutoScroll() {
+  if (blockDragScrollTimer) window.clearInterval(blockDragScrollTimer)
+  blockDragScrollTimer = 0
+  blockDragScrollCanvas = null
+}
+
+function armBlockDragAutoScroll(canvas: HTMLElement, clientY: number) {
+  blockDragScrollCanvas = canvas
+  blockDragScrollY = clientY
+  if (blockDragScrollTimer) return
+  blockDragScrollTimer = window.setInterval(() => {
+    if (!blockDragScrollCanvas || blockDragFrom < 0) {
+      stopBlockDragAutoScroll()
+      return
+    }
+    autoScrollBlockDrag(blockDragScrollCanvas, blockDragScrollY)
+    const metrics = blockGapAt(blockDragScrollCanvas, blockDragScrollY)
+    blockDropGap = metrics.gap
+    const nestedLine = nestedDragEl ? nestedListGapLine(nestedDragEl, blockDragScrollCanvas, blockDragScrollY) : null
+    blockDropLine.value = nestedLine ?? metrics.line
+  }, 50)
+}
+
+function autoScrollBlockDrag(canvas: HTMLElement, clientY: number) {
+  let parent: HTMLElement | null = canvas
+  while (parent) {
+    const style = getComputedStyle(parent)
+    if (/(auto|scroll)/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight + 1) break
+    parent = parent.parentElement
+  }
+  if (!parent) return
+  const rect = parent.getBoundingClientRect()
+  const edge = 48
+  if (clientY < rect.top + edge) parent.scrollTop -= 18
+  else if (clientY > rect.bottom - edge) parent.scrollTop += 18
+}
+
 function flushBlockDragOver() {
   const pending = pendingDragOver
   pendingDragOver = null
   if (!pending || blockDragFrom < 0) return
+  autoScrollBlockDrag(pending.canvas, pending.clientY)
+  armBlockDragAutoScroll(pending.canvas, pending.clientY)
   const metrics = blockGapAt(pending.canvas, pending.clientY)
   blockDropGap = metrics.gap
-  blockDropLine.value = metrics.line
+  const nestedLine = nestedDragEl ? nestedListGapLine(nestedDragEl, pending.canvas, pending.clientY) : null
+  blockDropLine.value = nestedLine ?? metrics.line
 }
 
 function onCanvasBlockDragOver(event: DragEvent) {
@@ -660,6 +882,7 @@ function onCanvasBlockDrop(event: DragEvent) {
   if (blockDragFrom < 0) return
   // 先落到最后一帧指标，再清调度，避免松手时 gap 还停在上一格。
   flushBlockDragOver()
+  stopBlockDragAutoScroll()
   blockDragRaf.cancel()
   event.preventDefault()
   event.stopPropagation()
@@ -668,6 +891,9 @@ function onCanvasBlockDrop(event: DragEvent) {
   blockDragFrom = -1
   blockDropLine.value = null
   blockHandle.value = { ...blockHandle.value, visible: false, index: -1 }
+  const nested = nestedDragEl
+  nestedDragEl = null
+  if (nested && moveNestedListItem(nested, event.clientY)) return
   moveTopLevelBlock(from, gap)
 }
 
@@ -679,6 +905,11 @@ function onCanvasBlockDrop(event: DragEvent) {
     duplicateCurrentBlock,
     moveCurrentBlock,
     moveTopLevelBlock,
+    moveNestedListItem,
+    autoScrollBlockDrag,
+    nestedListGapLine,
+    nestedHandleTarget: () => (blockHandle.value.depth > 0 ? nestedHoverEl : null),
+    attachNestedHandleAtPoint,
     blockHandle,
     blockDropLine,
     blockDragFrom,
@@ -702,9 +933,12 @@ function onCanvasBlockDrop(event: DragEvent) {
     focusTopLevelBlock,
     turnHoveredBlock,
     copyHoveredBlock,
+    copyHoveredBlockLink,
+    cutHoveredBlock,
     deleteHoveredBlock,
     moveHoveredBlock,
     insertBelowHoveredBlock,
+    insertAboveHoveredBlock,
     prepareInsertBelowHoveredBlock,
     onBlockAddClick,
     onBlockDragStart,
