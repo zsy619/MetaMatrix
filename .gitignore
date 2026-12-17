@@ -155,3 +155,6 @@ pros/api/data
 # ---------- Python 缓存（schema 同步脚本） ----------
 __pycache__/
 *.pyc
+
+# 数据库备份与演练产物（环境相关）
+backups/
