@@ -388,6 +388,13 @@ function observeCanvas() {
 /** 滚轮缩放：锚点在鼠标位置，缩放时画面不跳。 */
 function onWheel(e: WheelEvent) {
   e.preventDefault()
+  // 触控板双指滑动平移；Ctrl/⌘ 加滚动和鼠标滚轮仍缩放。
+  const trackpadPan = e.deltaMode === 0 && (e.deltaX !== 0 || e.shiftKey) && !e.ctrlKey && !e.metaKey
+  if (trackpadPan) {
+    offsetX.value -= e.deltaX
+    offsetY.value -= e.deltaY
+    return
+  }
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   const mx = e.clientX - rect.left
   const my = e.clientY - rect.top
