@@ -5163,6 +5163,18 @@ input.rte-timeline-title:focus {
     border: 1px solid #c9cdd4 !important;
     background: #fff !important;
   }
+  /* 表格跨页：表头在每页重复出现，单行不要被页边界拦腰切开
+     （浏览器打印路径；PDF 导出走 rteExportPdf 的分页规划）。 */
+  .rte-root.rte-printing .ProseMirror thead {
+    display: table-header-group !important;
+  }
+  .rte-root.rte-printing .ProseMirror tfoot {
+    display: table-footer-group !important;
+  }
+  .rte-root.rte-printing .ProseMirror tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
   .rte-root.rte-printing .ProseMirror blockquote {
     border-left: 3px solid #c9cdd4 !important;
     color: #1d2129 !important;

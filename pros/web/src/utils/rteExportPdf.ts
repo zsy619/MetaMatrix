@@ -148,16 +148,18 @@ export function planPdfSlices(options: {
   forcedBreaks?: number[]
   softBreak?: (startY: number, preferredEndY: number) => number
   /**
-   * 需要「不切开」的纵向区间（位图像素）：图片的 top / bottom。
+   * 需要「不切开」的纵向区间（位图像素）：图片、表格行的 top / bottom。
    *
-   * 分页边界落在图片内部时，图片会被切成两半。这里把边界挪到图片上沿，
-   * 让整张图挪到下一页；图片本身高于一页时无法避免，只能照常切开。
+   * 分页边界落在这个区间内部时，它会被切成两半。这里把边界挪到区间上沿，
+   * 让整块挪到下一页；本身高于一页时无法避免，只能照常切开。
    */
   keepTogether?: Array<{ top: number; bottom: number }>
 }): number[] {
   const canvasHeight = Math.max(0, Math.floor(options.canvasHeight))
   const pagePx = Math.max(1, Math.floor(options.pagePx))
   const forcedBreaks = [...(options.forcedBreaks || [])].sort((a, b) => a - b)
+  // 「不切开」的区间按上沿升序，分页时只需看边界附近的那一块。
+  const keepTogether = [...(options.keepTogether || [])].sort((a, b) => a.top - b.top)
   const slices: number[] = []
   let y = 0
 
@@ -171,9 +173,9 @@ export function planPdfSlices(options: {
     } else if (options.softBreak && sliceH >= pagePx && y + sliceH < canvasHeight) {
       const softEnd = options.softBreak(y, y + sliceH)
       sliceH = Math.max(40, softEnd - y)
-      sliceH = applyImageKeepTogether(y, sliceH, options.keepTogether || [], pagePx, canvasHeight)
+      sliceH = applyKeepTogether(y, sliceH, keepTogether, pagePx, canvasHeight)
     } else {
-      sliceH = applyImageKeepTogether(y, sliceH, options.keepTogether || [], pagePx, canvasHeight)
+      sliceH = applyKeepTogether(y, sliceH, keepTogether, pagePx, canvasHeight)
     }
 
     // 外部软分页回调若返回非法位置，必须中止而不是让循环原地踏步或丢弃后续内容。
@@ -192,38 +194,44 @@ export function planPdfSlices(options: {
 }
 
 /**
- * 让分页边界避开图片。
+ * 让分页边界避开「不该被切开」的块（图片、表格行）。
  *
- * 图片被页边界横切是导出 PDF 最刺眼的问题：读者看到的是半张图。
+ * 图片被页边界横切是导出 PDF 最刺眼的问题：读者看到的是半张图；
+ * 表格行被横切同样刺眼：一行数据的上半截在上一页，下半截在下一页。
  * 处理顺序：
- * 1. 图片高于一页 → 放不下，只能切开（不做任何调整）；
- * 2. 图片从本页开始、且整张图在本页放得下 → 把本页切到图片下沿，整图留在本页；
- * 3. 否则 → 把本页切到图片上沿，整图挪到下一页。
+ * 1. 块高于一页 → 放不下，只能切开（不做任何调整）；
+ * 2. 块从本页开始、且整块在本页放得下 → 把本页切到块下沿，整块留在本页；
+ * 3. 否则 → 把本页切到块上沿，整块挪到下一页。
  */
-function applyImageKeepTogether(
+function applyKeepTogether(
   y: number,
   sliceH: number,
-  images: Array<{ top: number; bottom: number }>,
+  blocks: Array<{ top: number; bottom: number }>,
   pagePx: number,
   canvasHeight: number,
 ): number {
-  if (!images.length) return sliceH
+  if (!blocks.length) return sliceH
   const boundary = y + sliceH
-  for (const image of images) {
-    // 边界没落在图片内部，不用动。
-    if (image.top >= boundary - 1 || image.bottom <= boundary + 1) continue
-    const imageHeight = image.bottom - image.top
-    // 图比一页还高：怎么切都会断，只能照常切。
-    if (imageHeight > pagePx) continue
-    // 图片从上一页就开始了（跨页），本页无从补救。
-    if (image.top < y) continue
-    // 整图在本页放得下 → 切到图片下沿，图完整留在本页。
-    if (image.bottom - y <= pagePx) {
-      return Math.min(canvasHeight - y, image.bottom - y)
+  // 区间按 top 升序且互不重叠，边界只可能落在其中一个内部；
+  // 找到最后一个 top < boundary 的区间即可，不必整表扫描。
+  const sorted = blocks
+  for (let i = 0; i < sorted.length; i += 1) {
+    const block = sorted[i]!
+    if (block.top >= boundary - 1) break
+    // 边界没落在这一块内部（这一块已经完全在本页内），继续看下一块。
+    if (block.bottom <= boundary + 1) continue
+    const blockHeight = block.bottom - block.top
+    // 比一页还高：怎么切都会断，只能照常切。
+    if (blockHeight > pagePx) continue
+    // 这一块从上一页就开始了（跨页），本页无从补救。
+    if (block.top < y) continue
+    // 整块在本页放得下 → 切到块下沿，整块留在本页。
+    if (block.bottom - y <= pagePx) {
+      return Math.min(canvasHeight - y, block.bottom - y)
     }
-    // 放不下 → 本页切到图片上沿，整图挪到下一页。
-    const pushToNext = image.top - y
-    // 图片几乎贴着页首（挪过去只剩几像素）→ 切出一个空白页没有意义，保持原样。
+    // 放不下 → 本页切到块上沿，整块挪到下一页。
+    const pushToNext = block.top - y
+    // 几乎贴着页首（挪过去只剩几像素）→ 切出一个空白页没有意义，保持原样。
     if (pushToNext < 40) return sliceH
     return pushToNext
   }
@@ -1249,7 +1257,7 @@ export async function buildPdfFromElement(
           canvasHeight: raster.height,
           pagePx,
           forcedBreaks: marks.breaks,
-          keepTogether: marks.images,
+          keepTogether: [...marks.images, ...marks.rows],
           softBreak: ctx
             ? (startY, preferredEndY) => findSoftBreakY(ctx, raster.width, startY, preferredEndY, preferredEndY)
             : undefined,
@@ -1409,7 +1417,46 @@ function bandPageMarks(surface: HTMLElement, canvasHeight: number, scale: number
     if (bottom <= top) return
     images.push({ top, bottom })
   })
-  return { breaks: breaks.sort((a, b) => a - b), headers, images }
+  // 表格行的纵向区间：分页时不要把一行数据拦腰切成两半。
+  // 带跨行（rowspan）的表格结构复杂，切开行的语义会错，这类表格整表照常切。
+  const rows = collectTableRowBlocks(surface, scale)
+  return { breaks: breaks.sort((a, b) => a - b), headers, images, rows }
+}
+
+/**
+ * 采集表格数据行的纵向区间（位图像素）。
+ *
+ * 分页时如果边界落在一行数据内部，这一行会被切成两半（上半截在上一页、
+ * 下半截在下一页），读者看到的是一行被腰斩的数据。
+ * 这里把这些区间交给分页规划，让边界避开行。
+ *
+ * 排除项：
+ * - 表头行：续页重复由 stampContinuedTableHead 负责；
+ * - 带 rowspan 的行：跨行结构切开的语义会错，这类行照常切；
+ * - 高度为 0 的行（未渲染）：没有可避让的区间。
+ */
+export function collectTableRowBlocks(
+  surface: HTMLElement,
+  scale: number,
+): Array<{ top: number; bottom: number }> {
+  const root = surface.getBoundingClientRect()
+  const rows: Array<{ top: number; bottom: number }> = []
+  surface.querySelectorAll('table').forEach((table) => {
+    table.querySelectorAll('tr').forEach((row) => {
+      const cells = [...row.children]
+      if (!cells.length) return
+      if (cells.some((cell) => (cell as HTMLTableCellElement).rowSpan > 1)) return
+      const isHead = cells.every((cell) => cell.tagName === 'TH')
+      if (isHead) return
+      const rect = row.getBoundingClientRect()
+      if (!rect.height) return
+      const top = (rect.top - root.top) * scale
+      const bottom = (rect.bottom - root.top) * scale
+      if (bottom <= top) return
+      rows.push({ top, bottom })
+    })
+  })
+  return rows
 }
 
 /** 带内标题 → 全局页码（正文页，1 起）。 */

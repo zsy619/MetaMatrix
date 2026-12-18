@@ -122,6 +122,38 @@ describe('PDF 分页完整性', () => {
     })
     expect(slices).toEqual([200, 200, 200])
   })
+
+  it('页边界落在表格行内部时把整行挪到下一页，不拦腰切断', () => {
+    const slices = planPdfSlices({
+      canvasHeight: 1000,
+      pagePx: 200,
+      // 一行表格数据从 y=150 开始，到 y=230 结束，跨过了 200 的页边界。
+      keepTogether: [{ top: 150, bottom: 230 }],
+    })
+    expect(slices[0]).toBe(150)
+    expect(slices.reduce((sum, height) => sum + height, 0)).toBe(1000)
+  })
+
+  it('表格行在本页放得下时切到行下沿，整行留在本页', () => {
+    const slices = planPdfSlices({
+      canvasHeight: 1000,
+      pagePx: 400,
+      softBreak: () => 200,
+      keepTogether: [{ top: 150, bottom: 230 }],
+    })
+    expect(slices[0]).toBe(230)
+    expect(slices.reduce((sum, height) => sum + height, 0)).toBe(1000)
+  })
+
+  it('高于一页的表格行照常切开（放不下时无法避免）', () => {
+    const slices = planPdfSlices({
+      canvasHeight: 1000,
+      pagePx: 200,
+      keepTogether: [{ top: 50, bottom: 600 }],
+    })
+    expect(slices[0]).toBe(200)
+    expect(slices.reduce((sum, height) => sum + height, 0)).toBe(1000)
+  })
 })
 
 describe('PNG / PDF 栅格化预算与取消', () => {
