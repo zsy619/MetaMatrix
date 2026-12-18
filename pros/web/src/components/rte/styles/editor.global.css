@@ -7292,3 +7292,31 @@ html.rte-image-preview-open .tippy-box {
   user-select: none;
   pointer-events: none;
 }
+
+/* --------------------------------------------------------------------------
+   长文渲染裁剪
+   只有触发分片挂载的长文（.rte-root.is-long-doc）才开启：
+   离屏的顶层块跳过布局与绘制，滚动 / 缩放时只重排可视区。
+   contain-intrinsic-size 给离屏块一个占位高度，滚动条长度不会跳。
+   导出 / 打印路径走 .rte-export-clone，必须关掉裁剪，否则离屏块会是空白。
+   -------------------------------------------------------------------------- */
+.rte-root.is-long-doc .ProseMirror > * {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
+}
+.rte-export-clone .ProseMirror > *,
+.rte-export-clone > * {
+  content-visibility: visible !important;
+  contain-intrinsic-size: none !important;
+}
+/* 导出宿主（PDF / 图片栅格化）必须渲染全部块，否则离屏块会是空白。 */
+[data-rte-export-host] .ProseMirror > * {
+  content-visibility: visible !important;
+  contain-intrinsic-size: none !important;
+}
+@media print {
+  .rte-root.is-long-doc .ProseMirror > * {
+    content-visibility: visible !important;
+    contain-intrinsic-size: none !important;
+  }
+}

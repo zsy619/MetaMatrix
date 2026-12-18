@@ -1125,12 +1125,17 @@ const hydrationPlanner = createHydrationPlanner({
   threshold: LONG_DOC_BLOCK_THRESHOLD,
   chunkSize: LONG_DOC_CHUNK_BLOCKS,
 })
+/** 长文渲染裁剪开关：分片挂载的长文才开（普通文档零影响）。 */
+const longDocRendering = ref(false)
 
 function planHydration(fullHtml: string): string {
   // 协同文档由 Y.Doc 持有全文，不能只塞第一片。
   if (props.collabDocument) return fullHtml
   const plan = hydrationPlanner.plan(fullHtml)
   if (!plan.chunked) return fullHtml
+  // 分片文档 = 长文：正文块开启离屏渲染裁剪（content-visibility），
+  // 滚动时只渲染可视区的块，长文滚动 / 缩放不再整篇重排。
+  longDocRendering.value = true
   hydrationChunks = plan.restChunks
   hydrationTotal = plan.total
   // 上报给看板：让「分片有没有生效」变成可观测的事实，而不是靠猜。
@@ -7911,6 +7916,8 @@ defineExpose({ focusEditor, editor, onDraftBackup, openRtePrompt, openRteConfirm
       'is-table-col-sticky': tableColSticky,
       'is-cjk-typography': true,
       'is-drag-select': dragSelecting,
+      // 长文（触发分片挂载的文档）才开启离屏块渲染裁剪，普通文档不受影响。
+      'is-long-doc': longDocRendering,
     }"
     @mousedown="onRootMouseDown"
     @keydown="onImmersiveKeydown"
