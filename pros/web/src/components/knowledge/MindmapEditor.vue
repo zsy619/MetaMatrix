@@ -40,6 +40,10 @@ import {
   fromMarkdown,
   fromOPML,
   fromXMind,
+  batchRemoveNodes,
+  batchSetPriority,
+  batchShiftLevel,
+  copySubtrees,
   indentNode,
   migrateMindmap,
   moveSibling,
@@ -63,7 +67,9 @@ import {
   setCollapsed,
   setNote,
   setLink,
+  selectNodeRange,
   subtreeIds,
+  toggleSelectedId,
   toFreeMind,
   toMarkdown,
   toOPML,
@@ -321,9 +327,85 @@ function commit(relayoutAfter = true) {
 
 // ---------------- 大纲操作 ----------------
 
+/**
+ * 多选（飞书式）：
+ * - Shift + 点击：选中 anchor → 目标之间的整段（大纲顺序）
+ * - Cmd/Ctrl + 点击：加选 / 取消选
+ * - 普通点击：单选
+ */
+const selectedIds = ref<string[]>([])
+
 function select(id: string) {
   selectedId.value = id
+  selectedIds.value = [id]
   ensureNodeVisible(id)
+}
+
+function selectWithModifier(id: string, event?: MouseEvent | KeyboardEvent) {
+  const additive = !!(event && (event.metaKey || event.ctrlKey))
+  const range = !!(event && event.shiftKey)
+  if (range) {
+    const ids = selectNodeRange(doc.value, selectedId.value || id, id)
+    selectedIds.value = ids
+    selectedId.value = id
+    ensureNodeVisible(id)
+    return
+  }
+  if (additive) {
+    selectedIds.value = toggleSelectedId(selectedIds.value, id)
+    selectedId.value = id
+    ensureNodeVisible(id)
+    return
+  }
+  selectedIds.value = [id]
+  selectedId.value = id
+  ensureNodeVisible(id)
+}
+
+/** 批量工具条：复制 / 删除 / 优先级 / 升降级 / 取消选择。 */
+function batchCopy() {
+  const ids = selectedIds.value.length ? selectedIds.value : [selectedId.value]
+  const clip = copySubtrees(doc.value, ids)
+  if (!clip) {
+    ElMessage.info('没有可复制的节点')
+    return
+  }
+  clipboard.value = clip
+  writeSystemClipboard(ids.map((id) => subtreeToMarkdown(doc.value, id)).join('\n'))
+  ElMessage.success(`已复制 ${ids.length} 个节点`)
+}
+
+function batchDelete() {
+  const ids = selectedIds.value.length ? selectedIds.value : [selectedId.value]
+  const removed = batchRemoveNodes(doc.value, ids)
+  if (!removed.length) return
+  selectedIds.value = []
+  selectedId.value = doc.value.nodes[0]?.id ?? ''
+  commit()
+  ElMessage.success(`已删除 ${ids.length} 个节点`)
+}
+
+function batchPriority(level: 0 | 1 | 2 | 3) {
+  const ids = selectedIds.value.length ? selectedIds.value : [selectedId.value]
+  const changed = batchSetPriority(doc.value, ids, level)
+  if (!changed) return
+  commit()
+  ElMessage.success(`已设置 ${changed} 个节点的优先级`)
+}
+
+function batchLevel(dir: 'indent' | 'outdent') {
+  const ids = selectedIds.value.length ? selectedIds.value : [selectedId.value]
+  const changed = batchShiftLevel(doc.value, ids, dir)
+  if (!changed) {
+    ElMessage.info(dir === 'indent' ? '这些节点无法再升级' : '这些节点无法再降级')
+    return
+  }
+  commit()
+  ElMessage.success(`已调整 ${changed} 个节点的层级`)
+}
+
+function clearSelection() {
+  selectedIds.value = []
 }
 
 /** 方向键选到视口外的节点时，只把画布平移到能看见它，已经在画面里的节点不动。 */
@@ -801,6 +883,11 @@ function onNodePointerDown(event: PointerEvent, id: string) {
   event.stopPropagation()
   trackPointerDown(event)
   if (pinch) return
+  // Shift / Cmd 加选：只改选中集合，不进入拖拽（拖拽仍按单节点走）。
+  if (event.shiftKey || event.metaKey || event.ctrlKey) {
+    selectWithModifier(id, event)
+    return
+  }
   select(id)
   const point = worldPoint(event)
   const origins: Record<string, { x: number; y: number }> = {}
@@ -1695,6 +1782,25 @@ function shortText(text: string, width: number): string {
             </button>
           </span>
         </div>
+        <div v-if="selectedIds.length > 1" class="mm__batch" role="toolbar" aria-label="批量操作">
+          <span class="mm__batch-count">已选 {{ selectedIds.length }} 个</span>
+          <button type="button" class="mm__batch-btn" title="复制所选节点" @click="batchCopy">复制</button>
+          <button type="button" class="mm__batch-btn" title="升级为上一个兄弟的子节点" @click="batchLevel('indent')">升级</button>
+          <button type="button" class="mm__batch-btn" title="降级为上一个兄弟" @click="batchLevel('outdent')">降级</button>
+          <el-dropdown trigger="click" @command="(v: number) => batchPriority(v as 0 | 1 | 2 | 3)">
+            <button type="button" class="mm__batch-btn" title="批量设置优先级">优先级</button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item :command="0">无</el-dropdown-item>
+                <el-dropdown-item :command="1">低</el-dropdown-item>
+                <el-dropdown-item :command="2">中</el-dropdown-item>
+                <el-dropdown-item :command="3">高</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <button type="button" class="mm__batch-btn mm__batch-btn--danger" title="删除所选节点" @click="batchDelete">删除</button>
+          <button type="button" class="mm__batch-btn" title="取消多选" @click="clearSelection">取消选择</button>
+        </div>
         <ul class="mm__list">
           <li
             v-for="row in rows"
@@ -1702,7 +1808,7 @@ function shortText(text: string, width: number): string {
             class="mm__row"
             :data-mm-row="row.node.id"
             :class="{
-              'is-selected': row.node.id === selectedId,
+              'is-selected': selectedIds.includes(row.node.id) || row.node.id === selectedId,
               'is-dim': isDim(row.node.id),
               'is-match': isMatch(row.node.id),
               'is-drop': row.node.id === outlineDropId && outlineDropPlace === 'child',
@@ -1710,7 +1816,7 @@ function shortText(text: string, width: number): string {
               'is-drop-after': row.node.id === outlineDropId && outlineDropPlace === 'after',
             }"
             :style="{ paddingLeft: `${8 + row.depth * 16}px` }"
-            @click="select(row.node.id)"
+            @click="selectWithModifier(row.node.id, $event)"
             @pointerdown="onOutlineRowPointerDown($event, row.node.id)"
             @pointermove="onOutlineRowPointerMove"
             @pointerup="finishOutlineDrag(true)"
@@ -1866,7 +1972,7 @@ function shortText(text: string, width: number): string {
               :key="node.id"
               class="mm__node"
               :class="{
-                'is-selected': node.id === selectedId,
+                'is-selected': selectedIds.includes(node.id) || node.id === selectedId,
                 'is-dim': isDim(node.id),
                 'is-match': isMatch(node.id),
                 'is-root': node.id === rootId,
@@ -1877,7 +1983,7 @@ function shortText(text: string, width: number): string {
               @dblclick.stop="startEdit(node.id)"
             >
               <rect
-                v-if="node.id === selectedId"
+                v-if="selectedIds.includes(node.id) || node.id === selectedId"
                 class="mm__node-ring"
                 :x="node.x - 4"
                 :y="node.y - 4"
@@ -2358,6 +2464,39 @@ function shortText(text: string, width: number): string {
   font-size: 11px;
   font-weight: 400;
   color: var(--mm-muted, #86909c);
+}
+/* 多选批量工具条：贴在大纲头部下方，灰底圆角容器 + 白色药丸按钮（与全局分段控件一致） */
+.mm__batch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 8px 10px 4px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--tg-secondary-bg, #f1f3f7);
+}
+.mm__batch-count {
+  margin-right: 2px;
+  font-size: 11px;
+  color: var(--mm-muted, #86909c);
+}
+.mm__batch-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ent-text, #1f2733);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 160ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.mm__batch-btn:hover {
+  background: rgba(255, 255, 255, 0.86);
+}
+.mm__batch-btn--danger {
+  color: #d93025;
 }
 .mm__outline-actions {
   margin-left: auto;

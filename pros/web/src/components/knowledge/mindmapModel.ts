@@ -104,6 +104,156 @@ export function migrateMindmap(raw: unknown): MindmapDoc {
   return doc
 }
 
+/* ------------------------------------------------------------------
+   多选（飞书式）：Shift 选区间、Cmd/Ctrl 点选切换、批量操作
+   ------------------------------------------------------------------ */
+
+/**
+ * 按大纲顺序取 anchor → target 的连续节点区间。
+ *
+ * 与飞书一致：按住 Shift 点另一个节点，选中的是两者之间的整段（按大纲先序），
+ * 而不是只在这两个节点之间「掐头去尾」。
+ */
+export function selectNodeRange(doc: MindmapDoc, anchorId: string, targetId: string): string[] {
+  const parents = parentMap(doc)
+  const anchorParent = parents.get(anchorId)
+  const targetParent = parents.get(targetId)
+  // 同一个父节点下：按兄弟顺序取区间（和文件树、飞书一致，不把别人的子树卷进来）。
+  if (anchorParent && anchorParent === targetParent) {
+    const siblings = childrenMap(doc).get(anchorParent) ?? []
+    const from = siblings.indexOf(anchorId)
+    const to = siblings.indexOf(targetId)
+    if (from >= 0 && to >= 0) {
+      const [start, end] = from <= to ? [from, to] : [to, from]
+      return siblings.slice(start, end + 1)
+    }
+  }
+  const order = outlineRows(doc).map((row) => row.node.id)
+  const from = order.indexOf(anchorId)
+  const to = order.indexOf(targetId)
+  if (from < 0 || to < 0) return targetId && order.includes(targetId) ? [targetId] : []
+  const [start, end] = from <= to ? [from, to] : [to, from]
+  return order.slice(start, end + 1)
+}
+
+/** Cmd/Ctrl 点选：在集合里加一个 / 去一个，返回新的集合。 */
+export function toggleSelectedId(selected: readonly string[], id: string): string[] {
+  if (!id) return [...selected]
+  return selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]
+}
+
+/**
+ * 批量删除：只删「集合里最上层的那些节点」（祖先也在集合里的节点会被祖先一起带走）。
+ * 返回实际被删除的节点 id 列表。
+ */
+export function batchRemoveNodes(doc: MindmapDoc, ids: readonly string[]): string[] {
+  const set = new Set(ids.filter((id) => doc.nodes.some((n) => n.id === id)))
+  const roots = Array.from(set).filter((id) => {
+    const parent = parentMap(doc).get(id)
+    return !parent || !set.has(parent)
+  })
+  const removed: string[] = []
+  for (const id of roots) {
+    removed.push(...subtreeIds(doc, id))
+    removeNode(doc, id)
+  }
+  return removed
+}
+
+/** 批量设置优先级（0 无 / 1 低 / 2 中 / 3 高）。返回真正改动的节点数。 */
+export function batchSetPriority(
+  doc: MindmapDoc,
+  ids: readonly string[],
+  level: MindmapPriority,
+): number {
+  let changed = 0
+  for (const id of ids) {
+    if (!doc.nodes.some((n) => n.id === id)) continue
+    setPriority(doc, id, level)
+    changed += 1
+  }
+  return changed
+}
+
+/** 批量升级 / 降级（作为上一个兄弟的子节点 / 变成上一个兄弟）。返回成功数。 */
+export function batchShiftLevel(
+  doc: MindmapDoc,
+  ids: readonly string[],
+  dir: 'indent' | 'outdent',
+): number {
+  let changed = 0
+  // 从后往前处理，避免前面的操作影响后面的下标。
+  for (const id of [...ids].reverse()) {
+    if (!doc.nodes.some((n) => n.id === id)) continue
+    const ok = dir === 'indent' ? indentNode(doc, id) : outdentNode(doc, id)
+    if (ok) changed += 1
+  }
+  return changed
+}
+
+/** 批量复制：把若干棵子树合成一份剪贴板载荷。 */
+export function copySubtrees(doc: MindmapDoc, ids: readonly string[]): MindmapClipboard | null {
+  const nodes: MindmapNode[] = []
+  const edges: GraphEdge[] = []
+  for (const id of ids) {
+    const clip = copySubtree(doc, id)
+    if (!clip) continue
+    nodes.push(...clip.nodes)
+    edges.push(...clip.edges)
+  }
+  if (!nodes.length) return null
+  return { nodes, edges }
+}
+
+/** 批量粘贴：把多棵子树依次粘到目标节点下，返回新建的根节点 id 列表。 */
+export function pasteSubtrees(
+  doc: MindmapDoc,
+  clipboard: MindmapClipboard | null,
+  parentId: string,
+): string[] {
+  if (!clipboard || !clipboard.nodes.length) return []
+  const ids: string[] = []
+  // 载荷里每棵子树是「根 + 内部节点」的连续片段，这里按根切开逐棵粘贴。
+  const roots = new Set<string>()
+  const hasParent = new Set(clipboard.edges.map((edge) => edge.target))
+  for (const node of clipboard.nodes) {
+    if (!hasParent.has(node.id)) roots.add(node.id)
+  }
+  for (const root of roots) {
+    const sub = collectSubtreeNodes(clipboard, root)
+    if (!sub) continue
+    const pasted = pasteSubtree(doc, sub, parentId)
+    if (pasted) ids.push(pasted)
+  }
+  return ids
+}
+
+/** 从剪贴板载荷里取一棵子树的节点与内部连线。 */
+function collectSubtreeNodes(
+  clipboard: MindmapClipboard,
+  rootId: string,
+): MindmapClipboard | null {
+  const ids = new Set<string>([rootId])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const edge of clipboard.edges) {
+      if (ids.has(edge.target) && !ids.has(edge.source)) {
+        ids.add(edge.source)
+        grew = true
+      }
+    }
+  }
+  const nodes = clipboard.nodes.filter((node) => ids.has(node.id)).map((node) => ({ ...node }))
+  const edges = clipboard.edges
+    .filter((edge) => ids.has(edge.source) && ids.has(edge.target))
+    .map((edge) => ({ ...edge }))
+  if (!nodes.length) return null
+  // 粘贴时根必须是第一个（pasteSubtree 取 nodes[0] 作为新根）。
+  const ordered = [nodes.find((node) => node.id === rootId)!, ...nodes.filter((node) => node.id !== rootId)]
+  return { nodes: ordered, edges }
+}
+
 /** 父节点 id → 子节点 id（按连线顺序，即兄弟顺序）。 */
 export function childrenMap(doc: MindmapDoc): Map<string, string[]> {
   const map = new Map<string, string[]>()
