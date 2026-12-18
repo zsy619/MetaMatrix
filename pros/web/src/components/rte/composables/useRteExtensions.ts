@@ -192,6 +192,8 @@ export function useRteExtensions(deps: {
   onEditorLinkClick?: (href: string) => void
   /** 附件芯片：用链接打开预览，不把 data 地址写进文档。 */
   onAttachmentOpen?: (href: string, name: string) => void
+  /** 正文右键菜单（飞书式）。返回 true 表示已接管本次右键。 */
+  onTextContextMenu?: (event: MouseEvent) => boolean
   openPrintPreview: LateFn
   scheduleHtmlEmit: LateFn
   setHeading: LateFn
@@ -986,10 +988,17 @@ const editor = useEditor({
       },
       contextmenu: (_view, event) => {
         const target = event.target as HTMLElement | null
-        if (!target?.closest?.('td, th, table, .tableWrapper')) return false
-        event.preventDefault()
-        openTableContextMenu(event)
-        return true
+        if (target?.closest?.('td, th, table, .tableWrapper')) {
+          event.preventDefault()
+          openTableContextMenu(event)
+          return true
+        }
+        // 正文右键：飞书式菜单（剪切/复制/粘贴 + 格式 + 评论）。
+        if (deps.onTextContextMenu?.(event as MouseEvent)) {
+          event.preventDefault()
+          return true
+        }
+        return false
       },
       mousedown: (_view, event) => {
         // 左键点编辑区时收起表格菜单；右键留给 contextmenu

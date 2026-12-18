@@ -293,6 +293,7 @@ import RteShortcutsPanel from './rte/RteShortcutsPanel.vue'
 import RteMultiSelectBar from './rte/RteMultiSelectBar.vue'
 import RteMarkdownPreview from './rte/RteMarkdownPreview.vue'
 import { useDirectoryPeople } from './rte/composables/useDirectoryPeople'
+import { useRteContextMenu } from './rte/composables/useRteContextMenu'
 import { useKnowledgeDocs } from './rte/composables/useKnowledgeDocs'
 import { useCrossDoc } from './rte/composables/useCrossDoc'
 import { mergeMentionMemberScope, type DirectoryPermission } from '../utils/rteDirectory'
@@ -1485,8 +1486,24 @@ const editor = useRteExtensions({
   mentionPeople: () => directoryPeople.mentionPeople(),
   mentionDocuments: () => knowledgeDocs.mentionDocuments(),
   mentionBaseEmbed: (nodeId: string) => resolveBaseEmbed(nodeId),
+  onTextContextMenu: (event: MouseEvent) => textContextMenuHandler?.(event) ?? false,
   reapplyTableFilter: (ed, transaction, appended) => reapplyTableFilter(ed as never, transaction, appended),
 })
+
+/**
+ * 正文右键菜单（飞书式）。
+ *
+ * `useRteExtensions` 需要在编辑器创建时拿到右键处理器，而菜单组合式又依赖编辑器实例，
+ * 这里用一层可变引用把两者接起来（运行时都在挂载后才触发，不会 TDZ）。
+ */
+let textContextMenuHandler: ((event: MouseEvent) => boolean) | null = null
+const contextMenu = useRteContextMenu({
+  editor,
+  openLinkDialog: () => openLinkDialog(),
+  openComment: () => beginComment(),
+  canComment: () => true,
+})
+textContextMenuHandler = contextMenu.onTextContextMenu
 
 /**
  * 编辑器就绪广播：宿主据此打点「可编辑」耗时（清单 v6 #86）。
@@ -7514,6 +7531,12 @@ provideRteBindings({
   mentionPermUsers,
   mentionPermission,
   mentionMemberCount,
+  ctxMenuOpen: contextMenu.ctxMenuOpen,
+  ctxMenuX: contextMenu.ctxMenuX,
+  ctxMenuY: contextMenu.ctxMenuY,
+  ctxMenuItems: contextMenu.ctxMenuItems,
+  runContextMenuAction: contextMenu.runContextMenuAction,
+  closeContextMenu: contextMenu.closeContextMenu,
   mentionQuery,
   mentionSectionLabel,
   directoryDepartments,

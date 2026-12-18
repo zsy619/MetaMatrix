@@ -63,6 +63,39 @@ const echartsDialogTemplates = computed(() => {
 </script>
 
 <template>
+  <!-- 正文右键菜单（飞书式）：剪切 / 复制 / 粘贴 + 格式 + 评论 -->
+  <Teleport to="body">
+    <div
+      v-if="rte.ctxMenuOpen"
+      data-rte-own
+      class="rte-ctx-menu"
+      role="menu"
+      aria-label="编辑操作"
+      :style="{ left: `${rte.ctxMenuX}px`, top: `${rte.ctxMenuY}px` }"
+      @mousedown.stop
+      @contextmenu.prevent
+    >
+      <template v-for="item in rte.ctxMenuItems" :key="item.action">
+        <div v-if="item.separatorBefore" data-rte-own class="rte-ctx-menu__sep" />
+        <button
+          data-rte-own
+          type="button"
+          class="rte-ctx-menu__item"
+          role="menuitem"
+          :class="{
+            'is-active': item.active,
+            'is-danger': item.danger,
+            'is-disabled': item.disabled,
+          }"
+          :disabled="!!item.disabled"
+          @click="rte.runContextMenuAction(item.action)"
+        >
+          <span class="rte-ctx-menu__label">{{ item.label }}</span>
+          <span v-if="item.hint" class="rte-ctx-menu__hint">{{ item.hint }}</span>
+        </button>
+      </template>
+    </div>
+  </Teleport>
     <!-- 插入注释弹层（对照设计稿） -->
     <Teleport to="body">
       <div data-rte-own

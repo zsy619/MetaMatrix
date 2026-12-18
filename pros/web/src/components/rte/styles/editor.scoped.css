@@ -2844,15 +2844,6 @@
   font-size: 12px;
   color: var(--mm-muted, #5f6368);
 }
-.rte-mention-perm-scope {
-  margin: 0 0 10px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: var(--tg-secondary-bg, #f1f3f7);
-  color: var(--tg-text-secondary, #707579);
-  font-size: 12px;
-  line-height: 1.6;
-}
 .rte-mention-perm-item {
   display: flex;
   align-items: center;
