@@ -11,8 +11,15 @@
  */
 import type { Node as PmNode } from '@tiptap/pm/model'
 
-/** 自动刷新检查间隔（毫秒）。 */
-export const SYNC_AUTO_REFRESH_INTERVAL_MS = 5 * 60 * 1000
+/**
+ * 自动刷新检查间隔（毫秒）。
+ *
+ * 飞书的跨文档引用是「近实时」的：来源改了，引用块很快跟上。
+ * 这里把检查间隔从 5 分钟收紧到 60 秒；
+ * 真正的请求只在块确实过期（syncedAt 超过间隔）时才发，
+ * 页面不可见时也不检查，所以后台标签页不会空转。
+ */
+export const SYNC_AUTO_REFRESH_INTERVAL_MS = 60 * 1000
 
 /** 同步时间戳（`2026-12-16 10:30`）→ 毫秒时间戳；解析不了返回 NaN。 */
 export function parseSyncTime(raw: string | undefined): number {

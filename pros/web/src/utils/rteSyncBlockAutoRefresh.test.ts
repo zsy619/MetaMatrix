@@ -21,6 +21,10 @@ function makeEditor(html: string) {
 }
 
 describe('同步块自动刷新', () => {
+  it('检查间隔是 60 秒（近实时对齐飞书，不是分钟级）', () => {
+    expect(SYNC_AUTO_REFRESH_INTERVAL_MS).toBe(60 * 1000)
+  })
+
   it('时间戳能解析成毫秒', () => {
     const at = parseSyncTime('2026-12-16 10:30')
     expect(Number.isFinite(at)).toBe(true)

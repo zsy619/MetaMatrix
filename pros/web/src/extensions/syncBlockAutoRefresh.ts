@@ -30,6 +30,9 @@ export function createSyncBlockAutoRefreshPlugin(options?: {
 
       const run = async () => {
         if (running || view.isDestroyed) return
+        // 页面不可见（切到别的标签页 / 窗口最小化）时不检查：
+        // 回来时 visibilitychange 会立刻补一次，不算漏。
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
         running = true
         try {
           const positions = staleSyncBlockPositions(view.state.doc, Date.now(), interval)
