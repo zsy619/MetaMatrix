@@ -52,12 +52,13 @@ func main() {
 	dirSvc := service.NewDirectoryService(gdb)
 	knSvc := service.NewKnowledgeService(gdb)
 	// 外部模型可选：没配 AI_API_KEY 时知识库走本地降级实现。
-	knSvc.SetAIClient(ai.New(ai.Config{
+	aiClient := ai.New(ai.Config{
 		BaseURL:        cfg.AI.BaseURL,
 		APIKey:         cfg.AI.APIKey,
 		Model:          cfg.AI.Model,
 		EmbeddingModel: cfg.AI.EmbeddingModel,
-	}))
+	})
+	knSvc.SetAIClient(aiClient)
 	// 飞书开放平台凭证：知识空间导入与群机器人通知共用同一套应用配置。
 	knSvc.ConfigureFeishu(cfg.FeishuAppID, cfg.FeishuAppSecret, os.Getenv("FEISHU_WEBHOOK_URL"), os.Getenv("FEISHU_BASE_URL"))
 	authH := handler.NewAuthHandler(authSvc, service.NewAttemptLimiter(cfg.LoginWindow, cfg.LoginPairLimit, cfg.LoginIPLimit), handler.AuthOptions{
@@ -115,6 +116,7 @@ func main() {
 	log.Printf("MetaMatrix presence backend: %s (REDIS_URL empty or unreachable stays same-instance; redis is not document persistence)", presenceBackend)
 	knH := handler.NewKnowledgeHandler(knSvc, cfg.JWTSecret)
 	aiBuildH := handler.NewAiBuildHandler(knSvc)
+	aiWriteH := handler.NewAiWriteHandler(aiClient)
 	collabH := handler.NewCollabHandler(service.NewCollabService(gdb, knSvc.PresenceStore()), cfg.JWTSecret)
 	collabH.SetBus(presenceBus)
 	auditH := handler.NewDocAuditHandler(service.NewDocAuditService(gdb), cfg.JWTSecret)
@@ -505,6 +507,12 @@ func main() {
 	{
 		aiBuild.POST("/plan", aiBuildH.Plan)
 		aiBuild.POST("/edit", aiBuildH.Edit)
+	}
+	// 富文本编辑器的 AI 写作（改写 / 续写 / 总结）：没配 AI 时前端回退本地规则。
+	aiWrite := h.Group("/ai", middleware.AuthRequired(cfg.JWTSecret))
+	{
+		aiWrite.GET("/status", aiWriteH.Status)
+		aiWrite.POST("/rewrite", aiWriteH.Rewrite)
 	}
 	// 知识库目录树：挂在项目下的文档/文件夹组织。
 	knowledge := h.Group("/projects/:projectId/knowledge", middleware.AuthRequired(cfg.JWTSecret))
