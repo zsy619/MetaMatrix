@@ -1,5 +1,22 @@
-import { Extension } from '@tiptap/core'
+import { Extension, type Editor } from '@tiptap/core'
 import { countNodeName, nextIndentLevel, tabAction } from '../utils/rteRound7'
+import { listBackspaceTarget } from '../utils/rteListBackspace'
+
+/**
+ * 空列表项按 Backspace：先提升一级，再按一次退出列表（飞书式）。
+ *
+ * 条件很严格（见 rteListBackspace.ts），只有「当前在一个空的列表项里、光标在开头」
+ * 时才接管，其它情况一律交回 ProseMirror 默认行为（合并两个块）。
+ */
+function backspaceLiftsEmptyListItem(editor: Editor): boolean {
+  const target = listBackspaceTarget(editor.state)
+  if (!target) return false
+  if (target === 'paragraph') return editor.commands.setParagraph()
+  const lifted =
+    editor.commands.liftListItem('taskItem') || editor.commands.liftListItem('listItem')
+  if (lifted) return true
+  return editor.commands.setParagraph()
+}
 
 export type ParagraphAttrsOptions = {
   types: string[]
@@ -290,6 +307,7 @@ export const ParagraphAttrs = Extension.create<ParagraphAttrsOptions>({
     return {
       Tab: run(false),
       'Shift-Tab': run(true),
+      Backspace: () => backspaceLiftsEmptyListItem(this.editor),
     }
   },
 })
