@@ -4693,6 +4693,10 @@ const {
   onBlockDragEnd,
   onCanvasBlockDragOver,
   onCanvasBlockDrop,
+  startTouchBlockDrag,
+  updateTouchBlockDrag,
+  finishTouchBlockDrag,
+  cancelTouchBlockDrag,
 } = useBlockHandle({
   editor,
   viewMode: () => viewMode,
@@ -4707,7 +4711,7 @@ const {
 })
 
 // 窄屏手势：长按正文选中块并弹块操作面板，双指捏合缩放正文。
-useMobileGestures({
+const mobileGestures = useMobileGestures({
   editor,
   viewMode: () => viewMode,
   rteRootEl,
@@ -4719,6 +4723,13 @@ useMobileGestures({
   selectBlockAt,
   openBlockMenu: () => openBlockMenuForSelection(),
   attachNestedHandleAtPoint,
+  // 移动端长按后拖动排序（飞书式）。
+  touchDrag: {
+    start: (index: number) => startTouchBlockDrag(index),
+    move: (clientY: number) => updateTouchBlockDrag(clientY),
+    end: () => finishTouchBlockDrag(),
+    cancel: () => cancelTouchBlockDrag(),
+  },
 })
 
 // 键盘选区（Shift+方向键 / 双击选词）不会触发 mousemove，
@@ -7536,6 +7547,10 @@ provideRteBindings({
   mentionPermUsers,
   mentionPermission,
   mentionMemberCount,
+  // 移动端手势（长按选块 / 双指缩放 / 长按后拖块排序）挂在正文容器上。
+  onTouchStart: mobileGestures.onTouchStart,
+  onTouchMove: mobileGestures.onTouchMove,
+  onTouchEnd: mobileGestures.onTouchEnd,
   ctxMenuOpen: contextMenu.ctxMenuOpen,
   ctxMenuX: contextMenu.ctxMenuX,
   ctxMenuY: contextMenu.ctxMenuY,

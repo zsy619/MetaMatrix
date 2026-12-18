@@ -37,9 +37,30 @@ export function useMobileGestures(deps: {
   openBlockMenu: () => void
   /** 长按点在列表项上时，把手柄贴到这一项。 */
   attachNestedHandleAtPoint?: (index: number, x: number, y: number) => void
+  /**
+   * 长按之后的触摸拖拽（飞书式拖块排序）。
+   * 长按已经选中块并弹出面板；手指继续移动时进入拖拽，
+   * 松手落到新位置。
+   */
+  touchDrag?: {
+    /** 进入拖拽（传入被拖的顶层块序号）。 */
+    start: (index: number, clientY: number) => void
+    /** 拖拽中：按手指位置更新落点。 */
+    move: (clientY: number) => void
+    /** 松手落下。 */
+    end: () => void
+    /** 取消（判定为滚动时）。 */
+    cancel: () => void
+  }
 }) {
   let longPressTimer: ReturnType<typeof setTimeout> | null = null
   let pressStart: TouchPoint | null = null
+  /** 长按已经触发：之后同一根手指的移动按「拖块」处理，而不是滚动。 */
+  let longPressFired = false
+  /** 触摸拖拽中的块序号。 */
+  let touchDragIndex = -1
+  /** 本次手势是否真的移动过（移动过才算拖拽，松手才落块）。 */
+  let touchDragMoved = false
   let pinchStartGap = 0
   let pinchStartZoom = 1
   let pinching = false
@@ -50,6 +71,9 @@ export function useMobileGestures(deps: {
       longPressTimer = null
     }
     pressStart = null
+    longPressFired = false
+    touchDragIndex = -1
+    touchDragMoved = false
   }
 
   function topLevelBlocks(canvas: HTMLElement): HTMLElement[] {
@@ -71,6 +95,8 @@ export function useMobileGestures(deps: {
     if (!deps.selectBlockAt(index)) return
     deps.openBlockMenu()
     deps.attachNestedHandleAtPoint?.(index, point.x, point.y)
+    longPressFired = true
+    touchDragIndex = index
   }
 
   function onTouchStart(event: TouchEvent) {
@@ -109,7 +135,17 @@ export function useMobileGestures(deps: {
       return
     }
     if (!pressStart || !event.touches.length) return
-    if (movedBeyond(pressStart, pointOf(event.touches[0]!), MOVE_TOLERANCE_PX)) {
+    const touch = event.touches[0]!
+    if (longPressFired) {
+      // 长按后继续移动 = 拖块排序（与飞书一致）。
+      if (!deps.touchDrag) return
+      deps.touchDrag.start(touchDragIndex, touch.clientY)
+      deps.touchDrag.move(touch.clientY)
+      touchDragMoved = true
+      event.preventDefault()
+      return
+    }
+    if (movedBeyond(pressStart, pointOf(touch), MOVE_TOLERANCE_PX)) {
       // 判定为滚动，取消长按。
       clearLongPress()
     }
@@ -117,7 +153,11 @@ export function useMobileGestures(deps: {
 
   function onTouchEnd(event: TouchEvent) {
     if (event.touches.length < 2) pinching = false
-    if (event.touches.length === 0) clearLongPress()
+    if (event.touches.length === 0) {
+      if (touchDragMoved) deps.touchDrag?.end()
+      else if (longPressFired) deps.touchDrag?.cancel()
+      clearLongPress()
+    }
   }
 
   function attach(el: HTMLElement) {

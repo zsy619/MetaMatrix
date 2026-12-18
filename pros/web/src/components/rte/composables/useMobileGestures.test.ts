@@ -27,10 +27,15 @@ function touchEvent(type: string, points: Array<{ x: number; y: number }>) {
   return event
 }
 
-function setup(overrides: Partial<{ zoom: number; viewMode: string }> = {}) {
+function setup(
+  overrides: Partial<{ zoom: number; viewMode: string; touchDrag: boolean }> = {},
+) {
   const selected: number[] = []
   const menuOpens: number[] = []
   const zooms: number[] = []
+  const dragStarts: number[] = []
+  const dragMoves: number[] = []
+  const dragEnds: number[] = []
   const root = document.createElement('div')
   const canvas = document.createElement('div')
   canvas.className = 'rte-canvas'
@@ -68,6 +73,22 @@ function setup(overrides: Partial<{ zoom: number; viewMode: string }> = {}) {
         openBlockMenu: () => {
           menuOpens.push(selected.length)
         },
+        touchDrag: overrides.touchDrag
+          ? {
+              start: (index: number) => {
+                dragStarts.push(index)
+              },
+              move: (clientY: number) => {
+                dragMoves.push(clientY)
+              },
+              end: () => {
+                dragEnds.push(1)
+              },
+              cancel: () => {
+                dragEnds.push(0)
+              },
+            }
+          : undefined,
       })
       return () => h('div')
     },
@@ -80,6 +101,9 @@ function setup(overrides: Partial<{ zoom: number; viewMode: string }> = {}) {
     selected,
     menuOpens,
     zooms,
+    dragStarts,
+    dragMoves,
+    dragEnds,
     getZoom: () => zoom,
     viewMode,
   }
@@ -136,5 +160,32 @@ describe('窄屏手势', () => {
     expect(ctx.getZoom()).toBe(1.5)
     expect(ctx.zooms.length).toBeGreaterThan(0)
     ctx.wrapper.unmount()
+  })
+
+  it('长按后继续滑动 = 拖块排序（飞书式）', () => {
+    vi.useFakeTimers()
+    const ctx = setup({ touchDrag: true })
+    ctx.canvas.dispatchEvent(touchEvent('touchstart', [{ x: 20, y: 20 }]))
+    vi.advanceTimersByTime(LONG_PRESS_MS + 20)
+    expect(ctx.selected).toEqual([0])
+    ctx.canvas.dispatchEvent(touchEvent('touchmove', [{ x: 20, y: 180 }]))
+    expect(ctx.dragStarts).toEqual([0])
+    expect(ctx.dragMoves).toEqual([180])
+    ctx.canvas.dispatchEvent(touchEvent('touchend', []))
+    expect(ctx.dragEnds).toEqual([1])
+    ctx.wrapper.unmount()
+    vi.useRealTimers()
+  })
+
+  it('长按后不移动就松手：不触发拖拽', () => {
+    vi.useFakeTimers()
+    const ctx = setup({ touchDrag: true })
+    ctx.canvas.dispatchEvent(touchEvent('touchstart', [{ x: 20, y: 20 }]))
+    vi.advanceTimersByTime(LONG_PRESS_MS + 20)
+    ctx.canvas.dispatchEvent(touchEvent('touchend', []))
+    expect(ctx.dragStarts.length).toBe(0)
+    expect(ctx.dragEnds).toEqual([0])
+    ctx.wrapper.unmount()
+    vi.useRealTimers()
   })
 })

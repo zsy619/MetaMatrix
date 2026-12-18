@@ -811,6 +811,49 @@ function onBlockDragEnd() {
   }, 50)
 }
 
+/* ------------------------------------------------------------------
+   移动端触摸拖动块（飞书式长按拖拽排序）
+
+   桌面端用 HTML5 drag 事件；触屏没有这套事件，
+   这里把同一套「落点计算 + 移动块」逻辑暴露成触摸接口，
+   由 useMobileGestures 在长按之后驱动。
+   ------------------------------------------------------------------ */
+
+/** 进入触摸拖拽：记录被拖的顶层块序号。 */
+function startTouchBlockDrag(index: number) {
+  if (index < 0) return
+  blockDragFrom = index
+  nestedDragEl = null
+  blockMenuOpen.value = false
+  blockMenuPinned.value = false
+}
+
+/** 触摸拖拽中：按手指位置算落点，并画出插入线。 */
+function updateTouchBlockDrag(clientY: number) {
+  if (blockDragFrom < 0) return
+  const canvas = deps.rteRootEl.value?.querySelector('.rte-canvas') as HTMLElement | null
+  if (!canvas) return
+  const metrics = blockGapAt(canvas, clientY)
+  blockDropGap = metrics.gap
+  blockDropLine.value = metrics.line
+}
+
+/** 松手：把块移动到最后的落点。 */
+function finishTouchBlockDrag() {
+  if (blockDragFrom < 0) return
+  const from = blockDragFrom
+  const gap = blockDropGap
+  blockDragFrom = -1
+  blockDropLine.value = null
+  moveTopLevelBlock(from, gap)
+}
+
+/** 取消触摸拖拽（例如变成了滚动）。 */
+function cancelTouchBlockDrag() {
+  blockDragFrom = -1
+  blockDropLine.value = null
+}
+
 
 /** 拖块靠近正文滚动区上下边缘时自动滚动，长文档不必先松手再滚。 */
 let blockDragScrollTimer = 0
@@ -945,5 +988,9 @@ function onCanvasBlockDrop(event: DragEvent) {
     onBlockDragEnd,
     onCanvasBlockDragOver,
     onCanvasBlockDrop,
+    startTouchBlockDrag,
+    updateTouchBlockDrag,
+    finishTouchBlockDrag,
+    cancelTouchBlockDrag,
   }
 }

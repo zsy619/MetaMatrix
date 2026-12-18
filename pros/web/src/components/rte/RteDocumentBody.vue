@@ -570,6 +570,10 @@ function blockInsertTitle(label: string, slashId: string | undefined): string {
         @dragover="rte.onCanvasBlockDragOver"
         @drop="rte.onCanvasBlockDrop"
         @scroll="rte.onCanvasScroll"
+        @touchstart="rte.onTouchStart"
+        @touchmove="rte.onTouchMove"
+        @touchend="rte.onTouchEnd"
+        @touchcancel="rte.onTouchEnd"
       >
         <input data-rte-own
           v-if="rte.showTitle && rte.viewMode === 'edit'"
