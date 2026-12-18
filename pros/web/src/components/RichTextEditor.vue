@@ -5,7 +5,6 @@ import {
   onBeforeUnmount,
   onMounted,
   provide,
-  reactive,
   ref,
   watch,
 } from 'vue'
@@ -63,7 +62,6 @@ import {
 } from '../utils/rteWritingPaper'
 import { PAGE_MARGIN_PRESETS } from '../utils/rtePageMargin'
 import { buildExportStats } from '../utils/rteExportStats'
-import { createWordStatsClient, type WordStatsExtra } from '../utils/rteWordStatsClient'
 import { focusDialogRoot, htmlEmitDelay, rememberDialogReturnFocus, restoreDialogReturnFocus } from '../utils/rteRound8'
 import {
   embedIframeSrc,
@@ -195,8 +193,8 @@ import {
 import { matchingFootnote } from '../extensions/footnote'
 import { TEXT_MENU_ITEMS, TEXT_TIDY_ACTIONS } from '../utils/rteTextTidy'
 import { applyTextTidy } from '../utils/rteTextPlay'
-import { countWordParts, countWords, extraWordParts, normalizeHtml, toEditorContent } from '../utils/rteContent'
-import { editorIsComposing } from '../extensions/rteTypingFastPath'
+import { normalizeHtml, toEditorContent } from '../utils/rteContent'
+import { useDocWordStats } from './rte/composables/useDocWordStats'
 import { reportHydration } from '../utils/rtePerfSession'
 import { createExternalContentGuard } from '../utils/rteExternalContent'
 import { imageReplaceSrc } from '../utils/rteImageCrop'
@@ -1941,133 +1939,19 @@ const syncHint = computed(() => {
 })
 
 /**
- * 底栏字数。getText() 会序列化整篇，不能跟在每次击键后面做。
- * 停手约 280ms 后由 scheduleDocExtraStats 写入。
+ * 底栏字数 / 篇幅统计。
+ * 已搬到 rte/composables/useDocWordStats.ts：延迟 280ms 统计、正则分词进 Worker、
+ * 只认最后一次请求，这一整块不再挤在根组件里。
  */
-const liveCharCount = ref(0)
-const liveTableCount = ref(0)
-const liveWordParts = reactive({ cn: 0, en: 0, total: 0, images: 0 })
-const charCount = computed(() => liveCharCount.value)
-const wordParts = computed(() => liveWordParts)
-const wordCount = computed(() => wordParts.value.total)
-
-const selectionStats = computed(() => {
-  void editor.value?.state.selection
-  const ed = editor.value
-  if (!ed) return { chars: 0, words: 0, hasSelection: false }
-  const { from, to, empty } = ed.state.selection
-  if (empty) return { chars: 0, words: 0, hasSelection: false }
-  const raw = ed.state.doc.textBetween(from, to, '\n', '\n')
-  const chars = Array.from(raw.replace(/\s/g, '')).length
-  return { chars, words: countWords(raw), hasSelection: true }
-})
-
-/** 中文阅读约 400 字/分钟 */
-const readingMinutes = computed(() => {
-  const n = charCount.value
-  if (n <= 0) return 0
-  return Math.max(1, Math.ceil(n / 400))
-})
-
-/** 段落 / 行 / 中英分计（企业级字数面板扩展） */
-const docExtraStatsState = reactive<WordStatsExtra>({
-  paragraphs: 0,
-  lines: 0,
-  cjk: 0,
-  asciiWords: 0,
-  headings: 0,
-})
-/**
- * 中英分计的重活放到 Worker（清单 #81）：
- * 十万字文档每次按键都在主线程跑一遍正则会直接拖慢输入，
- * 现在主线程只做一次 getText()，正则与分词交给 Worker；
- * Worker 不可用（SSR / 老浏览器）时客户端自动回落同步计算，数值口径一致。
- */
-const wordStatsClient = createWordStatsClient()
-/** 统计请求序号：只认最后一次结果，避免长文档下旧结果覆盖新结果。 */
-let wordStatsSeq = 0
-
-async function refreshDocExtraStats() {
-  const ed = editor.value
-  if (!ed || ed.isDestroyed) return
-  if (editorIsComposing(ed.state)) return
-  let paragraphs = 0
-  let headings = 0
-  let images = 0
-  let tables = 0
-  const extras: string[] = []
-  ed.state.doc.descendants((node) => {
-    if (node.type.name === 'paragraph' && node.textContent.trim()) paragraphs += 1
-    else if (node.type.name === 'heading') headings += 1
-    else if (node.type.name === 'table') tables += 1
-    else if (node.type.name === 'image') {
-      images += 1
-      const caption = String(node.attrs.caption || node.attrs.title || '').trim()
-      const alt = String(node.attrs.alt || '').trim()
-      if (caption) extras.push(caption)
-      if (alt && alt !== caption) extras.push(alt)
-    } else if (node.type.name === 'statusChip') {
-      extras.push(String(node.attrs.label || ''))
-    } else if (node.type.name === 'progressBar') {
-      const label = String(node.attrs.label || '').trim()
-      if (label) extras.push(label)
-    } else if (node.type.name === 'codeBlock') {
-      const filename = String(node.attrs.filename || '').trim()
-      if (filename) extras.push(filename)
-    }
-  })
-  const text = ed.getText()
-  const parts = countWordParts(text)
-  const extra = extraWordParts(extras)
-  liveCharCount.value = Array.from(text.replace(/\s/g, '')).length
-  liveWordParts.cn = parts.cn + extra.cn
-  liveWordParts.en = parts.en + extra.en
-  liveWordParts.total = parts.total + extra.total
-  liveWordParts.images = images
-  liveTableCount.value = tables
-  docExtraStatsState.paragraphs = paragraphs
-  docExtraStatsState.headings = headings
-  const mySeq = ++wordStatsSeq
-  const next = await wordStatsClient.request(text, paragraphs, headings)
-  if (mySeq !== wordStatsSeq) return
-  Object.assign(docExtraStatsState, next)
-}
-
-/** 连续击键只保留最后一次统计，避免 getText 堵在输入这一帧。 */
-let docStatsTimer: ReturnType<typeof setTimeout> | null = null
-function scheduleDocExtraStats(ed: { state: EditorState; isDestroyed?: boolean }) {
-  if (ed.isDestroyed) return
-  if (editorIsComposing(ed.state)) return
-  if (docStatsTimer != null) clearTimeout(docStatsTimer)
-  docStatsTimer = setTimeout(() => {
-    docStatsTimer = null
-    void refreshDocExtraStats()
-  }, 280)
-}
-
-const docExtraStats = computed(() => docExtraStatsState)
-
-watch(
-  editor,
-  (ed, _prev, onCleanup) => {
-    if (!ed) return
-    const onUpdate = () => scheduleDocExtraStats(ed)
-    ed.on('update', onUpdate)
-    const onComposeEnd = () => scheduleDocExtraStats(ed)
-    ed.view?.dom?.addEventListener('compositionend', onComposeEnd)
-    onCleanup(() => {
-      ed.off('update', onUpdate)
-      if (!ed.isDestroyed) ed.view.dom.removeEventListener('compositionend', onComposeEnd)
-    })
-    void refreshDocExtraStats()
-  },
-  { immediate: true },
-)
-
-onBeforeUnmount(() => {
-  if (docStatsTimer != null) clearTimeout(docStatsTimer)
-  wordStatsClient.dispose()
-})
+const {
+  charCount,
+  wordParts,
+  wordCount,
+  tableCount: liveTableCount,
+  docExtraStats,
+  readingMinutes,
+  selectionStats,
+} = useDocWordStats(editor)
 
 /**
  * 导出前的篇幅预估（导出菜单顶部那一行）。
@@ -2075,7 +1959,7 @@ onBeforeUnmount(() => {
  */
 const exportStats = computed(() => buildExportStats({
   chars: charCount.value,
-  images: liveWordParts.images,
+  images: wordParts.value.images,
   tables: liveTableCount.value,
   paragraphs: docExtraStats.value.paragraphs,
 }))
