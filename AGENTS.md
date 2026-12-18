@@ -134,12 +134,12 @@ cd pros/api && go build ./... && go test ./internal/service/...
 cd pros/web && npx vitest run && npx vue-tsc -b --pretty false
 ```
 
-**已知基线噪声（改动前后一致，不算回归）**：
+**类型门禁**：`vue-tsc` 的历史类型债已于 2026-12-18 全部还清，基线文件 `pros/web/scripts/typecheck-baseline.json` 为空，
+即**任何一条类型错误都是红灯**。用 `npm run type-check`（等价 `node scripts/typecheck.mjs`）校验；
+不要往基线里加豁免来"消红"，要就地修。
 
-- `vue-tsc` 63 个错误，全部在 `src/components/rte/**` 与 `src/utils/rte*.ts`。
-- `vitest` 6 个 rte 文件失败（`RichTextEditor.char` / `rteThreads.char` / `RteTableFormulaBar` /
-  `ChartPanel.ops` / `chartPanelModuleSize` / `rteRevisions`）。
-- 判定回归的唯一办法：`git stash` 后跑同一条命令对比基线，**不要**凭印象判断。
+**判定回归的办法**：改动前后跑同一条命令对比，**不要**凭印象判断。
+
 - 调试产生的分享记录、临时节点要在交付前清理（`DELETE .../shares/:shareId`）。
 
 ## 7. 浏览器验证（视觉改动必做）
