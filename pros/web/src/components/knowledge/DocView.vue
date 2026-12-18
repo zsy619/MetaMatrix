@@ -2590,6 +2590,27 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
   -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
 }
 
+/* 窄屏（手机）：大纲 / 权限 / 任务 / 属性侧栏改到正文下方，
+   正文独占整屏宽度。
+   之前侧栏是固定 300px 的行内 flex 项，390px 视口下正文只剩 ~88px，
+   整篇被挤成一条竖排（飞书在手机上是「正文满宽 + 面板收起」）。 */
+@media (max-width: 900px) {
+  .doc-view__body {
+    flex-direction: column;
+    --doc-perf-right: 18px;
+  }
+  .doc-view__editor {
+    width: 100%;
+    min-height: 56vh;
+  }
+  .doc-view__sidebar {
+    width: 100%;
+    max-height: 42vh;
+    border-left: none;
+    border-top: 1px solid var(--glass-ring, rgba(15, 23, 42, 0.09));
+  }
+}
+
 /* ---------------- 侧栏页签：Telegram 分段按钮组 + 单行横向滚动 ---------------- */
 /* 9 个页签一行放不下：保持单行不换行，用原生横向滚动条（滚动条隐藏），
    滚轮/触控板可左右滑动；整组表现为一个分段按钮组：
