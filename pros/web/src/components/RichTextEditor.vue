@@ -295,7 +295,7 @@ import RteMarkdownPreview from './rte/RteMarkdownPreview.vue'
 import { useDirectoryPeople } from './rte/composables/useDirectoryPeople'
 import { useKnowledgeDocs } from './rte/composables/useKnowledgeDocs'
 import { useCrossDoc } from './rte/composables/useCrossDoc'
-import type { DirectoryPermission } from '../utils/rteDirectory'
+import { mergeMentionMemberScope, type DirectoryPermission } from '../utils/rteDirectory'
 import { RTE_EMOJI_CATEGORIES } from '../utils/rteEmojiList'
 import { RTE_SPECIAL_CHAR_CATEGORIES } from '../utils/rteSpecialChars'
 import {
@@ -346,6 +346,12 @@ const props = withDefaults(
     panelSettings?: PanelSettingsBridge | null
     /** 知识库项目 id：提供后 @ 菜单可 @ 当前项目知识库里的文档。 */
     knowledgeProjectId?: string
+    /**
+     * 文档成员名单（用户 id）。
+     * 提供后 @ 候选只保留名单里的人 —— 对齐飞书「只 @ 文档成员」的行为。
+     * 名单为空表示不额外限制，仍按面板 @ 权限过滤。
+     */
+    mentionMemberIds?: string[]
     /**
      * 正文协同用的 Y.Doc。传入后走 @tiptap/extension-collaboration，
      * 从第一天携带 A1 的 data-block-id。不传时保持单人编辑与原保存路径。
@@ -564,13 +570,25 @@ void mentionMenuEl
  * - 接口失败时没有候选人，@ 菜单显示「通讯录加载失败，请稍后重试」。
  * - 权限钩子：画布 JSON 的 mentionPermissionByPanelId，按面板决定谁能被 @。
  */
-const mentionPermission = computed<DirectoryPermission | null>(() =>
+/** 面板自身设置的 @ 权限（设置面板编辑的就是它）。 */
+const panelMentionPermission = computed<DirectoryPermission | null>(() =>
   props.panelId ? documentStore.getPanelMentionPermission(props.panelId) : null,
+)
+/**
+ * 实际生效的 @ 范围 = 面板权限 ∩ 文档成员名单。
+ * 宿主没给成员名单（画布内嵌等）时退化为面板权限本身。
+ */
+const mentionPermission = computed<DirectoryPermission | null>(() =>
+  mergeMentionMemberScope(panelMentionPermission.value, props.mentionMemberIds),
 )
 const directoryPeople = useDirectoryPeople({
   editor: () => editor,
   permission: () => mentionPermission.value,
 })
+/** 文档成员人数（@ 范围提示用）。0 表示当前面板没有成员范围限制。 */
+const mentionMemberCount = computed(
+  () => (props.mentionMemberIds || []).filter((id) => String(id || '').trim()).length,
+)
 const knowledgeDocs = useKnowledgeDocs(() => props.knowledgeProjectId)
 
 /**
@@ -633,7 +651,7 @@ const directoryRoles = computed(() => {
 })
 
 function openMentionPermission() {
-  const perm = mentionPermission.value
+  const perm = panelMentionPermission.value
   mentionPermDepartments.value = [...(perm?.allowedDepartments || [])]
   mentionPermRoles.value = [...(perm?.allowedRoles || [])]
   mentionPermUsers.value = [...(perm?.allowedUserIds || [])]
@@ -657,7 +675,7 @@ function saveMentionPermission() {
   const departments = mentionPermDepartments.value.filter(Boolean)
   const roles = mentionPermRoles.value.filter(Boolean)
   const users = mentionPermUsers.value.filter(Boolean)
-  const denied = mentionPermission.value?.deniedUserIds
+  const denied = panelMentionPermission.value?.deniedUserIds
   const permission: DirectoryPermission | null =
     departments.length || roles.length || users.length || (denied && denied.length)
       ? {
@@ -7495,6 +7513,7 @@ provideRteBindings({
   mentionPermRoles,
   mentionPermUsers,
   mentionPermission,
+  mentionMemberCount,
   mentionQuery,
   mentionSectionLabel,
   directoryDepartments,

@@ -36,8 +36,12 @@ export function canMentionUser(user: DirectoryUser, permission?: DirectoryPermis
   if (!user || !user.id) return false
   const denied = listOf(permission?.deniedUserIds)
   if (denied.includes(user.id)) return false
-  const allowed = listOf(permission?.allowedUserIds)
-  if (allowed.length && !allowed.includes(user.id)) return false
+  // allowedUserIds 显式存在（含空数组）时按白名单语义处理：
+  // 空数组 = 谁都不能被 @（成员名单与面板名单无交集时用得上）。
+  if (Array.isArray(permission?.allowedUserIds)) {
+    const allowed = listOf(permission?.allowedUserIds)
+    if (!allowed.includes(user.id)) return false
+  }
   const departments = listOf(permission?.allowedDepartments)
   if (departments.length) {
     const dept = String(user.department ?? '').trim()
@@ -49,6 +53,34 @@ export function canMentionUser(user: DirectoryUser, permission?: DirectoryPermis
     if (!role || !roles.includes(role)) return false
   }
   return true
+}
+
+/**
+ * 合并「文档成员名单」这一层范围。
+ *
+ * 飞书的 @ 候选只来自文档成员 / 本次协作者。这里把成员名单当作一层白名单，
+ * 与面板自身的允许名单取交集：
+ * - 面板没设允许名单 → 用成员名单兜底；
+ * - 面板设了允许名单 → 只保留同时属于成员名单的人；
+ * - 两者交集为空 → 谁都不能被 @（allowedUserIds 为空数组）。
+ *
+ * 成员名单为空（未开启成员范围）时保持原行为，不额外限制。
+ */
+export function mergeMentionMemberScope(
+  permission: DirectoryPermission | null | undefined,
+  memberIds: readonly string[] | undefined,
+): DirectoryPermission | null {
+  const members = listOf(memberIds)
+  if (!members.length) return permission ?? null
+  const base = permission ?? null
+  const allowed = listOf(base?.allowedUserIds)
+  const scoped = allowed.length ? allowed.filter((id) => members.includes(id)) : members
+  return {
+    allowedUserIds: scoped,
+    deniedUserIds: base?.deniedUserIds ? [...base.deniedUserIds] : undefined,
+    allowedDepartments: base?.allowedDepartments ? [...base.allowedDepartments] : undefined,
+    allowedRoles: base?.allowedRoles ? [...base.allowedRoles] : undefined,
+  }
 }
 
 /** 按文档权限过滤通讯录。 */

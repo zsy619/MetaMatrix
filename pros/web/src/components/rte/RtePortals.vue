@@ -475,6 +475,10 @@ const echartsDialogTemplates = computed(() => {
           <p data-rte-own class="rte-modal-desc">
             通讯录里的真人只在本文可见时才会出现在 @ 菜单里。不勾任何项表示不额外限制。
           </p>
+          <p v-if="rte.mentionMemberCount > 0" data-rte-own class="rte-mention-perm-scope">
+            当前范围：文档成员 {{ rte.mentionMemberCount }} 人。成员之外的人不会出现在 @ 菜单里，
+            这里的勾选只会在成员名单内部进一步收窄。
+          </p>
           <div data-rte-own class="rte-mention-perm-body">
             <div data-rte-own class="rte-mention-perm-section">
               <div data-rte-own class="rte-mention-perm-label">可提及部门</div>

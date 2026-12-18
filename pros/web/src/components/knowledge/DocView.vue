@@ -38,6 +38,7 @@ import AiPanel from './AiPanel.vue'
 import WriteAssist from './WriteAssist.vue'
 import MeetingMinutesDialog from './MeetingMinutesDialog.vue'
 import { watchDocument, unwatchDocument, listDocWatches, requestDocumentAccess } from '../../api/knowledge'
+import { listSpaceMembers } from '../../api/knowledge_v6'
 import ShareDialog from './ShareDialog.vue'
 import DocPolicyPanel from './DocPolicyPanel.vue'
 import DocPerfPanel from './DocPerfPanel.vue'
@@ -317,6 +318,24 @@ const tabSession = typeof sessionStorage === 'undefined' ? '' : sessionStorage.g
 if (typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('mm.tab')) sessionStorage.setItem('mm.tab', tabSession)
 const presence = ref<PresenceUser[]>([])
 const docPeople = ref<DocPerson[]>([])
+/**
+ * 文档成员名单（@ 提及范围）。
+ * 飞书只在文档成员里给 @ 候选；这里取项目知识库成员，接口失败时留空表示不额外限制。
+ */
+const mentionMemberIds = ref<string[]>([])
+
+async function loadMentionMemberIds() {
+  const projectId = props.projectId
+  if (!projectId) return
+  try {
+    const members = await listSpaceMembers(projectId)
+    mentionMemberIds.value = members
+      .map((m) => String(m.userId || '').trim())
+      .filter((id) => id)
+  } catch {
+    mentionMemberIds.value = []
+  }
+}
 const quote = ref('')
 /** 划线区间：正文字符偏移（041）。 */
 const anchorFrom = ref(-1)
@@ -1776,6 +1795,7 @@ onMounted(() => {
   window.addEventListener('rte:open-base-node', onOpenBaseNode)
   window.addEventListener('focus', onWindowFocusProbe)
   void syncPresence()
+  void loadMentionMemberIds()
   presenceTimer = setInterval(() => void syncPresence(), 12000)
   ensureLiveSheetSync()
   autoFlush.start()
@@ -2116,6 +2136,7 @@ function onBeforeUnload(e: BeforeUnloadEvent) {
         :document-id="documentId"
         revision-host-scope="session"
         :knowledge-project-id="projectId"
+        :mention-member-ids="mentionMemberIds"
         :collab-document="liveYDoc"
         :collab-provider="liveSession?.provider ?? null"
         :collab-user="collabUser"

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   canMentionUser,
   filterDirectoryUsers,
+  mergeMentionMemberScope,
   searchDirectoryUsers,
   type DirectoryUser,
 } from './rteDirectory.ts'
@@ -61,5 +62,28 @@ assert.equal(searchDirectoryUsers(users, '', { allowedUserIds: ['u1'] }).length,
 
 // 上限
 assert.equal(searchDirectoryUsers(users, '', null, 2).length, 2)
+
+// 成员名单：面板没设允许名单时，成员名单兜底
+const scoped = mergeMentionMemberScope(null, ['u1', 'u3'])
+assert.deepEqual(scoped?.allowedUserIds, ['u1', 'u3'])
+assert.equal(filterDirectoryUsers(users, scoped).length, 2)
+
+// 成员名单与面板允许名单取交集
+const scoped2 = mergeMentionMemberScope({ allowedUserIds: ['u1', 'u2'] }, ['u2', 'u3'])
+assert.deepEqual(scoped2?.allowedUserIds, ['u2'])
+assert.equal(filterDirectoryUsers(users, scoped2).length, 1)
+
+// 交集为空：谁都不能被 @（白名单语义）
+const scoped3 = mergeMentionMemberScope({ allowedUserIds: ['u1'] }, ['u2'])
+assert.deepEqual(scoped3?.allowedUserIds, [])
+assert.equal(filterDirectoryUsers(users, scoped3).length, 0)
+
+// 成员名单为空：不额外限制
+assert.equal(mergeMentionMemberScope(null, [])?.allowedUserIds, undefined)
+assert.equal(filterDirectoryUsers(users, mergeMentionMemberScope(null, [])).length, 3)
+
+// 成员范围不覆盖禁止名单
+const scoped4 = mergeMentionMemberScope({ deniedUserIds: ['u3'] }, ['u1', 'u3'])
+assert.equal(filterDirectoryUsers(users, scoped4).length, 1)
 
 console.log('rteDirectory ok')
