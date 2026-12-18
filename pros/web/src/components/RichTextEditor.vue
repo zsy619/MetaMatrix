@@ -145,6 +145,7 @@ import {
   type AuditEvent,
 } from '../utils/rteAudit'
 import { INLINE_AI_MODES, inlineAiLabel, rewriteWithContext, type InlineAiMode } from '../utils/rteInlineAi'
+import { aiWriteRewrite, aiWriteStatus } from '../api/aiWrite'
 import { orderedListContinuation, retargetList } from '../utils/rteListContinue'
 import { planListRenumber } from '../utils/rteListRenumber'
 import {
@@ -1556,6 +1557,8 @@ function onCommandLayerKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onCommandLayerKeydown)
+  // 问一次后端 AI 是否可用：菜单据此提示「AI / 本地规则」。
+  void loadAiWriteStatus()
 })
 
 onBeforeUnmount(() => {
@@ -3712,9 +3715,83 @@ const {
 })
 
 /**
- * 文内改写。只用选区和紧挨着的上文，不调用外部模型。
+ * 文内改写。
+ *
+ * 优先走真实模型（飞书式「改写 / 续写 / 总结」）：
+ * - 后端配了模型（AI_API_KEY + AI_MODEL）时，改写结果来自模型；
+ * - 没配模型或调用失败时，自动回退到本地规则改写（原来的空格、缩写、要点等规则），
+ *   编辑功能不受影响，只是提示用户这次用的是本地规则。
  */
-function rewriteSelection(mode: InlineAiMode) {
+const aiRewriteBusy = ref(false)
+/** AI 是否可用；null 表示还没问过。 */
+const aiWriteAvailable = ref<boolean | null>(null)
+/** AI 面板里最近一次结果（总结 / 翻译 / 续写）。 */
+const aiPanelResult = ref<{ title: string; text: string } | null>(null)
+
+async function loadAiWriteStatus() {
+  try {
+    const status = await aiWriteStatus()
+    aiWriteAvailable.value = !!status?.enabled
+  } catch {
+    aiWriteAvailable.value = false
+  }
+}
+
+/**
+ * 文档级 AI：总结全文 / 翻译全文 / 在光标处续写一段。
+ * 走同一个后端接口（/ai/rewrite），只是取的正文范围和模式不同。
+ * 模型没配置时回退提示，不影响其它功能。
+ */
+async function runDocAi(action: 'summary' | 'translate' | 'continue') {
+  const ed = editor.value
+  if (!ed) return
+  if (aiRewriteBusy.value) return
+  const labels = { summary: '总结全文', translate: '翻译全文', continue: '续写一段' }
+  let source = ''
+  let context = ''
+  let mode: 'summary' | 'translate' | 'continue' = action
+  if (action === 'continue') {
+    // 续写：取光标前 600 字作为上文，让模型顺着写。
+    const pos = ed.state.selection.from
+    context = ed.state.doc.textBetween(Math.max(0, pos - 600), pos, '\n').trim()
+    source = context.slice(-400)
+    if (!source) {
+      ElMessage.info('光标前面还没有内容，先写几句再续写')
+      return
+    }
+  } else {
+    source = ed.getText({ blockSeparator: '\n' }).trim()
+    if (!source) {
+      ElMessage.info('文档还是空的')
+      return
+    }
+    if (source.length > 6000) source = source.slice(0, 6000)
+  }
+  aiRewriteBusy.value = true
+  try {
+    const result = await aiWriteRewrite(source, mode, action === 'continue' ? '' : context)
+    if (result?.text) {
+      aiPanelResult.value = { title: labels[action], text: result.text }
+      ElMessage.success(`${labels[action]}完成`)
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : ''
+    ElMessage.warning(detail || `${labels[action]}失败`)
+  } finally {
+    aiRewriteBusy.value = false
+  }
+}
+
+/** 把 AI 面板的结果插入正文末尾。 */
+function insertAiPanelResult() {
+  const ed = editor.value
+  const result = aiPanelResult.value
+  if (!ed || !result) return
+  ed.chain().focus().insertContent(result.text).run()
+  ElMessage.success('已插入正文')
+}
+
+async function rewriteSelection(mode: InlineAiMode) {
   const ed = editor.value
   const range = selectionRange()
   if (!ed || !range) {
@@ -3722,7 +3799,28 @@ function rewriteSelection(mode: InlineAiMode) {
     return
   }
   const context = ed.state.doc.textBetween(Math.max(0, range.from - 80), range.from, '\n')
-  const result = rewriteWithContext(mode, range.text, context)
+  if (aiRewriteBusy.value) return
+  aiRewriteBusy.value = true
+  let result: { text: string; html?: string } | null = null
+  let usedAi = false
+  try {
+    const ai = await aiWriteRewrite(range.text, mode, context)
+    if (ai?.text) {
+      result = { text: ai.text }
+      usedAi = true
+    }
+  } catch (error) {
+    // 没配模型（503）或调用失败：回退本地规则，不打断编辑。
+    const detail = error instanceof Error ? error.message : ''
+    if (detail && !/未配置|本地规则/.test(detail)) {
+      ElMessage.warning(detail)
+    }
+  } finally {
+    aiRewriteBusy.value = false
+  }
+  if (!result) {
+    result = rewriteWithContext(mode, range.text, context)
+  }
   if (!result) {
     ElMessage.info('这段文字不用改')
     bubbleRewrite.value = null
@@ -3735,7 +3833,7 @@ function rewriteSelection(mode: InlineAiMode) {
   bubbleRewrite.value = null
   governOpen.value = false
   recordAudit('ai', `${inlineAiLabel(mode)}：${range.text.slice(0, 40)}`)
-  ElMessage.success(`已${inlineAiLabel(mode)}`)
+  ElMessage.success(usedAi ? `已${inlineAiLabel(mode)}（AI）` : `已${inlineAiLabel(mode)}（本地规则）`)
 }
 
 
@@ -7048,6 +7146,11 @@ provideRteBindings({
   selectionToLink,
   selectionToTable,
   rewriteSelection,
+  aiRewriteBusy,
+  aiWriteAvailable,
+  aiPanelResult,
+  runDocAi,
+  insertAiPanelResult,
   watermark,
   watermarkDraft,
   WATERMARK_PRESETS,

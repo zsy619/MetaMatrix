@@ -90,7 +90,7 @@ export function createReviewViewTools(deps: ReviewViewToolsDeps): RteToolbarTool
     {
       key: 'inlineAi',
       label: '改写',
-      title: '用选区和上文改写，不调用外部模型',
+      title: 'AI 改写：优先走模型，未配置模型时用本地规则',
       icon: 'AI',
       iconComp: icon('highlight'),
       run: () => deps.openGovern('ai'),

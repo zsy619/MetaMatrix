@@ -851,10 +851,17 @@ function run(action: () => void) {
             type="button"
             role="menuitem"
             :title="mode.title"
+            :disabled="rte.aiRewriteBusy"
             @click="rte.rewriteSelection(mode.id)"
           >
             {{ mode.label }}
           </button>
+          <span
+            v-if="rte.aiRewriteBusy"
+            data-rte-own
+            class="rte-bubble-rewrite-hint"
+            role="status"
+          >改写中…</span>
         </div>
       </span>
 

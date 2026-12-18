@@ -229,6 +229,16 @@ html.rte-toolbar-dragging * {
   background: var(--tg-surface-2, #f4f4f5);
   color: var(--tg-text, #0f0f0f);
 }
+.rte-selection-bubble .rte-bubble-rewrite button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.rte-selection-bubble .rte-bubble-rewrite-hint {
+  display: block;
+  padding: 4px 10px 2px;
+  color: var(--tg-text-secondary, #6b7280);
+  font-size: 12px;
+}
 .rte-selection-bubble .rte-bubble-panel.rte-bubble-panel-size {
   display: block;
 }

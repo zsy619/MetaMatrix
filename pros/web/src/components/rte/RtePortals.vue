@@ -1443,7 +1443,7 @@ const echartsDialogTemplates = computed(() => {
               role="tab"
               :aria-selected="rte.governTab === 'ai'"
               :class="{ active: rte.governTab === 'ai' }"
-              title="用选中文字和紧挨着的上文改写，不调用外部模型"
+              title="用选中文字和紧挨着的上文改写：优先走 AI 模型，未配置模型时用本地规则"
               @click="rte.governTab = 'ai'"
             >
               文内 AI
@@ -1613,7 +1613,47 @@ const echartsDialogTemplates = computed(() => {
           </div>
 
           <div v-else data-rte-own class="rte-govern-pane">
-            <p data-rte-own class="rte-govern-note">改写只用选中的文字和紧挨着的上文，不调用外部模型。</p>
+            <p data-rte-own class="rte-govern-note">
+              {{
+                rte.aiWriteAvailable === null
+                  ? '改写优先用 AI 模型；未配置模型时自动改用本地规则。'
+                  : rte.aiWriteAvailable
+                    ? '改写使用 AI 模型（未配置时自动改用本地规则）。'
+                    : '未配置 AI 模型，改写使用本地规则。'
+              }}
+            </p>
+            <div data-rte-own class="rte-govern-actions-row">
+              <button
+                data-rte-own
+                type="button"
+                class="rte-import-item rte-govern-link"
+                title="让模型概括整篇文档"
+                :disabled="rte.aiRewriteBusy"
+                @click="rte.runDocAi('summary')"
+              >
+                总结全文
+              </button>
+              <button
+                data-rte-own
+                type="button"
+                class="rte-import-item rte-govern-link"
+                title="把整篇文档翻译成英文"
+                :disabled="rte.aiRewriteBusy"
+                @click="rte.runDocAi('translate')"
+              >
+                翻译全文
+              </button>
+              <button
+                data-rte-own
+                type="button"
+                class="rte-import-item rte-govern-link"
+                title="按光标前面的内容接着写"
+                :disabled="rte.aiRewriteBusy"
+                @click="rte.runDocAi('continue')"
+              >
+                续写一段
+              </button>
+            </div>
             <button
               v-for="mode in rte.INLINE_AI_MODES"
               :key="mode.id"
@@ -1621,10 +1661,24 @@ const echartsDialogTemplates = computed(() => {
               type="button"
               class="rte-import-item rte-govern-link"
               :title="mode.title"
+              :disabled="rte.aiRewriteBusy"
               @click="rte.rewriteSelection(mode.id)"
             >
               {{ mode.label }} · {{ mode.title }}
             </button>
+            <div v-if="rte.aiPanelResult" data-rte-own class="rte-govern-ai-result">
+              <p data-rte-own class="rte-govern-note">{{ rte.aiPanelResult.title }}：</p>
+              <p data-rte-own class="rte-govern-ai-text">{{ rte.aiPanelResult.text }}</p>
+              <button
+                data-rte-own
+                type="button"
+                class="rte-modal-confirm"
+                title="把结果插入正文末尾"
+                @click="rte.insertAiPanelResult"
+              >
+                插入正文
+              </button>
+            </div>
           </div>
 
           <div data-rte-own class="rte-modal-actions rte-govern-actions">
