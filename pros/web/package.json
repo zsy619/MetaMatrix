@@ -12,6 +12,8 @@
     "test:baseline": "bash scripts/baseline.sh",
     "test:coverage": "vitest run --config vitest.coverage.config.ts --coverage",
     "test:e2e": "node scripts/rte-baseline.mjs",
+    "test:smoothness": "node scripts/rte-smoothness-metric.mjs",
+    "test:e2e:pdf-table": "node scripts/rte-pdf-table-e2e.mjs",
     "rag:fixtures": "node scripts/rag-eval/gen-fixtures.mjs",
     "rag:collect": "node scripts/rag-eval/collect.mjs",
     "rag:eval": "node scripts/rag-eval/run.mjs",
